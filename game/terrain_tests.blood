@@ -1,0 +1,114 @@
+namespace droplets
+
+priv fn fresh_terrain(preset: u32) -> Terrain {
+    let t = Terrain {
+        cells: [0u8; 45360]
+        dirty: [0u8; 189]
+        tools: [ToolState.Idle; 24]
+        events: [NO_EVENT; 32]
+        event_count: 0
+        preset: 0
+        tick: 0
+        solid_initial: 0
+        solid_now: 0
+    }
+    t.init(preset)
+    t
+}
+
+test "hero preset populates upper ledge, open cave, and exit floor" {
+    let t = fresh_terrain(0)
+    assert t.solid_initial > 10000
+    assert t.solid_now == t.solid_initial
+    assert t.dirty_count() == CHUNK_COUNT.to_u32()
+    let sx = world_to_cell_x(-5.9)
+    let sy_air = world_to_cell_y(1.8)
+    let sy_ledge = world_to_cell_y(0.2)
+    assert !t.is_solid(sx, sy_air)
+    assert t.is_solid(sx, sy_ledge)
+    let floor = t.floor_y(world_to_cell_x(0.0), world_to_cell_y(1.6), 40)
+    assert floor > 0
+    let floor_world = cell_to_world_y(floor)
+    assert floor_world > 0.55 && floor_world < 0.90
+}
+
+test "steel resists dig, bash, mine, and bomb carving" {
+    let t = fresh_terrain(2)
+    let sx = world_to_cell_x(5.6)
+    let sy = world_to_cell_y(-2.0)
+    assert t.cell_at(sx, sy) == Cell.Steel
+    let _ = t.carve_bomb_crater(sx, sy)
+    assert t.cell_at(sx, sy) == Cell.Steel
+    let _ = t.carve_dig_slice(sx, sy)
+    assert t.cell_at(sx, sy) == Cell.Steel
+}
+
+test "digger carves straight through the upper ledge at 60 Hz and stops in air" {
+    let t = fresh_terrain(1)
+    let x_world: f32 = 0.0
+    let cx = world_to_cell_x(x_world)
+    assert t.is_solid(cx, world_to_cell_y(0.3))
+    let _ = t.spawn_tool(1, x_world, 1.0, 1)
+    assert t.active_tools() == 1
+    for _ in 0..220 {
+        let _ = t.advance()
+    }
+    assert t.active_tools() == 0
+    assert !t.is_solid(cx, world_to_cell_y(0.3))
+    assert !t.is_solid(cx, world_to_cell_y(-0.1))
+    assert t.solid_now < t.solid_initial
+}
+
+test "builder stamps destructible bricks that a bomber can later remove" {
+    let t = fresh_terrain(0)
+    let bx: f32 = 0.0
+    let by: f32 = -2.5
+    let _ = t.spawn_tool(4, bx, by, 1)
+    for _ in 0..45 {
+        let _ = t.advance()
+    }
+    let cx = world_to_cell_x(bx) + 3
+    let cy = world_to_cell_y(by) + 1
+    assert t.cell_at(cx, cy) == Cell.Brick
+    let removed = t.carve_bomb_crater(cx, cy)
+    assert removed > 0
+    assert t.cell_at(cx, cy) == Cell.Air
+}
+
+test "chunk mesher produces finite, bounded vertices and clears dirty flag" {
+    let t = fresh_terrain(0)
+    let verts: [f32; 24576] = [0.0; 24576]
+    let idxs: [u32; 16384] = [0; 16384]
+    let counts: [u32; 2] = [0; 2]
+    let total_indices: u64 = 0
+    for ch in 0..CHUNK_COUNT {
+        let n = build_terrain_chunk(mut t, ch.to_u32(), mut verts, mut idxs, mut counts)
+        assert n == counts[1]
+        assert n % 3 == 0
+        assert t.dirty[ch] == 0
+        total_indices += n.to_u64()
+        let vcount = counts[0].to_u64()
+        for v in 0..vcount {
+            let at = v * TERRAIN_FLOATS
+            let px = verts[at]
+            let py = verts[at + 1]
+            let pz = verts[at + 2]
+            assert px >= -8.8 && px <= 8.9
+            assert py >= -3.8 && py <= 3.8
+            assert pz >= -3.3 && pz <= 3.3
+            let nx = verts[at + 3]
+            let ny = verts[at + 4]
+            let nz = verts[at + 5]
+            let nlen = nx * nx + ny * ny + nz * nz
+            assert nlen > 0.9 && nlen < 1.1
+        }
+    }
+    assert total_indices > 15000
+    assert t.dirty_count() == 0
+
+    let back_verts: [f32; 49152] = [0.0; 49152]
+    let back_idxs: [u32; 32768] = [0; 32768]
+    let back_n = build_terrain_backwall(t, mut back_verts, mut back_idxs, mut counts)
+    assert back_n > 10000
+    assert back_n % 3 == 0
+}

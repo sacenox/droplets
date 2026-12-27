@@ -83,3 +83,63 @@ pub fn frame(
     write_frame(game, aspect, target_x, target_y, target_z, yaw, pitch, height, ahead, mut out)
     game.count.to_u32()
 }
+
+@export("droplets_terrain_bytes")
+pub fn terrain_bytes() -> u32 { std.mem.size_of<Terrain>().to_u32() }
+
+@export("droplets_terrain_init")
+pub fn terrain_init(mut terrain: Terrain, preset: u32) { terrain.init(preset) }
+
+@export("droplets_terrain_advance")
+pub fn terrain_advance(mut terrain: Terrain) -> u32 { terrain.advance() }
+
+@export("droplets_terrain_spawn_tool")
+pub fn terrain_spawn_tool(mut terrain: Terrain, kind: u32, wx: f32, wy: f32, dir: i32) -> u32 {
+    terrain.spawn_tool(kind, wx, wy, dir)
+}
+
+@export("droplets_terrain_nuke")
+pub fn terrain_nuke(mut terrain: Terrain) { terrain.nuke() }
+
+@export("droplets_terrain_active_count")
+pub fn terrain_active_count(terrain: Terrain) -> u32 { terrain.active_tools() }
+
+@export("droplets_terrain_solid_pct")
+pub fn terrain_solid_pct(terrain: Terrain) -> u32 { terrain.solid_pct() }
+
+@export("droplets_terrain_chunk_count")
+pub fn terrain_chunk_count() -> u32 { CHUNK_COUNT.to_u32() }
+
+@export("droplets_terrain_chunk_dirty")
+pub fn terrain_chunk_dirty(terrain: Terrain, chunk: u32) -> u32 {
+    if chunk.to_u64() >= CHUNK_COUNT { return 0 }
+    terrain.dirty[chunk.to_u64()].to_u32()
+}
+
+@export("droplets_terrain_build_chunk")
+pub fn terrain_build_chunk(
+    mut terrain: Terrain, chunk: u32, mut vertices: [f32], mut indices: [u32], mut out_counts: [u32]
+) -> u32 {
+    build_terrain_chunk(mut terrain, chunk, mut vertices, mut indices, mut out_counts)
+}
+
+@export("droplets_terrain_build_backwall")
+pub fn terrain_build_backwall(
+    terrain: Terrain, mut vertices: [f32], mut indices: [u32], mut out_counts: [u32]
+) -> u32 {
+    build_terrain_backwall(terrain, mut vertices, mut indices, mut out_counts)
+}
+
+@export("droplets_terrain_events")
+pub fn terrain_events(mut terrain: Terrain, mut out: [f32]) -> u32 {
+    let count = std.num.min(terrain.event_count.to_u64(), out.len / 4)
+    for i in 0..count {
+        let ev = terrain.events[i]
+        out[i * 4] = ev.wx
+        out[i * 4 + 1] = ev.wy
+        out[i * 4 + 2] = ev.wz
+        out[i * 4 + 3] = ev.power
+    }
+    terrain.event_count = 0
+    count.to_u32()
+}

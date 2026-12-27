@@ -1,0 +1,711 @@
+namespace droplets
+
+pub const TERRAIN_FLOATS: u64 = 8
+priv const FRONT_Z: f32 = 3.07
+priv const BACK_Z: f32 = -3.13
+priv const BRICK_Z0: f32 = 1.55
+priv const BRICK_Z1: f32 = 2.55
+priv const STEEL_Z0: f32 = -0.45
+priv const STEEL_Z1: f32 = 2.98
+
+@derive(Copy)
+priv struct VertexOut {
+    pub verts: u64
+    pub idxs: u64
+    pub max_verts: u64
+    pub max_idxs: u64
+}
+
+priv fn push_v(mut vertices: [f32], mut out: VertexOut, p: Vec3, n: Vec3, ao: f32, mat: f32) -> u32 {
+    if out.verts >= out.max_verts { return (out.max_verts - 1).to_u32() }
+    let at = out.verts * TERRAIN_FLOATS
+    vertices[at] = p.x
+    vertices[at + 1] = p.y
+    vertices[at + 2] = p.z
+    vertices[at + 3] = n.x
+    vertices[at + 4] = n.y
+    vertices[at + 5] = n.z
+    vertices[at + 6] = ao
+    vertices[at + 7] = mat
+    let idx = out.verts.to_u32()
+    out.verts += 1
+    idx
+}
+
+priv fn push_tri(mut indices: [u32], mut out: VertexOut, a: u32, b: u32, c: u32) {
+    if out.idxs + 3 > out.max_idxs { return }
+    indices[out.idxs] = a
+    indices[out.idxs + 1] = b
+    indices[out.idxs + 2] = c
+    out.idxs += 3
+}
+
+priv fn push_quad(mut indices: [u32], mut out: VertexOut, a: u32, b: u32, c: u32, d: u32) {
+    push_tri(mut indices, mut out, a, b, c)
+    push_tri(mut indices, mut out, a, c, d)
+}
+
+priv fn smoothstep(a: f32, b: f32, x: f32) -> f32 {
+    let t = std.f32.min(std.f32.max((x - a) / (b - a), 0.0), 1.0)
+    t * t * (3.0 - 2.0 * t)
+}
+
+priv fn world_x_of_grid(gx: f32) -> f32 {
+    (ORIGIN_X_MILLI.to_f32() + gx * CELL_MILLI.to_f32()) / 1000.0
+}
+
+priv fn world_y_of_grid(gy: f32) -> f32 {
+    (ORIGIN_Y_MILLI.to_f32() + gy * CELL_MILLI.to_f32()) / 1000.0
+}
+
+priv fn wave_relief(x: f32, y: f32, z: f32) -> f32 {
+    let a = std.f32.sin(x * 1.15 + y * 0.72 + z * 0.55) * std.f32.cos(y * 1.48 - x * 0.45 + 0.6)
+    let b = std.f32.sin(x * 2.85 - y * 2.15 + z * 1.3) * 0.42
+    let c = std.f32.cos(x * 5.4 + y * 4.7 - z * 2.6) * 0.18
+    a + b + c
+}
+
+priv fn front_trowel_z(wx: f32, wy: f32) -> f32 {
+    let broad = 0.018 * std.f32.sin(wx * 0.65 + wy * 0.48) * std.f32.cos(wy * 1.15 - wx * 0.35)
+    let stroke = 0.010 * std.f32.sin(wx * 1.9 + wy * 2.4 + 0.8)
+    FRONT_Z + broad + stroke
+}
+
+priv fn front_trowel_normal(wx: f32, wy: f32) -> Vec3 {
+    let eps: f32 = 0.08
+    let dx = (front_trowel_z(wx + eps, wy) - front_trowel_z(wx - eps, wy)) / (2.0 * eps)
+    let dy = (front_trowel_z(wx, wy + eps) - front_trowel_z(wx, wy - eps)) / (2.0 * eps)
+    vec3(-dx, -dy, 1.0).unit()
+}
+
+pub fn back_wall_z(wx: f32, wy: f32, preset: u32) -> f32 {
+    let base: f32 = if wy > 0.3 {
+        let left = smoothstep(-3.6, -7.4, wx)
+        let uw = -0.18 + 0.22 * wave_relief(wx * 0.45, wy * 0.55, 0.0) - 0.38 * smoothstep(4.2, 6.2, wx)
+        uw * (1.0 - left) + left * (-1.15 - 0.10 * (wy - 0.7)) + 0.22 * smoothstep(1.7, 0.7, wy)
+    } else {
+        -0.44 + 0.24 * wave_relief(wx * 0.48, wy * 0.55, 1.4) + 0.28 * smoothstep(-1.2, -2.6, wy)
+    }
+    let blend = smoothstep(-0.35, 0.75, wy)
+    let upper = -0.18 + 0.20 * wave_relief(wx * 0.45, wy * 0.55, 0.0) - 0.35 * smoothstep(4.2, 6.2, wx)
+    let lower = -0.44 + 0.22 * wave_relief(wx * 0.48, wy * 0.55, 1.4) + 0.26 * smoothstep(-1.2, -2.6, wy)
+    let left_open = smoothstep(-3.6, -7.2, wx) * blend
+    let z = lower * (1.0 - blend) + upper * blend
+    z = z * (1.0 - left_open) + (-1.15) * left_open
+    z += 0.14 * wave_relief(wx * 1.05, wy * 1.15, 2.2)
+    let _ = base
+    if preset == 0 {
+        let dx1 = (wx - 1.40) / 0.92
+        let dy1 = (wy - 1.65) / 0.72
+        let r1 = dx1 * dx1 + dy1 * dy1
+        if r1 < 1.8 {
+            let depth1 = (1.0 - smoothstep(0.18, 1.45, r1)) * 2.15
+            z -= depth1
+        }
+        let dx2 = (wx + 5.20) / 1.12
+        let dy2 = (wy + 1.10) / 0.80
+        let r2 = dx2 * dx2 + dy2 * dy2
+        if r2 < 1.8 {
+            let depth2 = (1.0 - smoothstep(0.18, 1.45, r2)) * 2.05
+            z -= depth2
+        }
+    }
+    std.f32.max(std.f32.min(z, 0.42), -2.75)
+}
+
+priv fn plaster_sample(t: Terrain, cx: i32, cy: i32) -> i32 {
+    let sx = std.num.clamp(cx, 0, TERRAIN_W.to_i32() - 1)
+    let sy = std.num.clamp(cy, 0, TERRAIN_H.to_i32() - 1)
+    if t.cell_at(sx, sy) == Cell.Plaster { 1 } else { 0 }
+}
+
+priv fn carved_sample(t: Terrain, cx: i32, cy: i32) -> f32 {
+    let hits: i32 = 0
+    for dy in -1i32..=1 {
+        for dx in -1i32..=1 {
+            let sx = std.num.clamp(cx + dx, 0, TERRAIN_W.to_i32() - 1)
+            let sy = std.num.clamp(cy + dy, 0, TERRAIN_H.to_i32() - 1)
+            if cell_is_carved(t.raw_at(sx, sy)) { hits += 1 }
+        }
+    }
+    if hits >= 2 { 1.0 } else { 0.0 }
+}
+
+priv fn vertex_density(t: Terrain, vx: i32, vy: i32) -> f32 {
+    let inner = plaster_sample(t, vx - 1, vy - 1)
+        + plaster_sample(t, vx, vy - 1)
+        + plaster_sample(t, vx - 1, vy)
+        + plaster_sample(t, vx, vy)
+    let ring = plaster_sample(t, vx - 2, vy - 1)
+        + plaster_sample(t, vx - 2, vy)
+        + plaster_sample(t, vx + 1, vy - 1)
+        + plaster_sample(t, vx + 1, vy)
+        + plaster_sample(t, vx - 1, vy - 2)
+        + plaster_sample(t, vx, vy - 2)
+        + plaster_sample(t, vx - 1, vy + 1)
+        + plaster_sample(t, vx, vy + 1)
+    let corners = plaster_sample(t, vx - 2, vy - 2)
+        + plaster_sample(t, vx + 1, vy - 2)
+        + plaster_sample(t, vx - 2, vy + 1)
+        + plaster_sample(t, vx + 1, vy + 1)
+    let base = (inner * 4 + ring * 2 + corners).to_f32() / 36.0
+    if base <= 0.01 || base >= 0.99 { return base }
+    let wx = world_x_of_grid(vx.to_f32())
+    let wy = world_y_of_grid(vy.to_f32())
+    let below = plaster_sample(t, vx - 1, vy - 1) + plaster_sample(t, vx, vy - 1)
+    let above = plaster_sample(t, vx - 1, vy) + plaster_sample(t, vx, vy)
+    let flat_floor = below == 2 && above == 0
+    let amp: f32 = if flat_floor { 0.008 } else { 0.052 }
+    let jitter = amp * (0.65 * std.f32.sin(wx * 4.7 + wy * 3.9) + 0.35 * std.f32.cos(wx * 9.3 - wy * 8.1))
+    std.f32.min(std.f32.max(base + jitter + 0.001, 0.0), 1.0)
+}
+
+priv fn vertex_grad(t: Terrain, vx: i32, vy: i32) -> [f32; 2] {
+    let dx = vertex_density(t, vx - 1, vy) - vertex_density(t, vx + 1, vy)
+    let dy = vertex_density(t, vx, vy - 1) - vertex_density(t, vx, vy + 1)
+    [dx, dy]
+}
+
+priv fn contour_normal_at(t: Terrain, gx: f32, gy: f32, fallback_nx: f32, fallback_ny: f32) -> [f32; 2] {
+    let ix = std.num.clamp(gx.to_i32(), 1, TERRAIN_W.to_i32() - 1)
+    let iy = std.num.clamp(gy.to_i32(), 1, TERRAIN_H.to_i32() - 1)
+    let fx = std.f32.min(std.f32.max(gx - ix.to_f32(), 0.0), 1.0)
+    let fy = std.f32.min(std.f32.max(gy - iy.to_f32(), 0.0), 1.0)
+    let g00 = vertex_grad(t, ix, iy)
+    let g10 = vertex_grad(t, ix + 1, iy)
+    let g01 = vertex_grad(t, ix, iy + 1)
+    let g11 = vertex_grad(t, ix + 1, iy + 1)
+    let gx0 = g00[0] + (g10[0] - g00[0]) * fx
+    let gx1 = g01[0] + (g11[0] - g01[0]) * fx
+    let gy0 = g00[1] + (g10[1] - g00[1]) * fx
+    let gy1 = g01[1] + (g11[1] - g01[1]) * fx
+    let nx = gx0 + (gx1 - gx0) * fy
+    let ny = gy0 + (gy1 - gy0) * fy
+    let len = std.f32.sqrt(nx * nx + ny * ny)
+    if len < 0.0001 {
+        let fl = std.f32.sqrt(fallback_nx * fallback_nx + fallback_ny * fallback_ny)
+        if fl < 0.0001 { return [0.0, 1.0] }
+        return [fallback_nx / fl, fallback_ny / fl]
+    }
+    [nx / len, ny / len]
+}
+
+priv fn sample_cavity_ao(t: Terrain, gx: f32, gy: f32, nx: f32, ny: f32) -> f32 {
+    let tx = -ny
+    let ty = nx
+    let open: f32 = 0.0
+    let dirs_n: [f32; 5] = [1.0, 0.866, 0.866, 0.5, 0.5]
+    let dirs_t: [f32; 5] = [0.0, 0.5, -0.5, 0.866, -0.866]
+    let dists: [f32; 3] = [3.0, 7.0, 13.0]
+    let weights: [f32; 3] = [0.45, 0.35, 0.20]
+    for d in 0..5 {
+        let rx = nx * dirs_n[d] + tx * dirs_t[d]
+        let ry = ny * dirs_n[d] + ty * dirs_t[d]
+        let ray_open: f32 = 1.0
+        for s in 0..3 {
+            let sx = (gx + rx * dists[s]).to_i32()
+            let sy = (gy + ry * dists[s]).to_i32()
+            if in_bounds(sx, sy) && t.is_solid(sx, sy) {
+                ray_open -= weights[s]
+            }
+        }
+        open += std.f32.max(ray_open, 0.0)
+    }
+    0.34 + 0.66 * (open / 5.0)
+}
+
+priv fn edge_crossing(x0: f32, y0: f32, d0: f32, x1: f32, y1: f32, d1: f32) -> [f32; 2] {
+    let denom = d1 - d0
+    let raw_t = if std.f32.abs(denom) < 0.00001 { 0.5 } else { (0.5 - d0) / denom }
+    let t = std.f32.min(std.f32.max(raw_t, 0.04), 0.96)
+    [x0 + (x1 - x0) * t, y0 + (y1 - y0) * t]
+}
+
+priv fn cell_point(code: u8, cx: f32, cy: f32, d00: f32, d10: f32, d11: f32, d01: f32) -> [f32; 2] {
+    match code {
+        0 => [cx, cy]
+        1 => [cx + 1.0, cy]
+        2 => [cx + 1.0, cy + 1.0]
+        3 => [cx, cy + 1.0]
+        4 => edge_crossing(cx, cy, d00, cx + 1.0, cy, d10)
+        5 => edge_crossing(cx + 1.0, cy, d10, cx + 1.0, cy + 1.0, d11)
+        6 => edge_crossing(cx + 1.0, cy + 1.0, d11, cx, cy + 1.0, d01)
+        _ => edge_crossing(cx, cy + 1.0, d01, cx, cy, d00)
+    }
+}
+
+priv fn emit_front_poly(
+    mut vertices: [f32], mut indices: [u32], mut out: VertexOut,
+    pts: [[f32; 2]; 6], count: u64, mat: f32
+) {
+    if count < 3 { return }
+    let v0: u32 = 0
+    let prev: u32 = 0
+    for i in 0..count {
+        let wx = world_x_of_grid(pts[i][0])
+        let wy = world_y_of_grid(pts[i][1])
+        let wz = front_trowel_z(wx, wy)
+        let n = front_trowel_normal(wx, wy)
+        let vi = push_v(mut vertices, mut out, vec3(wx, wy, wz), n, 1.0, mat)
+        if i == 0 {
+            v0 = vi
+        } else if i >= 2 {
+            push_tri(mut indices, mut out, v0, prev, vi)
+        }
+        prev = vi
+    }
+}
+
+priv fn emit_contour_wall(
+    t: Terrain, mut vertices: [f32], mut indices: [u32], mut out: VertexOut,
+    p0: [f32; 2], p1: [f32; 2], mat: f32
+) {
+    let tx = p1[0] - p0[0]
+    let ty = p1[1] - p0[1]
+    if tx * tx + ty * ty < 0.00001 { return }
+    let fnx = ty
+    let fny = -tx
+    let n0 = contour_normal_at(t, p0[0], p0[1], fnx, fny)
+    let n1 = contour_normal_at(t, p1[0], p1[1], fnx, fny)
+    let ao0 = sample_cavity_ao(t, p0[0], p0[1], n0[0], n0[1])
+    let ao1 = sample_cavity_ao(t, p1[0], p1[1], n1[0], n1[1])
+
+    let wx0 = world_x_of_grid(p0[0])
+    let wy0 = world_y_of_grid(p0[1])
+    let wx1 = world_x_of_grid(p1[0])
+    let wy1 = world_y_of_grid(p1[1])
+
+    let bz0 = back_wall_z(wx0, wy0, t.preset) - 0.06
+    let bz1 = back_wall_z(wx1, wy1, t.preset) - 0.06
+    let fz0 = front_trowel_z(wx0, wy0)
+    let fz1 = front_trowel_z(wx1, wy1)
+
+    let floor0 = smoothstep(0.55, 0.88, n0[1])
+    let floor1 = smoothstep(0.55, 0.88, n1[1])
+    let chip0 = (1.0 - 0.82 * floor0) * (0.018 * std.f32.sin(wx0 * 3.7 + wy0 * 4.3) + 0.010 * std.f32.cos(wx0 * 8.1 - wy0 * 6.9))
+    let chip1 = (1.0 - 0.82 * floor1) * (0.018 * std.f32.sin(wx1 * 3.7 + wy1 * 4.3) + 0.010 * std.f32.cos(wx1 * 8.1 - wy1 * 6.9))
+
+    let z_fracs: [f32; 5] = [0.0, 0.036, 0.34, 0.72, 1.0]
+    let out_push: [f32; 5] = [0.0, 0.038, 0.044, 0.056, 0.13]
+    let rel_amp: [f32; 5] = [0.0, 0.35, 1.0, 1.15, 0.65]
+    let nz_blend: [f32; 5] = [0.80, 0.30, 0.05, 0.08, 0.60]
+    let ao_ring: [f32; 5] = [1.0, 0.95, 0.86, 0.72, 0.56]
+
+    let prev_a: u32 = 0
+    let prev_b: u32 = 0
+    for r in 0..5 {
+        let f = z_fracs[r]
+        let z0 = fz0 + (bz0 - fz0) * f
+        let z1 = fz1 + (bz1 - fz1) * f
+
+        let r0 = (1.0 - 0.78 * floor0) * 0.038 * rel_amp[r] * wave_relief(wx0 * 1.3, wy0 * 1.3, z0 * 1.1)
+        let r1 = (1.0 - 0.78 * floor1) * 0.038 * rel_amp[r] * wave_relief(wx1 * 1.3, wy1 * 1.3, z1 * 1.1)
+        let disp0 = out_push[r] + (if r == 0 { 0.0 } else { chip0 + r0 })
+        let disp1 = out_push[r] + (if r == 0 { 0.0 } else { chip1 + r1 })
+
+        let pos0 = vec3(wx0 + n0[0] * disp0, wy0 + n0[1] * disp0, z0)
+        let pos1 = vec3(wx1 + n1[0] * disp1, wy1 + n1[1] * disp1, z1)
+
+        let nz = nz_blend[r]
+        let xy = std.f32.sqrt(std.f32.max(1.0 - nz * nz, 0.01))
+        let nor0 = vec3(n0[0] * xy, n0[1] * xy, nz).unit()
+        let nor1 = vec3(n1[0] * xy, n1[1] * xy, nz).unit()
+
+        let a = push_v(mut vertices, mut out, pos0, nor0, ao0 * ao_ring[r], mat)
+        let b = push_v(mut vertices, mut out, pos1, nor1, ao1 * ao_ring[r], mat)
+        if r > 0 {
+            push_quad(mut indices, mut out, prev_a, a, b, prev_b)
+        }
+        prev_a = a
+        prev_b = b
+    }
+}
+
+priv fn emit_case_cell(
+    t: Terrain, mut vertices: [f32], mut indices: [u32], mut out: VertexOut,
+    cx: i32, cy: i32, d00: f32, d10: f32, d11: f32, d01: f32, case_id: u32, mat: f32
+) {
+    let fx = cx.to_f32()
+    let fy = cy.to_f32()
+    let p0 = cell_point(0, fx, fy, d00, d10, d11, d01)
+    let p1 = cell_point(1, fx, fy, d00, d10, d11, d01)
+    let p2 = cell_point(2, fx, fy, d00, d10, d11, d01)
+    let p3 = cell_point(3, fx, fy, d00, d10, d11, d01)
+    let e0 = cell_point(4, fx, fy, d00, d10, d11, d01)
+    let e1 = cell_point(5, fx, fy, d00, d10, d11, d01)
+    let e2 = cell_point(6, fx, fy, d00, d10, d11, d01)
+    let e3 = cell_point(7, fx, fy, d00, d10, d11, d01)
+    let zero: [f32; 2] = [0.0, 0.0]
+
+    if case_id == 1 {
+        emit_front_poly(mut vertices, mut indices, mut out, [p0, e0, e3, zero, zero, zero], 3, mat)
+        emit_contour_wall(t, mut vertices, mut indices, mut out, e0, e3, mat)
+    } else if case_id == 2 {
+        emit_front_poly(mut vertices, mut indices, mut out, [p1, e1, e0, zero, zero, zero], 3, mat)
+        emit_contour_wall(t, mut vertices, mut indices, mut out, e1, e0, mat)
+    } else if case_id == 3 {
+        emit_front_poly(mut vertices, mut indices, mut out, [p0, p1, e1, e3, zero, zero], 4, mat)
+        emit_contour_wall(t, mut vertices, mut indices, mut out, e1, e3, mat)
+    } else if case_id == 4 {
+        emit_front_poly(mut vertices, mut indices, mut out, [p2, e2, e1, zero, zero, zero], 3, mat)
+        emit_contour_wall(t, mut vertices, mut indices, mut out, e2, e1, mat)
+    } else if case_id == 5 {
+        if t.cell_at(cx, cy) == Cell.Plaster {
+            emit_front_poly(mut vertices, mut indices, mut out, [p0, e0, e1, p2, e2, e3], 6, mat)
+            emit_contour_wall(t, mut vertices, mut indices, mut out, e0, e1, mat)
+            emit_contour_wall(t, mut vertices, mut indices, mut out, e2, e3, mat)
+        } else {
+            emit_front_poly(mut vertices, mut indices, mut out, [p0, e0, e3, zero, zero, zero], 3, mat)
+            emit_front_poly(mut vertices, mut indices, mut out, [p2, e2, e1, zero, zero, zero], 3, mat)
+            emit_contour_wall(t, mut vertices, mut indices, mut out, e0, e3, mat)
+            emit_contour_wall(t, mut vertices, mut indices, mut out, e2, e1, mat)
+        }
+    } else if case_id == 6 {
+        emit_front_poly(mut vertices, mut indices, mut out, [p1, p2, e2, e0, zero, zero], 4, mat)
+        emit_contour_wall(t, mut vertices, mut indices, mut out, e2, e0, mat)
+    } else if case_id == 7 {
+        emit_front_poly(mut vertices, mut indices, mut out, [p0, p1, p2, e2, e3, zero], 5, mat)
+        emit_contour_wall(t, mut vertices, mut indices, mut out, e2, e3, mat)
+    } else if case_id == 8 {
+        emit_front_poly(mut vertices, mut indices, mut out, [p3, e3, e2, zero, zero, zero], 3, mat)
+        emit_contour_wall(t, mut vertices, mut indices, mut out, e3, e2, mat)
+    } else if case_id == 9 {
+        emit_front_poly(mut vertices, mut indices, mut out, [p0, e0, e2, p3, zero, zero], 4, mat)
+        emit_contour_wall(t, mut vertices, mut indices, mut out, e0, e2, mat)
+    } else if case_id == 10 {
+        if t.cell_at(cx, cy) == Cell.Plaster {
+            emit_front_poly(mut vertices, mut indices, mut out, [p1, e1, e2, p3, e3, e0], 6, mat)
+            emit_contour_wall(t, mut vertices, mut indices, mut out, e1, e2, mat)
+            emit_contour_wall(t, mut vertices, mut indices, mut out, e3, e0, mat)
+        } else {
+            emit_front_poly(mut vertices, mut indices, mut out, [p1, e1, e0, zero, zero, zero], 3, mat)
+            emit_front_poly(mut vertices, mut indices, mut out, [p3, e3, e2, zero, zero, zero], 3, mat)
+            emit_contour_wall(t, mut vertices, mut indices, mut out, e1, e0, mat)
+            emit_contour_wall(t, mut vertices, mut indices, mut out, e3, e2, mat)
+        }
+    } else if case_id == 11 {
+        emit_front_poly(mut vertices, mut indices, mut out, [p0, p1, e1, e2, p3, zero], 5, mat)
+        emit_contour_wall(t, mut vertices, mut indices, mut out, e1, e2, mat)
+    } else if case_id == 12 {
+        emit_front_poly(mut vertices, mut indices, mut out, [p2, p3, e3, e1, zero, zero], 4, mat)
+        emit_contour_wall(t, mut vertices, mut indices, mut out, e3, e1, mat)
+    } else if case_id == 13 {
+        emit_front_poly(mut vertices, mut indices, mut out, [p0, e0, e1, p2, p3, zero], 5, mat)
+        emit_contour_wall(t, mut vertices, mut indices, mut out, e0, e1, mat)
+    } else if case_id == 14 {
+        emit_front_poly(mut vertices, mut indices, mut out, [p1, p2, p3, e3, e0, zero], 5, mat)
+        emit_contour_wall(t, mut vertices, mut indices, mut out, e3, e0, mat)
+    }
+}
+
+priv fn emit_box(
+    mut vertices: [f32], mut indices: [u32], mut out: VertexOut,
+    x0: f32, x1: f32, y0: f32, y1: f32, z0: f32, z1: f32, ao: f32, mat: f32
+) {
+    let faces: [[f32; 3]; 6] = [
+        [0.0, 0.0, 1.0]
+        [0.0, 0.0, -1.0]
+        [0.0, 1.0, 0.0]
+        [0.0, -1.0, 0.0]
+        [1.0, 0.0, 0.0]
+        [-1.0, 0.0, 0.0]
+    ]
+    let corners: [[[f32; 3]; 4]; 6] = [
+        [[x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1]]
+        [[x1, y0, z0], [x0, y0, z0], [x0, y1, z0], [x1, y1, z0]]
+        [[x0, y1, z1], [x1, y1, z1], [x1, y1, z0], [x0, y1, z0]]
+        [[x0, y0, z0], [x1, y0, z0], [x1, y0, z1], [x0, y0, z1]]
+        [[x1, y0, z1], [x1, y0, z0], [x1, y1, z0], [x1, y1, z1]]
+        [[x0, y0, z0], [x0, y0, z1], [x0, y1, z1], [x0, y1, z0]]
+    ]
+    for f in 0..6 {
+        let n = vec3(faces[f][0], faces[f][1], faces[f][2])
+        let a = push_v(mut vertices, mut out, vec3(corners[f][0][0], corners[f][0][1], corners[f][0][2]), n, ao, mat)
+        let b = push_v(mut vertices, mut out, vec3(corners[f][1][0], corners[f][1][1], corners[f][1][2]), n, ao, mat)
+        let c = push_v(mut vertices, mut out, vec3(corners[f][2][0], corners[f][2][1], corners[f][2][2]), n, ao, mat)
+        let d = push_v(mut vertices, mut out, vec3(corners[f][3][0], corners[f][3][1], corners[f][3][2]), n, ao, mat)
+        push_quad(mut indices, mut out, a, b, c, d)
+    }
+}
+
+priv fn emit_outer_cap_quad(
+    mut vertices: [f32], mut indices: [u32], mut out: VertexOut,
+    a: Vec3, b: Vec3, c: Vec3, d: Vec3, n: Vec3
+) {
+    let va = push_v(mut vertices, mut out, a, n, 0.96, 0.0)
+    let vb = push_v(mut vertices, mut out, b, n, 0.96, 0.0)
+    let vc = push_v(mut vertices, mut out, c, n, 0.96, 0.0)
+    let vd = push_v(mut vertices, mut out, d, n, 0.96, 0.0)
+    push_quad(mut indices, mut out, va, vb, vc, vd)
+}
+
+pub fn build_terrain_chunk(
+    mut t: Terrain, chunk: u32, mut vertices: [f32], mut indices: [u32], mut out_counts: [u32]
+) -> u32 {
+    if chunk.to_u64() >= CHUNK_COUNT {
+        out_counts[0] = 0
+        out_counts[1] = 0
+        return 0
+    }
+    let chx = chunk.to_u64() % CHUNKS_X
+    let chy = chunk.to_u64() / CHUNKS_X
+    let x_start = (chx * CHUNK_SIZE).to_i32()
+    let y_start = (chy * CHUNK_SIZE).to_i32()
+    let x_end = std.num.min(x_start + CHUNK_SIZE.to_i32(), TERRAIN_W.to_i32())
+    let y_end = std.num.min(y_start + CHUNK_SIZE.to_i32(), TERRAIN_H.to_i32())
+    let local_w = (x_end - x_start).to_u64()
+    let local_h = (y_end - y_start).to_u64()
+
+    let dens: [f32; 289] = [0.0; 289]
+    for ly in 0..=local_h {
+        for lx in 0..=local_w {
+            dens[ly * 17 + lx] = vertex_density(t, x_start + lx.to_i32(), y_start + ly.to_i32())
+        }
+    }
+
+    let out = VertexOut {
+        verts: 0
+        idxs: 0
+        max_verts: vertices.len / TERRAIN_FLOATS
+        max_idxs: indices.len
+    }
+
+    for ly in 0..local_h {
+        let cy = y_start + ly.to_i32()
+        let lx: u64 = 0
+        while lx < local_w {
+            let cx = x_start + lx.to_i32()
+            let d00 = dens[ly * 17 + lx]
+            let d10 = dens[ly * 17 + lx + 1]
+            let d11 = dens[(ly + 1) * 17 + lx + 1]
+            let d01 = dens[(ly + 1) * 17 + lx]
+            let case_id: u32 = (if d00 >= 0.5 { 1 } else { 0 })
+                | (if d10 >= 0.5 { 2 } else { 0 })
+                | (if d11 >= 0.5 { 4 } else { 0 })
+                | (if d01 >= 0.5 { 8 } else { 0 })
+
+            if case_id == 15 {
+                let run: u64 = 1
+                while lx + run < local_w && run < 4 {
+                    let nx = lx + run
+                    let c00 = dens[ly * 17 + nx]
+                    let c10 = dens[ly * 17 + nx + 1]
+                    let c11 = dens[(ly + 1) * 17 + nx + 1]
+                    let c01 = dens[(ly + 1) * 17 + nx]
+                    if c00 >= 0.5 && c10 >= 0.5 && c11 >= 0.5 && c01 >= 0.5 {
+                        run += 1
+                    } else {
+                        break
+                    }
+                }
+                let wx0 = world_x_of_grid(cx.to_f32())
+                let wx1 = world_x_of_grid((cx + run.to_i32()).to_f32())
+                let wy0 = world_y_of_grid(cy.to_f32())
+                let wy1 = world_y_of_grid((cy + 1).to_f32())
+                let a = push_v(mut vertices, mut out, vec3(wx0, wy0, front_trowel_z(wx0, wy0)), front_trowel_normal(wx0, wy0), 1.0, 0.0)
+                let b = push_v(mut vertices, mut out, vec3(wx1, wy0, front_trowel_z(wx1, wy0)), front_trowel_normal(wx1, wy0), 1.0, 0.0)
+                let c = push_v(mut vertices, mut out, vec3(wx1, wy1, front_trowel_z(wx1, wy1)), front_trowel_normal(wx1, wy1), 1.0, 0.0)
+                let d = push_v(mut vertices, mut out, vec3(wx0, wy1, front_trowel_z(wx0, wy1)), front_trowel_normal(wx0, wy1), 1.0, 0.0)
+                push_quad(mut indices, mut out, a, b, c, d)
+                lx += run
+            } else {
+                if case_id != 0 {
+                    let mat = carved_sample(t, cx, cy)
+                    emit_case_cell(t, mut vertices, mut indices, mut out, cx, cy, d00, d10, d11, d01, case_id, mat)
+                }
+                lx += 1
+            }
+        }
+    }
+
+    if y_end == TERRAIN_H.to_i32() {
+        let top_y = world_y_of_grid(TERRAIN_H.to_f32())
+        let lx: u64 = 0
+        while lx < local_w {
+            let cx = x_start + lx.to_i32()
+            if t.cell_at(cx, TERRAIN_H.to_i32() - 1) == Cell.Plaster {
+                let run: u64 = 1
+                while lx + run < local_w && t.cell_at(cx + run.to_i32(), TERRAIN_H.to_i32() - 1) == Cell.Plaster {
+                    run += 1
+                }
+                let wx0 = world_x_of_grid(cx.to_f32())
+                let wx1 = world_x_of_grid((cx + run.to_i32()).to_f32())
+                let bz0 = back_wall_z(wx0, top_y, t.preset) - 0.05
+                let bz1 = back_wall_z(wx1, top_y, t.preset) - 0.05
+                emit_outer_cap_quad(
+                    mut vertices, mut indices, mut out,
+                    vec3(wx0, top_y, front_trowel_z(wx0, top_y)),
+                    vec3(wx1, top_y, front_trowel_z(wx1, top_y)),
+                    vec3(wx1, top_y, bz1),
+                    vec3(wx0, top_y, bz0),
+                    vec3(0.0, 1.0, 0.0)
+                )
+                lx += run
+            } else {
+                lx += 1
+            }
+        }
+    }
+
+    if x_start == 0 {
+        let left_x = world_x_of_grid(0.0)
+        for ly in 0..local_h {
+            let cy = y_start + ly.to_i32()
+            if t.cell_at(0, cy) == Cell.Plaster {
+                let wy0 = world_y_of_grid(cy.to_f32())
+                let wy1 = world_y_of_grid((cy + 1).to_f32())
+                let bz0 = back_wall_z(left_x, wy0, t.preset) - 0.05
+                let bz1 = back_wall_z(left_x, wy1, t.preset) - 0.05
+                emit_outer_cap_quad(
+                    mut vertices, mut indices, mut out,
+                    vec3(left_x, wy0, bz0),
+                    vec3(left_x, wy0, front_trowel_z(left_x, wy0)),
+                    vec3(left_x, wy1, front_trowel_z(left_x, wy1)),
+                    vec3(left_x, wy1, bz1),
+                    vec3(-1.0, 0.0, 0.0)
+                )
+            }
+        }
+    }
+
+    if x_end == TERRAIN_W.to_i32() {
+        let right_x = world_x_of_grid(TERRAIN_W.to_f32())
+        for ly in 0..local_h {
+            let cy = y_start + ly.to_i32()
+            if t.cell_at(TERRAIN_W.to_i32() - 1, cy) == Cell.Plaster {
+                let wy0 = world_y_of_grid(cy.to_f32())
+                let wy1 = world_y_of_grid((cy + 1).to_f32())
+                let bz0 = back_wall_z(right_x, wy0, t.preset) - 0.05
+                let bz1 = back_wall_z(right_x, wy1, t.preset) - 0.05
+                emit_outer_cap_quad(
+                    mut vertices, mut indices, mut out,
+                    vec3(right_x, wy0, front_trowel_z(right_x, wy0)),
+                    vec3(right_x, wy0, bz0),
+                    vec3(right_x, wy1, bz1),
+                    vec3(right_x, wy1, front_trowel_z(right_x, wy1)),
+                    vec3(1.0, 0.0, 0.0)
+                )
+            }
+        }
+    }
+
+    for ly in 0..local_h {
+        let cy = y_start + ly.to_i32()
+        let lx: u64 = 0
+        while lx < local_w {
+            let cx = x_start + lx.to_i32()
+            let kind = t.cell_at(cx, cy)
+            if kind == Cell.Brick || kind == Cell.Steel {
+                let run: u64 = 1
+                while lx + run < local_w && t.cell_at(cx + run.to_i32(), cy) == kind {
+                    run += 1
+                }
+                let wx0 = world_x_of_grid(cx.to_f32())
+                let wx1 = world_x_of_grid((cx + run.to_i32()).to_f32())
+                let wy0 = world_y_of_grid(cy.to_f32())
+                let wy1 = world_y_of_grid((cy + 1).to_f32())
+                if kind == Cell.Brick {
+                    emit_box(mut vertices, mut indices, mut out, wx0, wx1, wy0, wy1, BRICK_Z0, BRICK_Z1, 0.96, 2.0)
+                } else {
+                    emit_box(mut vertices, mut indices, mut out, wx0, wx1, wy0, wy1, STEEL_Z0, STEEL_Z1, 0.94, 3.0)
+                }
+                lx += run
+            } else {
+                lx += 1
+            }
+        }
+    }
+
+    t.dirty[chunk.to_u64()] = 0
+    out_counts[0] = out.verts.to_u32()
+    out_counts[1] = out.idxs.to_u32()
+    out.idxs.to_u32()
+}
+
+pub fn build_terrain_backwall(
+    t: Terrain, mut vertices: [f32], mut indices: [u32], mut out_counts: [u32]
+) -> u32 {
+    let out = VertexOut {
+        verts: 0
+        idxs: 0
+        max_verts: vertices.len / TERRAIN_FLOATS
+        max_idxs: indices.len
+    }
+    let cols: u64 = 84
+    let rows: u64 = 34
+    let x0 = world_x_of_grid(0.0)
+    let x1 = world_x_of_grid(TERRAIN_W.to_f32())
+    let y0 = world_y_of_grid(0.0)
+    let y1 = world_y_of_grid(TERRAIN_H.to_f32())
+    let dx_step = (x1 - x0) / cols.to_f32()
+    let dy_step = (y1 - y0) / rows.to_f32()
+    let eps: f32 = 0.08
+
+    let base = out.verts
+    for r in 0..=rows {
+        let wy = y0 + dy_step * r.to_f32()
+        for c in 0..=cols {
+            let wx = x0 + dx_step * c.to_f32()
+            let wz = back_wall_z(wx, wy, t.preset)
+            let dzdx = (back_wall_z(wx + eps, wy, t.preset) - back_wall_z(wx - eps, wy, t.preset)) / (2.0 * eps)
+            let dzdy = (back_wall_z(wx, wy + eps, t.preset) - back_wall_z(wx, wy - eps, t.preset)) / (2.0 * eps)
+            let n = vec3(-dzdx, -dzdy, 1.0).unit()
+            let depth_ao = smoothstep(-2.65, 0.15, wz) * 0.78 + 0.14
+            let _ = push_v(mut vertices, mut out, vec3(wx, wy, wz), n, depth_ao, 0.0)
+        }
+    }
+    let stride = cols + 1
+    for r in 0..rows {
+        for c in 0..cols {
+            let a = (base + r * stride + c).to_u32()
+            let b = a + 1
+            let cc = (base + (r + 1) * stride + c + 1).to_u32()
+            let d = cc - 1
+            push_quad(mut indices, mut out, a, b, cc, d)
+        }
+    }
+
+    emit_outer_cap_quad(
+        mut vertices, mut indices, mut out,
+        vec3(x1, y0, BACK_Z), vec3(x0, y0, BACK_Z), vec3(x0, y1, BACK_Z), vec3(x1, y1, BACK_Z),
+        vec3(0.0, 0.0, -1.0)
+    )
+    emit_outer_cap_quad(
+        mut vertices, mut indices, mut out,
+        vec3(x0, y0, BACK_Z), vec3(x1, y0, BACK_Z), vec3(x1, y0, FRONT_Z), vec3(x0, y0, FRONT_Z),
+        vec3(0.0, -1.0, 0.0)
+    )
+    for c in 0..cols {
+        let wx0 = x0 + dx_step * c.to_f32()
+        let wx1 = x0 + dx_step * (c + 1).to_f32()
+        let bz0 = back_wall_z(wx0, y1, t.preset)
+        let bz1 = back_wall_z(wx1, y1, t.preset)
+        emit_outer_cap_quad(
+            mut vertices, mut indices, mut out,
+            vec3(wx0, y1, bz0), vec3(wx1, y1, bz1), vec3(wx1, y1, BACK_Z), vec3(wx0, y1, BACK_Z),
+            vec3(0.0, 1.0, 0.0)
+        )
+    }
+    for r in 0..rows {
+        let wy0 = y0 + dy_step * r.to_f32()
+        let wy1 = y0 + dy_step * (r + 1).to_f32()
+        let lb0 = back_wall_z(x0, wy0, t.preset)
+        let lb1 = back_wall_z(x0, wy1, t.preset)
+        emit_outer_cap_quad(
+            mut vertices, mut indices, mut out,
+            vec3(x0, wy0, BACK_Z), vec3(x0, wy0, lb0), vec3(x0, wy1, lb1), vec3(x0, wy1, BACK_Z),
+            vec3(-1.0, 0.0, 0.0)
+        )
+        let rb0 = back_wall_z(x1, wy0, t.preset)
+        let rb1 = back_wall_z(x1, wy1, t.preset)
+        emit_outer_cap_quad(
+            mut vertices, mut indices, mut out,
+            vec3(x1, wy0, rb0), vec3(x1, wy0, BACK_Z), vec3(x1, wy1, BACK_Z), vec3(x1, wy1, rb1),
+            vec3(1.0, 0.0, 0.0)
+        )
+    }
+
+    out_counts[0] = out.verts.to_u32()
+    out_counts[1] = out.idxs.to_u32()
+    out.idxs.to_u32()
+}

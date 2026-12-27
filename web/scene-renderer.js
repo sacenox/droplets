@@ -49,8 +49,8 @@ function projectUv(viewProj, point) {
   return [(x * inv) * 0.5 + 0.5, (y * inv) * 0.5 + 0.5];
 }
 
-export function createRenderer(gl, parts) {
-  const programs = Object.fromEntries(['backdrop', 'pbrShadow', 'pbr', 'glass', 'loupeLens', 'present'].map(name => [name, buildProgram(gl, name)]));
+export function createRenderer(gl, parts, dynamicTerrain = null) {
+  const programs = Object.fromEntries(['backdrop', 'pbrShadow', 'pbr', 'plasterShadow', 'plaster', 'glass', 'loupeLens', 'present'].map(name => [name, buildProgram(gl, name)]));
   const opaque = parts.filter(p => p.material.alphaMode !== 'BLEND');
   const shadowCasters = opaque.filter(p => p.name !== 'LampBulb' && p.name !== 'CabinetSconceBulb' && !p.name.startsWith('SlotBulb') && !p.name.startsWith('DrawerBulb'));
   const loupeLenses = parts.filter(p => p.name === 'LoupeLens');
@@ -146,6 +146,12 @@ export function createRenderer(gl, parts) {
       gl.uniformMatrix4fv(modelLoc, false, part.model);
       drawPart(gl, part);
     }
+    if (dynamicTerrain && !dynamicTerrain.hidden) {
+      const tp = programs.plasterShadow;
+      gl.useProgram(tp.program);
+      gl.uniformMatrix4fv(tp.at('lampView'), false, lampView);
+      dynamicTerrain.draw(gl, true);
+    }
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     shadowDirty = false;
   }
@@ -214,6 +220,22 @@ export function createRenderer(gl, parts) {
       gl.uniform1f(pbrProg.at('normalScale'), m.normalScale);
       gl.uniform1f(pbrProg.at('hasNormalMap'), m.hasNormalMap ? 1.0 : 0.0);
       drawPart(gl, part);
+    }
+
+    if (dynamicTerrain && !dynamicTerrain.hidden) {
+      const tp = programs.plaster;
+      gl.useProgram(tp.program);
+      gl.enable(gl.CULL_FACE);
+      gl.uniformMatrix4fv(tp.at('view'), false, camera.viewProj);
+      gl.uniformMatrix4fv(tp.at('lampView'), false, camera.lampView);
+      gl.uniform3fv(tp.at('camera'), camera.position);
+      gl.uniform3fv(tp.at('slotLightPos'), slotLight.position);
+      gl.uniform3fv(tp.at('slotLightColor'), slotLight.color);
+      gl.uniform1f(tp.at('cabinetFocus'), cabinetFocus);
+      gl.uniform1i(tp.at('shadows'), 4);
+      gl.activeTexture(gl.TEXTURE4);
+      gl.bindTexture(gl.TEXTURE_2D, shadows);
+      dynamicTerrain.draw(gl, false);
     }
 
     const glassProg = programs.glass;

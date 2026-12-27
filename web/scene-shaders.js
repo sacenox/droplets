@@ -446,3 +446,255 @@ void main() {
   color = vec4(texture(sourceMap, uv).rgb, 1.0);
 }`,
 };
+
+export const plasterShadow = {
+  vertex: `${HEAD}
+layout(location=0) in vec3 position;
+uniform mat4 lampView;
+void main() { gl_Position = lampView * vec4(position, 1.0); }`,
+  fragment: `${HEAD}void main() {}`,
+};
+
+export const plaster = {
+  vertex: `${HEAD}
+layout(location=0) in vec3 position;
+layout(location=1) in vec3 normal;
+layout(location=2) in vec2 aoMat;
+uniform mat4 view;
+out vec3 world;
+out vec3 vNormal;
+out vec2 vAoMat;
+void main() {
+  world = position;
+  vNormal = normal;
+  vAoMat = aoMat;
+  gl_Position = view * vec4(position, 1.0);
+}`,
+  fragment: `${HEAD}${COMMON}${SHADOW}
+uniform vec3 camera;
+uniform vec3 slotLightPos;
+uniform vec3 slotLightColor;
+uniform float cabinetFocus;
+in vec3 world;
+in vec3 vNormal;
+in vec2 vAoMat;
+out vec4 color;
+
+vec3 hash3(vec3 p) {
+  p = vec3(dot(p, vec3(127.1, 311.7, 74.7)), dot(p, vec3(269.5, 183.3, 246.1)), dot(p, vec3(113.5, 271.9, 124.6)));
+  return fract(sin(p) * 43758.5453);
+}
+
+float noise3(vec3 p) {
+  vec3 i = floor(p), f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  vec4 h = vec4(0, 1, 57, 58) + dot(i, vec3(1, 57, 113));
+  vec4 a = fract(sin(h) * 43758.5453), b = fract(sin(h + 113.0) * 43758.5453);
+  vec4 z = mix(a, b, f.z);
+  vec2 y = mix(z.xy, z.zw, f.y);
+  return mix(y.x, y.y, f.x);
+}
+
+float fbm3(vec3 p) {
+  return noise3(p) * 0.54 + noise3(p * 2.07 + vec3(7.3, 1.9, 4.1)) * 0.29 + noise3(p * 4.31 + vec3(19.1, 11.7, 8.3)) * 0.17;
+}
+
+float voronoiF1(vec3 x) {
+  vec3 n = floor(x), f = fract(x);
+  float md = 8.0;
+  for (int k = -1; k <= 1; k++) for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) {
+    vec3 g = vec3(float(i), float(j), float(k));
+    vec3 r = g + hash3(n + g) - f;
+    md = min(md, dot(r, r));
+  }
+  return sqrt(md);
+}
+
+vec2 voronoiFacet(vec3 x) {
+  vec3 n = floor(x), f = fract(x);
+  float d1 = 8.0;
+  float d2 = 8.0;
+  vec3 bestR = vec3(0.0);
+  float bestKey = 0.0;
+  for (int k = -1; k <= 1; k++) for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) {
+    vec3 g = vec3(float(i), float(j), float(k));
+    vec3 h = hash3(n + g);
+    vec3 r = g + h - f;
+    float d = dot(r, r);
+    if (d < d1) {
+      d2 = d1;
+      d1 = d;
+      bestR = r;
+      bestKey = h.x;
+    } else if (d < d2) {
+      d2 = d;
+    }
+  }
+  float angle = 6.28318 * bestKey;
+  float plane = bestR.x * cos(angle) + bestR.y * sin(angle) + 0.45 * bestR.z * sin(angle * 3.0);
+  float seam = smoothstep(0.0, 0.32, d2 - d1);
+  return vec2(0.55 * (d1 - 0.36) + 0.38 * plane * seam, 1.0 - seam);
+}
+
+vec3 bumpNormal(vec3 pos, vec3 n, float h, float strength) {
+  vec3 dpdx = dFdx(pos), dpdy = dFdy(pos);
+  float dhdx = dFdx(h), dhdy = dFdy(h);
+  vec3 r1 = cross(dpdy, n), r2 = cross(n, dpdx);
+  float det = dot(dpdx, r1);
+  if (abs(det) < 1e-8) return n;
+  vec3 grad = sign(det) * (dhdx * r1 + dhdy * r2);
+  return normalize(abs(det) * n - strength * grad);
+}
+
+float dGgx(float ndh, float a2) {
+  float d = ndh * ndh * (a2 - 1.0) + 1.0;
+  return a2 / max(PI * d * d, 1e-6);
+}
+
+float gSmith(float ndv, float ndl, float r) {
+  float k = (r + 1.0) * (r + 1.0) * 0.125;
+  float gv = ndv / (ndv * (1.0 - k) + k);
+  float gl = ndl / (ndl * (1.0 - k) + k);
+  return gv * gl;
+}
+
+vec3 fresnelSchlick(float cosTheta, vec3 f0) {
+  return f0 + (1.0 - f0) * pow(clamp(1.0 - cosTheta, 0.0, 1.0), 5.0);
+}
+
+vec3 fresnelRough(float cosTheta, vec3 f0, float rough) {
+  return f0 + (max(vec3(1.0 - rough), f0) - f0) * pow(clamp(1.0 - cosTheta, 0.0, 1.0), 5.0);
+}
+
+vec3 shadeLight(vec3 l, vec3 radiance, vec3 n, vec3 v, vec3 albedo, vec3 f0, float metal, float rough, float a2, float ndv) {
+  float ndl = max(dot(n, l), 0.0);
+  if (ndl <= 0.0) return vec3(0.0);
+  vec3 h = normalize(v + l);
+  float ndh = max(dot(n, h), 0.0);
+  float vdh = max(dot(v, h), 0.0);
+  vec3 f = fresnelSchlick(vdh, f0);
+  float d = dGgx(ndh, a2);
+  float g = gSmith(ndv, ndl, rough);
+  vec3 spec = (d * g * f) / max(4.0 * ndv * ndl, 1e-4);
+  vec3 kd = (1.0 - f) * (1.0 - metal);
+  return (kd * albedo / PI + spec) * radiance * ndl;
+}
+
+void main() {
+  vec3 geomN = normalize(vNormal);
+  if (!gl_FrontFacing) geomN = -geomN;
+  float matId = vAoMat.y;
+  float bakedAo = clamp(vAoMat.x, 0.12, 1.0);
+
+  vec3 albedo;
+  float rough;
+  float metal = 0.0;
+  vec3 n = geomN;
+
+  if (matId > 2.5) {
+    vec2 plate = fract(world.xy * 1.85);
+    float seam = smoothstep(0.06, 0.0, min(min(plate.x, 1.0 - plate.x), min(plate.y, 1.0 - plate.y)));
+    vec2 rv = abs(plate - 0.5);
+    float rivetDist = length(rv - vec2(0.36, 0.36));
+    float rivet = smoothstep(0.075, 0.03, rivetDist);
+    float wear = fbm3(world * 3.5);
+    albedo = mix(vec3(0.11, 0.115, 0.125), vec3(0.24, 0.23, 0.21), smoothstep(0.3, 0.78, wear));
+    albedo = mix(albedo, vec3(0.34, 0.29, 0.22), rivet * 0.55);
+    albedo *= 1.0 - seam * 0.45;
+    rough = clamp(0.46 - rivet * 0.12 + (wear - 0.5) * 0.22, 0.22, 0.72);
+    metal = 0.86;
+    float h = rivet * 0.38 - seam * 0.55 + (noise3(world * 24.0) - 0.5) * 0.08;
+    n = bumpNormal(world, geomN, h, 0.025);
+  } else if (matId > 1.5) {
+    float grain = fbm3(world * 8.5);
+    float fine = noise3(world * 34.0);
+    float stepIdx = floor((world.y + 3.42) / 0.15 + 0.02);
+    float blockHash = fract(sin(stepIdx * 19.37 + 3.1) * 43758.5453);
+    float rowEdge = smoothstep(0.08, 0.0, min(fract((world.y + 3.42) / 0.15), 1.0 - fract((world.y + 3.42) / 0.15)));
+    albedo = mix(vec3(0.75, 0.705, 0.635), vec3(0.87, 0.825, 0.755), smoothstep(0.25, 0.78, grain));
+    albedo *= (0.95 + 0.07 * blockHash) * (1.0 - rowEdge * 0.16);
+    rough = 0.87 + 0.06 * fine;
+    float h = (grain - 0.5) * 0.28 + (fine - 0.5) * 0.12 - rowEdge * 0.35;
+    n = bumpNormal(world, geomN, h, 0.016);
+  } else {
+    float fresh = clamp(matId, 0.0, 1.0);
+    float cloud = fbm3(world * 0.55);
+    float chalk = fbm3(world * 3.8 + vec3(4.1, 2.3, 8.7));
+    float grain = noise3(world * 19.0);
+    float micro = noise3(world * 46.0);
+    float tone = clamp((cloud + chalk * 0.62 - 0.48) * 1.45, 0.0, 1.0);
+    albedo = mix(vec3(0.70, 0.652, 0.575), vec3(0.86, 0.815, 0.742), tone);
+
+    float isFrontFace = smoothstep(2.90, 3.02, world.z) * smoothstep(0.75, 0.96, geomN.z);
+    float isFlatFloor = smoothstep(0.55, 0.92, geomN.y);
+    float carveMask = (1.0 - isFrontFace) * (1.0 - 0.82 * isFlatFloor);
+
+    vec3 warp = world + vec3(fbm3(world * 0.58 + 3.0) - 0.5, fbm3(world * 0.58 + 11.0) - 0.5, 0.0) * 0.45;
+    vec2 broadKnife = voronoiFacet(vec3(warp.x * 0.72 + warp.y * 0.36, warp.y * 1.05 - warp.x * 0.36, warp.z * 0.75));
+    vec2 fineKnife = voronoiFacet(vec3(warp.x * 1.45 + warp.y * 0.78, warp.y * 2.15 - warp.x * 0.65, warp.z * 1.25));
+    float knifeH = (broadKnife.x * 0.72 + fineKnife.x * 0.34) * carveMask;
+    float knifeCrease = clamp(broadKnife.y * 0.55 + fineKnife.y * 0.35, 0.0, 1.0) * carveMask;
+    albedo *= 1.0 - knifeCrease * 0.095;
+
+    float sparse = noise3(world * 1.55 + vec3(13.2, 5.4, 9.1));
+    float poreSize = smoothstep(0.56, 0.80, sparse) * 0.11;
+    float cell = voronoiF1(world * 2.8);
+    float pore = smoothstep(poreSize, max(poreSize - 0.055, 0.001), cell) * step(0.015, poreSize);
+    albedo = mix(albedo, vec3(0.52, 0.46, 0.39), pore * 0.22);
+
+    vec3 sweep = vec3(world.x * 0.65 + world.y * 0.38, world.y * 1.15 - world.x * 0.28, world.z * 2.4);
+    float strokes = fbm3(sweep * 1.65);
+    float chisel = fbm3(world * 8.5 + vec3(21.0, 7.0, 3.0));
+    albedo = mix(albedo, albedo * vec3(1.05, 1.045, 1.035) + vec3(0.020, 0.018, 0.014), fresh * (0.45 + 0.55 * chisel));
+
+    rough = mix(0.88, 0.94, chalk);
+    float height = chalk * 0.42 + grain * 0.14 + micro * 0.06 + strokes * 0.16 + knifeH * 1.35 - pore * 0.55 + fresh * (chisel - 0.5) * 0.45;
+    float bumpStrength = mix(0.036, 0.012, isFlatFloor) * mix(1.0, 0.55, isFrontFace) * (1.0 + fresh * 0.40);
+    n = bumpNormal(world, geomN, height, bumpStrength);
+  }
+
+  vec3 v = normalize(camera - world);
+  float ndv = max(dot(n, v), 0.001);
+  float a2 = rough * rough * rough * rough;
+  vec3 f0 = mix(vec3(0.032), albedo, metal);
+
+  vec3 keyDir = normalize(mix(KEY_DIR, CABINET_KEY_DIR, cabinetFocus));
+  float keyVis = lit(world, geomN, keyDir);
+  float cavityZ = smoothstep(-2.85, 1.65, world.z) * 0.84 + 0.16;
+  float cavityAo = cavityZ * mix(0.42, 1.0, bakedAo);
+  float shadeAo = mix(0.44, 1.0, keyVis) * cavityAo;
+
+  vec3 total = shadeLight(keyDir, KEY_COLOR * keyVis, n, v, albedo, f0, metal, rough, a2, ndv);
+  total += shadeLight(FILL_DIR, FILL_COLOR * mix(0.42, 1.0, cavityAo), n, v, albedo, f0, metal, rough, a2, ndv);
+  total += shadeLight(RIM_L_DIR, RIM_COLOR * cavityAo, n, v, albedo, f0, metal, rough, a2, ndv);
+  total += shadeLight(RIM_R_DIR, RIM_COLOR * 0.85 * cavityAo, n, v, albedo, f0, metal, rough, a2, ndv);
+
+  vec3 toBulb = BULB_POS - world;
+  float dist2 = dot(toBulb, toBulb);
+  vec3 bulbDir = toBulb * inversesqrt(max(dist2, 1e-4));
+  float atten = 1.0 / (1.0 + 0.34 * dist2);
+  float bulbVis = mix(1.0, keyVis * cavityAo, smoothstep(5.0, 12.0, dist2)) * (1.0 - cabinetFocus);
+  total += shadeLight(bulbDir, BULB_COLOR * atten * bulbVis, n, v, albedo, f0, metal, rough, a2, ndv);
+
+  if (dot(slotLightColor, slotLightColor) > 0.001) {
+    vec3 toSlot = slotLightPos - world;
+    float sdist2 = dot(toSlot, toSlot);
+    float satten = 1.0 / (0.12 + 1.35 * sdist2);
+    vec3 sdir = toSlot * inversesqrt(max(sdist2, 1e-4));
+    total += shadeLight(sdir, slotLightColor * satten, n, v, albedo, f0, metal, rough, a2, ndv);
+  }
+
+  vec3 r = reflect(-v, n);
+  vec3 fEnv = fresnelRough(ndv, f0, rough);
+  vec3 kdEnv = (1.0 - fEnv) * (1.0 - metal);
+  vec3 floorIrr = vec3(0.082, 0.064, 0.048);
+  vec3 skyIrr = vec3(0.098, 0.118, 0.148);
+  vec3 irr = mix(floorIrr, skyIrr, n.y * 0.5 + 0.5);
+  irr += KEY_COLOR * 0.065 * max(dot(n, keyDir) * 0.5 + 0.5, 0.0);
+  irr *= shadeAo;
+  vec3 specEnv = envRadiance(r, rough) * fEnv * (1.0 - rough * 0.48) * mix(0.55, 1.0, cavityAo);
+  total += kdEnv * albedo * irr + specEnv;
+
+  color = vec4(display(total), 1.0);
+}`,
+};
