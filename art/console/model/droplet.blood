@@ -1,0 +1,53 @@
+use baku;
+
+pub struct Pose { pub at: [f32; 3], pub up: [f32; 3] = [0.0, 0.0, 1.0], pub right: [f32; 3] = [1.0, 0.0, 0.0], pub size: f32, pub swell: f32 = 1.0, pub left_foot: [f32; 3] = [0.0, 0.0, 0.0], pub right_foot: [f32; 3] = [0.0, 0.0, 0.0] }
+
+priv fn oval(f: Frame, x: f32, y: f32, z: f32, wide: f32, deep: f32, segments: u32) -> Vec<[f32; 3]> {
+    let ring: Vec<[f32; 3]> = []
+    for q in circle(1.0, segments) { ring.push(place(f, x + q[0] * wide, y + q[1] * deep, z)) }
+    ring
+}
+
+priv fn leg(mut p: Part, f: Frame, side: f32, shift: [f32; 3], k: f32) {
+    let rows: [[f32; 4]; 8] = [
+        [0.006, -0.045, 0.045, 0.074], [0.022, -0.045, 0.062, 0.096], [0.046, -0.038, 0.062, 0.092], [0.068, -0.018, 0.054, 0.07]
+        [0.088, -0.002, 0.049, 0.052], [0.115, 0.0, 0.048, 0.048], [0.17, 0.0, 0.06, 0.06], [0.25, 0.0, 0.085, 0.085]
+    ]
+    let rings: Vec<Vec<[f32; 3]>> = [[place(f, (side * 0.11 + shift[0]) * k, (shift[1] - 0.045) * k, shift[2] * k)]]
+    for row in rows {
+        let free = 1.0 - (row[0] / 0.2).min(1.0)
+        rings.push(oval(f, (side * 0.108 + shift[0] * free) * k, (row[1] + shift[1] * free) * k, (row[0] + shift[2] * free) * k, row[2] * k, row[3] * k, 8))
+    }
+    skin(mut p, rings, 1.0, true)
+}
+
+pub fn droplet(mut p: Part, pose: Pose) {
+    let f = frame(pose.at, pose.up, pose.right)
+    let k = pose.size
+    let count: u32 = 14
+    let rings: Vec<Vec<[f32; 3]>> = [[place(f, 0.0, 0.0, 0.12 * k)]]
+    for i in 1u32..count {
+        let angle = TURN * 0.5 * (1.0 - i.to_f32() / count.to_f32())
+        let height = (1.0 + angle.cos()) * 0.5
+        let bulge = angle.sin() * ((angle * 0.5).sin().ln() * 1.35).exp()
+        let curl = 0.13 * (((height - 0.4) / 0.6).max(0.0)) * (((height - 0.4) / 0.6).max(0.0))
+        let radius = (0.4 * bulge * pose.swell + 0.034 * angle.sin().sqrt() * height * height * height * height * height * height) * k
+        rings.push(oval(f, curl * 0.6 * k, curl * 0.6 * k, (0.12 + 0.88 * height) * k, radius, radius, 20))
+    }
+    rings.push([place(f, 0.082 * k, 0.082 * k, 1.004 * k)])
+    skin(mut p, rings, 1.0, true)
+    leg(mut p, f, -1.0, pose.left_foot, k)
+    leg(mut p, f, 1.0, pose.right_foot, k)
+}
+
+pub fn eyes(mut p: Part, pose: Pose) {
+    let f = frame(pose.at, pose.up, pose.right)
+    let k = pose.size
+    for side in [-1.0f32, 1.0] {
+        let angle: f32 = side * 0.45
+        let reach: f32 = 0.279 * pose.swell * k
+        let out = add([f.x[0] * angle.sin(), f.x[1] * angle.sin(), f.x[2] * angle.sin()], f.y, -angle.cos())
+        let bead = frame(place(f, reach * angle.sin(), -reach * angle.cos(), 0.45 * k), out, f.z)
+        lathe(mut p, bead, [[0.054 * k, 0.0], [0.05 * k, 0.014 * k], [0.034 * k, 0.03 * k], [0.0, 0.037 * k]], Lathe { segments: 10, scale: 1.5 })
+    }
+}

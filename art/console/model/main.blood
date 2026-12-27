@@ -1,0 +1,10 @@
+use baku;
+
+pub fn run(s: baku.Scene) needs { baku.Baku } fails { baku.BaError } {
+    let _ = chassis(s)?
+    controls(s)?
+    ampoules(s)?
+    bulbs(s)?
+    inserts(s)?
+    s.save_blend_ex("build/console-parts.blend", baku.SaveBlendOptions { relative_remap: true, autopack: true })?
+}

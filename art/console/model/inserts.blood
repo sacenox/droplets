@@ -1,0 +1,207 @@
+use baku;
+
+priv struct Rock { pub f: Frame, pub lo: [f32; 3], pub hi: [f32; 3], pub cells: u32 = 4, pub rough: f32 = 0.02, pub round: f32 = 0.03, pub bite: f32 = 0.0, pub notch: bool = false, pub scale: f32 = 1.0 }
+
+priv fn hash(x: f32, y: f32, z: f32) -> f32 {
+    let n = (x * 127.1 + y * 311.7 + z * 74.7).sin() * 4375.85
+    n - n.floor()
+}
+
+priv fn grit(q: [f32; 3], scale: f32) -> f32 {
+    let total: f32 = 0.0
+    let a: [f32; 3] = [q[0] * scale + 31.0, q[1] * scale + 17.0, q[2] * scale + 5.0]
+    let b: [f32; 3] = [a[0].floor(), a[1].floor(), a[2].floor()]
+    for i in 0u32..8u32 {
+        let c: [f32; 3] = [(i % 2u32).to_f32(), (i / 2u32 % 2u32).to_f32(), (i / 4u32).to_f32()]
+        let w: f32 = 1.0
+        for k in 0u64..3u64 {
+            let t = a[k] - b[k]
+            let s = t * t * (3.0 - 2.0 * t)
+            w = w * (if c[k] > 0.5 { s } else { 1.0 - s })
+        }
+        total = total + w * hash(b[0] + c[0], b[1] + c[1], b[2] + c[2])
+    }
+    total * 2.0 - 1.0
+}
+
+priv fn soft(a: f32, b: f32, x: f32) -> f32 {
+    let t = ((x - a) / (b - a)).max(0.0).min(1.0)
+    t * t * (3.0 - 2.0 * t)
+}
+
+priv fn weather(r: Rock, q: [f32; 3]) -> [f32; 3] {
+    let inner = q
+    for k in 0u64..3u64 { inner[k] = q[k].max(r.lo[k] + r.round).min(r.hi[k] - r.round) }
+    let away = add(q, inner, -1.0)
+    let far = dot(away, away).sqrt().max(0.0001)
+    let bump = r.rough * (0.7 * grit(place(r.f, q[0], q[1], q[2]), 7.0) + 0.5 * grit(place(r.f, q[0], q[1], q[2]), 17.0) - 0.4)
+    let out = add(inner, away, (r.round + bump) / far)
+    if r.bite > 0.0 {
+        let y = out[1] / 0.17
+        let z = (out[2] - (r.lo[2] + r.hi[2]) * 0.5 + 0.06) / 0.23
+        let d = (y * y + z * z).sqrt() + 0.25 * grit(q, 9.0)
+        out[0] = out[0] + r.bite * (1.0 - soft(0.5, 1.0, d)) * (1.0 - soft(r.lo[0], r.hi[0], out[0]))
+    }
+    if r.notch && out[2] < 0.47 { out[0] = out[0].min(-0.222) }
+    place(r.f, out[0], out[1], out[2])
+}
+
+priv fn rock(mut p: Part, r: Rock) {
+    let axes: [[u64; 3]; 6] = [[0, 2, 1], [2, 0, 1], [1, 2, 0], [2, 1, 0], [0, 1, 2], [1, 0, 2]]
+    for side in 0u64..6u64 {
+        let a = axes[side]
+        let low = side == 0u64 || side == 3u64 || side == 5u64
+        let rows: Vec<Vec<[f32; 3]>> = []
+        for j in 0u32..(r.cells + 1u32) {
+            let row: Vec<[f32; 3]> = []
+            for i in 0u32..(r.cells + 1u32) {
+                let q: [f32; 3] = [0.0, 0.0, 0.0]
+                let n: [u32; 2] = [i, j]
+                for k in 0u64..2u64 {
+                    let lo = r.lo[a[k]]
+                    let hi = r.hi[a[k]]
+                    q[a[k]] = if n[k] == 0u32 { lo } else if n[k] == r.cells { hi } else { lo + r.round + (hi - lo - 2.0 * r.round) * (n[k] - 1u32).to_f32() / (r.cells - 2u32).to_f32() }
+                }
+                q[a[2]] = if low { r.lo[a[2]] } else { r.hi[a[2]] }
+                row.push(weather(r, q))
+            }
+            rows.push(row)
+        }
+        skin(mut p, rows, r.scale, false)
+    }
+}
+
+priv fn crown(kind: u32, x: f32, y: f32) -> f32 {
+    let q: [f32; 3] = [x, y, kind.to_f32()]
+    let d = (x * x + y * y).sqrt()
+    let base = 0.02 * grit(q, 8.0) + 0.01 * grit(q, 21.0)
+    if kind == 5u32 {
+        0.468
+    } else if kind == 6u32 {
+        0.5 + base
+    } else if kind == 7u32 {
+        let slope = 0.58 + 0.6 * soft(-0.3, 0.3, x * 0.85 + y * 0.6) + 1.8 * base
+        let dx = x + 0.0
+        let dy = y + 0.09
+        slope - 0.36 * (1.0 - soft(0.1, 0.23, (dx * dx + dy * dy).sqrt() + base))  * soft(-0.3, 0.25, x + 0.3 * y + 0.2)
+    } else {
+        0.655 + 1.6 * base - 0.18 * (1.0 - soft(0.195, 0.235, d + base * 0.5)) - 0.05 * soft(0.28, 0.33, d)
+    }
+}
+
+priv fn plug(mut p: Part, kind: u32) {
+    let segments: u32 = 28
+    let rings: Vec<Vec<[f32; 3]>> = [[[0.0, 0.0, 0.45]]]
+    let walls: [[f32; 2]; 4] = [[0.222, 0.448], [0.226, 0.03], [0.32, 0.03], [0.334, 0.05]]
+    for wall in walls {
+        rings.push(loop3(origin(), circle(wall[0], segments), wall[1]))
+    }
+    let reach: [f32; 8] = [0.334, 0.322, 0.29, 0.255, 0.225, 0.2, 0.14, 0.07]
+    for j in 0u64..8u64 {
+        let ring: Vec<[f32; 3]> = []
+        for q in circle(reach[j], segments) {
+            let drop: f32 = if j == 0u64 { 0.022 } else if j == 1u64 { 0.004 } else { 0.0 }
+            ring.push([q[0], q[1], (crown(kind, q[0], q[1]) - drop).max(0.462)])
+        }
+        rings.push(ring)
+    }
+    rings.push([[0.0, 0.0, crown(kind, 0.0, 0.0).max(0.462)]])
+    skin(mut p, rings, 0.8, true)
+}
+
+priv fn crumbs(mut p: Part, spots: Vec<[f32; 4]>) {
+    for q in spots {
+        let f = frame([q[0], q[1], q[2]], [q[1], 0.4, 1.0], [1.0, q[0] * 3.0, 0.0])
+        let k = q[3]
+        rock(mut p, Rock { f, lo: [-k, -k * 0.8, -k * 0.7], hi: [k, k * 0.8, k * 0.7], cells: 3, rough: k * 0.5, round: k * 0.4, scale: 1.5 })
+    }
+}
+
+priv fn plaster_set(mut p: Part, n: u32) -> bool {
+    let o = origin()
+    if n == 1u32 {
+        rock(mut p, Rock { f: o, lo: [-0.29, -0.16, 0.035], hi: [-0.09, 0.15, 1.4], cells: 9, rough: 0.03, round: 0.03, notch: true })
+    } else if n == 5u32 {
+        plug(mut p, n)
+        for r in 0u32..4u32 {
+            let left = -0.285 + 0.14 * r.to_f32()
+            let long = 0.285 - left
+            let count: u32 = if r == 0u32 { 3 } else if r == 3u32 { 1 } else { 2 }
+            for i in 0u32..count {
+                let step = long / count.to_f32()
+                let x0 = left + step * i.to_f32()
+                let z0 = 0.468 + 0.083 * r.to_f32()
+                rock(mut p, Rock { f: o, lo: [x0 + 0.003, -0.15, z0], hi: [x0 + step - 0.003, 0.15, z0 + 0.079], cells: 3, rough: 0.008, round: 0.011 })
+            }
+        }
+    } else if n == 6u32 {
+        plug(mut p, n)
+        rock(mut p, Rock { f: frame([0.0, 0.0, 0.0], UP, [0.93, 0.36, 0.0]), lo: [-0.02, -0.17, 0.46], hi: [0.28, 0.16, 1.2], cells: 8, rough: 0.03, round: 0.035, bite: 0.17 })
+        crumbs(mut p, [[-0.2, -0.2, 0.52, 0.022], [-0.06, -0.26, 0.515, 0.016]])
+    } else if n == 7u32 {
+        plug(mut p, n)
+        crumbs(mut p, [[-0.17, -0.2, 0.63, 0.018], [0.13, -0.24, 0.72, 0.016]])
+    } else if n == 8u32 {
+        plug(mut p, n)
+        crumbs(mut p, [[-0.2, -0.17, 0.665, 0.022], [0.17, -0.2, 0.66, 0.018], [-0.265, 0.02, 0.665, 0.016]])
+    } else {
+        return false
+    }
+    true
+}
+
+priv fn stance(n: u32) -> Pose {
+    if n == 1u32 {
+        Pose { at: [-0.045, -0.04, 0.62], up: [0.34, 0.0, 0.92], right: [0.88, -0.42, -0.36], size: 0.64, left_foot: [-0.05, -0.03, 0.09], right_foot: [-0.07, 0.0, -0.03] }
+    } else if n == 2u32 {
+        Pose { at: [0.0, 0.0, 0.735], up: [0.06, 0.0, 1.0], right: [0.98, 0.17, 0.0], size: 0.5, left_foot: [0.02, 0.0, -0.02], right_foot: [-0.01, 0.0, 0.02] }
+    } else if n == 3u32 {
+        Pose { at: [0.0, 0.0, 0.428], size: 1.0, swell: 1.12, left_foot: [-0.02, 0.0, 0.0], right_foot: [0.02, 0.0, 0.0] }
+    } else if n == 4u32 {
+        Pose { at: [0.0, 0.0, 0.428], size: 0.86, left_foot: [-0.045, 0.0, 0.0], right_foot: [0.045, 0.0, 0.0] }
+    } else if n == 5u32 {
+        Pose { at: [-0.075, -0.02, 0.632], up: [0.12, 0.0, 1.0], right: [0.9, 0.42, 0.0], size: 0.56, left_foot: [-0.02, 0.05, 0.0], right_foot: [0.06, -0.14, 0.17] }
+    } else if n == 6u32 {
+        Pose { at: [-0.25, -0.1, 0.535], up: [0.83, 0.3, 0.5], right: [0.42, 0.0, -0.8], size: 0.58, left_foot: [-0.02, -0.02, 0.0], right_foot: [0.05, -0.05, 0.05] }
+    } else if n == 7u32 {
+        Pose { at: [0.075, -0.13, 0.62], up: [-0.5, 0.05, 0.86], right: [0.84, 0.2, 0.5], size: 0.62, left_foot: [-0.02, 0.0, 0.02], right_foot: [0.04, -0.04, 0.05] }
+    } else {
+        Pose { at: [0.0, 0.0, 0.47], up: [0.03, 0.0, 1.0], right: [0.99, 0.12, 0.0], size: 0.67 }
+    }
+}
+
+pub fn inserts(s: baku.Scene) needs { baku.Baku } fails { baku.BaError } {
+    let wet = blood(s, "Droplet blood", [0.2, 0.001, 0.005], [0.52, 0.008, 0.012], 0.0)?
+    let bright = blood(s, "Swollen blood", [0.42, 0.003, 0.007], [0.72, 0.02, 0.016], 0.12)?
+    let dry = crust(s)?
+    let bead = s.material("Droplet eye", baku.Pbr { base_color: [0.004, 0.003, 0.004], roughness: 0.08 })?
+    let chalk = plaster(s)?
+    let film = blown_glass(s, "Bubble film")?
+    let cursor = part(9.0, 9.0)
+    for i in 0u32..8u32 {
+        let n = i + 1u32
+        let body = beside(cursor)
+        droplet(mut body, stance(n))
+        let sight = beside(body)
+        eyes(mut sight, stance(n))
+        let scenery = beside(sight)
+        let dressed = plaster_set(mut scenery, n)
+        let skin_mat = if n == 3u32 { bright } else if n == 4u32 { dry } else { wet }
+        let o = finish(s, body, "AmpouleInsert$n")?.mat(skin_mat)?
+        let ball = beside(scenery)
+        let extras: Vec<baku.Obj> = [finish(s, sight, "Eyes$n")?.mat(bead)?]
+        if dressed { extras.push(finish(s, scenery, "Plaster$n")?.mat(chalk)?) }
+        if n == 2u32 {
+            let arc: Vec<[f32; 2]> = []
+            for k in 0u32..15u32 {
+                let angle = k.to_f32() * TURN / 28.0
+                arc.push([if k == 0u32 || k == 14u32 { 0.0 } else { 0.315 * angle.sin() }, 0.965 - 0.315 * angle.cos()])
+            }
+            lathe(mut ball, origin(), arc, Lathe { segments: 22, scale: 0.3 })
+            cursor = beside(ball)
+            extras.push(finish(s, ball, "Bubble")?.mat(film)?)
+        }
+        if n != 2u32 { cursor = beside(scenery) }
+        let _ = o.join(extras)?.at(slot(i), ROW, SEAT)?
+    }
+}

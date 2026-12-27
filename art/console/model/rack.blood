@@ -1,0 +1,30 @@
+use baku;
+
+pub fn ampoules(s: baku.Scene) needs { baku.Baku } fails { baku.BaError } {
+    let profile: Vec<[f32; 2]> = [
+        [0.0, 0.425], [0.17, 0.425], [0.195, 0.405], [0.205, 0.37], [0.21, 0.05], [0.235, 0.012], [0.285, 0.0], [0.335, 0.014], [0.362, 0.05], [0.37, 0.1]
+        [0.37, 1.46], [0.36, 1.55], [0.327, 1.635], [0.272, 1.71], [0.215, 1.77], [0.178, 1.83], [0.166, 1.89], [0.18, 1.955], [0.207, 2.025], [0.222, 2.1]
+        [0.198, 2.25], [0.17, 2.38], [0.156, 2.52], [0.15, 2.72], [0.138, 2.84], [0.1, 2.92], [0.05, 2.947], [0.0, 2.953]
+    ]
+    let glass = blown_glass(s, "Blown glass")?
+    for i in 0u32..8u32 {
+        let p = part(2.5, 3.9)
+        lathe(mut p, origin(), profile.clone(), Lathe { segments: 24 })
+        let n = i + 1u32
+        let _ = finish(s, p, "Ampoule$n")?.smooth(180.0)?.mat(glass)?.at(slot(i), ROW, SEAT)?
+    }
+}
+
+pub fn bulbs(s: baku.Scene) needs { baku.Baku } fails { baku.BaError } {
+    let base: Vec<[f32; 2]> = [[0.165, 0.0], [0.165, 0.022], [0.115, 0.03], [0.115, 0.05], [0.1, 0.062], [0.115, 0.076], [0.1, 0.09], [0.112, 0.104], [0.088, 0.116]]
+    let pear: Vec<[f32; 2]> = [[0.086, 0.112], [0.1, 0.145], [0.137, 0.195], [0.153, 0.25], [0.147, 0.305], [0.116, 0.358], [0.062, 0.392], [0.0, 0.402]]
+    for i in 0u32..8u32 {
+        let n = i + 1u32
+        let p = part(1.2, 0.72)
+        lathe(mut p, origin(), base.clone(), Lathe { segments: 14 })
+        let g = beside(p)
+        lathe(mut g, origin(), pear.clone(), Lathe { segments: 18 })
+        let envelope = finish(s, g, "Envelope$n")?.mat(tungsten(s, n)?)?
+        let _ = finish(s, p, "SlotBulb$n")?.mat(s.find_material("Aged brass")?)?.join([envelope])?.at(slot(i), ROW, DECK)?
+    }
+}

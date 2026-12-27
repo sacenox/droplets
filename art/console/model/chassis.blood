@@ -1,0 +1,185 @@
+use baku;
+
+priv fn screw(mut p: Part, f: Frame, turn: f32) {
+    let g = frame(f.o, f.z, add([f.x[0] * turn.cos(), f.x[1] * turn.cos(), f.x[2] * turn.cos()], f.y, turn.sin()))
+    lathe(mut p, g, [[0.08, -0.005], [0.077, 0.016], [0.058, 0.034]], Lathe { segments: 14 })
+    fan(mut p, moved(g, 0.0, 0.0, 0.034), circle(0.058, 14), [5.0, 1.0])
+}
+
+priv fn rivet(mut p: Part, f: Frame) {
+    lathe(mut p, f, [[0.036, -0.005], [0.03, 0.017], [0.0, 0.026]], Lathe { segments: 8 })
+}
+
+priv fn rim(mut p: Part, f: Frame, r: Rect, width: f32, height: f32, depth: f32) {
+    let out = grown(r, width)
+    let lip = grown(r, width * 0.35)
+    let rings: Vec<Vec<[f32; 3]>> = [
+        loop3(f, rounded(out, 0.05), -0.01), loop3(f, rounded(out, 0.05), height * 0.75), loop3(f, rounded(grown(out, -0.018), 0.035), height)
+        loop3(f, rounded(lip, 0.03), height), loop3(f, rounded(r, 0.022), height * 0.4), loop3(f, rounded(r, 0.022), -depth)
+    ]
+    skin(mut p, rings, 1.0, true)
+}
+
+priv fn wing_box(mut p: Part, side: f32, holes: Vec<Rect>) {
+    let x: f32 = side * WING
+    let outer = Rect { x0: x - 1.6, y0: FRONT, x1: x + 1.6, y1: REAR }
+    let insets: [f32; 5] = [0.0, 0.0, 0.0, 0.02, 0.07]
+    let drops: [f32; 5] = [0.0, 0.11, 0.07, 0.02, 0.0]
+    let rings: Vec<Vec<[f32; 3]>> = []
+    for level in 0u64..5u64 {
+        let ring: Vec<[f32; 3]> = []
+        for q in rounded(grown(outer, -insets[level]), 0.11 - insets[level]) {
+            ring.push([q[0], q[1], if level == 0u64 { TABLE } else { brow(q[1]) - drops[level] }])
+        }
+        rings.push(ring)
+    }
+    skin(mut p, rings, 0.7, true)
+    let long: f32 = 1.02872
+    panel(mut p, wing(side), Rect { x0: -1.53, y0: 0.07 * long, x1: 1.53, y1: 2.83 * long }, 0.04, holes)
+    let base = frame([x, (FRONT + REAR) * 0.5, TABLE], [0.0, 0.0, -1.0], RIGHT)
+    sheet(mut p, base, [[-1.55, -1.4], [1.55, -1.4], [1.55, 1.4], [-1.55, 1.4]], [0u32, 1u32, 2u32, 0u32, 2u32, 3u32], BLANK, 0.1)
+    for u in [-1.42f32, 1.42] {
+        for v in [0.18f32, 2.8] { screw(mut p, moved(wing(side), u, v, 0.0), u * 3.1 + v * 1.7 + side) }
+    }
+}
+
+priv fn cowl(mut p: Part, v: f32) {
+    let f = counter(v)
+    let w = wing(-1.0)
+    let face = Rect { x0: -0.54, y0: -0.37, x1: 0.54, y1: 0.37 }
+    let foot: Vec<[f32; 3]> = []
+    for q in rounded(face, 0.06) { foot.push(place(w, COUNTER + q[0] * 1.05, v - 0.03 + (q[1] + 0.37) * 1.527, -0.005)) }
+    skin(mut p, [foot, loop3(f, rounded(face, 0.06), -0.045), loop3(f, rounded(face, 0.06), -0.022), loop3(f, rounded(grown(face, -0.022), 0.038), 0.0)], 1.0, true)
+    let window = Rect { x0: -0.335, y0: -0.2, x1: 0.335, y1: 0.2 }
+    panel(mut p, f, grown(face, -0.022), 0.038, [window])
+    rim(mut p, f, window, 0.055, 0.04, 0.09)
+    for x in [-0.455f32, 0.455] { for y in [-0.27f32, 0.27] { rivet(mut p, moved(f, x, y, 0.0)) } }
+}
+
+priv fn rack(mut p: Part) {
+    let profile: [[f32; 2]; 8] = [
+        [FRONT, TABLE], [FRONT, -5.505], [-7.13, -5.465], [-6.775, -5.04], [-6.735, DECK], [-4.28, DECK], [REAR, -5.05], [REAR, TABLE]
+    ]
+    for i in 0u64..7u64 {
+        let rows: Vec<Vec<[f32; 3]>> = []
+        for q in [profile[i], profile[i + 1u64]] { rows.push([[-5.72, q[0], q[1]], [5.72, q[0], q[1]]]) }
+        skin(mut p, rows, if i > 4u64 { 0.5 } else { 1.0 }, false)
+    }
+    let base = frame([0.0, (FRONT + REAR) * 0.5, TABLE], [0.0, 0.0, -1.0], RIGHT)
+    sheet(mut p, base, [[-5.72, -1.45], [5.72, -1.45], [5.72, 1.45], [-5.72, 1.45]], [0u32, 1u32, 2u32, 0u32, 2u32, 3u32], BLANK, 0.1)
+}
+
+priv fn plaque(mut p: Part, i: u32) {
+    let f = frame([slot(i), -6.9525, -5.2525], [0.0, -0.425, 0.355], RIGHT)
+    let q: [[f32; 2]; 5] = [[0.42, 0.0], [0.42, 0.095], [0.375, 0.108], [0.352, 0.13], [0.34, 0.175]]
+    let outline: Vec<[f32; 2]> = []
+    for k in 0u64..5u64 { outline.push(q[k]) }
+    for k in 0u64..4u64 { outline.push([-q[4u64 - k][0], q[4u64 - k][1]]) }
+    for k in 0u64..5u64 { outline.push([-q[k][0], -q[k][1]]) }
+    for k in 0u64..4u64 { outline.push([q[4u64 - k][0], -q[4u64 - k][1]]) }
+    slab(mut p, f, outline, 0.03, 0.01, [i.to_f32(), 0.0])
+    for x in [-0.35f32, 0.35] { rivet(mut p, moved(f, x, 0.0, 0.03)) }
+}
+
+priv fn socket(mut p: Part, i: u32) {
+    let ring: Vec<[f32; 2]> = [[0.51, 0.0], [0.51, 0.055], [0.48, 0.085], [0.415, 0.085], [0.4, 0.07], [0.4, 0.02], [0.225, 0.02], [0.225, 0.0]]
+    lathe(mut p, frame([slot(i), ROW, DECK], UP, RIGHT), ring, Lathe { segments: 28 })
+}
+
+priv const HALF_X: f32 = 5.62
+priv const HALF_Y: f32 = 0.6
+priv const HOLE: f32 = 0.43
+
+priv fn edge_point(i: u32, k: u32) -> [f32; 2] {
+    let left: f32 = if i == 0u32 { 0.72 } else { 0.7 }
+    let right: f32 = if i == 7u32 { 0.72 } else { 0.7 }
+    let m = k % 32u32
+    let angle = m.to_f32() * TURN / 32.0
+    let c = angle.cos()
+    let v = angle.sin()
+    let wide = if c > 0.0 { right } else { left }
+    let end = (i == 0u32 && c < 0.0) || (i == 7u32 && c > 0.0)
+    if m % 8u32 == 4u32 {
+        let cut: f32 = if end { 0.05 } else { 0.0 }
+        [slot(i) + (if c > 0.0 { wide - cut } else { cut - wide }), if v > 0.0 { HALF_Y - cut } else { cut - HALF_Y }]
+    } else {
+        let k = (wide / c.abs().max(0.0001)).min(HALF_Y / v.abs().max(0.0001))
+        [slot(i) + c * k, v * k]
+    }
+}
+
+priv fn tucked(q: [f32; 2], inset: f32) -> [f32; 2] { [q[0] * (1.0 - inset / HALF_X), q[1] * (1.0 - inset / HALF_Y)] }
+
+priv fn guide(mut p: Part) {
+    let f = frame([0.0, ROW, -3.65], UP, RIGHT)
+    let below = frame(f.o, [0.0, 0.0, -1.0], RIGHT)
+    let edge: Vec<[f32; 2]> = []
+    for i in 0u32..8u32 { for k in 20u32..28u32 { edge.push(edge_point(i, k)) } }
+    for k in 28u32..36u32 { edge.push(edge_point(7, k)) }
+    for i in 0u32..8u32 { for k in 4u32..12u32 { edge.push(edge_point(7u32 - i, k)) } }
+    for k in 12u32..20u32 { edge.push(edge_point(0, k)) }
+    let slim: Vec<[f32; 2]> = []
+    for q in edge { slim.push(tucked(q, 0.025)) }
+    skin(mut p, [loop3(f, slim.clone(), -0.08), loop3(f, edge.clone(), -0.055), loop3(f, edge, 0.055), loop3(f, slim, 0.08)], 0.54, true)
+    for i in 0u32..8u32 {
+        let points: Vec<[f32; 2]> = []
+        let under: Vec<[f32; 2]> = []
+        let tris: Vec<u32> = []
+        for q in circle(HOLE + 0.025, 32) { points.push([q[0] + slot(i), q[1]]) }
+        for k in 0u32..32u32 { points.push(tucked(edge_point(i, k), 0.025)) }
+        for q in circle(HOLE, 32) { under.push([q[0] + slot(i), q[1]]) }
+        for k in 0u32..32u32 {
+            let q = tucked(edge_point(i, 64u32 - k), 0.025)
+            under.push([q[0], -q[1]])
+            let n = (k + 1u32) % 32u32
+            for value in [k, k + 32u32, n + 32u32, k, n + 32u32, n] { tris.push(value) }
+        }
+        sheet(mut p, moved(f, 0.0, 0.0, 0.08), points, tris.clone(), BLANK, 1.0)
+        sheet(mut p, moved(below, 0.0, 0.0, 0.08), under, tris, BLANK, 0.5)
+        lathe(mut p, moved(f, slot(i), 0.0, 0.0), [[HOLE + 0.025, 0.08], [HOLE, 0.055], [HOLE, -0.08]], Lathe { segments: 32 })
+    }
+    for x in [-5.4f32, 5.4] {
+        for y in [-0.42f32, 0.42] {
+            let foot = frame([x, ROW + y, DECK], UP, RIGHT)
+            let post = turned([
+                [0.19, 0.0, 0.0], [0.19, 0.045, 0.0], [0.17, 0.06, 0.0], [0.13, 0.07, 0.0], [0.13, 0.12, 0.0], [0.088, 0.16, 0.0], [0.088, 0.19, 0.0]
+                [0.088, 1.1, 0.0], [0.13, 1.16, 0.0], [0.13, 1.21, 0.0], [0.165, 1.235, 0.0], [0.165, 1.29, 0.0]
+            ])
+            lathe(mut p, foot, post, Lathe { segments: 14 })
+            let cap = turned([[0.17, 0.0, 0.0], [0.17, 0.035, 0.0], [0.115, 0.045, 0.0], [0.115, 0.075, 0.0], [0.165, 0.09, 0.0], [0.165, 0.155, 0.0], [0.145, 0.18, 0.0], [0.09, 0.2, 0.0], [0.0, 0.208, 0.0]])
+            lathe(mut p, moved(f, x, y, 0.08), cap, Lathe { segments: 14 })
+        }
+    }
+}
+
+pub fn chassis(s: baku.Scene) -> baku.Obj needs { baku.Baku } fails { baku.BaError } {
+    let p = part(16.0, 11.6667)
+    rack(mut p)
+    let wells: Vec<Rect> = []
+    for v in [LOWER, UPPER] { wells.push(Rect { x0: COUNTER - 0.36, y0: v + 0.1, x1: COUNTER + 0.36, y1: v + 1.06 }) }
+    wing_box(mut p, -1.0, wells)
+    let panes: Vec<Rect> = [SCREEN]
+    for i in 0u32..3u32 { panes.push(readout(i)) }
+    wing_box(mut p, 1.0, panes)
+    guide(mut p)
+    for i in 0u32..8u32 { socket(mut p, i) }
+    for i in 0u32..8u32 { plaque(mut p, i) }
+    let left = wing(-1.0)
+    let right = wing(1.0)
+    for k in 0u32..2u32 {
+        let v: f32 = if k == 0u32 { LOWER } else { UPPER }
+        cowl(mut p, v)
+        lathe(mut p, moved(left, -0.92, v + 0.45, 0.0), [[0.36, -0.01], [0.355, 0.04], [0.335, 0.055], [0.295, 0.055], [0.285, 0.04], [0.285, -0.01]], Lathe { segments: 32 })
+        slab(mut p, moved(left, -0.24, v + 0.45, 0.0), circle(0.17, 24), 0.03, 0.012, [if k == 0u32 { 4.0 } else { 3.0 }, 1.0])
+        lathe(mut p, moved(right, -1.13, if k == 0u32 { 1.0 } else { 1.98 }, 0.0), [[0.3, -0.01], [0.295, 0.055], [0.265, 0.09], [0.24, 0.09], [0.225, 0.075], [0.225, -0.01]], Lathe { segments: 28 })
+    }
+    rim(mut p, right, SCREEN, 0.17, 0.075, 0.05)
+    for x in [SCREEN.x0 - 0.1, SCREEN.x1 + 0.1] { for y in [SCREEN.y0 - 0.1, SCREEN.y1 + 0.1] { rivet(mut p, moved(right, x, y, 0.073)) } }
+    for i in 0u32..3u32 {
+        let r = readout(i)
+        rim(mut p, right, r, 0.05, 0.022, 0.03)
+        slab(mut p, moved(right, (r.x0 + r.x1) * 0.5, 2.46, 0.0), rounded(Rect { x0: -0.3, y0: -0.13, x1: 0.3, y1: 0.13 }, 0.04), 0.022, 0.01, [i.to_f32(), 1.0])
+    }
+    pack(mut p)
+    finish(s, p, "ConsoleChassis")?.mat(aged_brass(s, "Aged brass", 0.0)?)?
+}

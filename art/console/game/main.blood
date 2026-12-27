@@ -1,0 +1,132 @@
+use baku;
+
+priv struct Atlas { pub key: str, pub width: u32, pub height: u32 }
+
+priv const METALS: [str; 2] = ["Aged brass", "Handled brass"]
+priv const OTHERS: [str; 7] = ["Crimson enamel", "Drum enamel", "Droplet blood", "Swollen blood", "Dried blood", "Droplet eye", "Bone plaster"]
+
+priv fn bake(s: baku.Scene, o: baku.Obj, a: Atlas, kind: baku.BakeType, map: str, samples: u32, format: baku.BakeFormat) needs { baku.Baku } fails { baku.BaError } {
+    let key = a.key
+    let _ = s.bake_object(o, baku.BakeOptions {
+        kind: kind, pass_filter: [.Color], uv_layer: "UVMap", width: a.width, height: a.height, samples: samples, device: "GPU"
+        margin: 6, format: format, path: "build/maps/console-$key-$map.png"
+    })?
+}
+
+priv fn finishes(s: baku.Scene) -> Vec<str> needs { baku.Baku } fails { baku.BaError } {
+    let out: Vec<str> = []
+    for name in METALS { out.push(name.clone()) }
+    for name in OTHERS { out.push(name.clone()) }
+    for i in 1u32..9u32 { out.push("Slot bulb $i") }
+    out
+}
+
+priv fn maps(s: baku.Scene, o: baku.Obj, a: Atlas) needs { baku.Baku } fails { baku.BaError } {
+    bake(s, o, a, baku.BakeType.Normal, "normal", 8u32, baku.BakeFormat.Png8)?
+    bake(s, o, a, baku.BakeType.Emit, "emission", 8u32, baku.BakeFormat.Png16)?
+    let names = finishes(s)?
+    for name in names { let _ = s.find_material(name)?.graph().bsdf().float("metallic", 1.0)?.float("emission_strength", 0.0)? }
+    bake(s, o, a, baku.BakeType.Roughness, "roughness", 4u32, baku.BakeFormat.Png8)?
+    for name in names {
+        let metal: f32 = if name == "Aged brass" || name == "Handled brass" { 1.0 } else { 0.0 }
+        let _ = s.find_material(name)?.graph().bsdf().float("roughness", metal)?
+    }
+    bake(s, o, a, baku.BakeType.Roughness, "metallic", 4u32, baku.BakeFormat.Png8)?
+    for name in names { let _ = s.find_material(name)?.graph().bsdf().float("metallic", 0.0)?.float("specular_ior_level", 0.0)?.float("coat_weight", 0.0)? }
+    bake(s, o, a, baku.BakeType.Diffuse, "albedo", 16u32, baku.BakeFormat.Png16)?
+}
+
+priv fn veil(s: baku.Scene) -> baku.Mat needs { baku.Baku } fails { baku.BaError } {
+    let g = s.graph("Glass veil")?
+    let side = g.node("separate_xyz")?.input("vector", g.geometry()?, "normal")?
+    let at = g.node("separate_xyz")?.input("vector", g.tex_coord()?, "object")?
+    let away = g.math("ABSOLUTE")?.input("Value", side, "x")?
+    let edge = g.color_ramp([
+        baku.RampStop { pos: 0.0, color: [0.025, 0.025, 0.025, 1.0] }
+        baku.RampStop { pos: 0.6, color: [0.045, 0.045, 0.045, 1.0] }
+        baku.RampStop { pos: 0.86, color: [0.2, 0.2, 0.2, 1.0] }
+        baku.RampStop { pos: 1.0, color: [0.62, 0.62, 0.62, 1.0] }
+    ])?.input("fac", away, "value")?
+    let streak = g.color_ramp([
+        baku.RampStop { pos: 0.1, color: [0.0, 0.0, 0.0, 1.0] }
+        baku.RampStop { pos: 0.145, color: [0.2, 0.2, 0.2, 1.0] }
+        baku.RampStop { pos: 0.19, color: [0.0, 0.0, 0.0, 1.0] }
+    ])?.input("fac", g.map_range(-1.0, 1.0, 0.0, 1.0, true)?.input("value", side, "x")?, "result")?
+    let dome = g.map_range(2.8, 2.95, 0.0, 0.3, true)?.input("value", at, "z")?
+    let foot = g.map_range(0.08, 0.0, 0.0, 0.28, true)?.input("value", at, "z")?
+    let lit = g.math("ADD")?.input("Value", edge, "color")?.input("Value_001", streak, "color")?
+    let capped = g.math("ADD")?.input("Value", lit, "value")?.input("Value_001", dome, "result")?
+    let all = g.math("ADD")?.input("Value", capped, "value")?.input("Value_001", foot, "result")?
+    let glow = g.emission([1.0, 1.0, 1.0], 1.0)?.input("Color", all, "value")?
+    let _ = g.output("surface", glow, "Emission")?
+    g.mat
+}
+
+priv fn glass(s: baku.Scene) -> baku.Mat needs { baku.Baku } fails { baku.BaError } {
+    s.material("Game console glass", baku.Pbr { base_color: [1.0, 1.0, 1.0], roughness: 0.05 })?.albedo_map("build/maps/console-glass.png")?.set_alpha(0.98)?
+}
+
+priv fn baked(s: baku.Scene, name: str, key: str, glow: f32) -> baku.Mat needs { baku.Baku } fails { baku.BaError } {
+    let mat = s.material(name, baku.Pbr { base_color: [1.0, 1.0, 1.0], roughness: 1.0, metallic: 1.0, emission: [1.0, 1.0, 1.0], emission_strength: glow })?
+        .albedo_map("build/maps/console-$key-albedo.jpg")?
+        .normal_map("build/maps/console-$key-normal.jpg", 1.0)?
+        .roughness_map("build/maps/console-$key-roughness-game.png")?
+    if key != "chassis" { let _ = mat.metallic_map("build/maps/console-$key-metallic-game.png")? }
+    if glow > 0.0 { let _ = mat.map_image(4, s.image_load("build/maps/console-$key-emission.jpg", baku.ColorSpace {})?, glow)? }
+    mat
+}
+
+priv fn dress(s: baku.Scene, name: str, mat: baku.Mat) needs { baku.Baku } fails { baku.BaError } {
+    let o = s.object(name)?
+    let _ = o.clear_materials()?
+    let _ = o.mat(mat)?.uv_remove("Mark")?
+}
+
+pub fn run(s: baku.Scene) needs { baku.Baku } fails { baku.BaError } {
+    let only = baku.arg_str("only", "")
+    if only == "local" {
+        for o in s.objects("*")? { let _ = o.at(0.0, 0.0, 0.0)?.rot(0.0, 0.0, 0.0)? }
+        return
+    }
+    let _ = s.import_asset("build/console-parts.blend")?
+    if only == "chassis" { maps(s, s.object("ConsoleChassis")?, Atlas { key: "chassis", width: 3072, height: 2240 })? }
+    if only == "parts" {
+        let whole = s.object("KnobRateDown")?.join([s.object("KnobRateUp")?, s.object("ButtonPause")?, s.object("ButtonNuke")?, s.object("CounterMinTens")?])?
+        maps(s, whole, Atlas { key: "parts", width: 1024, height: 396 })?
+    }
+    if only == "bulb" {
+        let _ = s.find_material("Slot bulb 1")?.graph().bsdf().float("emission_strength", 1.0)?
+        maps(s, s.object("SlotBulb1")?, Atlas { key: "bulb", width: 256, height: 154 })?
+    }
+    if only == "inserts" {
+        let rest: Vec<baku.Obj> = []
+        for i in 2u32..9u32 { rest.push(s.object("AmpouleInsert$i")?) }
+        maps(s, s.object("AmpouleInsert1")?.join(rest)?, Atlas { key: "inserts", width: 2048, height: 2048 })?
+    }
+    if only == "glass" {
+        let o = s.object("Ampoule1")?.mat(veil(s)?)?
+        bake(s, o, Atlas { key: "glass", width: 512, height: 798 }, baku.BakeType.Emit, "veil", 8u32, baku.BakeFormat.Png16)?
+    }
+    if only == "" {
+        dress(s, "ConsoleChassis", baked(s, "Game console chassis", "chassis", 0.0)?)?
+        let parts = baked(s, "Game console parts", "parts", 0.0)?
+        for name in ["KnobRateDown", "KnobRateUp", "ButtonPause", "ButtonNuke", "CounterMinTens", "CounterMinOnes", "CounterRateTens", "CounterRateOnes"] { dress(s, name, parts)? }
+        let vials = glass(s)?
+        let specimens = baked(s, "Game console inserts", "inserts", 0.0)?
+        for i in 1u32..9u32 {
+            dress(s, "Ampoule$i", vials)?
+            let lamp = baked(s, "Game slot bulb $i", "bulb", 0.04)?
+            dress(s, "SlotBulb$i", lamp)?
+            if i == 2u32 {
+                let o = s.object("AmpouleInsert2")?
+                let _ = o.set_material_slot(0, specimens)?
+                let _ = o.set_material_slot(1, specimens)?
+                let _ = o.set_material_slot(2, s.material("Game bubble", baku.Pbr { base_color: [0.75, 0.8, 0.78], roughness: 0.05 })?.set_alpha(0.1)?)?
+                let _ = o.uv_remove("Mark")?
+            } else if i == 3u32 {
+                let swollen = baked(s, "Game swollen insert", "inserts", 1.0)?
+                dress(s, "AmpouleInsert3", swollen)?
+            } else { dress(s, "AmpouleInsert$i", specimens)? }
+        }
+    }
+}

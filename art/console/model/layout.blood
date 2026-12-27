@@ -1,0 +1,34 @@
+use baku;
+
+pub const TABLE: f32 = -5.6
+pub const FRONT: f32 = -7.15
+pub const REAR: f32 = -4.25
+pub const DECK: f32 = -5.02
+pub const SEAT: f32 = -5.0
+pub const ROW: f32 = -5.65
+pub const WING: f32 = 7.25
+pub const LOWER: f32 = 0.42
+pub const UPPER: f32 = 1.72
+pub const COUNTER: f32 = 0.75
+pub const DRUM: f32 = 0.56
+pub const SCREEN: Rect = Rect { x0: -0.55, y0: 0.5, x1: 1.11, y1: 1.62 }
+
+pub fn slot(i: u32) -> f32 { -4.9 + 1.4 * i.to_f32() }
+
+pub fn brow(y: f32) -> f32 { -4.85 + (y - FRONT) * 0.7 / 2.9 }
+
+pub fn wing(side: f32) -> Frame { frame([side * WING, FRONT, brow(FRONT)], [0.0, -0.7, 2.9], RIGHT) }
+
+pub fn counter(v: f32) -> Frame {
+    let w = moved(wing(-1.0), COUNTER, v, 0.07)
+    let angle: f32 = 0.419
+    let z = add([w.z[0] * angle.cos(), w.z[1] * angle.cos(), w.z[2] * angle.cos()], w.y, -angle.sin())
+    moved(frame(w.o, z, RIGHT), 0.0, 0.37, 0.0)
+}
+
+pub fn readout(i: u32) -> Rect {
+    let x = -0.38 + 0.66 * i.to_f32()
+    Rect { x0: x - 0.26, y0: 1.99, x1: x + 0.26, y1: 2.25 }
+}
+
+pub fn tilt() -> f32 { (0.7f32 / 2.9).atan() }

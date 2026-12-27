@@ -1,0 +1,88 @@
+use baku;
+
+priv fn drum(mut p: Part) {
+    let segments: u32 = 30
+    let f = counter(LOWER)
+    let base = (p.xyz.len() / 3u64).to_u32()
+    for c in 0u32..segments {
+        let angle = (c.to_f32() / segments.to_f32()) * TURN
+        for x in [-0.143f32, 0.143] {
+            for value in add([x, 0.0, 0.0], add([f.z[0] * angle.cos(), f.z[1] * angle.cos(), f.z[2] * angle.cos()], f.y, angle.sin()), DRUM) { p.xyz.push(value) }
+        }
+    }
+    let at = chart(mut p, DRUM * TURN, 0.286)
+    for c in 0u32..segments {
+        let n = (c + 1u32) % segments
+        let u0 = c.to_f32() / segments.to_f32()
+        let u1 = (c + 1u32).to_f32() / segments.to_f32()
+        let ids: [u32; 6] = [c * 2u32, c * 2u32 + 1u32, n * 2u32 + 1u32, c * 2u32, n * 2u32 + 1u32, n * 2u32]
+        let us: [f32; 6] = [u0, u0, u1, u0, u1, u1]
+        let sides: [f32; 6] = [0.0, 1.0, 1.0, 0.0, 1.0, 0.0]
+        for k in 0u64..6u64 { corner(mut p, base + ids[k], at[0] + us[k] * DRUM * TURN, at[1] + 0.286 * (1.0 - sides[k]), 0.02 + 0.96 * sides[k], us[k] + 0.05) }
+    }
+    for side in [-1.0f32, 1.0] {
+        lathe(mut p, frame([0.0, 0.0, 0.0], [side, 0.0, 0.0], f.z), [[DRUM, 0.143], [DRUM - 0.012, 0.155], [0.0, 0.155]], Lathe { segments: 30, scale: 0.3 })
+    }
+}
+
+priv fn knob(mut p: Part) {
+    let body = turned([
+        [0.235, 0.0, 0.0], [0.235, 0.07, 0.0], [0.19, 0.085, 0.0], [0.19, 0.125, 0.0], [0.245, 0.14, 0.0], [0.262, 0.155, 0.0], [0.262, 0.36, 0.0], [0.24, 0.385, 0.0], [0.205, 0.39, 0.0], [0.195, 0.38, 0.0]
+    ])
+    lathe(mut p, origin(), body, Lathe { segments: 44, knurl: 0.015 })
+    fan(mut p, moved(origin(), 0.0, 0.0, 0.38), circle(0.195, 24), [7.0, 1.0])
+}
+
+priv fn pause(mut p: Part) {
+    let cap = turned([[0.205, 0.0, 0.0], [0.205, 0.19, 0.045], [0.15, 0.225, 0.0]])
+    lathe(mut p, origin(), cap, Lathe { segments: 28 })
+    fan(mut p, moved(origin(), 0.0, 0.0, 0.225), circle(0.15, 28), [6.0, 1.0])
+}
+
+priv fn nuke(mut p: Part) {
+    let cap = turned([[0.2, 0.0, 0.0], [0.2, 0.27, 0.05], [0.13, 0.3, 0.0], [0.07, 0.313, 0.0], [0.0, 0.317, 0.0]])
+    lathe(mut p, origin(), cap, Lathe { segments: 28 })
+}
+
+priv fn mounted(o: baku.Obj, f: Frame) -> baku.Obj needs { baku.Baku } fails { baku.BaError } {
+    o.at(f.o[0], f.o[1], f.o[2])?.rot(tilt(), 0.0, 0.0)?
+}
+
+priv fn pane(s: baku.Scene, name: str, r: Rect, depth: f32, image: str, glow: f32) needs { baku.Baku } fails { baku.BaError } {
+    let x = (r.x1 - r.x0) * 0.5
+    let y = (r.y1 - r.y0) * 0.5
+    let o = s.mesh(name, [-x, -y, 0.0, x, -y, 0.0, x, y, 0.0, -x, y, 0.0], [0u32, 1u32, 2u32, 0u32, 2u32, 3u32])?
+        .uv_named("UVMap", [0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 0.0, 0.0, 1.0, 1.0, 0.0, 1.0])?.mat(display(s, name.clone(), image, glow)?)?
+    let _ = mounted(o, moved(wing(1.0), (r.x0 + r.x1) * 0.5, (r.y0 + r.y1) * 0.5, -depth))?
+}
+
+pub fn controls(s: baku.Scene) needs { baku.Baku } fails { baku.BaError } {
+    let brass = aged_brass(s, "Handled brass", 0.5)?
+    let left = wing(-1.0)
+    let right = wing(1.0)
+    let a = part(4.4, 1.7)
+    knob(mut a)
+    let b = beside(a)
+    let _ = mounted(finish(s, a, "KnobRateDown")?.mat(brass)?, moved(left, -0.92, UPPER + 0.45, 0.0))?
+    knob(mut b)
+    let c = beside(b)
+    let _ = mounted(finish(s, b, "KnobRateUp")?.mat(brass)?, moved(left, -0.92, LOWER + 0.45, 0.0))?
+    pause(mut c)
+    let d = beside(c)
+    let _ = mounted(finish(s, c, "ButtonPause")?.mat(brass)?, moved(right, -1.13, 1.98, 0.0))?
+    nuke(mut d)
+    let shared = beside(d)
+    let _ = mounted(finish(s, d, "ButtonNuke")?.mat(crimson(s)?)?, moved(right, -1.13, 1.0, 0.0))?
+    let ivory = enamel(s)?
+    let names: [str; 4] = ["CounterRateTens", "CounterRateOnes", "CounterMinTens", "CounterMinOnes"]
+    for i in 0u32..4u32 {
+        let e = beside(shared)
+        drum(mut e)
+        let axis = moved(counter(if i < 2u32 { LOWER } else { UPPER }), if i % 2u32 == 0u32 { -0.162 } else { 0.162 }, 0.0, -DRUM - 0.05)
+        let _ = finish(s, e, names[i.to_u64()])?.mat(ivory)?.at(axis.o[0], axis.o[1], axis.o[2])?
+    }
+    pane(s, "MinimapScreen", SCREEN, 0.04, "minimap", 0.15)?
+    let strips: [str; 3] = ["ReadoutOut", "ReadoutIn", "ReadoutTime"]
+    let images: [str; 3] = ["out", "in", "time"]
+    for i in 0u32..3u32 { pane(s, strips[i.to_u64()], readout(i), 0.0, images[i.to_u64()], 0.0)? }
+}
