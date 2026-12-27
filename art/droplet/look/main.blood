@@ -8,12 +8,23 @@ priv const FLOAT_RIGHT: u32 = 96
 priv const FLOAT_LEFT: u32 = 128
 priv const BOMB: u32 = 160
 priv const BLOCK: u32 = 192
+priv const BUILD_RIGHT: u32 = 224
+priv const BUILD_LEFT: u32 = 256
+priv const STEP_X: f32 = 0.36
+priv const STEP_Z: f32 = 0.2
+priv const TREAD_X: f32 = -0.15
+priv const JOINT: f32 = 0.006
 priv const PLATES: f32 = 3.1
 priv const PLATE_SEED: f32 = 53.0
 priv const SWAY_X: f32 = 0.035
 priv const SWAY_Z: f32 = 0.018
 priv const BUBBLE_Z: f32 = 0.48
 priv const BUBBLE_RADIUS: f32 = 0.72
+
+priv struct Wear { pub round: f32, pub cell: f32, pub reach: f32, pub sink: f32, pub sound: f32, pub grain: f32 }
+
+priv const CAST: Wear = Wear { round: 0.03, cell: 0.011, reach: 0.075, sink: 0.008, sound: 0.74, grain: 1.0 }
+priv const BRICK: Wear = Wear { round: 0.012, cell: 0.0065, reach: 0.045, sink: 0.003, sound: 0.86, grain: 1.7 }
 
 priv struct Skin { pub blood: baku.Mat, pub eye: baku.Mat }
 
@@ -34,7 +45,7 @@ priv fn freeze(s: baku.Scene, source: baku.Obj, name: str, x: f32, z: f32, mat: 
     let _ = s.mesh(name, m.positions, points)?.smooth(180.0)?.at(x, 0.0, z)?.mat(mat)?
 }
 
-priv fn chalk(s: baku.Scene) -> baku.Mat needs { baku.Baku } fails { baku.BaError } {
+priv fn chalk(s: baku.Scene, round: f32) -> baku.Mat needs { baku.Baku } fails { baku.BaError } {
     let g = s.graph("Cast plaster")?
     let at = g.tex_coord()?
     let cloud = g.noise(1.6, 6.0, 0.6)?.input("vector", at, "object")?
@@ -48,7 +59,7 @@ priv fn chalk(s: baku.Scene) -> baku.Mat needs { baku.Baku } fails { baku.BaErro
     let gap = g.math("SUBTRACT")?.input("Value", size, "result")?.input("Value_001", cell, "distance")?
     let pore = g.map_range(0.0, 0.08, 0.0, 1.0, true)?.input("value", gap, "value")?
     let height = g.math("MULTIPLY_ADD")?.input("Value", pore, "result")?.float("Value_001", -0.6)?.input("Value_002", grain, "fac")?
-    let worn = g.bevel_node(0.03, 8)?
+    let worn = g.bevel_node(round, 8)?
     let bump = g.bump(0.45, 0.025)?.input("height", height, "value")?.input("normal", worn, "normal")?
     let _ = g.bsdf().input("base_color", ramp, "color")?.input("normal", bump, "normal")?.float("roughness", 0.92)?.float("specular_ior_level", 0.25)?
     g.mat
@@ -75,8 +86,8 @@ priv fn lumps(p: [f32; 3]) -> f32 {
     total
 }
 
-priv fn block(s: baku.Scene, name: str, size: [f32; 3], at: [f32; 3], mat: baku.Mat) needs { baku.Baku } fails { baku.BaError } {
-    let rough = s.rounded_box("$name cast", size[0], size[1], size[2], 0.03, 4)?.remesh(0.011)?
+priv fn block(s: baku.Scene, name: str, size: [f32; 3], at: [f32; 3], wear: Wear, mat: baku.Mat) needs { baku.Baku } fails { baku.BaError } {
+    let rough = s.rounded_box("$name cast", size[0], size[1], size[2], wear.round, 4)?.remesh(wear.cell)?
     let m = rough.read_evaluated_mesh()?
     let points: Vec<u32> = []
     for corner in m.triangles { points.push(m.corner_points[corner.to_u64()]) }
@@ -84,12 +95,14 @@ priv fn block(s: baku.Scene, name: str, size: [f32; 3], at: [f32; 3], mat: baku.
     for i in 0u64..(m.positions.len() / 3u64) {
         let p: [f32; 3] = [m.positions[i * 3u64], m.positions[i * 3u64 + 1u64], m.positions[i * 3u64 + 2u64]]
         let near: [f32; 3] = [0.0, 0.0, 0.0]
-        for axis in 0u64..3u64 { near[axis] = (1.0 - (size[axis] * 0.5 - p[axis].abs()) / 0.075).max(0.0).min(1.0) }
+        for axis in 0u64..3u64 { near[axis] = (1.0 - (size[axis] * 0.5 - p[axis].abs()) / wear.reach).max(0.0).min(1.0) }
         let edge = (near[0] * near[1]).max(near[1] * near[2]).max(near[2] * near[0])
         let x = p[0] + at[0] * 3.0
         let q: [f32; 3] = [0.64 * x + 0.77 * p[1], 0.48 * p[2] - 0.67 * x + 0.56 * p[1], 0.86 * p[2] + 0.38 * x - 0.32 * p[1]]
-        let chip = (lumps([q[0] * 5.3, q[1] * 5.3, q[2] * 5.3]) + 0.4 * lumps([q[0] * 17.0, q[1] * 17.0, q[2] * 17.0]) - 0.74).max(0.0)
-        let cut = edge * (0.008 + 0.13 * chip)
+        let coarse = 5.3 * wear.grain
+        let fine = 17.0 * wear.grain
+        let chip = (lumps([q[0] * coarse, q[1] * coarse, q[2] * coarse]) + 0.4 * lumps([q[0] * fine, q[1] * fine, q[2] * fine]) - wear.sound).max(0.0)
+        let cut = edge * (wear.sink + 0.13 * chip)
         for axis in 0u64..3u64 {
             let side: f32 = if p[axis] > 0.0 { 1.0 } else { -1.0 }
             positions.push(p[axis] - side * near[axis] * cut)
@@ -110,17 +123,17 @@ priv fn climb(s: baku.Scene, shot: str, offset: u32) needs { baku.Baku } fails {
     let body = actor.part("Body")?
     let eyes = actor.part("Eyes")?
     let skin = skins(s)?
-    let plaster = chalk(s)?
+    let plaster = chalk(s, CAST.round)?
     if shot == "climb_hero" {
         climber(s, body, eyes, skin, "0", CLIMB_RIGHT, offset, 0.0, 0.62)?
-        block(s, "Block", [0.72, 1.0, 1.42], [0.36, 0.14, 0.7], plaster)?
+        block(s, "Block", [0.72, 1.0, 1.42], [0.36, 0.14, 0.7], CAST, plaster)?
     } else {
         for i in 0u32..4u32 {
             let x = (i.to_f32() - 1.5) * 2.2
             let frame = i * 4u32
             climber(s, body, eyes, skin, "right $i", CLIMB_RIGHT, frame + offset, x - 0.25, 0.42 + frame.to_f32() * CLIMB_SPEED)?
             climber(s, body, eyes, skin, "left $i", CLIMB_LEFT, frame + 2u32 + offset, x + 0.25, 0.42 + (frame + 2u32).to_f32() * CLIMB_SPEED)?
-            block(s, "Block $i", [0.5, 0.62, 1.7], [x, 0.06, 0.83], plaster)?
+            block(s, "Block $i", [0.5, 0.62, 1.7], [x, 0.06, 0.83], CAST, plaster)?
         }
     }
     body.hide()?
@@ -450,6 +463,57 @@ priv fn blocker(s: baku.Scene, shot: str, offset: u32) needs { baku.Baku } fails
     s.shot(baku.Shot { frame: 0, name: shot.clone(), camera })?
 }
 
+priv fn staircase(s: baku.Scene, name: str, x: f32, heading: f32, stand: u32, courses: u32, run: u32, mat: baku.Mat) needs { baku.Baku } fails { baku.BaError } {
+    for course in 0u32..courses {
+        let from = course
+        while from < run {
+            let halves: u32 = if run - from > 1u32 { 2u32 } else { 1u32 }
+            let length = halves.to_f32() * STEP_X
+            let middle = TREAD_X + (from.to_f32() - stand.to_f32()) * STEP_X + length * 0.5
+            block(s, "Brick $name $course $from", [length - JOINT, 0.6, STEP_Z - JOINT], [x + heading * middle, 0.09, (course.to_f32() + 0.5) * STEP_Z - JOINT * 0.5], BRICK, mat)?
+            from = from + halves
+        }
+    }
+}
+
+priv fn builder(s: baku.Scene, shot: str, offset: u32) needs { baku.Baku } fails { baku.BaError } {
+    let actor = s.import_blend("build/droplet-film.blend")?
+    let body = actor.part("Body")?
+    let eyes = actor.part("Eyes")?
+    let bead = s.material("Builder eye", baku.Pbr { base_color: [0.002, 0.0015, 0.002], roughness: 0.05, specular: 0.12 })?
+    let skin = Skin { blood: skins(s)?.blood, eye: bead }
+    let plaster = chalk(s, BRICK.round)?
+    if shot == "build_hero" {
+        s.frame(BUILD_RIGHT + offset)?
+        freeze(s, body, "Body 0", 0.0, 2.0 * STEP_Z, skin.blood)?
+        freeze(s, eyes, "Eyes 0", 0.0, 2.0 * STEP_Z, skin.eye)?
+        staircase(s, "0", 0.0, 1.0, 1u32, 5u32, 6u32, plaster)?
+    } else {
+        for i in 0u32..8u32 {
+            let right = i < 4u32
+            let heading: f32 = if right { 1.0 } else { -1.0 }
+            let x = (i.to_f32() - 3.5) * 1.34 - heading * 0.39
+            s.frame((if right { BUILD_RIGHT } else { BUILD_LEFT }) + (i * 2u32 + offset) % CYCLE)?
+            freeze(s, body, "Body $i", x, STEP_Z, skin.blood)?
+            freeze(s, eyes, "Eyes $i", x, STEP_Z, skin.eye)?
+            staircase(s, "$i", x, heading, 0u32, 3u32, 3u32, plaster)?
+        }
+    }
+    body.hide()?
+    eyes.hide()?
+    studio(s)?
+    s.color_config(baku.ColorConfig { view_transform: "AgX", look: "AgX - Medium High Contrast", exposure: if shot == "build_hero" { -0.05 } else { 0.25 }, gamma: 1.0 })?
+    let camera = if shot == "build_hero" {
+        let _ = s.light(baku.area(620.0, 2.6).at(-4.2, -3.2, 4.6).look_at(0.2, 0.0, 0.8).temperature(5600.0))?.hide_from_camera()?.ray_visibility(4u32)?
+        let _ = s.light(baku.spot(450.0, 0.5, 0.6).at(-2.0, -0.7, 5.6).look_at(0.5, 0.05, 0.4).temperature(4600.0))?.hide_from_camera()?.ray_visibility(2u32)?
+        baku.camera(85.0).at(0.95, -6.0, 2.85).look_at(0.53, 0.0, 0.66)
+    } else {
+        let _ = s.light(baku.area(26000.0, 14.0).at(-29.0, -22.0, 28.0).look_at(0.0, 0.0, 0.6).temperature(5600.0))?.hide_from_camera()?.ray_visibility(4u32)?
+        baku.camera(85.0).at(0.0, -25.6, 8.6).look_at(0.0, 0.0, 0.58)
+    }
+    s.shot(baku.Shot { frame: 0, name: shot.clone(), camera })?
+}
+
 priv fn room(s: baku.Scene) needs { baku.Baku } fails { baku.BaError } {
     let plaster = s.material("Plaster", baku.Pbr { base_color: baku.srgb(0.88, 0.86, 0.82), roughness: 0.9 }.noise(14.0, 0.05))?
     let _ = s.rounded_box("Ledge", 40.0, 3.0, 9.0, 0.06, 5)?.at(0.0, 0.7, -4.5)?.mat(plaster)?
@@ -465,6 +529,7 @@ pub fn run(s: baku.Scene) needs { baku.Baku } fails { baku.BaError } {
     if shot == "float_hero" || shot == "float_strip" { return float(s, shot, baku.arg_u32("frame", 0u32))? }
     if shot == "bomb_hero" || shot == "bomb_strip" { return bomb(s, shot, baku.arg_u32("frame", if shot == "bomb_hero" { 12u32 } else { 0u32 }))? }
     if shot == "block_hero" || shot == "block_strip" { return blocker(s, shot, baku.arg_u32("frame", 0u32))? }
+    if shot == "build_hero" || shot == "build_strip" { return builder(s, shot, baku.arg_u32("frame", if shot == "build_hero" { 10u32 } else { 0u32 }))? }
     let actor = s.import_blend("build/droplet-film.blend")?
     let body = actor.part("Body")?
     let eyes = actor.part("Eyes")?

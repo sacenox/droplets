@@ -44,7 +44,19 @@ BLOCK = "block"
 BLOCK_STANCE = 0.15
 BLOCK_SPLAY = 10
 BLOCK_WIDTH = (0.95, 1.15)
-FILM_START = {"climb.right": 32, "climb.left": 64, "float.right": 96, "float.left": 128, BOMB: 160, BLOCK: 192}
+BUILDING = {"build.right": 1, "build.left": -1}
+BUILD_STEP_X = 0.36
+BUILD_STEP_Z = 0.20
+BUILD_RISER_X = 0.21
+BUILD_LEAD = (5, 5.75, 10)
+BUILD_TRAIL = (10, 10, 16)
+BUILD_LIFT = 0.05
+BUILD_PIVOT = 0.30
+BUILD_ADVANCE = ((0, 0.0), (3, 0.0), (5, 0.0), (7, 0.045), (10, 0.175), (12, 0.285), (14, 0.345))
+BUILD_RISE = ((0, 0.03), (3, 0.016), (5, 0.04), (7, 0.085), (10, 0.13), (12, 0.205), (14, 0.24))
+BUILD_NOD = ((0, 4), (3, 21), (5, 7), (7, -1), (10, 7), (13, 9))
+BUILD_SQUASH = ((0, 0.05), (3, 0.50), (5, 0.05), (7, -0.20), (10, 0.12), (12, -0.15), (14, 0.05))
+FILM_START = {"climb.right": 32, "climb.left": 64, "float.right": 96, "float.left": 128, BOMB: 160, BLOCK: 192, "build.right": 224, "build.left": 256}
 TRIANGLES = {"film": 40000, "game": 2600}
 VOXEL = 0.011
 
@@ -403,6 +415,55 @@ def block_pose(phase):
     return pose, 0.085 - 0.02 * math.cos(2 * beat)
 
 
+def cyclic(keys, frame, advance=0.0):
+    cycle, frame = divmod(frame, CYCLE)
+    points = [(k + CYCLE * turn, v + advance * turn) for turn in (-1, 0, 1, 2) for k, v in keys]
+    i = max(n for n, (k, _) in enumerate(points) if k <= frame)
+    before, (start, a), (end, b), after = points[i - 1:i + 3]
+    span = end - start
+    t = (frame - start) / span
+    leave = (b - before[1]) / (end - before[0]) * span
+    arrive = (after[1] - a) / (after[0] - start) * span
+    curve = a + leave * t + (3 * (b - a) - 2 * leave - arrive) * t ** 2 + (2 * (a - b) + leave + arrive) * t ** 3
+    return curve + advance * cycle
+
+
+def build_foot(frame, swing):
+    lift, push, land = swing
+    t = min(max((frame - lift) / (land - lift), 0.0), 1.0)
+    reach = BUILD_STEP_X * smoothstep(push, land, frame)
+    height = BUILD_STEP_Z * smoothstep(0, 0.45, t) + BUILD_LIFT * math.sin(math.pi * t)
+    return Vector((reach, 0, height)), -18 * math.sin(math.pi * t) ** 2
+
+
+def build_pose(progress):
+    frame = progress * CYCLE
+    yaw = Quaternion((0, 0, 1), FACING_YAW)
+    into = yaw.inverted()
+    travel = into @ Vector((1, 0, 0))
+
+    def nod(delay):
+        return cyclic(BUILD_NOD, frame - delay)
+
+    def speed(delay):
+        return cyclic(BUILD_ADVANCE, frame - delay + 0.5, BUILD_STEP_X) - cyclic(BUILD_ADVANCE, frame - delay - 0.5, BUILD_STEP_X)
+
+    root = Vector((cyclic(BUILD_ADVANCE, frame, BUILD_STEP_X), 0, BUILD_STEP_Z * progress))
+    lean = nod(0)
+    crouch = Vector((0, 0, cyclic(BUILD_RISE, frame, BUILD_STEP_Z) - root.z))
+    pose = {
+        "root": (yaw, root),
+        "body": (tilt(travel, lean), crouch - travel * (BUILD_PIVOT * math.sin(math.radians(lean)))),
+    }
+    for i, (rest, drag) in enumerate(((4, 60), (8, 110), (12, 170))):
+        whip = 0.45 * (nod(0.9 * (i + 1)) - nod(0.9 * i))
+        pose[f"tip{i + 1}"] = (tilt(travel, whip - rest - drag * speed(0.8 * (i + 1))), Vector())
+    for name, swing in (("foot.L", BUILD_LEAD), ("foot.R", BUILD_TRAIL)):
+        offset, pitch = build_foot(frame, swing)
+        pose[name] = (tilt(travel, pitch), into @ (offset - root))
+    return pose, cyclic(BUILD_SQUASH, frame)
+
+
 def mirrored(pose):
     swap = {"foot.L": "foot.R", "foot.R": "foot.L"}
     return {
@@ -414,6 +475,9 @@ def mirrored(pose):
 def clip_pose(name, progress):
     if name == BOMB:
         return bomb_pose(progress)
+    if name in BUILDING:
+        pose, squash = build_pose(progress)
+        return (pose if BUILDING[name] > 0 else mirrored(pose)), squash, 0.0
     phase = progress % 1
     if name == BLOCK:
         return *block_pose(phase), 0.0
@@ -436,7 +500,7 @@ def play(armature, meshes, name):
 
 
 def animate(armature, meshes, starts):
-    clips = (*FACING, *CLIMBING, *FLOATING, BOMB, BLOCK)
+    clips = (*FACING, *CLIMBING, *FLOATING, BOMB, BLOCK, *BUILDING)
     for name in clips:
         action = bpy.data.actions.new(name)
         action.use_fake_user = True
@@ -604,6 +668,47 @@ def check_block(armature, meshes):
     play(armature, meshes, "walk.right")
 
 
+def check_build(armature, meshes):
+    body = meshes[0]
+    for name, heading in BUILDING.items():
+        play(armature, meshes, name)
+        soles = {side: [v.index for v in body.data.vertices if v.co.z < 0.004 and v.co.x * side > 0] for side in (1, -1)}
+        stands = (("trail", -heading, 0, 10, 0.0), ("lead", heading, 0, 5, 0.0), ("lead", heading, 10, 6, BUILD_STEP_Z))
+        worst = {(foot, first): slide(body, side, Vector(), first, frames)[1] for foot, side, first, frames, _ in stands}
+        heights = {0.0: [], BUILD_STEP_Z: []}
+        shapes, floor, tread = [], math.inf, math.inf
+        for frame in range(CYCLE + 1):
+            bpy.context.scene.frame_set(frame)
+            points = posed(body)
+            shapes.append(points + posed(meshes[1]))
+            for _, side, first, frames, step in stands:
+                if first <= frame <= first + frames:
+                    heights[step] += [points[i].z for i in soles[side]]
+            floor = min(floor, min(p.z for p in points))
+            tread = min(tread, min((p.z for p in points if p.x * heading > BUILD_RISER_X + 0.015), default=math.inf))
+        stride = Vector((heading * BUILD_STEP_X, 0, BUILD_STEP_Z))
+        seam = max((p + stride - q).length for p, q in zip(shapes[0], shapes[-1]))
+        low, high = heights[0.0], heights[BUILD_STEP_Z]
+        clip = max(BUILD_STEP_Z - tread, 0.0)
+        print(
+            f"{name}: planted feet slide trail {worst['trail', 0]:.4f}, lead {worst['lead', 0]:.4f} then {worst['lead', 10]:.4f}, "
+            f"sole height {min(low):.4f} to {max(low):.4f} on step 0 and {min(high):.4f} to {max(high):.4f} on step 1, "
+            f"lowest point {floor:.4f}, deepest riser clip {clip:.4f}, step seam delta {seam:.6f}"
+        )
+        if seam >= 0.001:
+            raise RuntimeError(f"{name} jumps {seam:.6f} units between frame {CYCLE} and the next step. Make build_pose advance by one step per cycle.")
+        if max(worst.values()) >= 0.01:
+            raise RuntimeError(f"{name} planted foot slides {max(worst.values()):.4f} units. Hold build_foot still outside BUILD_LEAD and BUILD_TRAIL.")
+        for step, reached in heights.items():
+            if min(reached) < step - 0.008 or max(reached) > step + 0.012:
+                raise RuntimeError(f"{name} soles span {min(reached):.4f} to {max(reached):.4f} on the step at {step:.2f}. Plant build_foot on the step top.")
+        if floor < -0.012:
+            raise RuntimeError(f"{name} sinks to {floor:.4f} below step 0. Raise build_foot or BUILD_RISE.")
+        if tread < BUILD_STEP_Z - 0.015:
+            raise RuntimeError(f"{name} cuts {clip:.4f} units into the next brick. Raise BUILD_LIFT or BUILD_RISE.")
+    play(armature, meshes, "walk.right")
+
+
 def main():
     detail, path = sys.argv[sys.argv.index("--") + 1:]
     bpy.ops.wm.read_factory_settings(use_empty=True)
@@ -630,6 +735,7 @@ def main():
     check_float(armature, meshes)
     check_bomb(armature, meshes)
     check_block(armature, meshes)
+    check_build(armature, meshes)
     scene.frame_set(0)
     if path.endswith(".glb"):
         for owner in owners(armature, meshes):
