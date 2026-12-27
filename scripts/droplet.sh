@@ -7,13 +7,15 @@ build() {
 }
 build film build/droplet-film.blend
 build game web/models/droplet.glb
-for shot in hero strip crowd climb_hero climb_strip; do
+for shot in hero strip crowd climb_hero climb_strip float_hero float_strip; do
   case $shot in
     hero) size=720x720 out=hero ;;
     strip) size=1600x320 out=strip ;;
     crowd) size=1280x720 out=crowd ;;
     climb_hero) size=720x720 out=climb-hero ;;
     climb_strip) size=1600x480 out=climb-strip ;;
+    float_hero) size=720x720 out=float-hero ;;
+    float_strip) size=1600x480 out=float-strip ;;
   esac
   scripts/baku.sh run ./art/droplet/look/ --render "build/$out.png" --size "$size" --spp 64 --device GPU --no-qa -- "shot=$shot"
 done

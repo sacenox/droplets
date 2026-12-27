@@ -26,7 +26,15 @@ CLIMB_PEEL = 0.12
 CLIMB_SPLAY = 14
 CLIMB_SPREAD = 0.135
 SOLE = Vector((0.111, -0.040, 0.0))
-FILM_START = {"climb.right": 32, "climb.left": 64}
+FLOATING = {"float.right": 1, "float.left": -1}
+FLOAT_YAW = math.radians(27)
+FLOAT_DROOP = 42
+FLOAT_SPLAY = 12
+FLOAT_HIP = Vector((0.0, 0.0, 0.09))
+BUBBLE_CENTER = Vector((0.0, 0.0, 0.48))
+BUBBLE_RADIUS = 0.72
+BUBBLE_CLEARANCE = 0.10
+FILM_START = {"climb.right": 32, "climb.left": 64, "float.right": 96, "float.left": 128}
 TRIANGLES = {"film": 40000, "game": 2600}
 VOXEL = 0.011
 
@@ -283,6 +291,29 @@ def climb_pose(phase):
     return pose, 0.25 * math.cos(beat - 0.45)
 
 
+def float_pose(phase):
+    beat = math.tau * phase
+    yaw = Quaternion((0, 0, 1), FLOAT_YAW)
+    right = yaw.inverted() @ Vector((1, 0, 0))
+    front = Vector((0, -1, 0))
+
+    def lag(delay):
+        return math.sin(beat - delay)
+
+    pose = {
+        "root": (yaw, Vector((0.035 * lag(0), 0, 0.018 * lag(math.pi / 2)))),
+        "body": (tilt(right, 6 * lag(0.7)) @ tilt(front, 1.5 * lag(1.6)), Vector((0, 0, 0.008 * lag(2.2)))),
+    }
+    for i, (rest, swing) in enumerate(((3, 2.5), (6, 4.5), (9, 7))):
+        pose[f"tip{i + 1}"] = (tilt(right, -rest + swing * lag(1.4 + 0.6 * i)) @ tilt(front, 0.4 * swing * lag(2.2 + 0.6 * i)), Vector())
+    for name, side, delay in (("foot.L", 1, 0.5), ("foot.R", -1, 0.5 + math.pi)):
+        kick = lag(delay)
+        splay = Quaternion((0, 0, 1), math.radians(side * FLOAT_SPLAY))
+        turn = splay @ tilt(front, FLOAT_DROOP - 7 * lag(delay + 0.5))
+        pose[name] = (turn, FLOAT_HIP - turn @ FLOAT_HIP + Vector((0, -0.018 * kick, -0.056 + 0.006 * kick)))
+    return pose, 0.08 * lag(1.1)
+
+
 def mirrored(pose):
     swap = {"foot.L": "foot.R", "foot.R": "foot.L"}
     return {
@@ -294,8 +325,9 @@ def mirrored(pose):
 def clip_pose(name, phase):
     if name in FACING:
         return walk_pose(phase, FACING[name])
-    pose, squash = climb_pose(phase)
-    return (pose if CLIMBING[name] > 0 else mirrored(pose)), squash
+    headings, posing = (CLIMBING, climb_pose) if name in CLIMBING else (FLOATING, float_pose)
+    pose, squash = posing(phase)
+    return (pose if headings[name] > 0 else mirrored(pose)), squash
 
 
 def owners(armature, meshes):
@@ -310,7 +342,7 @@ def play(armature, meshes, name):
 
 
 def animate(armature, meshes, starts):
-    clips = (*FACING, *CLIMBING)
+    clips = (*FACING, *CLIMBING, *FLOATING)
     for name in clips:
         action = bpy.data.actions.new(name)
         action.use_fake_user = True
@@ -388,6 +420,21 @@ def check_climb(armature, meshes):
     play(armature, meshes, "walk.right")
 
 
+def check_float(armature, meshes):
+    for name in FLOATING:
+        play(armature, meshes, name)
+        tightest = math.inf
+        for frame in range(CYCLE + 1):
+            bpy.context.scene.frame_set(frame)
+            center = armature.matrix_world @ armature.pose.bones["root"].head + BUBBLE_CENTER
+            reach = max((p - center).length for mesh in meshes for p in posed(mesh))
+            tightest = min(tightest, BUBBLE_RADIUS - reach)
+        print(f"{name}: minimum bubble clearance {tightest:.4f}")
+        if tightest < BUBBLE_CLEARANCE:
+            raise RuntimeError(f"{name} comes within {tightest:.4f} units of the bubble. Reduce the swing in float_pose.")
+    play(armature, meshes, "walk.right")
+
+
 def main():
     detail, path = sys.argv[sys.argv.index("--") + 1:]
     bpy.ops.wm.read_factory_settings(use_empty=True)
@@ -411,6 +458,7 @@ def main():
     if worst > 0.01:
         raise RuntimeError(f"Planted foot slides {worst:.4f} units. Match foot_path to STRIDE.")
     check_climb(armature, meshes)
+    check_float(armature, meshes)
     scene.frame_set(0)
     if path.endswith(".glb"):
         bpy.ops.export_scene.gltf(

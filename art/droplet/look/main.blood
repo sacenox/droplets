@@ -4,6 +4,12 @@ priv const CYCLE: u32 = 16
 priv const CLIMB_RIGHT: u32 = 32
 priv const CLIMB_LEFT: u32 = 64
 priv const CLIMB_SPEED: f32 = 0.0225
+priv const FLOAT_RIGHT: u32 = 96
+priv const FLOAT_LEFT: u32 = 128
+priv const SWAY_X: f32 = 0.035
+priv const SWAY_Z: f32 = 0.018
+priv const BUBBLE_Z: f32 = 0.48
+priv const BUBBLE_RADIUS: f32 = 0.72
 
 priv struct Skin { pub blood: baku.Mat, pub eye: baku.Mat }
 
@@ -125,6 +131,92 @@ priv fn climb(s: baku.Scene, shot: str, offset: u32) needs { baku.Baku } fails {
     s.shot(baku.Shot { frame: 0, name: shot.clone(), camera })?
 }
 
+priv fn trowelled(s: baku.Scene) -> baku.Mat needs { baku.Baku } fails { baku.BaError } {
+    let g = s.graph("Trowelled plaster")?
+    let at = g.tex_coord()?
+    let cloud = g.noise(0.9, 6.0, 0.6)?.input("vector", at, "object")?
+    let grain = g.noise(9.0, 10.0, 0.66)?.input("vector", at, "object")?
+    let ramp = g.color_ramp([
+        baku.RampStop { pos: 0.3, color: [0.70, 0.655, 0.585, 1.0] }
+        baku.RampStop { pos: 0.7, color: [0.83, 0.795, 0.735, 1.0] }
+    ])?.input("fac", cloud, "fac")?
+    let warp = g.mix_color("LINEAR_LIGHT", 0.16)?.input("a", at, "object")?.input("b", g.noise(2.6, 8.0, 0.62)?.input("vector", at, "object")?, "color")?
+    let seam = g.voronoi(0.8, "DISTANCE_TO_EDGE")?.input("vector", warp, "result")?
+    let patch = g.map_range(0.52, 0.66, 0.0, 0.011, true)?.input("value", cloud, "fac")?
+    let gap = g.math("SUBTRACT")?.input("Value", patch, "result")?.input("Value_001", seam, "distance")?
+    let crack = g.map_range(0.0, 0.008, 0.0, 1.0, true)?.input("value", gap, "value")?
+    let colour = g.mix_color("MIX", 0.5)?.vec("b", [0.56, 0.51, 0.445])?.input("a", ramp, "color")?.input("factor", crack, "result")?
+    let depth = g.node("separate_xyz")?.input("vector", at, "object")?
+    let lit = g.map_range(-18.0, -3.5, 0.12, 1.0, true)?.input("value", depth, "y")?
+    let pool = g.mix_color("MULTIPLY", 1.0)?.input("a", colour, "result")?.input("b", lit, "result")?
+    let height = g.math("MULTIPLY_ADD")?.input("Value", crack, "result")?.float("Value_001", -0.35)?.input("Value_002", grain, "fac")?
+    let bump = g.bump(0.7, 0.05)?.input("height", height, "value")?
+    let _ = g.bsdf().input("base_color", pool, "result")?.input("normal", bump, "normal")?.float("roughness", 0.95)?.float("specular_ior_level", 0.15)?
+    g.mat
+}
+
+priv fn bubble_glass(s: baku.Scene) -> baku.Mat needs { baku.Baku } fails { baku.BaError } {
+    let g = s.graph("Bubble glass")?
+    let shine = g.principled()?.vec("base_color", [1.0, 1.0, 1.0])?.float("metallic", 1.0)?.float("roughness", 0.015)?
+    let edge = g.layer_weight(0.5)?
+    let graze = g.math("POWER")?.input("Value", edge, "facing")?.float("Value_001", 4.0)?
+    let mirror = g.map_range(0.0, 1.0, 0.03, 0.8, true)?.input("value", graze, "value")?
+    let seen = g.math("SUBTRACT")?.float("Value", 1.0)?.input("Value_001", g.light_path()?, "is_shadow_ray")?
+    let fac = g.math("MULTIPLY")?.input("Value", mirror, "result")?.input("Value_001", seen, "value")?
+    let wall = g.color_ramp([
+        baku.RampStop { pos: 0.5, color: [0.992, 0.996, 0.994, 1.0] }
+        baku.RampStop { pos: 0.82, color: [0.86, 0.885, 0.87, 1.0] }
+        baku.RampStop { pos: 0.97, color: [0.42, 0.47, 0.45, 1.0] }
+    ])?.input("fac", edge, "facing")?
+    let clear = g.transparent([1.0, 1.0, 1.0])?.input("color", wall, "color")?
+    let mix = g.mix_shader(0.1)?.input("fac", fac, "value")?.input("closure1", clear, "BSDF")?.input("closure2", shine, "BSDF")?
+    let _ = g.output("surface", mix, "closure")?
+    g.mat
+}
+
+priv fn floater(s: baku.Scene, body: baku.Obj, eyes: baku.Obj, skin: Skin, glass: baku.Mat, name: str, clip: u32, frame: u32, x: f32, z: f32) needs { baku.Baku } fails { baku.BaError } {
+    let step = frame % CYCLE
+    s.frame(clip + step)?
+    freeze(s, body, "Body $name", x, z, skin.blood)?
+    freeze(s, eyes, "Eyes $name", x, z, skin.eye)?
+    let beat = step.to_f32() / CYCLE.to_f32() * 6.2831853
+    let heading: f32 = if clip == FLOAT_LEFT { -1.0 } else { 1.0 }
+    let _ = s.sphere("Bubble $name", BUBBLE_RADIUS, 160)?.smooth(180.0)?.at(x + heading * SWAY_X * beat.sin(), 0.0, z + BUBBLE_Z - SWAY_Z * beat.cos())?.mat(glass)?
+}
+
+priv fn float(s: baku.Scene, shot: str, offset: u32) needs { baku.Baku } fails { baku.BaError } {
+    let actor = s.import_blend("build/droplet-film.blend")?
+    let body = actor.part("Body")?
+    let eyes = actor.part("Eyes")?
+    let bead = s.material("Floater eye", baku.Pbr { base_color: [0.002, 0.0015, 0.002], roughness: 0.05, specular: 0.12 })?
+    let skin = Skin { blood: skins(s)?.blood, eye: bead }
+    let glass = bubble_glass(s)?
+    if shot == "float_hero" {
+        floater(s, body, eyes, skin, glass, "0", FLOAT_RIGHT, offset, 0.0, 0.62)?
+    } else {
+        for i in 0u32..8u32 {
+            let clip = if i < 4u32 { FLOAT_RIGHT } else { FLOAT_LEFT }
+            floater(s, body, eyes, skin, glass, "$i", clip, i * 2u32 + offset, (i.to_f32() - 3.5) * 1.6, 1.6 - (i % 4u32).to_f32() * 0.36)?
+        }
+    }
+    body.hide()?
+    eyes.hide()?
+    let _ = s.plane("Floor", 240.0, 240.0)?.mat(trowelled(s)?)?
+    s.sky(0.2, 0.205, 0.215)?
+    s.color_config(baku.ColorConfig { view_transform: "AgX", look: "AgX - Medium High Contrast", exposure: 0.5, gamma: 1.0 })?
+    let _ = s.light(baku.sun(3.3, 0.25).at(-3.6, -2.0, 5.4).look_at(0.0, 0.0, 0.0).temperature(4900.0))?.ray_visibility(58u32)?
+    let camera = if shot == "float_hero" {
+        let _ = s.light(baku.area(520.0, 2.6).at(-4.2, 0.4, 4.2).look_at(0.0, 0.0, 1.1).temperature(5600.0))?.hide_from_camera()?.ray_visibility(4u32)?
+        let _ = s.light(baku.area(420.0, 1.5).at(-3.8, 6.9, 2.7).look_at(0.0, 0.0, 1.1))?.hide_from_camera()?.ray_visibility(4u32)?
+        baku.camera(85.0).at(0.0, -5.3, 2.5).look_at(0.04, 0.0, 0.92)
+    } else {
+        let _ = s.light(baku.area(26000.0, 18.0).at(-29.0, 3.0, 21.0).look_at(0.0, 0.0, 1.1).temperature(5600.0))?.hide_from_camera()?.ray_visibility(4u32)?
+        let _ = s.light(baku.area(23000.0, 11.0).at(-28.5, 51.6, 13.0).look_at(0.0, 0.0, 1.1))?.hide_from_camera()?.ray_visibility(4u32)?
+        baku.camera(85.0).at(0.0, -29.5, 11.0).look_at(0.0, 0.0, 1.35)
+    }
+    s.shot(baku.Shot { frame: 0, name: shot.clone(), camera })?
+}
+
 priv fn room(s: baku.Scene) needs { baku.Baku } fails { baku.BaError } {
     let plaster = s.material("Plaster", baku.Pbr { base_color: baku.srgb(0.88, 0.86, 0.82), roughness: 0.9 }.noise(14.0, 0.05))?
     let _ = s.rounded_box("Ledge", 40.0, 3.0, 9.0, 0.06, 5)?.at(0.0, 0.7, -4.5)?.mat(plaster)?
@@ -137,6 +229,7 @@ priv fn room(s: baku.Scene) needs { baku.Baku } fails { baku.BaError } {
 pub fn run(s: baku.Scene) needs { baku.Baku } fails { baku.BaError } {
     let shot = baku.arg_str("shot", "strip")
     if shot == "climb_hero" || shot == "climb_strip" { return climb(s, shot, baku.arg_u32("frame", if shot == "climb_hero" { 9u32 } else { 0u32 }))? }
+    if shot == "float_hero" || shot == "float_strip" { return float(s, shot, baku.arg_u32("frame", 0u32))? }
     let actor = s.import_blend("build/droplet-film.blend")?
     let body = actor.part("Body")?
     let eyes = actor.part("Eyes")?
