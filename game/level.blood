@@ -1,0 +1,53 @@
+namespace droplets
+
+pub const LEVEL_JUST_DIG: u32 = 0
+pub const LEVEL_ONLY_FLOATERS: u32 = 1
+pub const LEVEL_COUNT: u32 = 2
+pub const LEVEL_TIME_TICKS: u32 = 18000
+
+@repr(C)
+pub struct Level {
+    pub id: u32
+    pub spawn_x: i32
+    pub spawn_y: i32
+    pub exit_x: i32
+    pub exit_y: i32
+    pub total_to_spawn: u32
+    pub save_target: u32
+    pub min_rate: i32
+    pub release_rate: i32
+    pub time_limit_ticks: u32
+    pub skills: [u32; 8]
+}
+
+pub fn level_spec(level: u32) -> Level {
+    if level % LEVEL_COUNT == LEVEL_ONLY_FLOATERS {
+        Level {
+            id: LEVEL_ONLY_FLOATERS
+            spawn_x: -5900
+            spawn_y: 1600
+            exit_x: 5400
+            exit_y: -2770
+            total_to_spawn: 10
+            save_target: 1
+            min_rate: 50
+            release_rate: 50
+            time_limit_ticks: LEVEL_TIME_TICKS
+            skills: [0, 10, 0, 0, 0, 0, 0, 0]
+        }
+    } else {
+        Level {
+            id: LEVEL_JUST_DIG
+            spawn_x: -5900
+            spawn_y: 1600
+            exit_x: 5400
+            exit_y: -1770
+            total_to_spawn: 10
+            save_target: 1
+            min_rate: 50
+            release_rate: 50
+            time_limit_ticks: LEVEL_TIME_TICKS
+            skills: [0, 0, 0, 0, 0, 0, 0, 10]
+        }
+    }
+}

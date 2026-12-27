@@ -1,17 +1,17 @@
 namespace droplets
 
-priv fn test_terrain(preset: u32) -> Terrain {
+priv fn test_terrain(level: u32) -> Terrain {
     let t = Terrain {
         cells: [0u8; 45360]
         dirty: [0u8; 189]
         events: [NO_EVENT; 32]
         event_count: 0
-        preset: 0
+        level: 0
         tick: 0
         solid_initial: 0
         solid_now: 0
     }
-    t.init(preset)
+    t.init(level)
     t
 }
 
@@ -21,7 +21,7 @@ priv fn flat_terrain(floor_cy: i32) -> Terrain {
         dirty: [0u8; 189]
         events: [NO_EVENT; 32]
         event_count: 0
-        preset: 0
+        level: 0
         tick: 0
         solid_initial: 0
         solid_now: 0
@@ -55,13 +55,43 @@ priv fn find_floor(t: Terrain, cx: i32, start_cy: i32, max_drop: i32) -> i32 {
     -1
 }
 
-test "spawn drips from nozzle and lands walking on upper ledge" {
-    let t = test_terrain(0)
-    let d = Droplet.spawned(DEFAULT_SPAWN_X, DEFAULT_SPAWN_Y)
+priv fn load_test_game(level: u32) -> Game needs { std.sys.Fs } fails { ModelError, std.json.Bad, std.sys.IoError } {
+    let model = std.sys.Fs.read("../web/models/droplet.glb")?
+    let rig = Rig.read(model)?
+    let game = Game {
+        rig
+        terrain: test_terrain(level)
+        droplets: [NOBODY; 100]
+        level: 0
+        tick: 0
+        spawn_x: 0
+        spawn_y: 0
+        exit_x: 0
+        exit_y: 0
+        total_to_spawn: 0
+        save_target: 0
+        spawned: 0
+        saved: 0
+        lost: 0
+        spawn_timer: 0
+        release_rate: 50
+        min_rate: 50
+        time_remaining: 0
+        skills: [0; 8]
+        spawning: false
+    }
+    game.reset(level)
+    game
+}
+
+test "spawn drips from nozzle and lands walking cleanly on upper ledge" {
+    let spec = level_spec(LEVEL_JUST_DIG)
+    let t = test_terrain(LEVEL_JUST_DIG)
+    let d = Droplet.spawned(spec.spawn_x, spec.spawn_y)
     for _ in 0..SPAWN_DRIP_STEPS {
         let _ = d.step_terrain(mut t)
     }
-    assert d.action is Action.Walk { x, y } && x > DEFAULT_SPAWN_X && y > 600 && y < 850
+    assert d.action is Action.Walk { x, y } && x > spec.spawn_x && y == 630
 }
 
 test "walker steps up small ledges and reverses at vertical walls" {
@@ -153,7 +183,7 @@ test "floater opens bubble mid-fall and lands safely from fatal height" {
 }
 
 test "digger carves through upper ledge and falls into lower chamber" {
-    let t = test_terrain(1)
+    let t = test_terrain(LEVEL_JUST_DIG)
     let cx = milli_to_cell_x(0)
     let floor = find_floor(t, cx, milli_to_cell_y(1600), 40)
     assert floor > 0
@@ -172,17 +202,21 @@ test "digger carves through upper ledge and falls into lower chamber" {
         if d.action is Action.Fall { .. } { broke_through = true }
     }
     assert broke_through
-    assert !t.is_solid(cx, milli_to_cell_y(300))
-    assert d.action is Action.Walk { y, .. } && y < -1500
+    assert !t.is_solid(cx, milli_to_cell_y(200))
+    assert d.action is Action.Walk { y, .. } && y == -1770
 }
 
 test "digger stops when hitting steel" {
-    let t = test_terrain(2)
-    let sx: i32 = 5600
-    let cx = milli_to_cell_x(sx)
-    let sy = cell_top_milli_y(milli_to_cell_y(-1760))
+    let t = flat_terrain(30)
+    let cx = milli_to_cell_x(0)
+    for cy in 20i32..=30 {
+        for x in (cx - 12)..=(cx + 12) {
+            let _ = t.set_cell(x, cy, Cell.Steel, false)
+        }
+    }
+    let sy = cell_top_milli_y(30)
     let d = Droplet {
-        action: Action.Dig { x: sx, y: sy, wait: 0 }
+        action: Action.Dig { x: 0, y: sy, wait: 0 }
         heading: Heading.Right
         step: 0
         climber: false
@@ -191,7 +225,7 @@ test "digger stops when hitting steel" {
     }
     for _ in 0..20 { let _ = d.step_terrain(mut t) }
     assert d.action is Action.Walk { .. }
-    assert t.cell_at(cx, milli_to_cell_y(-2000)) == Cell.Steel
+    assert t.cell_at(cx, 28) == Cell.Steel
 }
 
 test "builder lays bricks into terrain and bomber craters them" {
@@ -253,34 +287,80 @@ test "climber scales vertical wall and steps onto top ledge" {
     assert d.action is Action.Walk { y, .. } && y >= cell_top_milli_y(45)
 }
 
-test "game spawns droplets, blockers reverse walkers, and exit saves them" {
+test "level 1 just dig enforces digger quota and saves all 10 droplets through one shaft" {
     provide { std.sys.Host } {
-        let model = std.sys.Fs.read("../web/models/droplet.glb")?
-        let t = test_terrain(0)
-        let rig = Rig.read(model)?
-        let game = Game {
-            rig
-            terrain: t
-            droplets: [NOBODY; 100]
-            tick: 0
-            spawn_x: DEFAULT_SPAWN_X
-            spawn_y: DEFAULT_SPAWN_Y
-            exit_x: DEFAULT_EXIT_X
-            exit_y: DEFAULT_EXIT_Y
-            total_to_spawn: 3
-            spawned: 0
-            saved: 0
-            lost: 0
-            spawn_timer: 0
-            release_rate: 50
-            min_rate: 50
-            spawning: true
+        let game = load_test_game(LEVEL_JUST_DIG)?
+        assert game.total_to_spawn == 10
+        assert game.save_target == 1
+        assert game.skill_count(8) == 10
+        assert game.skill_count(2) == 0
+
+        for _ in 0..160 { let _ = game.advance() }
+        let c = game.droplets[0].center_milli()
+        let wx = c[0].to_f32() / 1000.0
+        let wy = c[1].to_f32() / 1000.0
+        assert game.assign_skill(2, wx, wy) == 0
+        assert game.assign_skill(8, wx, wy) == 1
+        assert game.skill_count(8) == 9
+
+        for _ in 0..2600 { let _ = game.advance() }
+        assert game.spawned == 10
+        assert game.saved == 10
+        assert game.lost == 0
+        assert game.active_count() == 0
+    }
+}
+
+test "droplet landing beside exit vial bounces off wall and exits cleanly" {
+    provide { std.sys.Host } {
+        let game = load_test_game(LEVEL_JUST_DIG)?
+        game.spawning = false
+        game.droplets[0] = walker_at(game.exit_x - 200, game.exit_y, Heading.Right)
+        for _ in 0..500 { let _ = game.advance() }
+        assert game.saved == 1
+        assert game.lost == 0
+    }
+}
+
+test "level 2 only floaters splats unassisted droplets and saves floaters at deep exit" {
+    provide { std.sys.Host } {
+        let doomed = load_test_game(LEVEL_ONLY_FLOATERS)?
+        assert doomed.total_to_spawn == 10
+        assert doomed.skill_count(2) == 10
+        assert doomed.skill_count(8) == 0
+        doomed.total_to_spawn = 1
+        for _ in 0..700 { let _ = doomed.advance() }
+        assert doomed.saved == 0
+        assert doomed.lost == 1
+
+        let saved_run = load_test_game(LEVEL_ONLY_FLOATERS)?
+        for _ in 0..2400 {
+            let _ = saved_run.advance()
+            for i in 0..MOST_DROPLETS {
+                let d = saved_run.droplets[i]
+                if !d.floater && d.action is Action.Walk { .. } {
+                    let c = d.center_milli()
+                    let wx = c[0].to_f32() / 1000.0
+                    let wy = c[1].to_f32() / 1000.0
+                    assert saved_run.assign_skill(8, wx, wy) == 0
+                    let _ = saved_run.assign_skill(2, wx, wy)
+                }
+            }
         }
-        let _ = game.advance()
-        assert game.spawned == 1
-        assert game.active_count() == 1
+        assert saved_run.spawned == 10
+        assert saved_run.skill_count(2) == 0
+        assert saved_run.saved == 10
+        assert saved_run.lost == 0
+        assert saved_run.active_count() == 0
+    }
+}
+
+test "game blockers reverse walkers and write poses" {
+    provide { std.sys.Host } {
+        let game = load_test_game(LEVEL_JUST_DIG)?
         let y_floor = cell_top_milli_y(40)
         game.terrain = flat_terrain(40)
+        game.spawning = false
         game.droplets[0] = Droplet {
             action: Action.Block { x: 1000, y: y_floor }
             heading: Heading.Right
@@ -290,14 +370,8 @@ test "game spawns droplets, blockers reverse walkers, and exit saves them" {
             fuse: 0
         }
         game.droplets[1] = walker_at(1000 - BLOCK_STOP - 10, y_floor, Heading.Right)
-        game.spawning = false
         let _ = game.advance()
         assert game.droplets[1].heading == Heading.Left
-        game.exit_x = 4000
-        game.exit_y = y_floor
-        game.droplets[2] = walker_at(2980, y_floor, Heading.Right)
-        for _ in 0..(EXIT_LEAP_STEPS + 5) { let _ = game.advance() }
-        assert game.saved == 1
         let buf: [f32; 440] = [0.0; 440]
         assert write_poses(game, 0.0, mut buf) == 2u32
     }

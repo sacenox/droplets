@@ -84,7 +84,7 @@ function uploadTerrainSlot(gl, slot, verts, idxs) {
   gl.bindVertexArray(null);
 }
 
-export async function loadEngine(gl, initialPreset = 0) {
+export async function loadEngine(gl, initialLevel = 0) {
   const [code, modelFile] = await Promise.all([fetchBytes('droplets.wasm'), fetchBytes('models/droplet.glb')]);
   const { instance } = await WebAssembly.instantiate(code, {});
   const blood = instance.exports;
@@ -106,9 +106,10 @@ export async function loadEngine(gl, initialPreset = 0) {
     if (length > 0) throw new Error(new TextDecoder().decode(new Uint8Array(blood.memory.buffer, problemPtr, length)));
   }
 
-  let currentPreset = ((initialPreset % 3) + 3) % 3;
+  const levelCount = blood.droplets_level_count();
+  let currentLevel = ((initialLevel % levelCount) + levelCount) % levelCount;
   const gamePtr = reserve(blood.droplets_game_bytes());
-  check(blood.droplets_start(gamePtr, modelPtr, modelSize, currentPreset, problemPtr, PROBLEM_BYTES));
+  check(blood.droplets_start(gamePtr, modelPtr, modelSize, currentLevel, problemPtr, PROBLEM_BYTES));
 
   function extractMesh(vertexFloats, indexCount, write) {
     const vertices = reserve(vertexFloats * 4);
@@ -323,11 +324,11 @@ export async function loadEngine(gl, initialPreset = 0) {
     return rebuilt;
   }
 
-  function reset(preset) {
-    currentPreset = ((preset % 3) + 3) % 3;
+  function reset(level) {
+    currentLevel = ((level % levelCount) + levelCount) % levelCount;
     crumbs.length = 0;
     crumbSlot.count = 0;
-    blood.droplets_reset(gamePtr, currentPreset);
+    blood.droplets_reset(gamePtr, currentLevel);
     rebuildBackwall();
     syncDirtyChunks();
     updatePoses(0);
@@ -408,7 +409,8 @@ export async function loadEngine(gl, initialPreset = 0) {
   return {
     terrain,
     droplets,
-    get preset() { return currentPreset; },
+    levelCount,
+    get level() { return currentLevel; },
     reset,
     advance() {
       blood.droplets_advance(gamePtr);
@@ -425,6 +427,36 @@ export async function loadEngine(gl, initialPreset = 0) {
     },
     setRate(rate) {
       return blood.droplets_set_rate(gamePtr, rate);
+    },
+    spawnX() {
+      return blood.droplets_spawn_x(gamePtr);
+    },
+    spawnY() {
+      return blood.droplets_spawn_y(gamePtr);
+    },
+    exitX() {
+      return blood.droplets_exit_x(gamePtr);
+    },
+    exitY() {
+      return blood.droplets_exit_y(gamePtr);
+    },
+    totalToSpawn() {
+      return blood.droplets_total_to_spawn(gamePtr);
+    },
+    saveTarget() {
+      return blood.droplets_save_target(gamePtr);
+    },
+    minRate() {
+      return blood.droplets_min_rate(gamePtr);
+    },
+    releaseRate() {
+      return blood.droplets_release_rate(gamePtr);
+    },
+    timeRemaining() {
+      return blood.droplets_time_remaining(gamePtr);
+    },
+    skillCount(slot) {
+      return blood.droplets_skill_count(gamePtr, slot);
     },
     activeCount() {
       return blood.droplets_active_count(gamePtr);

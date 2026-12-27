@@ -78,14 +78,7 @@ priv fn front_trowel_normal(wx: f32, wy: f32) -> Vec3 {
     vec3(-dx, -dy, 1.0).unit()
 }
 
-pub fn back_wall_z(wx: f32, wy: f32, preset: u32) -> f32 {
-    let base: f32 = if wy > 0.3 {
-        let left = smoothstep(-3.6, -7.4, wx)
-        let uw = -0.18 + 0.22 * wave_relief(wx * 0.45, wy * 0.55, 0.0) - 0.38 * smoothstep(4.2, 6.2, wx)
-        uw * (1.0 - left) + left * (-1.15 - 0.10 * (wy - 0.7)) + 0.22 * smoothstep(1.7, 0.7, wy)
-    } else {
-        -0.44 + 0.24 * wave_relief(wx * 0.48, wy * 0.55, 1.4) + 0.28 * smoothstep(-1.2, -2.6, wy)
-    }
+pub fn back_wall_z(wx: f32, wy: f32, level: u32) -> f32 {
     let blend = smoothstep(-0.35, 0.75, wy)
     let upper = -0.18 + 0.20 * wave_relief(wx * 0.45, wy * 0.55, 0.0) - 0.35 * smoothstep(4.2, 6.2, wx)
     let lower = -0.44 + 0.22 * wave_relief(wx * 0.48, wy * 0.55, 1.4) + 0.26 * smoothstep(-1.2, -2.6, wy)
@@ -93,21 +86,27 @@ pub fn back_wall_z(wx: f32, wy: f32, preset: u32) -> f32 {
     let z = lower * (1.0 - blend) + upper * blend
     z = z * (1.0 - left_open) + (-1.15) * left_open
     z += 0.14 * wave_relief(wx * 1.05, wy * 1.15, 2.2)
-    let _ = base
-    if preset == 0 {
-        let dx1 = (wx - 1.40) / 0.92
+    if level == LEVEL_ONLY_FLOATERS {
+        let wx_w = wx + 0.35 * std.f32.sin(wy * 0.95)
+        let wy_w = wy + 0.25 * std.f32.cos(wx * 0.75)
+        let dx1 = (wx_w - 1.65) / 1.95
+        let dy1 = (wy_w + 0.55) / 1.05
+        let r1 = dx1 * dx1 + dy1 * dy1
+        if r1 < 1.8 {
+            z -= (1.0 - smoothstep(0.22, 1.55, r1)) * 1.45
+        }
+    } else {
+        let dx1 = (wx - 0.45) / 1.15
         let dy1 = (wy - 1.65) / 0.72
         let r1 = dx1 * dx1 + dy1 * dy1
         if r1 < 1.8 {
-            let depth1 = (1.0 - smoothstep(0.18, 1.45, r1)) * 2.15
-            z -= depth1
+            z -= (1.0 - smoothstep(0.20, 1.50, r1)) * 1.75
         }
-        let dx2 = (wx + 5.20) / 1.12
-        let dy2 = (wy + 1.10) / 0.80
+        let dx2 = (wx + 3.40) / 1.25
+        let dy2 = (wy + 1.05) / 0.72
         let r2 = dx2 * dx2 + dy2 * dy2
         if r2 < 1.8 {
-            let depth2 = (1.0 - smoothstep(0.18, 1.45, r2)) * 2.05
-            z -= depth2
+            z -= (1.0 - smoothstep(0.20, 1.50, r2)) * 1.70
         }
     }
     std.f32.max(std.f32.min(z, 0.42), -2.75)
@@ -275,8 +274,8 @@ priv fn emit_contour_wall(
     let wx1 = world_x_of_grid(p1[0])
     let wy1 = world_y_of_grid(p1[1])
 
-    let bz0 = back_wall_z(wx0, wy0, t.preset) - 0.06
-    let bz1 = back_wall_z(wx1, wy1, t.preset) - 0.06
+    let bz0 = back_wall_z(wx0, wy0, t.level) - 0.06
+    let bz1 = back_wall_z(wx1, wy1, t.level) - 0.06
     let fz0 = front_trowel_z(wx0, wy0)
     let fz1 = front_trowel_z(wx1, wy1)
 
@@ -530,8 +529,8 @@ pub fn build_terrain_chunk(
                 }
                 let wx0 = world_x_of_grid(cx.to_f32())
                 let wx1 = world_x_of_grid((cx + run.to_i32()).to_f32())
-                let bz0 = back_wall_z(wx0, top_y, t.preset) - 0.05
-                let bz1 = back_wall_z(wx1, top_y, t.preset) - 0.05
+                let bz0 = back_wall_z(wx0, top_y, t.level) - 0.05
+                let bz1 = back_wall_z(wx1, top_y, t.level) - 0.05
                 emit_outer_cap_quad(
                     mut vertices, mut indices, mut out,
                     vec3(wx0, top_y, front_trowel_z(wx0, top_y)),
@@ -554,8 +553,8 @@ pub fn build_terrain_chunk(
             if t.cell_at(0, cy) == Cell.Plaster {
                 let wy0 = world_y_of_grid(cy.to_f32())
                 let wy1 = world_y_of_grid((cy + 1).to_f32())
-                let bz0 = back_wall_z(left_x, wy0, t.preset) - 0.05
-                let bz1 = back_wall_z(left_x, wy1, t.preset) - 0.05
+                let bz0 = back_wall_z(left_x, wy0, t.level) - 0.05
+                let bz1 = back_wall_z(left_x, wy1, t.level) - 0.05
                 emit_outer_cap_quad(
                     mut vertices, mut indices, mut out,
                     vec3(left_x, wy0, bz0),
@@ -575,8 +574,8 @@ pub fn build_terrain_chunk(
             if t.cell_at(TERRAIN_W.to_i32() - 1, cy) == Cell.Plaster {
                 let wy0 = world_y_of_grid(cy.to_f32())
                 let wy1 = world_y_of_grid((cy + 1).to_f32())
-                let bz0 = back_wall_z(right_x, wy0, t.preset) - 0.05
-                let bz1 = back_wall_z(right_x, wy1, t.preset) - 0.05
+                let bz0 = back_wall_z(right_x, wy0, t.level) - 0.05
+                let bz1 = back_wall_z(right_x, wy1, t.level) - 0.05
                 emit_outer_cap_quad(
                     mut vertices, mut indices, mut out,
                     vec3(right_x, wy0, front_trowel_z(right_x, wy0)),
@@ -646,9 +645,9 @@ pub fn build_terrain_backwall(
         let wy = y0 + dy_step * r.to_f32()
         for c in 0..=cols {
             let wx = x0 + dx_step * c.to_f32()
-            let wz = back_wall_z(wx, wy, t.preset)
-            let dzdx = (back_wall_z(wx + eps, wy, t.preset) - back_wall_z(wx - eps, wy, t.preset)) / (2.0 * eps)
-            let dzdy = (back_wall_z(wx, wy + eps, t.preset) - back_wall_z(wx, wy - eps, t.preset)) / (2.0 * eps)
+            let wz = back_wall_z(wx, wy, t.level)
+            let dzdx = (back_wall_z(wx + eps, wy, t.level) - back_wall_z(wx - eps, wy, t.level)) / (2.0 * eps)
+            let dzdy = (back_wall_z(wx, wy + eps, t.level) - back_wall_z(wx, wy - eps, t.level)) / (2.0 * eps)
             let n = vec3(-dzdx, -dzdy, 1.0).unit()
             let depth_ao = smoothstep(-2.65, 0.15, wz) * 0.78 + 0.14
             let _ = push_v(mut vertices, mut out, vec3(wx, wy, wz), n, depth_ao, 0.0)
@@ -678,8 +677,8 @@ pub fn build_terrain_backwall(
     for c in 0..cols {
         let wx0 = x0 + dx_step * c.to_f32()
         let wx1 = x0 + dx_step * (c + 1).to_f32()
-        let bz0 = back_wall_z(wx0, y1, t.preset)
-        let bz1 = back_wall_z(wx1, y1, t.preset)
+        let bz0 = back_wall_z(wx0, y1, t.level)
+        let bz1 = back_wall_z(wx1, y1, t.level)
         emit_outer_cap_quad(
             mut vertices, mut indices, mut out,
             vec3(wx0, y1, bz0), vec3(wx1, y1, bz1), vec3(wx1, y1, BACK_Z), vec3(wx0, y1, BACK_Z),
@@ -689,15 +688,15 @@ pub fn build_terrain_backwall(
     for r in 0..rows {
         let wy0 = y0 + dy_step * r.to_f32()
         let wy1 = y0 + dy_step * (r + 1).to_f32()
-        let lb0 = back_wall_z(x0, wy0, t.preset)
-        let lb1 = back_wall_z(x0, wy1, t.preset)
+        let lb0 = back_wall_z(x0, wy0, t.level)
+        let lb1 = back_wall_z(x0, wy1, t.level)
         emit_outer_cap_quad(
             mut vertices, mut indices, mut out,
             vec3(x0, wy0, BACK_Z), vec3(x0, wy0, lb0), vec3(x0, wy1, lb1), vec3(x0, wy1, BACK_Z),
             vec3(-1.0, 0.0, 0.0)
         )
-        let rb0 = back_wall_z(x1, wy0, t.preset)
-        let rb1 = back_wall_z(x1, wy1, t.preset)
+        let rb0 = back_wall_z(x1, wy0, t.level)
+        let rb1 = back_wall_z(x1, wy1, t.level)
         emit_outer_cap_quad(
             mut vertices, mut indices, mut out,
             vec3(x1, wy0, rb0), vec3(x1, wy0, BACK_Z), vec3(x1, wy1, BACK_Z), vec3(x1, wy1, rb1),

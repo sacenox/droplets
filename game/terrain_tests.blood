@@ -1,39 +1,80 @@
 namespace droplets
 
-priv fn fresh_terrain(preset: u32) -> Terrain {
+priv fn fresh_terrain(level: u32) -> Terrain {
     let t = Terrain {
         cells: [0u8; 45360]
         dirty: [0u8; 189]
         events: [NO_EVENT; 32]
         event_count: 0
-        preset: 0
+        level: 0
         tick: 0
         solid_initial: 0
         solid_now: 0
     }
-    t.init(preset)
+    t.init(level)
     t
 }
 
-test "hero preset populates upper ledge, open cave, and exit floor" {
-    let t = fresh_terrain(0)
+test "level 1 just dig builds sealed upper chamber, lower floor, and exit alcove" {
+    let spec = level_spec(LEVEL_JUST_DIG)
+    let t = fresh_terrain(LEVEL_JUST_DIG)
     assert t.solid_initial > 10000
     assert t.solid_now == t.solid_initial
     assert t.dirty_count() == CHUNK_COUNT.to_u32()
-    let sx = milli_to_cell_x(-5900)
-    let sy_air = milli_to_cell_y(1800)
-    let sy_ledge = milli_to_cell_y(200)
-    assert !t.is_solid(sx, sy_air)
-    assert t.is_solid(sx, sy_ledge)
-    let cx0 = milli_to_cell_x(0)
-    assert !t.is_solid(cx0, milli_to_cell_y(900))
-    assert t.is_solid(cx0, milli_to_cell_y(550))
+
+    let sx = milli_to_cell_x(spec.spawn_x)
+    assert !t.is_solid(sx, milli_to_cell_y(1600))
+    assert !t.is_solid(sx, milli_to_cell_y(660))
+    assert t.is_solid(sx, milli_to_cell_y(600))
+
+    let mid_x = milli_to_cell_x(0)
+    assert !t.is_solid(mid_x, milli_to_cell_y(900))
+    assert t.is_solid(mid_x, milli_to_cell_y(300))
+    assert !t.is_solid(mid_x, milli_to_cell_y(-1200))
+    assert t.is_solid(mid_x, milli_to_cell_y(-1800))
+
+    let wall_x = milli_to_cell_x(3950)
+    assert t.is_solid(wall_x, milli_to_cell_y(1200))
+
+    let ex = milli_to_cell_x(spec.exit_x)
+    assert t.is_solid(ex, milli_to_cell_y(spec.exit_y - 30))
+    assert !t.is_solid(ex, milli_to_cell_y(spec.exit_y + 200))
+    assert !t.is_solid(ex, milli_to_cell_y(spec.exit_y + 2200))
+}
+
+test "level 2 only floaters builds high cliff ledge over fatal drop and deep exit floor" {
+    let spec = level_spec(LEVEL_ONLY_FLOATERS)
+    let t = fresh_terrain(LEVEL_ONLY_FLOATERS)
+    assert t.solid_initial > 10000
+    assert spec.exit_y <= -2700
+
+    let sx = milli_to_cell_x(spec.spawn_x)
+    assert !t.is_solid(sx, milli_to_cell_y(660))
+    assert t.is_solid(sx, milli_to_cell_y(600))
+
+    let ledge_top = cell_top_milli_y(milli_to_cell_y(600))
+    let drop_x = milli_to_cell_x(0)
+    assert !t.is_solid(drop_x, milli_to_cell_y(600))
+    assert !t.is_solid(drop_x, milli_to_cell_y(-2000))
+    assert t.is_solid(drop_x, milli_to_cell_y(spec.exit_y - 30))
+    let floor_top = cell_top_milli_y(milli_to_cell_y(spec.exit_y - 30))
+    assert ledge_top - floor_top >= FATAL_FALL_MILLI
+
+    let ex = milli_to_cell_x(spec.exit_x)
+    assert t.is_solid(ex, milli_to_cell_y(spec.exit_y - 30))
+    assert !t.is_solid(ex, milli_to_cell_y(spec.exit_y + 200))
+    assert !t.is_solid(ex, milli_to_cell_y(spec.exit_y + 2200))
 }
 
 test "steel resists dig, bash, mine, and bomb carving" {
-    let t = fresh_terrain(2)
-    let sx = milli_to_cell_x(5600)
-    let sy = milli_to_cell_y(-2000)
+    let t = fresh_terrain(LEVEL_JUST_DIG)
+    let sx = milli_to_cell_x(0)
+    let sy = milli_to_cell_y(200)
+    for dy in -4i32..=4 {
+        for dx in -4i32..=4 {
+            let _ = t.set_cell(sx + dx, sy + dy, Cell.Steel, false)
+        }
+    }
     assert t.cell_at(sx, sy) == Cell.Steel
     let _ = t.carve_bomb_crater(sx, sy)
     assert t.cell_at(sx, sy) == Cell.Steel
@@ -41,40 +82,43 @@ test "steel resists dig, bash, mine, and bomb carving" {
     assert t.cell_at(sx, sy) == Cell.Steel
 }
 
-test "chunk mesher produces finite, bounded vertices and clears dirty flag" {
-    let t = fresh_terrain(0)
+test "chunk mesher produces finite, bounded vertices for levels 1 and 2" {
     let verts: [f32; 24576] = [0.0; 24576]
     let idxs: [u32; 16384] = [0; 16384]
     let counts: [u32; 2] = [0; 2]
-    let total_indices: u64 = 0
-    for ch in 0..CHUNK_COUNT {
-        let n = build_terrain_chunk(mut t, ch.to_u32(), mut verts, mut idxs, mut counts)
-        assert n == counts[1]
-        assert n % 3 == 0
-        assert t.dirty[ch] == 0
-        total_indices += n.to_u64()
-        let vcount = counts[0].to_u64()
-        for v in 0..vcount {
-            let at = v * TERRAIN_FLOATS
-            let px = verts[at]
-            let py = verts[at + 1]
-            let pz = verts[at + 2]
-            assert px >= -8.8 && px <= 8.9
-            assert py >= -3.8 && py <= 3.8
-            assert pz >= -3.3 && pz <= 3.3
-            let nx = verts[at + 3]
-            let ny = verts[at + 4]
-            let nz = verts[at + 5]
-            let nlen = nx * nx + ny * ny + nz * nz
-            assert nlen > 0.9 && nlen < 1.1
-        }
-    }
-    assert total_indices > 15000
-    assert t.dirty_count() == 0
-
     let back_verts: [f32; 49152] = [0.0; 49152]
     let back_idxs: [u32; 32768] = [0; 32768]
-    let back_n = build_terrain_backwall(t, mut back_verts, mut back_idxs, mut counts)
-    assert back_n > 10000
-    assert back_n % 3 == 0
+
+    for lvl in 0u32..LEVEL_COUNT {
+        let t = fresh_terrain(lvl)
+        let total_indices: u64 = 0
+        for ch in 0..CHUNK_COUNT {
+            let n = build_terrain_chunk(mut t, ch.to_u32(), mut verts, mut idxs, mut counts)
+            assert n == counts[1]
+            assert n % 3 == 0
+            assert t.dirty[ch] == 0
+            total_indices += n.to_u64()
+            let vcount = counts[0].to_u64()
+            for v in 0..vcount {
+                let at = v * TERRAIN_FLOATS
+                let px = verts[at]
+                let py = verts[at + 1]
+                let pz = verts[at + 2]
+                assert px >= -8.8 && px <= 8.9
+                assert py >= -3.8 && py <= 3.8
+                assert pz >= -3.3 && pz <= 3.3
+                let nx = verts[at + 3]
+                let ny = verts[at + 4]
+                let nz = verts[at + 5]
+                let nlen = nx * nx + ny * ny + nz * nz
+                assert nlen > 0.9 && nlen < 1.1
+            }
+        }
+        assert total_indices > 15000
+        assert t.dirty_count() == 0
+
+        let back_n = build_terrain_backwall(t, mut back_verts, mut back_idxs, mut counts)
+        assert back_n > 10000
+        assert back_n % 3 == 0
+    }
 }

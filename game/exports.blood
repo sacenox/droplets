@@ -10,10 +10,13 @@ priv fn report(message: str, mut problem: [u8]) -> u32 {
 @export("droplets_game_bytes")
 pub fn game_bytes() -> u32 { std.mem.size_of<Game>().to_u32() }
 
+@export("droplets_level_count")
+pub fn level_count() -> u32 { LEVEL_COUNT }
+
 @export("droplets_start")
-pub fn start(mut game: Game, model: [u8], preset: u32, mut problem: [u8]) -> u32 {
+pub fn start(mut game: Game, model: [u8], level: u32, mut problem: [u8]) -> u32 {
     try {
-        game.init(model, preset)?
+        game.init(model, level)?
         0u32
     } catch {
         ModelError { message } => report(message, mut problem)
@@ -22,7 +25,7 @@ pub fn start(mut game: Game, model: [u8], preset: u32, mut problem: [u8]) -> u32
 }
 
 @export("droplets_reset")
-pub fn reset(mut game: Game, preset: u32) { game.reset(preset) }
+pub fn reset(mut game: Game, level: u32) { game.reset(level) }
 
 @export("droplets_model")
 pub fn model_mesh(model: [u8], mut vertices: [f32], mut indices: [u32], mut problem: [u8]) -> i32 {
@@ -62,6 +65,36 @@ pub fn nuke(mut game: Game) { game.nuke() }
 
 @export("droplets_set_rate")
 pub fn set_rate(mut game: Game, rate: i32) -> i32 { game.set_release_rate(rate) }
+
+@export("droplets_spawn_x")
+pub fn spawn_x(game: Game) -> f32 { game.spawn_x.to_f32() / 1000.0 }
+
+@export("droplets_spawn_y")
+pub fn spawn_y(game: Game) -> f32 { game.spawn_y.to_f32() / 1000.0 }
+
+@export("droplets_exit_x")
+pub fn exit_x(game: Game) -> f32 { game.exit_x.to_f32() / 1000.0 }
+
+@export("droplets_exit_y")
+pub fn exit_y(game: Game) -> f32 { game.exit_y.to_f32() / 1000.0 }
+
+@export("droplets_total_to_spawn")
+pub fn total_to_spawn(game: Game) -> u32 { game.total_to_spawn }
+
+@export("droplets_save_target")
+pub fn save_target(game: Game) -> u32 { game.save_target }
+
+@export("droplets_min_rate")
+pub fn min_rate(game: Game) -> i32 { game.min_rate }
+
+@export("droplets_release_rate")
+pub fn release_rate(game: Game) -> i32 { game.release_rate }
+
+@export("droplets_time_remaining")
+pub fn time_remaining(game: Game) -> u32 { game.time_remaining }
+
+@export("droplets_skill_count")
+pub fn skill_count(game: Game, slot: u32) -> u32 { game.skill_count(slot) }
 
 @export("droplets_active_count")
 pub fn active_count(game: Game) -> u32 { game.active_count() }

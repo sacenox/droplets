@@ -61,6 +61,8 @@ const LOUPE_MAX_X = 7.65;
 const LOUPE_MIN_Y = -2.55;
 const LOUPE_MAX_Y = 2.65;
 const PLAY_PLANE_Z = 2.15;
+const VIAL_REST_X = 5.82;
+const VIAL_REST_Y = -1.76;
 
 function sub(a, b) { return [a[0] - b[0], a[1] - b[1], a[2] - b[2]]; }
 function dot(a, b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
@@ -194,11 +196,12 @@ try {
   const gl = canvas.getContext('webgl2', { antialias: false, alpha: false });
   if (!gl) throw new Error('This browser offers no WebGL2. Open the game in a current Chrome, Firefox, or Safari.');
 
-  const initialPreset = Number(params.get('preset') ?? 0) || 0;
+  const rawLevel = Number(params.get('level') ?? 1);
+  const initialLevel = Number.isFinite(rawLevel) && rawLevel >= 1 ? Math.floor(rawLevel) - 1 : 0;
   const fallbacks = createFallbackTextures(gl);
   const [loaded, engine] = await Promise.all([
     Promise.all(ASSETS.map(url => loadGlb(gl, url, fallbacks))),
-    loadEngine(gl, initialPreset),
+    loadEngine(gl, initialLevel),
   ]);
 
   const parts = loaded.flat();
@@ -212,10 +215,17 @@ try {
   const cabinetLampView = makeLampView([8.6, -0.9, -15.5], 14, 11, 70, [-4.2, 10.5, 9.5]);
   const foregroundParts = parts.filter(part => !isCabinetPart(part.name));
 
+  function defaultSkillSlot() {
+    for (let slot = 1; slot <= 8; slot++) {
+      if (engine.skillCount(slot) > 0) return slot;
+    }
+    return 8;
+  }
+
   const consoleState = {
-    selected: 8,
-    minRate: 50,
-    rate: 50,
+    selected: defaultSkillSlot(),
+    minRate: engine.minRate(),
+    rate: engine.releaseRate(),
     lifts: new Float32Array(8),
     paused: false,
     nuked: false,
@@ -235,7 +245,7 @@ try {
       ButtonAudio: 0,
     },
   };
-  consoleState.lifts[7] = 1;
+  consoleState.lifts[consoleState.selected - 1] = 1;
 
   const propState = {
     loupeLocked: false,
@@ -278,8 +288,12 @@ try {
 
   function applyProps(dt) {
     let moving = false;
-    const vialFill = Math.max(0.08, Math.min(1.0, 0.10 + engine.savedCount() * 0.045));
-    setNode('ExitVialFill', null, null, [1, vialFill, 1]);
+    const total = Math.max(1, engine.totalToSpawn());
+    const vialFill = Math.max(0.08, Math.min(1.0, 0.08 + (engine.savedCount() / total) * 0.92));
+    const vialOffset = [engine.exitX() - VIAL_REST_X, engine.exitY() - VIAL_REST_Y, 0];
+    setNode('ExitVialGlass', vialOffset, null, null);
+    setNode('ExitVialCollar', vialOffset, null, null);
+    setNode('ExitVialFill', vialOffset, null, [1, vialFill, 1]);
     const drops = byName.get('SpawnerDrop');
     if (drops) {
       const hideDrop = cabinetState.active || engine.hasSpawning();
@@ -556,9 +570,11 @@ try {
     dirty = true;
   }
 
-  function resetGame(preset = engine.preset) {
-    engine.reset(preset);
-    consoleState.rate = engine.setRate(consoleState.minRate);
+  function resetGame(level = engine.level) {
+    engine.reset(level);
+    consoleState.minRate = engine.minRate();
+    consoleState.rate = engine.releaseRate();
+    consoleState.selected = defaultSkillSlot();
     consoleState.paused = false;
     consoleState.nuked = false;
     consoleState.fastForward = false;
@@ -623,7 +639,7 @@ try {
       const row = Math.min(CABINET_ROWS - 1, Math.floor(((CABINET_Y1 - wy) / (CABINET_Y1 - CABINET_Y0)) * CABINET_ROWS));
       const drawer = row * CABINET_COLS + col + 1;
       cabinetState.openDrawer = cabinetState.openDrawer === drawer ? 0 : drawer;
-      resetGame((drawer - 1) % 3);
+      resetGame((drawer - 1) % engine.levelCount);
       return;
     }
     const picked = pickConsole(ray);
@@ -649,7 +665,7 @@ try {
         consoleState.fastForward = !consoleState.fastForward;
         dirty = true;
       } else if (picked === 'ButtonRestart') {
-        resetGame(engine.preset);
+        resetGame(engine.level);
       } else if (picked === 'ButtonAudio') {
         consoleState.muted = !consoleState.muted;
         dirty = true;
@@ -746,9 +762,9 @@ try {
     } else if (e.key === '=' || e.key === '+') {
       stepRate(5);
     } else if (e.key === '[') {
-      resetGame(engine.preset - 1);
+      resetGame(engine.level - 1);
     } else if (e.key === ']') {
-      resetGame(engine.preset + 1);
+      resetGame(engine.level + 1);
     } else if (e.key === 'p' || e.key === 'P' || e.key === ' ') {
       consoleState.paused = !consoleState.paused;
       dirty = true;
@@ -763,7 +779,7 @@ try {
       consoleState.muted = !consoleState.muted;
       dirty = true;
     } else if (e.key === 'Backspace') {
-      resetGame(engine.preset);
+      resetGame(engine.level);
     } else if (e.key === 'l' || e.key === 'L') {
       propState.loupeLocked = !propState.loupeLocked;
       dirty = true;

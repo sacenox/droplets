@@ -492,6 +492,9 @@ pub fn Droplet.step_terrain(mut d: Droplet, mut t: Terrain) -> StepOutcome {
                 let cx = milli_to_cell_x(x)
                 let cy = milli_to_cell_y(foot_y)
                 if t.is_solid(cx, cy) {
+                    while cy + 1 < TERRAIN_H.to_i32() && t.is_solid(cx, cy + 1) {
+                        cy += 1
+                    }
                     d.action = Action.Walk { x, y: cell_top_milli_y(cy) }
                     d.step = 0
                     return StepOutcome.Alive
