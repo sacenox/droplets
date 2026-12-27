@@ -175,6 +175,42 @@ test "bashers loop cleanly on a planted front foot and thrust into the wall" {
     }
 }
 
+priv fn check_mine_clip(rig: Rig, clip: Clip, heading: f32) {
+    let start = rig.pose(clip, 0.0, ZERO)
+    let end = rig.pose(clip, 1.0, ZERO)
+    let seam = end.joints[BODY_JOINT].origin.minus(start.joints[BODY_JOINT].origin)
+    assert std.f32.sqrt(seam.dot(seam)) < 0.002
+    let diag = vec3(heading * 0.70710678, -0.70710678, 0.0)
+    let pocket = vec3(heading * 0.18, 0.35, 0.0)
+    let min_left: f32 = 10.0
+    let max_left: f32 = -10.0
+    let min_right: f32 = 10.0
+    let max_right: f32 = -10.0
+    for step in 0..STEPS_PER_CYCLE {
+        let p = rig.pose(clip, step.to_f32() / STEPS_PER_CYCLE.to_f32(), ZERO)
+        assert p.swell == 0.0
+        let tip = p.joints[TIP_JOINT].direction(vec3(0.0, 1.0, 0.0)).plus(p.joints[TIP_JOINT].origin)
+        assert tip.x * heading < -0.20
+        assert tip.y > 0.70
+        let left = p.joints[LEFT_FOOT].direction(vec3(0.105, 0.0, 0.0)).plus(p.joints[LEFT_FOOT].origin).minus(pocket).dot(diag)
+        let right = p.joints[RIGHT_FOOT].direction(vec3(-0.105, 0.0, 0.0)).plus(p.joints[RIGHT_FOOT].origin).minus(pocket).dot(diag)
+        min_left = std.f32.min(min_left, left)
+        max_left = std.f32.max(max_left, left)
+        min_right = std.f32.min(min_right, right)
+        max_right = std.f32.max(max_right, right)
+    }
+    assert max_left - min_left > 0.07
+    assert max_right - min_right > 0.07
+}
+
+test "miners loop cleanly tilted diagonally and dig with both feet" {
+    provide { std.sys.Host } {
+        let rig = Rig.read(std.sys.Fs.read("../web/models/droplet.glb")?)?
+        check_mine_clip(rig, rig.mine_right, 1.0)
+        check_mine_clip(rig, rig.mine_left, -1.0)
+    }
+}
+
 priv fn tip_lean(rig: Rig, clip: Clip) -> f32 {
     let total: f32 = 0.0
     for step in 0..STEPS_PER_CYCLE {

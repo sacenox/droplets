@@ -255,16 +255,250 @@ priv fn bored_block(
     cutaway_end(mut vertices, mut indices, size, x1, x_right, 1.0, y0, y1, z0, z1, bore_y, bore_z, bore_r)
 }
 
+priv fn mine_pt(cx: f32, floor_y: f32, cz: f32, heading: f32, u: f32, v: f32, w: f32) -> Vec3 {
+    vec3(cx + heading * u, floor_y + v, cz + w)
+}
+
+priv fn mine_tri(mut indices: [u32], idx: u64, a: u32, b: u32, c: u32, heading: f32) -> u64 {
+    indices[idx] = a
+    if heading > 0.0 {
+        indices[idx + 1] = b
+        indices[idx + 2] = c
+    } else {
+        indices[idx + 1] = c
+        indices[idx + 2] = b
+    }
+    idx + 3
+}
+
+priv fn mine_quad(
+    mut vertices: [f32], mut indices: [u32], start: MeshSize,
+    a: Vec3, b: Vec3, c: Vec3, d: Vec3, n: Vec3, heading: f32
+) -> MeshSize {
+    push_stage(mut vertices, start.vertices, a, n)
+    push_stage(mut vertices, start.vertices + 1, b, n)
+    push_stage(mut vertices, start.vertices + 2, c, n)
+    push_stage(mut vertices, start.vertices + 3, d, n)
+    let base = start.vertices.to_u32()
+    let idx = mine_tri(mut indices, start.indices, base, base + 1, base + 2, heading)
+    idx = mine_tri(mut indices, idx, base, base + 2, base + 3, heading)
+    MeshSize { vertices: start.vertices + 4, indices: idx }
+}
+
+priv fn mine_outer(index: u64, u0: f32, u1: f32, v0: f32, v1: f32, v_left: f32, u_top: f32) -> [f32; 2] {
+    if index <= 4 {
+        let t = index.to_f32() / 4.0
+        [u0, v_left - (v_left - v0) * t]
+    } else if index <= 10 {
+        let t = (index - 4).to_f32() / 6.0
+        [u0 + (u1 - u0) * t, v0]
+    } else if index <= 16 {
+        let t = (index - 10).to_f32() / 6.0
+        [u1, v0 + (v1 - v0) * t]
+    } else {
+        let t = (index - 16).to_f32() / 4.0
+        [u1 - (u1 - u_top) * t, v1]
+    }
+}
+
+priv fn mine_inner(index: u64, heading: f32, u0: f32, v1: f32, pu: f32, pv: f32, r: f32) -> [f32; 4] {
+    let diag = r * 0.70710678
+    let span = r * 1.41421356
+    let v_left = v1 - span
+    let u_top = u0 + span
+    let low_u = pu - diag
+    let low_v = pv - diag
+    let high_u = pu + diag
+    let high_v = pv + diag
+    let fi = index.to_f32()
+    if index <= 4 {
+        let t = fi / 4.0
+        let cu = u0 + (pu - u0) * t
+        let cv = v1 + (pv - v1) * t
+        let iu = u0 + (low_u - u0) * t
+        let iv = v_left + (low_v - v_left) * t
+        if index > 0 && index < 4 {
+            let chip = 0.014 * (0.5 + 0.5 * std.f32.sin(fi * 3.7 + heading)) + 0.006 * (0.5 + 0.5 * std.f32.cos(fi * 6.9))
+            return [iu - 0.70710678 * chip, iv - 0.70710678 * chip, cu, cv]
+        }
+        return [iu, iv, cu, cv]
+    }
+    if index <= 16 {
+        let t = (index - 4).to_f32() / 12.0
+        let a = -0.75 * PI + PI * t
+        let chip = if index > 4 && index < 16 {
+            0.014 * (0.5 + 0.5 * std.f32.sin(fi * 4.1 + heading)) + 0.006 * (0.5 + 0.5 * std.f32.cos(fi * 7.7))
+        } else {
+            0.0
+        }
+        let rad = r + chip
+        return [pu + rad * std.f32.cos(a), pv + rad * std.f32.sin(a), pu, pv]
+    }
+    let t = (index - 16).to_f32() / 4.0
+    let cu = pu + (u0 - pu) * t
+    let cv = pv + (v1 - pv) * t
+    let iu = high_u + (u_top - high_u) * t
+    let iv = high_v + (v1 - high_v) * t
+    if index > 16 && index < 20 {
+        let chip = 0.014 * (0.5 + 0.5 * std.f32.sin(fi * 3.9 + heading))
+        return [iu + 0.70710678 * chip, iv + 0.70710678 * chip, cu, cv]
+    }
+    [iu, iv, cu, cv]
+}
+
+priv fn mined_block(
+    mut vertices: [f32], mut indices: [u32], start: MeshSize,
+    cx: f32, floor_y: f32, cz: f32, heading: f32
+) -> MeshSize {
+    let u0: f32 = -0.46
+    let u1: f32 = 0.66
+    let v0: f32 = 0.0
+    let v1: f32 = 1.13
+    let w_back: f32 = -0.62
+    let w_front: f32 = 0.12
+    let pu: f32 = 0.18
+    let pv: f32 = 0.49
+    let r: f32 = 0.37
+    let span = r * 1.41421356
+    let v_left = v1 - span
+    let u_top = u0 + span
+    let size = start
+    size = mine_quad(
+        mut vertices, mut indices, size,
+        mine_pt(cx, floor_y, cz, heading, u0, v0, w_back),
+        mine_pt(cx, floor_y, cz, heading, u1, v0, w_back),
+        mine_pt(cx, floor_y, cz, heading, u1, v0, w_front),
+        mine_pt(cx, floor_y, cz, heading, u0, v0, w_front),
+        vec3(0.0, -1.0, 0.0), heading
+    )
+    size = mine_quad(
+        mut vertices, mut indices, size,
+        mine_pt(cx, floor_y, cz, heading, u1, v0, w_front),
+        mine_pt(cx, floor_y, cz, heading, u1, v0, w_back),
+        mine_pt(cx, floor_y, cz, heading, u1, v1, w_back),
+        mine_pt(cx, floor_y, cz, heading, u1, v1, w_front),
+        vec3(heading, 0.0, 0.0), heading
+    )
+    size = mine_quad(
+        mut vertices, mut indices, size,
+        mine_pt(cx, floor_y, cz, heading, u1, v0, w_back),
+        mine_pt(cx, floor_y, cz, heading, u0, v0, w_back),
+        mine_pt(cx, floor_y, cz, heading, u0, v1, w_back),
+        mine_pt(cx, floor_y, cz, heading, u1, v1, w_back),
+        vec3(0.0, 0.0, -1.0), heading
+    )
+    let segs: u64 = 20
+    let pts: u64 = segs + 1
+    let front_n = vec3(0.0, 0.0, 1.0)
+    let outer_start = size.vertices
+    for i in 0..pts {
+        let p = mine_outer(i, u0, u1, v0, v1, v_left, u_top)
+        push_stage(mut vertices, outer_start + i, mine_pt(cx, floor_y, cz, heading, p[0], p[1], w_front), front_n)
+    }
+    let inner_start = outer_start + pts
+    for i in 0..pts {
+        let p = mine_inner(i, heading, u0, v1, pu, pv, r)
+        push_stage(mut vertices, inner_start + i, mine_pt(cx, floor_y, cz, heading, p[0], p[1], w_front), front_n)
+    }
+    let idx = size.indices
+    for i in 0..segs {
+        let oi = (outer_start + i).to_u32()
+        let on = oi + 1
+        let ii = (inner_start + i).to_u32()
+        let inx = ii + 1
+        idx = mine_tri(mut indices, idx, oi, on, inx, heading)
+        idx = mine_tri(mut indices, idx, oi, inx, ii, heading)
+    }
+    size = MeshSize { vertices: inner_start + pts, indices: idx }
+    let ring_s: [f32; 6] = [1.0, 1.0, 0.90, 0.68, 0.36, 0.0]
+    let ring_w: [f32; 6] = [w_front, 0.0, -0.15, -0.27, -0.35, -0.38]
+    let ring_nw: [f32; 6] = [0.0, 0.0, 0.42, 0.73, 0.93, 1.0]
+    let trough_start = size.vertices
+    for k in 0..6 {
+        let s = ring_s[k]
+        let w = ring_w[k]
+        let nw = ring_nw[k]
+        let xy = std.f32.sqrt(std.f32.max(1.0 - nw * nw, 0.0))
+        for i in 0..pts {
+            let p = mine_inner(i, heading, u0, v1, pu, pv, r)
+            let du = p[0] - p[2]
+            let dv = p[1] - p[3]
+            let dlen = std.f32.max(std.f32.sqrt(du * du + dv * dv), 0.001)
+            let n = if k == 5 {
+                vec3(0.0, 0.0, 1.0)
+            } else {
+                vec3(heading * (-du / dlen) * xy, (-dv / dlen) * xy, nw).unit()
+            }
+            push_stage(mut vertices, trough_start + k * pts + i, mine_pt(cx, floor_y, cz, heading, p[2] + du * s, p[3] + dv * s, w), n)
+        }
+    }
+    idx = size.indices
+    for k in 0..5 {
+        for i in 0..segs {
+            let a = (trough_start + k * pts + i).to_u32()
+            let b = a + 1
+            let c = (trough_start + (k + 1) * pts + i + 1).to_u32()
+            let d = c - 1
+            idx = mine_tri(mut indices, idx, a, b, c, heading)
+            idx = mine_tri(mut indices, idx, a, c, d, heading)
+        }
+    }
+    size = MeshSize { vertices: trough_start + 6 * pts, indices: idx }
+    let left_n = vec3(-heading, 0.0, 0.0)
+    size = mine_quad(
+        mut vertices, mut indices, size,
+        mine_pt(cx, floor_y, cz, heading, u0, v0, w_back),
+        mine_pt(cx, floor_y, cz, heading, u0, v0, w_front),
+        mine_pt(cx, floor_y, cz, heading, u0, v_left, w_front),
+        mine_pt(cx, floor_y, cz, heading, u0, v_left, w_back),
+        left_n, heading
+    )
+    let lfan = size.vertices
+    push_stage(mut vertices, lfan, mine_pt(cx, floor_y, cz, heading, u0, v1, w_back), left_n)
+    push_stage(mut vertices, lfan + 1, mine_pt(cx, floor_y, cz, heading, u0, v_left, w_back), left_n)
+    for k in 0..6 {
+        push_stage(mut vertices, lfan + 2 + k, mine_pt(cx, floor_y, cz, heading, u0, v1 - span * ring_s[k], ring_w[k]), left_n)
+    }
+    idx = size.indices
+    for k in 0..6 {
+        idx = mine_tri(mut indices, idx, lfan.to_u32(), (lfan + 1 + k).to_u32(), (lfan + 2 + k).to_u32(), heading)
+    }
+    size = MeshSize { vertices: lfan + 8, indices: idx }
+    let top_n = vec3(0.0, 1.0, 0.0)
+    size = mine_quad(
+        mut vertices, mut indices, size,
+        mine_pt(cx, floor_y, cz, heading, u_top, v1, w_front),
+        mine_pt(cx, floor_y, cz, heading, u1, v1, w_front),
+        mine_pt(cx, floor_y, cz, heading, u1, v1, w_back),
+        mine_pt(cx, floor_y, cz, heading, u_top, v1, w_back),
+        top_n, heading
+    )
+    let tfan = size.vertices
+    push_stage(mut vertices, tfan, mine_pt(cx, floor_y, cz, heading, u0, v1, w_back), top_n)
+    for k in 0..6 {
+        let rk = 5 - k
+        push_stage(mut vertices, tfan + 1 + k, mine_pt(cx, floor_y, cz, heading, u0 + span * ring_s[rk], v1, ring_w[rk]), top_n)
+    }
+    push_stage(mut vertices, tfan + 7, mine_pt(cx, floor_y, cz, heading, u_top, v1, w_back), top_n)
+    idx = size.indices
+    for k in 0..6 {
+        idx = mine_tri(mut indices, idx, tfan.to_u32(), (tfan + 1 + k).to_u32(), (tfan + 2 + k).to_u32(), heading)
+    }
+    MeshSize { vertices: tfan + 8, indices: idx }
+}
+
 pub fn write_stage(mut vertices: [f32], mut indices: [u32]) -> MeshSize {
     let size = MeshSize { vertices: 0, indices: 0 }
     size = slab(mut vertices, mut indices, size, vec3(-24.0, -14.0, -1.8), vec3(24.0, 14.0, -1.4))
-    size = slab(mut vertices, mut indices, size, vec3(-12.5, -7.5, -1.5), vec3(12.5, WALK_LEFT_FLOOR.to_f32() / 1000.0, 1.4))
-    size = slab(mut vertices, mut indices, size, vec3(-12.5, -1.2, -1.5), vec3(1.8, WALK_RIGHT_FLOOR.to_f32() / 1000.0, 1.4))
-    size = slab(mut vertices, mut indices, size, vec3(2.6, -1.2, -1.5), vec3(12.5, BUILD_FLOOR.to_f32() / 1000.0, 1.4))
+    let mine_floor = MINE_FLOOR.to_f32() / 1000.0
+    size = slab(mut vertices, mut indices, size, vec3(-14.0, -9.5, -1.5), vec3(14.0, mine_floor, 1.4))
+    size = slab(mut vertices, mut indices, size, vec3(-14.0, -4.1, -1.5), vec3(14.0, WALK_LEFT_FLOOR.to_f32() / 1000.0, 1.4))
+    size = slab(mut vertices, mut indices, size, vec3(-14.0, -1.2, -1.5), vec3(1.8, WALK_RIGHT_FLOOR.to_f32() / 1000.0, 1.4))
+    size = slab(mut vertices, mut indices, size, vec3(2.6, -1.2, -1.5), vec3(14.0, BUILD_FLOOR.to_f32() / 1000.0, 1.4))
     let climb_base = CLIMB_BASE.to_f32() / 1000.0
     let climb_top = CLIMB_TOP.to_f32() / 1000.0
     let half = PILLAR_HALF.to_f32() / 1000.0
-    size = slab(mut vertices, mut indices, size, vec3(-12.5, 1.4, -1.5), vec3(1.8, climb_base, 1.4))
+    size = slab(mut vertices, mut indices, size, vec3(-14.0, 1.4, -1.5), vec3(1.8, climb_base, 1.4))
     for i in 0..3 {
         let cx = PILLAR_X[i].to_f32() / 1000.0
         size = slab(mut vertices, mut indices, size, vec3(cx - half, climb_base, -1.4), vec3(cx + half, climb_top, 1.04))
@@ -288,6 +522,23 @@ pub fn write_stage(mut vertices: [f32], mut indices: [u32]) -> MeshSize {
     for i in 0..10 {
         let c = crumbs[i]
         size = slab(mut vertices, mut indices, size, vec3(c[0] - c[2], by0, c[1] - c[2] * 0.8), vec3(c[0] + c[2], by0 + c[3], c[1] + c[2] * 0.8))
+    }
+    let mine_crumbs: [[f32; 4]; 5] = [
+        [-0.36, 1.06, 0.052, 0.034]
+        [-0.14, 1.14, 0.044, 0.028]
+        [0.14, 1.10, 0.058, 0.038]
+        [0.42, 1.04, 0.040, 0.026]
+        [-0.56, 0.96, 0.034, 0.022]
+    ]
+    for m in 0..2 {
+        let mx = MINE_X[m].to_f32() / 1000.0
+        let heading: f32 = if m == 0 { 1.0 } else { -1.0 }
+        size = mined_block(mut vertices, mut indices, size, mx, mine_floor, 0.80, heading)
+        for i in 0..5 {
+            let c = mine_crumbs[i]
+            let px = mx + heading * c[0]
+            size = slab(mut vertices, mut indices, size, vec3(px - c[2], mine_floor, c[1] - c[2] * 0.8), vec3(px + c[2], mine_floor + c[3], c[1] + c[2] * 0.8))
+        }
     }
     size
 }

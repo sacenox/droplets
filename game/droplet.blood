@@ -18,6 +18,10 @@ pub const BASH_BLOCK_RIGHT: i32 = 9600
 pub const BASH_WALL_OFFSET: i32 = 280
 pub const BASH_X: [i32; 2] = [BASH_BLOCK_LEFT - BASH_WALL_OFFSET, BASH_BLOCK_RIGHT + BASH_WALL_OFFSET]
 pub const BASH_FLOOR: i32 = WALK_LEFT_FLOOR
+pub const MINE_STEPS_PER_CYCLE: i32 = 44
+pub const MINE_FLOOR: i32 = -6000
+pub const MINE_LIFT: i32 = 140
+pub const MINE_X: [i32; 2] = [3600, 6200]
 pub const WALK_MILLI_PER_STEP: i32 = 13
 pub const CLIMB_MILLI_PER_STEP: i32 = 9
 pub const FLOAT_MILLI_PER_STEP: i32 = 10
@@ -50,6 +54,7 @@ priv const MOST_BOMBERS: i32 = 2
 priv const MOST_BLOCKERS: i32 = 4
 priv const MOST_BUILDERS: i32 = 2
 priv const MOST_BASHERS: i32 = 2
+priv const MOST_MINERS: i32 = 2
 priv const WALK_SPAWN_LEFT: i32 = -8200
 priv const WALK_SPAWN_RIGHT: i32 = 0
 
@@ -67,6 +72,7 @@ pub enum Action {
     Block { x: i32, floor: i32 }
     Build { start_x: i32, start_y: i32, brick: i32 }
     Bash { x: i32, floor: i32 }
+    Mine { x: i32, y: i32 }
 }
 
 @repr(C)
@@ -117,6 +123,10 @@ pub fn basher_count(count: i32) -> i32 {
     if count < 14 { 0 } else { MOST_BASHERS }
 }
 
+pub fn miner_count(count: i32) -> i32 {
+    if count < 16 { 0 } else { MOST_MINERS }
+}
+
 pub fn Droplet.cycle_steps(d: Droplet) -> i32 {
     match d.action {
         Action.Float { .. } => FLOAT_STEPS_PER_CYCLE
@@ -124,6 +134,7 @@ pub fn Droplet.cycle_steps(d: Droplet) -> i32 {
         Action.Block { .. } => BLOCK_STEPS_PER_CYCLE
         Action.Build { .. } => BUILD_STEPS_PER_CYCLE
         Action.Bash { .. } => BASH_STEPS_PER_CYCLE
+        Action.Mine { .. } => MINE_STEPS_PER_CYCLE
         Action.Walk { .. } => STEPS_PER_CYCLE
         Action.Climb { .. } => STEPS_PER_CYCLE
     }
@@ -138,6 +149,7 @@ pub fn Droplet.bubble(d: Droplet) -> f32 {
         Action.Block { .. } => 0.0
         Action.Build { .. } => 0.0
         Action.Bash { .. } => 0.0
+        Action.Mine { .. } => 0.0
     }
 }
 
@@ -150,6 +162,7 @@ pub fn Droplet.crust(d: Droplet) -> f32 {
         Action.Bomb { .. } => 0.0
         Action.Build { .. } => 0.0
         Action.Bash { .. } => 0.0
+        Action.Mine { .. } => 0.0
     }
 }
 
@@ -167,6 +180,7 @@ pub fn Droplet.burst(d: Droplet, ahead: f32) -> f32 {
         Action.Block { .. } => 0.0
         Action.Build { .. } => 0.0
         Action.Bash { .. } => 0.0
+        Action.Mine { .. } => 0.0
     }
 }
 
@@ -177,6 +191,7 @@ pub fn Droplet.spread(index: i32, count: i32) -> Droplet {
     let blockers = blocker_count(count)
     let builders = builder_count(count)
     let bashers = basher_count(count)
+    let miners = miner_count(count)
     if index < climbers {
         let face = index % 6
         let pillar = PILLAR_X[face.to_u64() / 2]
@@ -229,8 +244,15 @@ pub fn Droplet.spread(index: i32, count: i32) -> Droplet {
         let step = if bash_index == 0 { 22 } else { 0 }
         return Droplet { action: Action.Bash { x, floor: BASH_FLOOR }, heading, step }
     }
-    let walk_index = index - climbers - floaters - bombers - blockers - builders - bashers
-    let walkers = count - climbers - floaters - bombers - blockers - builders - bashers
+    if index < climbers + floaters + bombers + blockers + builders + bashers + miners {
+        let mine_index = index - climbers - floaters - bombers - blockers - builders - bashers
+        let x = MINE_X[mine_index.to_u64()]
+        let heading = if mine_index == 0 { Heading.Right } else { Heading.Left }
+        let step = if mine_index == 0 { 22 } else { 8 }
+        return Droplet { action: Action.Mine { x, y: MINE_FLOOR + MINE_LIFT }, heading, step }
+    }
+    let walk_index = index - climbers - floaters - bombers - blockers - builders - bashers - miners
+    let walkers = count - climbers - floaters - bombers - blockers - builders - bashers - miners
     let row = walk_index % 2
     let per_row = (walkers + 1 - row) / 2
     let heading = if row == 0 { Heading.Right } else { Heading.Left }
@@ -266,6 +288,7 @@ pub fn Droplet.advance(mut d: Droplet) {
             Action.Build { start_x, start_y, brick: next_brick }
         }
         Action.Bash { x, floor } => Action.Bash { x, floor }
+        Action.Mine { x, y } => Action.Mine { x, y }
     }
 }
 
@@ -282,6 +305,7 @@ pub fn Droplet.place(d: Droplet, ahead: f32) -> Vec3 {
             0.8
         )
         Action.Bash { x, floor } => vec3(x.to_f32() / 1000.0, floor.to_f32() / 1000.0, 0.8)
+        Action.Mine { x, y } => vec3(x.to_f32() / 1000.0, y.to_f32() / 1000.0, 0.8)
     }
 }
 
@@ -291,6 +315,7 @@ pub fn Droplet.phase(d: Droplet, ahead: f32) -> f32 {
         Action.Block { .. } => std.f32.min((d.step.to_f32() + ahead) / BLOCK_STEPS_PER_CYCLE.to_f32(), 1.0)
         Action.Build { .. } => std.f32.min((d.step.to_f32() + ahead) / BUILD_STEPS_PER_CYCLE.to_f32(), 1.0)
         Action.Bash { .. } => std.f32.min((d.step.to_f32() + ahead) / BASH_STEPS_PER_CYCLE.to_f32(), 1.0)
+        Action.Mine { .. } => std.f32.min((d.step.to_f32() + ahead) / MINE_STEPS_PER_CYCLE.to_f32(), 1.0)
         Action.Walk { .. } => std.f32.min((d.step.to_f32() + ahead) / STEPS_PER_CYCLE.to_f32(), 1.0)
         Action.Climb { .. } => std.f32.min((d.step.to_f32() + ahead) / STEPS_PER_CYCLE.to_f32(), 1.0)
         Action.Float { .. } => std.f32.min((d.step.to_f32() + ahead) / FLOAT_STEPS_PER_CYCLE.to_f32(), 1.0)
@@ -320,6 +345,10 @@ pub fn Droplet.pose(d: Droplet, rig: Rig, ahead: f32) -> Pose {
         Action.Bash { .. } => match d.heading {
             Heading.Right => rig.bash_right
             Heading.Left => rig.bash_left
+        }
+        Action.Mine { .. } => match d.heading {
+            Heading.Right => rig.mine_right
+            Heading.Left => rig.mine_left
         }
     }
     rig.pose(clip, d.phase(ahead), d.place(ahead))

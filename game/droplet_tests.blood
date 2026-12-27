@@ -25,6 +25,10 @@ test "a full cycle returns to the same pose" {
     let bash_start = s.step
     for _ in 0..BASH_STEPS_PER_CYCLE { s.advance() }
     assert s.step == bash_start
+    let m = Droplet.spread(climber_count(30) + floater_count(30) + bomber_count(30) + blocker_count(30) + builder_count(30) + basher_count(30), 30)
+    let mine_start = m.step
+    for _ in 0..MINE_STEPS_PER_CYCLE { m.advance() }
+    assert m.step == mine_start
 }
 
 test "walkers wrap at both ends of the lane" {
@@ -91,19 +95,21 @@ test "builders climb brick by brick, emit laid bricks, and wrap cleanly" {
     }
 }
 
-test "spread places climbers, floaters, bombers, blockers, builders, bashers, and walkers for default count" {
+test "spread places climbers, floaters, bombers, blockers, builders, bashers, miners, and walkers for default count" {
     assert climber_count(30) == 6
     assert floater_count(30) == 6
     assert bomber_count(30) == 2
     assert blocker_count(30) == 4
     assert builder_count(30) == 2
     assert basher_count(30) == 2
+    assert miner_count(30) == 2
     let climbers: i32 = 0
     let floaters: i32 = 0
     let bombers: i32 = 0
     let blockers: i32 = 0
     let builders: i32 = 0
     let bashers: i32 = 0
+    let miners: i32 = 0
     let walkers: i32 = 0
     for i in 0..30 {
         let d = Droplet.spread(i.to_i32(), 30)
@@ -149,6 +155,13 @@ test "spread places climbers, floaters, bombers, blockers, builders, bashers, an
                 assert d.crust() == 0.0
                 bashers += 1
             }
+            Action.Mine { x, y } => {
+                assert y == MINE_FLOOR + MINE_LIFT
+                assert x == MINE_X[0] || x == MINE_X[1]
+                assert d.bubble() == 0.0
+                assert d.crust() == 0.0
+                miners += 1
+            }
             Action.Walk { x, .. } => {
                 assert x >= WALK_LEFT_END && x <= WALK_RIGHT_END
                 assert d.bubble() == 0.0
@@ -163,5 +176,6 @@ test "spread places climbers, floaters, bombers, blockers, builders, bashers, an
     assert blockers == 4
     assert builders == 2
     assert bashers == 2
-    assert walkers == 8
+    assert miners == 2
+    assert walkers == 6
 }

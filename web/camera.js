@@ -1,5 +1,5 @@
 const DEFAULT_X = 0;
-const DEFAULT_Y = 1;
+const DEFAULT_Y = 0;
 const DEFAULT_Z = 0;
 const DEFAULT_YAW = 0;
 const DEFAULT_PITCH = 0.0872665;
@@ -34,7 +34,7 @@ export function createCamera(canvas, options) {
     z: clamp(numberParam(options, 'z', DEFAULT_Z), MIN_Z, MAX_Z),
     yaw: clamp(numberParam(options, 'yaw', DEFAULT_YAW), -MAX_YAW, MAX_YAW),
     pitch: clamp(numberParam(options, 'pitch', DEFAULT_PITCH), MIN_PITCH, MAX_PITCH),
-    height: clamp(numberParam(options, 'height', 13), MIN_HEIGHT, MAX_HEIGHT),
+    height: clamp(numberParam(options, 'height', 14.5), MIN_HEIGHT, MAX_HEIGHT),
   };
   const current = { ...home };
   const goal = { ...home };
