@@ -56,7 +56,22 @@ BUILD_ADVANCE = ((0, 0.0), (3, 0.0), (5, 0.0), (7, 0.045), (10, 0.175), (12, 0.2
 BUILD_RISE = ((0, 0.03), (3, 0.016), (5, 0.04), (7, 0.085), (10, 0.13), (12, 0.205), (14, 0.24))
 BUILD_NOD = ((0, 4), (3, 21), (5, 7), (7, -1), (10, 7), (13, 9))
 BUILD_SQUASH = ((0, 0.05), (3, 0.50), (5, 0.05), (7, -0.20), (10, 0.12), (12, -0.15), (14, 0.05))
-FILM_START = {"climb.right": 32, "climb.left": 64, "float.right": 96, "float.left": 128, BOMB: 160, BLOCK: 192, "build.right": 224, "build.left": 256}
+BASHING = {"bash.right": 1, "bash.left": -1}
+BASH_WALL_X = 0.28
+BASH_BORE_Z = 0.46
+BASH_BORE_RADIUS = 0.27
+BASH_YAW = math.radians(60)
+BASH_BELLY = Vector((0.0, 0.0, 0.42))
+BASH_LEAD = Vector((-0.03, 0.075, 0.0))
+BASH_TRAIL = Vector((-0.385, -0.10, 0.0))
+BASH_LEAN = ((0, 67), (2, 59), (4, 55), (6, 64), (8, 75), (10, 75), (13, 72))
+BASH_DRIVE = ((0, -0.125), (2, -0.185), (4, -0.21), (6, -0.13), (8, 0.0), (10, -0.01), (13, -0.075))
+BASH_HEIGHT = ((0, 0.40), (4, 0.385), (6, 0.39), (8, 0.415), (10, 0.415), (13, 0.405))
+BASH_HEEL = ((0, 34), (4, 22), (6, 36), (8, 54), (10, 52), (13, 42))
+BASH_SQUASH = ((0, 0.02), (2, -0.20), (4, -0.35), (6, -0.40), (8, 0.25), (9, 0.50), (11, 0.10), (13, -0.10))
+BASH_SCOOP = ((0, -4), (4, -9), (6, -9), (8, -10), (9.5, -7), (11.5, 1), (14, -2))
+BASH_SCRAPE = ((0, 0), (4, -4), (7, -7), (9, 9), (11, -9), (13, 5))
+FILM_START = {"climb.right": 32, "climb.left": 64, "float.right": 96, "float.left": 128, BOMB: 160, BLOCK: 192, "build.right": 224, "build.left": 256, "bash.right": 288, "bash.left": 320}
 TRIANGLES = {"film": 40000, "game": 2600}
 VOXEL = 0.011
 
@@ -464,6 +479,44 @@ def build_pose(progress):
     return pose, cyclic(BUILD_SQUASH, frame)
 
 
+def toe_drop(degrees):
+    angle = math.radians(degrees)
+    along = max(0.098 * math.sin(angle), 1e-6)
+    depth = 0.052 * math.cos(angle)
+    down = min(depth / math.hypot(along, depth), 0.034 / 0.052)
+    return 0.098 * math.sin(angle) * math.sqrt(1 - down * down) + depth * down
+
+
+def bash_pose(phase):
+    frame = phase * CYCLE
+    yaw = Quaternion((0, 0, 1), BASH_YAW)
+    into = yaw.inverted()
+    travel = into @ Vector((1, 0, 0))
+    across = into @ Vector((0, 1, 0))
+    lean = tilt(travel, cyclic(BASH_LEAN, frame))
+    belly = into @ Vector((cyclic(BASH_DRIVE, frame), 0, cyclic(BASH_HEIGHT, frame)))
+    joint = Vector((0, 0, 0.2))
+    pose = {
+        "root": (yaw, Vector()),
+        "body": (lean, belly - joint - lean @ (BASH_BELLY - joint)),
+    }
+    for i, (scoop, scrape) in enumerate(((0.6, 0.5), (1.0, 0.9), (1.4, 1.4))):
+        delay = 0.35 * i
+        bend = tilt(travel, -scoop * cyclic(BASH_SCOOP, frame - delay))
+        side = tilt(across, scrape * cyclic(BASH_SCRAPE, frame - delay))
+        pose[f"tip{i + 1}"] = (bend @ side, Vector())
+    front = Vector((0, -1, 0))
+    heel = cyclic(BASH_HEEL, frame)
+    for name, side, stand, pitch in (("foot.L", 1, BASH_LEAD, 0.0), ("foot.R", -1, BASH_TRAIL, heel)):
+        ankle = Vector((side * FOOT_X, 0, ANKLE_Z))
+        middle = Vector((side * FOOT_X * 1.06, -0.040, 0.034))
+        turn = tilt(front, pitch)
+        roll = math.radians(pitch)
+        planted = into @ stand + Vector((0, 0, toe_drop(pitch))) + front * (0.074 - 0.074 * math.cos(roll))
+        pose[name] = (turn, planted + turn @ (ankle - middle) - ankle)
+    return pose, cyclic(BASH_SQUASH, frame)
+
+
 def mirrored(pose):
     swap = {"foot.L": "foot.R", "foot.R": "foot.L"}
     return {
@@ -483,7 +536,7 @@ def clip_pose(name, progress):
         return *block_pose(phase), 0.0
     if name in FACING:
         return *walk_pose(phase, FACING[name]), 0.0
-    headings, posing = (CLIMBING, climb_pose) if name in CLIMBING else (FLOATING, float_pose)
+    headings, posing = next(x for x in ((CLIMBING, climb_pose), (FLOATING, float_pose), (BASHING, bash_pose)) if name in x[0])
     pose, squash = posing(phase)
     return (pose if headings[name] > 0 else mirrored(pose)), squash, 0.0
 
@@ -500,7 +553,7 @@ def play(armature, meshes, name):
 
 
 def animate(armature, meshes, starts):
-    clips = (*FACING, *CLIMBING, *FLOATING, BOMB, BLOCK, *BUILDING)
+    clips = (*FACING, *CLIMBING, *FLOATING, BOMB, BLOCK, *BUILDING, *BASHING)
     for name in clips:
         action = bpy.data.actions.new(name)
         action.use_fake_user = True
@@ -709,6 +762,53 @@ def check_build(armature, meshes):
     play(armature, meshes, "walk.right")
 
 
+def check_bash(armature, meshes):
+    body = meshes[0]
+    for name, heading in BASHING.items():
+        play(armature, meshes, name)
+        lead = [v.index for v in body.data.vertices if v.co.z < 0.004 and v.co.x * heading > 0]
+        trail = [v.index for v in body.data.vertices if v.co.z < 0.10 and v.co.x * heading < 0]
+        worst = slide(body, heading, Vector(), frames=CYCLE)[1]
+        soles, toes, reaches, shapes = [], [], [], []
+        floor, clearance = math.inf, math.inf
+        for frame in range(CYCLE + 1):
+            bpy.context.scene.frame_set(frame)
+            points = posed(body)
+            soles += [points[i].z for i in lead]
+            toes.append(min(points[i].z for i in trail))
+            points += posed(meshes[1])
+            shapes.append(points)
+            floor = min(floor, min(p.z for p in points))
+            reaches.append(max(p.x * heading for p in points))
+            inside = [math.hypot(p.y, p.z - BASH_BORE_Z) for p in points if p.x * heading > BASH_WALL_X + 0.01]
+            clearance = min(clearance, BASH_BORE_RADIUS - max(inside, default=0.0))
+        seam = max((p - q).length for p, q in zip(shapes[0], shapes[-1]))
+        peak = max(reaches)
+        stroke = peak - min(reaches)
+        print(
+            f"{name}: loop seam delta {seam:.6f}, front foot slides {worst:.4f}, front sole {min(soles):.4f} to {max(soles):.4f}, "
+            f"back toe {min(toes):.4f} to {max(toes):.4f}, lowest point {floor:.4f}, "
+            f"peak reach {peak:.4f} at frame {reaches.index(peak)}, stroke {stroke:.4f}, tightest bore clearance {clearance:.4f}"
+        )
+        if seam >= 0.001:
+            raise RuntimeError(f"{name} jumps {seam:.6f} units between frame 0 and frame {CYCLE}. Make bash_pose periodic.")
+        if worst >= 0.01:
+            raise RuntimeError(f"{name} front foot slides {worst:.4f} units. Hold the BASH_LEAD foot still in bash_pose.")
+        if min(soles) < -0.008 or max(soles) > 0.012:
+            raise RuntimeError(f"{name} front sole spans {min(soles):.4f} to {max(soles):.4f}. Plant BASH_LEAD on z = 0.")
+        if min(toes) < -0.012 or max(toes) > 0.025:
+            raise RuntimeError(f"{name} back toe spans {min(toes):.4f} to {max(toes):.4f}. Match toe_drop to the foot in leg.")
+        if floor < -0.012:
+            raise RuntimeError(f"{name} sinks to {floor:.4f} below the floor. Raise BASH_HEIGHT.")
+        if peak < BASH_WALL_X + 0.18:
+            raise RuntimeError(f"{name} reaches only {peak:.4f}. Push BASH_DRIVE past the wall at {BASH_WALL_X}.")
+        if stroke < 0.10:
+            raise RuntimeError(f"{name} strokes only {stroke:.4f} units. Widen the range of BASH_DRIVE.")
+        if clearance < 0.01:
+            raise RuntimeError(f"{name} leaves {clearance:.4f} units inside the bore. Center the neck on BASH_BORE_Z with BASH_HEIGHT and BASH_SCOOP.")
+    play(armature, meshes, "walk.right")
+
+
 def main():
     detail, path = sys.argv[sys.argv.index("--") + 1:]
     bpy.ops.wm.read_factory_settings(use_empty=True)
@@ -736,6 +836,7 @@ def main():
     check_bomb(armature, meshes)
     check_block(armature, meshes)
     check_build(armature, meshes)
+    check_bash(armature, meshes)
     scene.frame_set(0)
     if path.endswith(".glb"):
         for owner in owners(armature, meshes):

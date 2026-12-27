@@ -10,6 +10,12 @@ priv const BOMB: u32 = 160
 priv const BLOCK: u32 = 192
 priv const BUILD_RIGHT: u32 = 224
 priv const BUILD_LEFT: u32 = 256
+priv const BASH_RIGHT: u32 = 288
+priv const BASH_LEFT: u32 = 320
+priv const WALL_X: f32 = 0.28
+priv const BORE_Z: f32 = 0.46
+priv const BORE_RADIUS: f32 = 0.27
+priv const BORE_DEPTH: f32 = 0.38
 priv const STEP_X: f32 = 0.36
 priv const STEP_Z: f32 = 0.2
 priv const TREAD_X: f32 = -0.15
@@ -514,6 +520,136 @@ priv fn builder(s: baku.Scene, shot: str, offset: u32) needs { baku.Baku } fails
     s.shot(baku.Shot { frame: 0, name: shot.clone(), camera })?
 }
 
+priv fn bore(s: baku.Scene, name: str, heading: f32, seed: f32) -> baku.Obj needs { baku.Baku } fails { baku.BaError } {
+    let around: u32 = 144u32
+    let along: u32 = 52u32
+    let positions: Vec<f32> = []
+    let points: Vec<u32> = []
+    for i in 0u32..along {
+        let depth = -0.06 + (BORE_DEPTH + 0.06) * i.to_f32() / (along - 1u32).to_f32()
+        let bowl = (1.0 - ramp(0.62, 1.0, depth / BORE_DEPTH) * 0.45)
+        let lip = ((0.09 - depth.max(0.0)) / 0.09).max(0.0)
+        for k in 0u32..around {
+            let angle = 6.2831853 * k.to_f32() / around.to_f32()
+            let c = angle.cos()
+            let n = angle.sin()
+            let chip = 0.015 + (lumps([c * 2.3 + seed, n * 2.3 + 9.0, depth * 9.0 + 4.0]) - 0.34).max(0.0) * 0.21 + lumps([c * 5.0 + seed, n * 5.0 + 3.0, depth * 21.0 + 8.0]) * 0.045
+            let gouge = 0.040 * lumps([c * 3.1 + seed, n * 3.1, depth * 11.0 + 5.0]) + 0.016 * lumps([c * 11.0, n * 11.0 + seed, depth * 38.0 + 7.0])
+            let radius = (BORE_RADIUS + gouge + chip * lip) * bowl
+            positions.push(heading * (WALL_X + depth))
+            positions.push(radius * c)
+            positions.push(BORE_Z + radius * n)
+        }
+    }
+    let first = along * around
+    for end in [-0.06f32, BORE_DEPTH + 0.015] {
+        positions.push(heading * (WALL_X + end))
+        positions.push(0.0)
+        positions.push(BORE_Z)
+    }
+    for k in 0u32..around {
+        let next = (k + 1u32) % around
+        let last = (along - 1u32) * around
+        for corner in (if heading > 0.0 { [first, next, k, first + 1u32, last + k, last + next] } else { [first, k, next, first + 1u32, last + next, last + k] }) { points.push(corner) }
+        for i in 0u32..(along - 1u32) {
+            let a = i * around + k
+            let b = i * around + next
+            for corner in (if heading > 0.0 { [a, b, b + around, a, b + around, a + around] } else { [a, b + around, b, a, a + around, b + around] }) { points.push(corner) }
+        }
+    }
+    s.mesh("Bore $name", positions, points)?
+}
+
+priv fn crumbs(s: baku.Scene, name: str, x: f32, heading: f32, turn: f32, count: u32, seed: f32, mat: baku.Mat) needs { baku.Baku } fails { baku.BaError } {
+    let pebble = s.sphere("Pebble $name", 1.0, 20)?
+    let m = pebble.read_evaluated_mesh()?
+    let positions: Vec<f32> = []
+    let points: Vec<u32> = []
+    let placed: u32 = 0u32
+    for i in 0u32..(count * 4u32) {
+        let roll = i.to_f32() + seed
+        let stray = lattice(roll, 1.0, 0.0)
+        let bulk = lattice(roll, 3.0, 0.0) * lattice(roll, 3.0, 0.0)
+        let px = WALL_X - 0.62 * stray * stray.sqrt() + 0.03
+        let py = -0.62 + 0.74 * lattice(roll, 2.0, 0.0)
+        let size = 0.008 + 0.044 * bulk * bulk
+        let lead = ((px + 0.03) * (px + 0.03) + (py - 0.04) * (py - 0.04)).sqrt()
+        let trail = ((px + 0.33) * (px + 0.33) + (py + 0.12) * (py + 0.12)).sqrt()
+        let buried = px + size > WALL_X - 0.004 && py + size > -0.40
+        if placed < count && lead > 0.14 + size && trail > 0.15 + size && !buried {
+            let base = (positions.len() / 3u64).to_u32()
+            for v in 0u64..(m.positions.len() / 3u64) {
+                let q: [f32; 3] = [m.positions[v * 3u64], m.positions[v * 3u64 + 1u64], m.positions[v * 3u64 + 2u64]]
+                for cut in 0u32..11u32 {
+                    let k = cut.to_f32() + roll * 3.0
+                    let n: [f32; 3] = [lattice(k, 5.0, 1.0) - 0.5, lattice(k, 6.0, 1.0) - 0.5, lattice(k, 7.0, 1.0) - 0.5]
+                    let span = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt().max(0.05)
+                    let over = ((q[0] * n[0] + q[1] * n[1] + q[2] * n[2]) / span - 0.42 - 0.35 * lattice(k, 8.0, 1.0)).max(0.0)
+                    for axis in 0u64..3u64 { q[axis] = q[axis] - n[axis] / span * over }
+                }
+                positions.push(heading * (px + q[0] * size * 1.25))
+                positions.push(py + q[1] * size)
+                positions.push((0.42 + q[2] * 0.8) * size)
+            }
+            for corner in m.triangles { points.push(base + m.corner_points[corner.to_u64()]) }
+            placed = placed + 1u32
+        }
+    }
+    pebble.delete()?
+    let _ = s.mesh("Crumbs $name", positions, points)?.recalc_normals(false)?.smooth(24.0)?.at(x, 0.0, 0.0)?.rot(0.0, 0.0, turn)?.mat(mat)?
+}
+
+priv fn tunneller(s: baku.Scene, body: baku.Obj, eyes: baku.Obj, skin: Skin, name: str, frame: u32, x: f32, heading: f32, turn: f32, size: [f32; 3], mat: baku.Mat) needs { baku.Baku } fails { baku.BaError } {
+    s.frame((if heading > 0.0 { BASH_RIGHT } else { BASH_LEFT }) + frame % CYCLE)?
+    freeze(s, body, "Body $name", x, 0.0, skin.blood)?
+    freeze(s, eyes, "Eyes $name", x, 0.0, skin.eye)?
+    let _ = s.object("Body $name")?.remesh(0.007)?.smooth_verts(0.5, 32)?.smooth(180.0)?.rot(0.0, 0.0, turn)?
+    let _ = s.object("Eyes $name")?.rot(0.0, 0.0, turn)?
+    let middle = heading * (WALL_X + size[0] * 0.5)
+    block(s, "Block $name", size, [x + middle, 0.0, size[2] * 0.5 - 0.004], CAST, mat)?
+    let cutter = bore(s, name, heading, x * 3.0 + 29.0)?.at(x, 0.0, 0.0)?.rot(0.0, 0.0, turn)?
+    let _ = s.object("Block $name")?.at(x + middle * turn.cos(), middle * turn.sin(), size[2] * 0.5 - 0.004)?.rot(0.0, 0.0, turn)?.boolean("difference", cutter)?.apply_modifiers()?.smooth(40.0)?
+    cutter.delete()?
+}
+
+priv fn basher(s: baku.Scene, shot: str, offset: u32) needs { baku.Baku } fails { baku.BaError } {
+    let actor = s.import_blend("build/droplet-film.blend")?
+    let body = actor.part("Body")?
+    let eyes = actor.part("Eyes")?
+    let bead = s.material("Basher eye", baku.Pbr { base_color: [0.002, 0.0015, 0.002], roughness: 0.05, specular: 0.12 })?
+    let blood = s.material("Basher blood", baku.Pbr {
+        base_color: [0.62, 0.003, 0.012], roughness: 0.035, ior: 1.36, transmission: 0.88, sss: 0.0
+        coat: 0.15, coat_roughness: 0.02
+        volume_absorption_color: [0.72, 0.0, 0.05], volume_absorption_density: 13.0
+    })?
+    let skin = Skin { blood, eye: bead }
+    let plaster = chalk(s, BRICK.round)?
+    let hero = shot == "bash_hero"
+    if hero {
+        tunneller(s, body, eyes, skin, "0", offset, 0.0, 1.0, 0.0, [0.64, 1.02, 1.04], plaster)?
+        crumbs(s, "0", 0.0, 1.0, 0.0, 46u32, 3.0, plaster)?
+    } else {
+        for i in 0u32..8u32 {
+            let heading: f32 = if i < 4u32 { 1.0 } else { -1.0 }
+            let x = (i.to_f32() - 3.5) * 1.42 - heading * 0.17
+            tunneller(s, body, eyes, skin, "$i", i * 2u32 + offset, x, heading, heading * 0.5, [0.5, 0.8, 0.96], plaster)?
+            crumbs(s, "$i", x, heading, heading * 0.5, 18u32, 3.0 + i.to_f32() * 41.0, plaster)?
+        }
+    }
+    body.hide()?
+    eyes.hide()?
+    studio(s)?
+    s.color_config(baku.ColorConfig { view_transform: "AgX", look: "AgX - Medium High Contrast", exposure: if hero { -0.1 } else { 0.25 }, gamma: 1.0 })?
+    let camera = if hero {
+        let _ = s.light(baku.area(620.0, 2.6).at(-4.2, -3.2, 4.6).look_at(0.1, 0.0, 0.4).temperature(5600.0))?.hide_from_camera()?.ray_visibility(4u32)?
+        baku.camera(85.0).at(-2.02, -3.76, 1.72).look_at(0.2, 0.0, 0.44)
+    } else {
+        let _ = s.light(baku.area(26000.0, 14.0).at(-29.0, -22.0, 28.0).look_at(0.0, 0.0, 0.5).temperature(5600.0))?.hide_from_camera()?.ray_visibility(4u32)?
+        baku.camera(85.0).at(0.0, -26.6, 8.2).look_at(0.0, 0.0, 0.42)
+    }
+    s.shot(baku.Shot { frame: 0, name: shot.clone(), camera })?
+}
+
 priv fn room(s: baku.Scene) needs { baku.Baku } fails { baku.BaError } {
     let plaster = s.material("Plaster", baku.Pbr { base_color: baku.srgb(0.88, 0.86, 0.82), roughness: 0.9 }.noise(14.0, 0.05))?
     let _ = s.rounded_box("Ledge", 40.0, 3.0, 9.0, 0.06, 5)?.at(0.0, 0.7, -4.5)?.mat(plaster)?
@@ -530,6 +666,7 @@ pub fn run(s: baku.Scene) needs { baku.Baku } fails { baku.BaError } {
     if shot == "bomb_hero" || shot == "bomb_strip" { return bomb(s, shot, baku.arg_u32("frame", if shot == "bomb_hero" { 12u32 } else { 0u32 }))? }
     if shot == "block_hero" || shot == "block_strip" { return blocker(s, shot, baku.arg_u32("frame", 0u32))? }
     if shot == "build_hero" || shot == "build_strip" { return builder(s, shot, baku.arg_u32("frame", if shot == "build_hero" { 10u32 } else { 0u32 }))? }
+    if shot == "bash_hero" || shot == "bash_strip" { return basher(s, shot, baku.arg_u32("frame", if shot == "bash_hero" { 8u32 } else { 0u32 }))? }
     let actor = s.import_blend("build/droplet-film.blend")?
     let body = actor.part("Body")?
     let eyes = actor.part("Eyes")?
