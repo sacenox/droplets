@@ -11,16 +11,18 @@ priv fn report(message: str, mut problem: [u8]) -> u32 {
 pub fn game_bytes() -> u32 { std.mem.size_of<Game>().to_u32() }
 
 @export("droplets_start")
-pub fn start(mut game: Game, model: [u8], count: u32, mut problem: [u8]) -> u32 {
-    let most = std.num.min(count.to_u64(), MOST_DROPLETS)
+pub fn start(mut game: Game, model: [u8], preset: u32, mut problem: [u8]) -> u32 {
     try {
-        game = Game.new(model, most)?
+        game.init(model, preset)?
         0u32
     } catch {
         ModelError { message } => report(message, mut problem)
         std.json.Bad { .. } => report("The droplet model holds broken JSON. Run scripts/droplet.sh.", mut problem)
     }
 }
+
+@export("droplets_reset")
+pub fn reset(mut game: Game, preset: u32) { game.reset(preset) }
 
 @export("droplets_model")
 pub fn model_mesh(model: [u8], mut vertices: [f32], mut indices: [u32], mut problem: [u8]) -> i32 {
@@ -30,11 +32,6 @@ pub fn model_mesh(model: [u8], mut vertices: [f32], mut indices: [u32], mut prob
         ModelError { message } => -report(message, mut problem).to_i32()
         std.json.Bad { .. } => -report("The droplet model holds broken JSON. Run scripts/droplet.sh.", mut problem).to_i32()
     }
-}
-
-@export("droplets_stage")
-pub fn stage_mesh(mut vertices: [f32], mut indices: [u32]) -> u32 {
-    write_stage(mut vertices, mut indices).indices.to_u32()
 }
 
 @export("droplets_bubble")
@@ -47,99 +44,70 @@ pub fn burst_mesh(mut vertices: [f32], mut indices: [u32]) -> u32 {
     write_burst(mut vertices, mut indices).indices.to_u32()
 }
 
-@export("droplets_brick")
-pub fn brick_mesh(mut vertices: [f32], mut indices: [u32]) -> u32 {
-    write_brick(mut vertices, mut indices).indices.to_u32()
-}
-
-@export("droplets_vial_collar")
-pub fn vial_collar_mesh(mut vertices: [f32], mut indices: [u32]) -> u32 {
-    write_vial_collar(mut vertices, mut indices).indices.to_u32()
-}
-
-@export("droplets_vial_fill")
-pub fn vial_fill_mesh(mut vertices: [f32], mut indices: [u32]) -> u32 {
-    write_vial_fill(mut vertices, mut indices).indices.to_u32()
-}
-
-@export("droplets_vial_glass")
-pub fn vial_glass_mesh(mut vertices: [f32], mut indices: [u32]) -> u32 {
-    write_vial_glass(mut vertices, mut indices).indices.to_u32()
-}
-
-@export("droplets_bricks")
-pub fn bricks(game: Game, ahead: f32, mut out: [f32]) -> u32 {
-    write_bricks(game, ahead, mut out)
-}
-
 @export("droplets_advance")
-pub fn advance(mut game: Game) { game.advance() }
+pub fn advance(mut game: Game) -> u32 { game.advance() }
 
-@export("droplets_frame")
-pub fn frame(
-    game: Game, aspect: f32, target_x: f32, target_y: f32, target_z: f32, yaw: f32, pitch: f32, height: f32, ahead: f32,
-    mut out: [f32]
-) -> u32 {
-    write_frame(game, aspect, target_x, target_y, target_z, yaw, pitch, height, ahead, mut out)
-    game.count.to_u32()
+@export("droplets_poses")
+pub fn poses(game: Game, ahead: f32, mut out: [f32]) -> u32 {
+    write_poses(game, ahead, mut out)
 }
 
-@export("droplets_terrain_bytes")
-pub fn terrain_bytes() -> u32 { std.mem.size_of<Terrain>().to_u32() }
-
-@export("droplets_terrain_init")
-pub fn terrain_init(mut terrain: Terrain, preset: u32) { terrain.init(preset) }
-
-@export("droplets_terrain_advance")
-pub fn terrain_advance(mut terrain: Terrain) -> u32 { terrain.advance() }
-
-@export("droplets_terrain_spawn_tool")
-pub fn terrain_spawn_tool(mut terrain: Terrain, kind: u32, wx: f32, wy: f32, dir: i32) -> u32 {
-    terrain.spawn_tool(kind, wx, wy, dir)
+@export("droplets_assign_skill")
+pub fn assign_skill(mut game: Game, slot: u32, wx: f32, wy: f32) -> u32 {
+    game.assign_skill(slot, wx, wy)
 }
 
-@export("droplets_terrain_nuke")
-pub fn terrain_nuke(mut terrain: Terrain) { terrain.nuke() }
+@export("droplets_nuke")
+pub fn nuke(mut game: Game) { game.nuke() }
 
-@export("droplets_terrain_active_count")
-pub fn terrain_active_count(terrain: Terrain) -> u32 { terrain.active_tools() }
+@export("droplets_set_rate")
+pub fn set_rate(mut game: Game, rate: i32) -> i32 { game.set_release_rate(rate) }
+
+@export("droplets_active_count")
+pub fn active_count(game: Game) -> u32 { game.active_count() }
+
+@export("droplets_saved_count")
+pub fn saved_count(game: Game) -> u32 { game.saved }
+
+@export("droplets_has_spawning")
+pub fn has_spawning(game: Game) -> u32 { game.has_spawning() }
 
 @export("droplets_terrain_solid_pct")
-pub fn terrain_solid_pct(terrain: Terrain) -> u32 { terrain.solid_pct() }
+pub fn terrain_solid_pct(game: Game) -> u32 { game.terrain.solid_pct() }
 
 @export("droplets_terrain_chunk_count")
 pub fn terrain_chunk_count() -> u32 { CHUNK_COUNT.to_u32() }
 
 @export("droplets_terrain_chunk_dirty")
-pub fn terrain_chunk_dirty(terrain: Terrain, chunk: u32) -> u32 {
+pub fn terrain_chunk_dirty(game: Game, chunk: u32) -> u32 {
     if chunk.to_u64() >= CHUNK_COUNT { return 0 }
-    terrain.dirty[chunk.to_u64()].to_u32()
+    game.terrain.dirty[chunk.to_u64()].to_u32()
 }
 
 @export("droplets_terrain_build_chunk")
 pub fn terrain_build_chunk(
-    mut terrain: Terrain, chunk: u32, mut vertices: [f32], mut indices: [u32], mut out_counts: [u32]
+    mut game: Game, chunk: u32, mut vertices: [f32], mut indices: [u32], mut out_counts: [u32]
 ) -> u32 {
-    build_terrain_chunk(mut terrain, chunk, mut vertices, mut indices, mut out_counts)
+    build_terrain_chunk(mut game.terrain, chunk, mut vertices, mut indices, mut out_counts)
 }
 
 @export("droplets_terrain_build_backwall")
 pub fn terrain_build_backwall(
-    terrain: Terrain, mut vertices: [f32], mut indices: [u32], mut out_counts: [u32]
+    game: Game, mut vertices: [f32], mut indices: [u32], mut out_counts: [u32]
 ) -> u32 {
-    build_terrain_backwall(terrain, mut vertices, mut indices, mut out_counts)
+    build_terrain_backwall(game.terrain, mut vertices, mut indices, mut out_counts)
 }
 
 @export("droplets_terrain_events")
-pub fn terrain_events(mut terrain: Terrain, mut out: [f32]) -> u32 {
-    let count = std.num.min(terrain.event_count.to_u64(), out.len / 4)
+pub fn terrain_events(mut game: Game, mut out: [f32]) -> u32 {
+    let count = std.num.min(game.terrain.event_count.to_u64(), out.len / 4)
     for i in 0..count {
-        let ev = terrain.events[i]
+        let ev = game.terrain.events[i]
         out[i * 4] = ev.wx
         out[i * 4 + 1] = ev.wy
         out[i * 4 + 2] = ev.wz
         out[i * 4 + 3] = ev.power
     }
-    terrain.event_count = 0
+    game.terrain.event_count = 0
     count.to_u32()
 }

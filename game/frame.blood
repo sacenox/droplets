@@ -1,70 +1,22 @@
 namespace droplets
 
-pub const HEADER_FLOATS: u64 = 40
 pub const ROW_FLOATS: u64 = 88
-priv const HALF_VIEW: f32 = 0.1047198
-priv const NEAR: f32 = 1.0
-priv const LAMP_REACH: f32 = 15.0
-priv const LAMP_DEPTH: f32 = 40.0
-priv const LAMP: Vec3 = Vec3 { x: -0.457, y: 0.718, z: 0.525 }
 
-@derive(Copy)
-priv struct Eye { right: Vec3, up: Vec3, back: Vec3, at: Vec3 }
-
-priv fn eye_toward(back: Vec3, target: Vec3, distance: f32) -> Eye {
-    let right = vec3(0.0, 1.0, 0.0).cross(back).unit()
-    Eye { right, up: back.cross(right), back, at: target.plus(back.times(distance)) }
-}
-
-priv fn write_matrix(mut frame: [f32], at: u64, eye: Eye, scale: Vec3, depth: f32, shift: f32) {
-    let offset = vec3(-eye.right.dot(eye.at), -eye.up.dot(eye.at), -eye.back.dot(eye.at))
-    let columns: [Vec3; 4] = [
-        vec3(eye.right.x, eye.up.x, eye.back.x), vec3(eye.right.y, eye.up.y, eye.back.y)
-        vec3(eye.right.z, eye.up.z, eye.back.z), offset
-    ]
-    for c in 0..4 {
-        let v = columns[c]
-        let last: f32 = if c == 3 { 1.0 } else { 0.0 }
-        frame[at + c * 4] = v.x * scale.x
-        frame[at + c * 4 + 1] = v.y * scale.y
-        frame[at + c * 4 + 2] = v.z * scale.z + last * depth
-        frame[at + c * 4 + 3] = if shift > 0.0 { -v.z } else { last }
-    }
-}
-
-pub fn write_frame(
-    game: Game, aspect: f32, target_x: f32, target_y: f32, target_z: f32, yaw: f32, pitch: f32, height: f32, ahead: f32,
-    mut frame: [f32]
-) {
-    let zoom = 1.0f32 / std.f32.tan(HALF_VIEW)
-    let distance = height * 0.5 * zoom
-    let far = distance + 60.0
-    let near = std.f32.max(distance - 25.0, NEAR)
-    let cp = std.f32.cos(pitch)
-    let back = vec3(std.f32.sin(yaw) * cp, std.f32.sin(pitch), std.f32.cos(yaw) * cp)
-    let eye = eye_toward(back, vec3(target_x, target_y, target_z), distance)
-    let depth_scale = (far + near) / (near - far)
-    write_matrix(mut frame, 0, eye, vec3(zoom / aspect, zoom, depth_scale), 2.0 * far * near / (near - far), 1.0)
-    let lamp = eye_toward(LAMP, ZERO, LAMP_DEPTH * 0.5)
-    write_matrix(mut frame, 16, lamp, vec3(1.0 / LAMP_REACH, 1.0 / LAMP_REACH, -2.0 / LAMP_DEPTH), -1.0, 0.0)
-    let points: [Vec3; 2] = [eye.at, LAMP]
-    for i in 0..2 {
-        frame[32 + i * 4] = points[i].x
-        frame[33 + i * 4] = points[i].y
-        frame[34 + i * 4] = points[i].z
-        frame[35 + i * 4] = 0.0
-    }
-    for i in 0..game.count {
+pub fn write_poses(game: Game, ahead: f32, mut out: [f32]) -> u32 {
+    let written: u64 = 0
+    for i in 0..MOST_DROPLETS {
         let droplet = game.droplets[i]
+        if !droplet.is_active() { continue }
+        if (written + 1) * ROW_FLOATS > out.len { break }
         let pose = droplet.pose(game.rig, ahead)
         let burst = droplet.burst(ahead)
         let splash = droplet.splash(ahead)
         let crust = droplet.crust()
-        let row = HEADER_FLOATS + i * ROW_FLOATS
-        frame[row] = pose.squash
-        frame[row + 1] = if burst > 0.0 { -burst } else if splash > 0.0 { 2.0 + splash } else { droplet.bubble() }
-        frame[row + 2] = droplet.phase(ahead)
-        frame[row + 3] = if burst > 0.0 { 0.0 } else if crust > 0.0 { -crust } else { pose.swell }
+        let row = written * ROW_FLOATS
+        out[row] = pose.squash
+        out[row + 1] = if burst > 0.0 { -burst } else if splash > 0.0 { 2.0 + splash } else { droplet.bubble() }
+        out[row + 2] = droplet.phase(ahead)
+        out[row + 3] = if burst > 0.0 { 0.0 } else if crust > 0.0 { -crust } else { pose.swell }
         for j in 0..JOINTS {
             let m = pose.joints[j]
             let at = row + 4 + j * 12
@@ -73,40 +25,13 @@ pub fn write_frame(
             let y: [f32; 3] = [m.y.x, m.y.y, m.y.z]
             let z: [f32; 3] = [m.z.x, m.z.y, m.z.z]
             for r in 0..3 {
-                frame[at + r * 4] = x[r]
-                frame[at + r * 4 + 1] = y[r]
-                frame[at + r * 4 + 2] = z[r]
-                frame[at + r * 4 + 3] = origin[r]
+                out[at + r * 4] = x[r]
+                out[at + r * 4 + 1] = y[r]
+                out[at + r * 4 + 2] = z[r]
+                out[at + r * 4 + 3] = origin[r]
             }
         }
-    }
-}
-
-pub fn write_bricks(game: Game, ahead: f32, mut out: [f32]) -> u32 {
-    let written: u64 = 0
-    for i in 0..game.count {
-        let d = game.droplets[i]
-        if d.action is Action.Build { start_x, start_y, brick } {
-            let sign = d.heading.sign()
-            let now = d.step.to_f32() + ahead
-            let total = if now >= BUILD_LAY_STEP.to_f32() { brick + 1 } else { brick }
-            for k in 0..total {
-                if written * 4 + 4 > out.len { return written.to_u32() }
-                let pop: f32 = if k < brick {
-                    1.0
-                } else {
-                    let t = std.f32.min(std.f32.max((now - BUILD_LAY_STEP.to_f32()) / 5.0, 0.0), 1.0)
-                    t * t * (3.0 - 2.0 * t)
-                }
-                let bx = (start_x + sign * (k * BUILD_STEP_X + 567)).to_f32() / 1000.0
-                let by = (start_y + k * BUILD_STEP_Y).to_f32() / 1000.0
-                out[written * 4] = bx
-                out[written * 4 + 1] = by
-                out[written * 4 + 2] = 0.78
-                out[written * 4 + 3] = pop
-                written += 1
-            }
-        }
+        written += 1
     }
     written.to_u32()
 }

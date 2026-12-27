@@ -2,6 +2,8 @@ import { transformPoint } from './glb.js';
 import * as shaders from './scene-shaders.js';
 
 const SHADOW_SIZE = 2048;
+const MAX_GLOWS = 6;
+const EMPTY_GLOWS = new Float32Array(MAX_GLOWS * 4);
 
 function buildProgram(gl, name) {
   const program = gl.createProgram();
@@ -49,8 +51,11 @@ function projectUv(viewProj, point) {
   return [(x * inv) * 0.5 + 0.5, (y * inv) * 0.5 + 0.5];
 }
 
-export function createRenderer(gl, parts, dynamicTerrain = null) {
-  const programs = Object.fromEntries(['backdrop', 'pbrShadow', 'pbr', 'plasterShadow', 'plaster', 'glass', 'loupeLens', 'present'].map(name => [name, buildProgram(gl, name)]));
+export function createRenderer(gl, parts, dynamicTerrain = null, dropletPass = null) {
+  const programs = Object.fromEntries([
+    'backdrop', 'pbrShadow', 'pbr', 'plasterShadow', 'plaster',
+    'dropletShadow', 'droplet', 'burst', 'bubble', 'glass', 'loupeLens', 'present',
+  ].map(name => [name, buildProgram(gl, name)]));
   const opaque = parts.filter(p => p.material.alphaMode !== 'BLEND');
   const shadowCasters = opaque.filter(p => p.name !== 'LampBulb' && p.name !== 'CabinetSconceBulb' && !p.name.startsWith('SlotBulb') && !p.name.startsWith('DrawerBulb'));
   const loupeLenses = parts.filter(p => p.name === 'LoupeLens');
@@ -152,6 +157,14 @@ export function createRenderer(gl, parts, dynamicTerrain = null) {
       gl.uniformMatrix4fv(tp.at('lampView'), false, lampView);
       dynamicTerrain.draw(gl, true);
     }
+    if (dropletPass && !dropletPass.hidden && dropletPass.count > 0) {
+      const dp = programs.dropletShadow;
+      gl.useProgram(dp.program);
+      gl.uniformMatrix4fv(dp.at('lampView'), false, lampView);
+      gl.uniform1i(dp.at('poses'), 5);
+      dropletPass.bindPoses(gl, 5);
+      dropletPass.drawDroplets(gl);
+    }
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     shadowDirty = false;
   }
@@ -161,6 +174,9 @@ export function createRenderer(gl, parts, dynamicTerrain = null) {
     const w = gl.canvas.width;
     const h = gl.canvas.height;
     ensureTargets(w, h);
+    const hasDroplets = Boolean(dropletPass && !dropletPass.hidden && dropletPass.count > 0);
+    if (hasDroplets) dropletPass.uploadPoses(gl);
+    const glows = hasDroplets ? dropletPass.glows : EMPTY_GLOWS;
     if (shadowDirty) renderShadowMap(camera.lampView);
 
     gl.bindFramebuffer(gl.FRAMEBUFFER, msaaFbo);
@@ -232,10 +248,36 @@ export function createRenderer(gl, parts, dynamicTerrain = null) {
       gl.uniform3fv(tp.at('slotLightPos'), slotLight.position);
       gl.uniform3fv(tp.at('slotLightColor'), slotLight.color);
       gl.uniform1f(tp.at('cabinetFocus'), cabinetFocus);
+      gl.uniform4fv(tp.at('glows[0]'), glows);
       gl.uniform1i(tp.at('shadows'), 4);
       gl.activeTexture(gl.TEXTURE4);
       gl.bindTexture(gl.TEXTURE_2D, shadows);
       dynamicTerrain.draw(gl, false);
+    }
+
+    if (hasDroplets) {
+      gl.enable(gl.CULL_FACE);
+      gl.cullFace(gl.BACK);
+      gl.depthMask(true);
+      gl.disable(gl.BLEND);
+      dropletPass.bindPoses(gl, 5);
+      const dp = programs.droplet;
+      gl.useProgram(dp.program);
+      gl.uniformMatrix4fv(dp.at('view'), false, camera.viewProj);
+      gl.uniformMatrix4fv(dp.at('lampView'), false, camera.lampView);
+      gl.uniform3fv(dp.at('camera'), camera.position);
+      gl.uniform1i(dp.at('shadows'), 4);
+      gl.uniform1i(dp.at('poses'), 5);
+      gl.activeTexture(gl.TEXTURE4);
+      gl.bindTexture(gl.TEXTURE_2D, shadows);
+      dropletPass.drawDroplets(gl);
+
+      const bp = programs.burst;
+      gl.useProgram(bp.program);
+      gl.uniformMatrix4fv(bp.at('view'), false, camera.viewProj);
+      gl.uniform3fv(bp.at('camera'), camera.position);
+      gl.uniform1i(bp.at('poses'), 5);
+      dropletPass.drawBursts(gl);
     }
 
     const glassProg = programs.glass;
@@ -264,6 +306,23 @@ export function createRenderer(gl, parts, dynamicTerrain = null) {
       }
     }
 
+    function drawBubbles() {
+      if (!hasDroplets) return;
+      gl.enable(gl.BLEND);
+      gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+      gl.depthMask(false);
+      gl.enable(gl.CULL_FACE);
+      dropletPass.bindPoses(gl, 5);
+      const bub = programs.bubble;
+      gl.useProgram(bub.program);
+      gl.uniformMatrix4fv(bub.at('view'), false, camera.viewProj);
+      gl.uniform3fv(bub.at('camera'), camera.position);
+      gl.uniform1i(bub.at('poses'), 5);
+      dropletPass.drawBubbles(gl);
+      gl.cullFace(gl.BACK);
+      gl.disable(gl.CULL_FACE);
+    }
+
     const cam = camera.position;
     const fwd = camera.forward;
     const sorted = transparent.filter(part => !part.hidden).map(part => {
@@ -275,13 +334,17 @@ export function createRenderer(gl, parts, dynamicTerrain = null) {
     const visibleLenses = loupeLenses.filter(part => !part.hidden);
     if (visibleLenses.length > 0) {
       const frontHemisphere = fwd[2] < 0;
-      const beforeLens = [];
+      const tankInterior = [];
+      const tankFront = [];
       const afterLens = [];
       for (const item of sorted) {
         if (item.part.name.startsWith('Ampoule') === frontHemisphere) afterLens.push(item);
-        else beforeLens.push(item);
+        else if (item.part.name === 'TankGlassFront') tankFront.push(item);
+        else tankInterior.push(item);
       }
-      drawGlass(beforeLens);
+      drawGlass(tankInterior);
+      drawBubbles();
+      drawGlass(tankFront);
 
       gl.bindFramebuffer(gl.READ_FRAMEBUFFER, msaaFbo);
       gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, sceneFbo);
@@ -316,7 +379,11 @@ export function createRenderer(gl, parts, dynamicTerrain = null) {
       }
       drawGlass(afterLens);
     } else {
-      drawGlass(sorted);
+      const tankInterior = sorted.filter(item => item.part.name !== 'TankGlassFront');
+      const tankFront = sorted.filter(item => item.part.name === 'TankGlassFront');
+      drawGlass(tankInterior);
+      drawBubbles();
+      drawGlass(tankFront);
     }
 
     gl.bindFramebuffer(gl.READ_FRAMEBUFFER, msaaFbo);

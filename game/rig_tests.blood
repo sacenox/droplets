@@ -7,31 +7,40 @@ priv const LEFT_FOOT: u64 = 5
 priv const RIGHT_FOOT: u64 = 6
 
 priv fn walk_slide(rig: Rig, heading: Heading) -> f32 {
-    let d = Droplet { action: Action.Walk { x: 0, floor: 0 }, heading, step: 0 }
+    let clip = match heading {
+        Heading.Right => rig.walk_right
+        Heading.Left => rig.walk_left
+    }
     let first = ZERO
     let worst: f32 = 0.0
     for step in 0..STEPS_PER_CYCLE / 2 {
-        let foot = d.pose(rig, 0.0).joints[LEFT_FOOT]
+        let x = (heading.sign() * step * WALK_MILLI_PER_STEP).to_f32() / 1000.0
+        let phase = step.to_f32() / STEPS_PER_CYCLE.to_f32()
+        let foot = rig.pose(clip, phase, vec3(x, 0.0, PLAY_Z)).joints[LEFT_FOOT]
         let sole = foot.direction(vec3(0.105, 0.0, 0.0)).plus(foot.origin)
         if step == 0 { first = sole }
         let moved = sole.minus(first)
         worst = std.f32.max(worst, std.f32.sqrt(moved.dot(moved)))
-        d.advance()
     }
     worst
 }
 
 priv fn climb_slide(rig: Rig, heading: Heading, joint: u64, side: f32, start_step: i32) -> f32 {
-    let d = Droplet { action: Action.Climb { wall: 0, y: CLIMB_LOW }, heading, step: start_step }
+    let clip = match heading {
+        Heading.Right => rig.climb_right
+        Heading.Left => rig.climb_left
+    }
     let first = ZERO
     let worst: f32 = 0.0
     for i in 0..STEPS_PER_CYCLE / 2 {
-        let foot = d.pose(rig, 0.0).joints[joint]
+        let step = (start_step + i) % STEPS_PER_CYCLE
+        let y = (i * CLIMB_MILLI_PER_STEP).to_f32() / 1000.0
+        let phase = step.to_f32() / STEPS_PER_CYCLE.to_f32()
+        let foot = rig.pose(clip, phase, vec3(0.0, y, PLAY_Z)).joints[joint]
         let sole = foot.direction(vec3(side * 0.111, 0.0, 0.040)).plus(foot.origin)
         if i == 0 { first = sole }
         let moved = sole.minus(first)
         worst = std.f32.max(worst, std.f32.sqrt(moved.dot(moved)))
-        d.advance()
     }
     worst
 }

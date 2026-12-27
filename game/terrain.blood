@@ -10,7 +10,8 @@ pub const CHUNK_COUNT: u64 = 189
 pub const CELL_MILLI: i32 = 50
 pub const ORIGIN_X_MILLI: i32 = -8350
 pub const ORIGIN_Y_MILLI: i32 = -3420
-pub const MOST_TOOLS: u64 = 24
+pub const MAX_X_MILLI: i32 = ORIGIN_X_MILLI + TERRAIN_W.to_i32() * CELL_MILLI
+pub const MAX_Y_MILLI: i32 = ORIGIN_Y_MILLI + TERRAIN_H.to_i32() * CELL_MILLI
 pub const MOST_CRUMB_EVENTS: u64 = 32
 pub const CELL_KIND_MASK: u8 = 7
 pub const CELL_CARVED_BIT: u8 = 8
@@ -22,17 +23,6 @@ pub enum Cell {
     Plaster
     Brick
     Steel
-}
-
-@repr(C, u8)
-@derive(Copy)
-pub enum ToolState {
-    Idle
-    Dig { cx: i32, cy: i32, wait: i32 }
-    Bash { cx: i32, cy: i32, dir: i32, wait: i32, dry: i32 }
-    Mine { cx: i32, cy: i32, dir: i32, wait: i32, dry: i32 }
-    Build { cx: i32, cy: i32, dir: i32, laid: i32, wait: i32 }
-    Bomb { cx: i32, cy: i32, fuse: i32 }
 }
 
 @repr(C)
@@ -50,7 +40,6 @@ pub const NO_EVENT: CrumbEvent = CrumbEvent { wx: 0.0, wy: 0.0, wz: 0.0, power: 
 pub struct Terrain {
     pub cells: [u8; 45360]
     pub dirty: [u8; 189]
-    pub tools: [ToolState; 24]
     pub events: [CrumbEvent; 32]
     pub event_count: u32
     pub preset: u32
@@ -99,20 +88,26 @@ pub fn cell_is_destructible(c: Cell) -> bool {
     }
 }
 
-pub fn world_to_cell_x(wx: f32) -> i32 {
-    let mx = (wx * 1000.0).to_i32()
+pub fn milli_to_cell_x(mx: i32) -> i32 {
     let rel = mx - ORIGIN_X_MILLI
     if rel < 0 { (rel - CELL_MILLI + 1) / CELL_MILLI } else { rel / CELL_MILLI }
 }
 
-pub fn world_to_cell_y(wy: f32) -> i32 {
-    let my = (wy * 1000.0).to_i32()
+pub fn milli_to_cell_y(my: i32) -> i32 {
     let rel = my - ORIGIN_Y_MILLI
     if rel < 0 { (rel - CELL_MILLI + 1) / CELL_MILLI } else { rel / CELL_MILLI }
 }
 
+pub fn cell_top_milli_y(cy: i32) -> i32 {
+    ORIGIN_Y_MILLI + (cy + 1) * CELL_MILLI
+}
+
+pub fn cell_center_milli_x(cx: i32) -> i32 {
+    ORIGIN_X_MILLI + cx * CELL_MILLI + CELL_MILLI / 2
+}
+
 pub fn cell_to_world_x(cx: i32) -> f32 {
-    (ORIGIN_X_MILLI + cx * CELL_MILLI + CELL_MILLI / 2).to_f32() / 1000.0
+    cell_center_milli_x(cx).to_f32() / 1000.0
 }
 
 pub fn cell_to_world_y(cy: i32) -> f32 {
@@ -140,13 +135,22 @@ pub fn Terrain.is_solid(t: Terrain, cx: i32, cy: i32) -> bool {
     cell_is_solid(t.cell_at(cx, cy))
 }
 
-pub fn Terrain.floor_y(t: Terrain, cx: i32, start_cy: i32, max_drop: i32) -> i32 {
-    for d in 0..=max_drop {
-        let cy = start_cy - d
-        if cy < 0 { return -1 }
-        if t.is_solid(cx, cy) { return cy + 1 }
+pub fn Terrain.hits_steel_box(t: Terrain, x0: i32, y0: i32, x1: i32, y1: i32) -> bool {
+    for y in y0..=y1 {
+        for x in x0..=x1 {
+            if t.cell_at(x, y) == Cell.Steel { return true }
+        }
     }
-    -1
+    false
+}
+
+pub fn Terrain.has_solid_box(t: Terrain, x0: i32, y0: i32, x1: i32, y1: i32) -> bool {
+    for y in y0..=y1 {
+        for x in x0..=x1 {
+            if t.is_solid(x, y) { return true }
+        }
+    }
+    false
 }
 
 priv fn mark_dirty_around(mut t: Terrain, cx: i32, cy: i32) {
@@ -232,21 +236,6 @@ pub fn Terrain.carve_ellipse(mut t: Terrain, cx: i32, cy: i32, rx: i32, ry: i32,
     removed
 }
 
-pub fn Terrain.fill_ellipse(mut t: Terrain, cx: i32, cy: i32, rx: i32, ry: i32, kind: Cell) -> u32 {
-    let added: u32 = 0
-    let rx2 = rx * rx
-    let ry2 = ry * ry
-    let limit = rx2 * ry2
-    for dy in -ry..=ry {
-        for dx in -rx..=rx {
-            if dx * dx * ry2 + dy * dy * rx2 <= limit {
-                if t.set_cell(cx + dx, cy + dy, kind, false) { added += 1 }
-            }
-        }
-    }
-    added
-}
-
 pub fn Terrain.carve_dig_slice(mut t: Terrain, cx: i32, cy: i32) -> u32 {
     let removed: u32 = 0
     let rx: i32 = 8
@@ -300,9 +289,9 @@ pub fn Terrain.carve_bomb_crater(mut t: Terrain, cx: i32, cy: i32) -> u32 {
 
 pub fn Terrain.stamp_brick(mut t: Terrain, cx: i32, cy: i32, dir: i32) -> u32 {
     let added: u32 = 0
-    let x0 = if dir >= 0 { cx } else { cx - 8 }
+    let x0 = if dir >= 0 { cx + 2 } else { cx - 10 }
     let x1 = x0 + 8
-    for dy in 0i32..3 {
+    for dy in 0i32..4 {
         for x in x0..x1 {
             if in_bounds(x, cy + dy) && t.cell_at(x, cy + dy) == Cell.Air {
                 if t.set_cell(x, cy + dy, Cell.Brick, false) { added += 1 }
@@ -310,24 +299,6 @@ pub fn Terrain.stamp_brick(mut t: Terrain, cx: i32, cy: i32, dir: i32) -> u32 {
         }
     }
     added
-}
-
-priv fn hits_steel_box(t: Terrain, x0: i32, y0: i32, x1: i32, y1: i32) -> bool {
-    for y in y0..=y1 {
-        for x in x0..=x1 {
-            if t.cell_at(x, y) == Cell.Steel { return true }
-        }
-    }
-    false
-}
-
-priv fn has_solid_box(t: Terrain, x0: i32, y0: i32, x1: i32, y1: i32) -> bool {
-    for y in y0..=y1 {
-        for x in x0..=x1 {
-            if t.is_solid(x, y) { return true }
-        }
-    }
-    false
 }
 
 priv fn spline_lookup(x: f32, xs: [f32; 16], ys: [f32; 16], count: u64) -> f32 {
@@ -440,7 +411,6 @@ pub fn Terrain.init(mut t: Terrain, preset: u32) {
     t.preset = preset % 3
     t.tick = 0
     t.event_count = 0
-    for i in 0..MOST_TOOLS { t.tools[i] = ToolState.Idle }
     for i in 0..MOST_CRUMB_EVENTS { t.events[i] = NO_EVENT }
     if t.preset == 0 {
         fill_hero_preset(mut t)
@@ -458,82 +428,6 @@ pub fn Terrain.init(mut t: Terrain, preset: u32) {
     for c in 0..CHUNK_COUNT { t.dirty[c] = 1 }
 }
 
-priv fn alloc_tool_slot(t: Terrain) -> u64 {
-    for i in 0..MOST_TOOLS {
-        if t.tools[i] is ToolState.Idle { return i }
-    }
-    0
-}
-
-pub fn Terrain.spawn_tool(mut t: Terrain, kind: u32, wx: f32, wy: f32, dir: i32) -> u32 {
-    let cx = std.num.clamp(world_to_cell_x(wx), 4, TERRAIN_W.to_i32() - 5)
-    let cy = std.num.clamp(world_to_cell_y(wy), 4, TERRAIN_H.to_i32() - 5)
-    let heading = if dir < 0 { -1 } else { 1 }
-    if kind == 6 {
-        return t.carve_ellipse(cx, cy, 6, 6, true)
-    }
-    if kind == 7 {
-        return t.fill_ellipse(cx, cy, 6, 6, Cell.Plaster)
-    }
-    if kind == 8 {
-        return t.fill_ellipse(cx, cy, 5, 5, Cell.Steel)
-    }
-    let slot = alloc_tool_slot(t)
-    if kind == 1 {
-        let start_y = cy
-        if !t.is_solid(cx, start_y) {
-            let landed = t.floor_y(cx, start_y, 28)
-            if landed > 0 { start_y = landed - 1 }
-        }
-        t.tools[slot] = ToolState.Dig { cx, cy: start_y, wait: 0 }
-        return 1
-    }
-    if kind == 2 {
-        t.tools[slot] = ToolState.Bash { cx, cy: std.num.max(cy - 6, 2), dir: heading, wait: 0, dry: 0 }
-        return 1
-    }
-    if kind == 3 {
-        t.tools[slot] = ToolState.Mine { cx, cy: std.num.max(cy - 4, 4), dir: heading, wait: 0, dry: 0 }
-        return 1
-    }
-    if kind == 4 {
-        t.tools[slot] = ToolState.Build { cx, cy, dir: heading, laid: 0, wait: 0 }
-        return 1
-    }
-    if kind == 5 {
-        t.tools[slot] = ToolState.Bomb { cx, cy, fuse: 2 }
-        return 1
-    }
-    0
-}
-
-pub fn Terrain.nuke(mut t: Terrain) {
-    let spots: [[f32; 2]; 8] = [
-        [-5.4, 0.35]
-        [-3.2, 0.35]
-        [-1.0, 0.35]
-        [1.2, 0.35]
-        [3.4, 0.35]
-        [-4.0, -2.1]
-        [0.0, -2.5]
-        [4.2, -1.9]
-    ]
-    for i in 0..8 {
-        let slot = alloc_tool_slot(t)
-        let cx = world_to_cell_x(spots[i][0])
-        let cy = world_to_cell_y(spots[i][1])
-        t.tools[slot] = ToolState.Bomb { cx, cy, fuse: 4 + i.to_i32() * 7 }
-    }
-}
-
-pub fn Terrain.active_tools(t: Terrain) -> u32 {
-    let count: u32 = 0
-    for i in 0..MOST_TOOLS {
-        if !(t.tools[i] is ToolState.Idle) { count += 1 }
-    }
-    count
-}
-
 pub fn Terrain.solid_pct(t: Terrain) -> u32 {
     if t.solid_initial == 0 { return 0 }
     std.num.min((t.solid_now * 99) / t.solid_initial, 99)
@@ -545,71 +439,4 @@ pub fn Terrain.dirty_count(t: Terrain) -> u32 {
         if t.dirty[i] != 0 { n += 1 }
     }
     n
-}
-
-pub fn Terrain.advance(mut t: Terrain) -> u32 {
-    t.tick += 1
-    for i in 0..MOST_TOOLS {
-        t.tools[i] = match t.tools[i] {
-            ToolState.Idle => ToolState.Idle
-            ToolState.Dig { cx, cy, wait } => if wait > 0 {
-                ToolState.Dig { cx, cy, wait: wait - 1 }
-            } else if cy <= 3 || hits_steel_box(t, cx - 7, cy - 2, cx + 7, cy) {
-                ToolState.Idle
-            } else {
-                let removed = t.carve_dig_slice(cx, cy)
-                let below_solid = has_solid_box(t, cx - 6, cy - 3, cx + 6, cy - 1)
-                if removed == 0 && !below_solid {
-                    ToolState.Idle
-                } else {
-                    ToolState.Dig { cx, cy: cy - 1, wait: 3 }
-                }
-            }
-            ToolState.Bash { cx, cy, dir, wait, dry } => if wait > 0 {
-                ToolState.Bash { cx, cy, dir, wait: wait - 1, dry }
-            } else if cx <= 6 || cx >= TERRAIN_W.to_i32() - 7 {
-                ToolState.Idle
-            } else if hits_steel_box(t, cx + dir * 2, cy + 2, cx + dir * 5, cy + 14) {
-                ToolState.Idle
-            } else {
-                let removed = t.carve_bash_stroke(cx, cy, dir)
-                let next_dry = if removed == 0 { dry + 1 } else { 0 }
-                if next_dry >= 3 {
-                    ToolState.Idle
-                } else {
-                    ToolState.Bash { cx: cx + dir * 2, cy, dir, wait: 2, dry: next_dry }
-                }
-            }
-            ToolState.Mine { cx, cy, dir, wait, dry } => if wait > 0 {
-                ToolState.Mine { cx, cy, dir, wait: wait - 1, dry }
-            } else if cx <= 7 || cx >= TERRAIN_W.to_i32() - 8 || cy <= 4 {
-                ToolState.Idle
-            } else if hits_steel_box(t, cx - 4, cy - 2, cx + 4, cy + 10) {
-                ToolState.Idle
-            } else {
-                let removed = t.carve_mine_stroke(cx, cy, dir)
-                let next_dry = if removed == 0 { dry + 1 } else { 0 }
-                if next_dry >= 3 {
-                    ToolState.Idle
-                } else {
-                    ToolState.Mine { cx: cx + dir * 2, cy: cy - 1, dir, wait: 3, dry: next_dry }
-                }
-            }
-            ToolState.Build { cx, cy, dir, laid, wait } => if wait > 0 {
-                ToolState.Build { cx, cy, dir, laid, wait: wait - 1 }
-            } else if laid >= 12 || cx <= 8 || cx >= TERRAIN_W.to_i32() - 10 || cy >= TERRAIN_H.to_i32() - 8 {
-                ToolState.Idle
-            } else {
-                let _ = t.stamp_brick(cx, cy, dir)
-                ToolState.Build { cx: cx + dir * 6, cy: cy + 3, dir, laid: laid + 1, wait: 10 }
-            }
-            ToolState.Bomb { cx, cy, fuse } => if fuse > 0 {
-                ToolState.Bomb { cx, cy, fuse: fuse - 1 }
-            } else {
-                let _ = t.carve_bomb_crater(cx, cy)
-                ToolState.Idle
-            }
-        }
-    }
-    t.dirty_count()
 }

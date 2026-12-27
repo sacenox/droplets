@@ -1,280 +1,304 @@
 namespace droplets
 
-test "a full cycle returns to the same pose" {
-    let d = Droplet.spread(0, 36)
-    let start = d.step
-    for _ in 0..STEPS_PER_CYCLE { d.advance() }
-    assert d.step == start
-    let f = Droplet.spread(climber_count(36), 36)
-    let float_start = f.step
-    for _ in 0..FLOAT_STEPS_PER_CYCLE { f.advance() }
-    assert f.step == float_start
-    let b = Droplet.spread(climber_count(36) + floater_count(36), 36)
-    let bomb_start = b.step
-    for _ in 0..BOMB_STEPS_PER_CYCLE { b.advance() }
-    assert b.step == bomb_start
-    let k = Droplet.spread(climber_count(36) + floater_count(36) + bomber_count(36), 36)
-    let block_start = k.step
-    for _ in 0..BLOCK_STEPS_PER_CYCLE { k.advance() }
-    assert k.step == block_start
-    let u = Droplet.spread(climber_count(36) + floater_count(36) + bomber_count(36) + blocker_count(36), 36)
-    let build_start = u.step
-    for _ in 0..BUILD_STEPS_PER_CYCLE { u.advance() }
-    assert u.step == build_start
-    let s = Droplet.spread(climber_count(36) + floater_count(36) + bomber_count(36) + blocker_count(36) + builder_count(36), 36)
-    let bash_start = s.step
-    for _ in 0..BASH_STEPS_PER_CYCLE { s.advance() }
-    assert s.step == bash_start
-    let m = Droplet.spread(climber_count(36) + floater_count(36) + bomber_count(36) + blocker_count(36) + builder_count(36) + basher_count(36), 36)
-    let mine_start = m.step
-    for _ in 0..MINE_STEPS_PER_CYCLE { m.advance() }
-    assert m.step == mine_start
-    let g = Droplet.spread(climber_count(36) + floater_count(36) + bomber_count(36) + blocker_count(36) + builder_count(36) + basher_count(36) + miner_count(36), 36)
-    let dig_start = g.step
-    for _ in 0..DIG_STEPS_PER_CYCLE { g.advance() }
-    assert g.step == dig_start
-    let fa = Droplet.spread(climber_count(36) + floater_count(36) + bomber_count(36) + blocker_count(36) + builder_count(36) + basher_count(36) + miner_count(36) + digger_count(36), 36)
-    let fall_start = fa.step
-    for _ in 0..FALL_STEPS_PER_CYCLE { fa.advance() }
-    assert fa.step == fall_start
-    let sp = Droplet.spread(climber_count(36) + floater_count(36) + bomber_count(36) + blocker_count(36) + builder_count(36) + basher_count(36) + miner_count(36) + digger_count(36) + faller_count(36), 36)
-    let splat_start = sp.step
-    for _ in 0..SPLAT_STEPS_PER_CYCLE { sp.advance() }
-    assert sp.step == splat_start
-    let ex = Droplet.spread(climber_count(38) + floater_count(38) + bomber_count(38) + blocker_count(38) + builder_count(38) + basher_count(38) + miner_count(38) + digger_count(38) + faller_count(38) + splatter_count(38), 38)
-    let exit_start = ex.step
-    for _ in 0..EXIT_STEPS_PER_CYCLE { ex.advance() }
-    assert ex.step == exit_start
-    let sw = Droplet.spread(climber_count(38) + floater_count(38) + bomber_count(38) + blocker_count(38) + builder_count(38) + basher_count(38) + miner_count(38) + digger_count(38) + faller_count(38) + splatter_count(38) + exiter_count(38), 38)
-    let spawn_start = sw.step
-    for _ in 0..SPAWN_STEPS_PER_CYCLE { sw.advance() }
-    assert sw.step == spawn_start
-}
-
-test "walkers wrap at both ends of the lane" {
-    let right = Droplet { action: Action.Walk { x: WALK_RIGHT_END, floor: WALK_RIGHT_FLOOR }, heading: Heading.Right, step: 0 }
-    right.advance()
-    assert right.action is Action.Walk { x: x_right, .. } && x_right == WALK_LEFT_END + WALK_MILLI_PER_STEP
-    let left = Droplet { action: Action.Walk { x: WALK_LEFT_END, floor: WALK_LEFT_FLOOR }, heading: Heading.Left, step: 0 }
-    left.advance()
-    assert left.action is Action.Walk { x: x_left, .. } && x_left == WALK_RIGHT_END - WALK_MILLI_PER_STEP
-}
-
-test "climbers climb upward and wrap at the top of the pillar" {
-    let c = Droplet { action: Action.Climb { wall: -4400, y: CLIMB_HIGH }, heading: Heading.Right, step: 0 }
-    c.advance()
-    assert c.action is Action.Climb { wall: -4400, y: next_y } && next_y == CLIMB_LOW + CLIMB_MILLI_PER_STEP
-}
-
-test "floaters drift downward and wrap back to the top" {
-    let f = Droplet { action: Action.Float { x: FLOAT_X[0], y: FLOAT_LOW }, heading: Heading.Right, step: 0 }
-    f.advance()
-    assert f.action is Action.Float { x: fx, y: next_y } && fx == FLOAT_X[0] && next_y == FLOAT_HIGH - FLOAT_MILLI_PER_STEP
-    assert f.bubble() > 0.7
-}
-
-test "bombers stay put, swell, burst, and restart" {
-    let b = Droplet { action: Action.Bomb { x: BOMB_X[0], floor: BOMB_FLOOR }, heading: Heading.Right, step: BOMB_SWELL_STEPS - 1 }
-    assert b.burst(0.0) == 0.0
-    b.advance()
-    assert b.action is Action.Bomb { x: bx, floor: bf } && bx == BOMB_X[0] && bf == BOMB_FLOOR
-    assert b.burst(0.0) > 0.0
-    for _ in 0..BOMB_BURST_STEPS { b.advance() }
-    assert b.step == 0
-    assert b.burst(0.0) == 0.0
-}
-
-test "blockers stay put and reverse approaching walkers on the same floor" {
-    provide { std.sys.Host } {
-        let model = std.sys.Fs.read("../web/models/droplet.glb")?
-        let game = Game.new(model, 2)?
-        game.droplets[0] = Droplet { action: Action.Block { x: 1100, floor: WALK_RIGHT_FLOOR }, heading: Heading.Right, step: 0 }
-        game.droplets[1] = Droplet { action: Action.Walk { x: 1100 - BLOCK_STOP - 5, floor: WALK_RIGHT_FLOOR }, heading: Heading.Right, step: 0 }
-        assert game.droplets[0].crust() == 1.0
-        game.advance()
-        assert game.droplets[0].action is Action.Block { x: bx, floor: bf } && bx == 1100 && bf == WALK_RIGHT_FLOOR
-        assert game.droplets[1].heading is Heading.Left
-        assert game.droplets[1].action is Action.Walk { x: wx, .. } && wx == 1100 - BLOCK_STOP
+priv fn test_terrain(preset: u32) -> Terrain {
+    let t = Terrain {
+        cells: [0u8; 45360]
+        dirty: [0u8; 189]
+        events: [NO_EVENT; 32]
+        event_count: 0
+        preset: 0
+        tick: 0
+        solid_initial: 0
+        solid_now: 0
     }
+    t.init(preset)
+    t
 }
 
-test "builders climb brick by brick, emit laid bricks, and wrap cleanly" {
-    provide { std.sys.Host } {
-        let model = std.sys.Fs.read("../web/models/droplet.glb")?
-        let game = Game.new(model, 1)?
-        game.droplets[0] = Droplet { action: Action.Build { start_x: 3400, start_y: BUILD_FLOOR, brick: 0 }, heading: Heading.Right, step: 0 }
-        let buf: [f32; 64] = [0.0; 64]
-        assert write_bricks(game, 0.0, mut buf) == 0u32
-        for _ in 0..BUILD_LAY_STEP { game.advance() }
-        assert write_bricks(game, 0.0, mut buf) == 1u32
-        for _ in BUILD_LAY_STEP..BUILD_STEPS_PER_CYCLE { game.advance() }
-        assert game.droplets[0].action is Action.Build { brick: next_brick, .. } && next_brick == 1
-        assert write_bricks(game, 0.0, mut buf) == 1u32
-        for _ in 0..(BUILD_STEPS_PER_CYCLE * (BUILD_BRICKS - 1)) { game.advance() }
-        assert game.droplets[0].action is Action.Build { brick: wrapped, .. } && wrapped == 0
+priv fn flat_terrain(floor_cy: i32) -> Terrain {
+    let t = Terrain {
+        cells: [0u8; 45360]
+        dirty: [0u8; 189]
+        events: [NO_EVENT; 32]
+        event_count: 0
+        preset: 0
+        tick: 0
+        solid_initial: 0
+        solid_now: 0
     }
-}
-
-test "fallers plummet rapidly and wrap back to the top" {
-    let f = Droplet { action: Action.Fall { x: FALL_X[0], y: FALL_LOW }, heading: Heading.Right, step: 0 }
-    f.advance()
-    assert f.action is Action.Fall { x: fx, y: next_y } && fx == FALL_X[0] && next_y == FALL_HIGH - FALL_MILLI_PER_STEP
-    assert f.bubble() == 0.0
-}
-
-test "splatters fall, emit splash beads on impact, hold flat, and restart" {
-    let s = Droplet { action: Action.Splat { x: SPLAT_X[0], floor: SPLAT_FLOOR }, heading: Heading.Right, step: 0 }
-    assert s.splash(0.0) == 0.0
-    assert s.place(0.0).y > SPLAT_FLOOR.to_f32() / 1000.0 + 1.5
-    for _ in 0..(SPLAT_FALL_STEPS + SPLAT_SPLASH_DELAY) { s.advance() }
-    assert s.place(0.0).y == SPLAT_FLOOR.to_f32() / 1000.0
-    assert s.splash(0.0) > 0.0
-    assert s.burst(0.0) == 0.0
-}
-
-test "spawners drip from the nozzle, hand off smoothly into fall, and step onto the shelf" {
-    let s = Droplet { action: Action.Spawn { x: SPAWN_X, nozzle_y: SPAWN_NOZZLE_Y, floor: SPAWN_FLOOR }, heading: Heading.Right, step: 0 }
-    assert s.place(0.0).y == SPAWN_NOZZLE_Y.to_f32() / 1000.0
-    for _ in 0..SPAWN_DRIP_STEPS { s.advance() }
-    assert std.f32.abs(s.place(0.0).y - SPAWN_HANDOFF_Y.to_f32() / 1000.0) < 0.001
-    for _ in 0..SPAWN_FALL_STEPS { s.advance() }
-    assert std.f32.abs(s.place(0.0).y - SPAWN_FLOOR.to_f32() / 1000.0) < 0.001
-    for _ in 0..SPAWN_WALK_STEPS { s.advance() }
-    assert s.step == 0
-}
-
-test "spread places all 13 showcase behaviors for default count" {
-    assert climber_count(38) == 6
-    assert floater_count(38) == 6
-    assert bomber_count(38) == 2
-    assert blocker_count(38) == 4
-    assert builder_count(38) == 2
-    assert basher_count(38) == 2
-    assert miner_count(38) == 2
-    assert digger_count(38) == 2
-    assert faller_count(38) == 2
-    assert splatter_count(38) == 2
-    assert exiter_count(38) == 2
-    assert spawner_count(38) == 2
-    let climbers: i32 = 0
-    let floaters: i32 = 0
-    let bombers: i32 = 0
-    let blockers: i32 = 0
-    let builders: i32 = 0
-    let bashers: i32 = 0
-    let miners: i32 = 0
-    let diggers: i32 = 0
-    let fallers: i32 = 0
-    let splatters: i32 = 0
-    let exiters: i32 = 0
-    let spawners: i32 = 0
-    let walkers: i32 = 0
-    for i in 0..38 {
-        let d = Droplet.spread(i.to_i32(), 38)
-        match d.action {
-            Action.Climb { wall, y } => {
-                assert y >= CLIMB_LOW && y < CLIMB_HIGH
-                assert wall != 0
-                assert d.bubble() == 0.0
-                assert d.crust() == 0.0
-                climbers += 1
-            }
-            Action.Float { x, y } => {
-                assert y >= FLOAT_LOW && y < FLOAT_HIGH
-                assert x >= FLOAT_X[0]
-                assert d.bubble() == BUBBLE_RADIUS
-                assert d.crust() == 0.0
-                floaters += 1
-            }
-            Action.Bomb { x, floor } => {
-                assert floor == BOMB_FLOOR
-                assert x >= BOMB_X[0]
-                assert d.bubble() == 0.0
-                assert d.crust() == 0.0
-                bombers += 1
-            }
-            Action.Block { floor, .. } => {
-                assert floor == WALK_RIGHT_FLOOR || floor == WALK_LEFT_FLOOR
-                assert d.bubble() == 0.0
-                assert d.crust() == 1.0
-                blockers += 1
-            }
-            Action.Build { start_y, brick, .. } => {
-                assert start_y == BUILD_FLOOR
-                assert brick >= 0 && brick < BUILD_BRICKS
-                assert d.bubble() == 0.0
-                assert d.crust() == 0.0
-                builders += 1
-            }
-            Action.Bash { x, floor } => {
-                assert floor == BASH_FLOOR
-                assert x == BASH_X[0] || x == BASH_X[1]
-                assert d.bubble() == 0.0
-                assert d.crust() == 0.0
-                bashers += 1
-            }
-            Action.Mine { x, y } => {
-                assert y == MINE_FLOOR + MINE_LIFT
-                assert x == MINE_X[0] || x == MINE_X[1]
-                assert d.bubble() == 0.0
-                assert d.crust() == 0.0
-                miners += 1
-            }
-            Action.Dig { x, y } => {
-                assert y == DIG_FLOOR + DIG_LIFT
-                assert x == DIG_X[0] || x == DIG_X[1]
-                assert d.bubble() == 0.0
-                assert d.crust() == 0.0
-                diggers += 1
-            }
-            Action.Fall { x, y } => {
-                assert y >= FALL_LOW && y <= FALL_HIGH
-                assert x == FALL_X[0] || x == FALL_X[1]
-                assert d.bubble() == 0.0
-                assert d.crust() == 0.0
-                fallers += 1
-            }
-            Action.Splat { x, floor } => {
-                assert floor == SPLAT_FLOOR
-                assert x == SPLAT_X[0] || x == SPLAT_X[1]
-                assert d.bubble() == 0.0
-                assert d.crust() == 0.0
-                splatters += 1
-            }
-            Action.Exit { x, floor } => {
-                assert floor == EXIT_FLOOR
-                assert x == EXIT_X
-                assert d.bubble() == 0.0
-                assert d.crust() == 0.0
-                exiters += 1
-            }
-            Action.Spawn { x, nozzle_y, floor } => {
-                assert x == SPAWN_X
-                assert nozzle_y == SPAWN_NOZZLE_Y
-                assert floor == SPAWN_FLOOR
-                assert d.bubble() == 0.0
-                assert d.crust() == 0.0
-                spawners += 1
-            }
-            Action.Walk { x, .. } => {
-                assert x >= WALK_LEFT_END && x <= WALK_RIGHT_END
-                assert d.bubble() == 0.0
-                assert d.crust() == 0.0
-                walkers += 1
-            }
+    for cy in 0..=floor_cy {
+        for cx in 0..TERRAIN_W.to_i32() {
+            let _ = t.set_cell(cx, cy, Cell.Plaster, false)
         }
     }
-    assert climbers == 6
-    assert floaters == 6
-    assert bombers == 2
-    assert blockers == 4
-    assert builders == 2
-    assert bashers == 2
-    assert miners == 2
-    assert diggers == 2
-    assert fallers == 2
-    assert splatters == 2
-    assert exiters == 2
-    assert spawners == 2
-    assert walkers == 4
+    t.solid_initial = t.solid_now
+    t
+}
+
+priv fn walker_at(x: i32, y: i32, heading: Heading) -> Droplet {
+    Droplet {
+        action: Action.Walk { x, y }
+        heading
+        step: 0
+        climber: false
+        floater: false
+        fuse: 0
+    }
+}
+
+priv fn find_floor(t: Terrain, cx: i32, start_cy: i32, max_drop: i32) -> i32 {
+    for d in 0..=max_drop {
+        let cy = start_cy - d
+        if cy < 0 { return -1 }
+        if t.is_solid(cx, cy) { return cy + 1 }
+    }
+    -1
+}
+
+test "spawn drips from nozzle and lands walking on upper ledge" {
+    let t = test_terrain(0)
+    let d = Droplet.spawned(DEFAULT_SPAWN_X, DEFAULT_SPAWN_Y)
+    for _ in 0..SPAWN_DRIP_STEPS {
+        let _ = d.step_terrain(mut t)
+    }
+    assert d.action is Action.Walk { x, y } && x > DEFAULT_SPAWN_X && y > 600 && y < 850
+}
+
+test "walker steps up small ledges and reverses at vertical walls" {
+    let t = flat_terrain(40)
+    let y0 = cell_top_milli_y(40)
+    let step_cx = milli_to_cell_x(0)
+    for cy in 41i32..=44 {
+        for cx in step_cx..(step_cx + 12) {
+            let _ = t.set_cell(cx, cy, Cell.Plaster, false)
+        }
+    }
+    let wall_cx = step_cx + 12
+    for cy in 41i32..=70 {
+        let _ = t.set_cell(wall_cx, cy, Cell.Plaster, false)
+    }
+    let d = walker_at(-300, y0, Heading.Right)
+    let climbed = false
+    let turned = false
+    for _ in 0..160 {
+        let _ = d.step_terrain(mut t)
+        if d.action is Action.Walk { y, .. } && y == cell_top_milli_y(44) { climbed = true }
+        if d.heading == Heading.Left { turned = true }
+    }
+    assert climbed
+    assert turned
+}
+
+test "walker steps off cliff, survives short drop, and splats on fatal drop" {
+    let t = flat_terrain(20)
+    let low_y = cell_top_milli_y(20)
+    let safe_y = low_y + 1800
+    let fatal_y = low_y + FATAL_FALL_MILLI + 400
+
+    let safe = Droplet {
+        action: Action.Fall { x: 0, y: safe_y, fallen: 0 }
+        heading: Heading.Right
+        step: 0
+        climber: false
+        floater: false
+        fuse: 0
+    }
+    for _ in 0..60 { let _ = safe.step_terrain(mut t) }
+    assert safe.action is Action.Walk { y, .. } && y == low_y
+
+    let doomed = Droplet {
+        action: Action.Fall { x: 0, y: fatal_y, fallen: 0 }
+        heading: Heading.Right
+        step: 0
+        climber: false
+        floater: false
+        fuse: 0
+    }
+    let saw_splat = false
+    let saw_splash = false
+    let outcome = StepOutcome.Alive
+    for _ in 0..260 {
+        let o = doomed.step_terrain(mut t)
+        if doomed.action is Action.Splat { .. } {
+            saw_splat = true
+            if doomed.splash(0.0) > 0.0 { saw_splash = true }
+        }
+        if o != StepOutcome.Alive { outcome = o }
+    }
+    assert saw_splat
+    assert saw_splash
+    assert outcome == StepOutcome.Lost
+    assert !doomed.is_active()
+}
+
+test "floater opens bubble mid-fall and lands safely from fatal height" {
+    let t = flat_terrain(20)
+    let low_y = cell_top_milli_y(20)
+    let high_y = low_y + FATAL_FALL_MILLI + 800
+    let d = Droplet {
+        action: Action.Fall { x: 0, y: high_y, fallen: 0 }
+        heading: Heading.Right
+        step: 0
+        climber: false
+        floater: true
+        fuse: 0
+    }
+    let floated = false
+    for _ in 0..420 {
+        let _ = d.step_terrain(mut t)
+        if d.action is Action.Float { .. } && d.bubble() == BUBBLE_RADIUS { floated = true }
+    }
+    assert floated
+    assert d.action is Action.Walk { y, .. } && y == low_y
+}
+
+test "digger carves through upper ledge and falls into lower chamber" {
+    let t = test_terrain(1)
+    let cx = milli_to_cell_x(0)
+    let floor = find_floor(t, cx, milli_to_cell_y(1600), 40)
+    assert floor > 0
+    let start_y = cell_top_milli_y(floor - 1)
+    let d = Droplet {
+        action: Action.Dig { x: 0, y: start_y, wait: 0 }
+        heading: Heading.Right
+        step: 0
+        climber: false
+        floater: false
+        fuse: 0
+    }
+    let broke_through = false
+    for _ in 0..320 {
+        let _ = d.step_terrain(mut t)
+        if d.action is Action.Fall { .. } { broke_through = true }
+    }
+    assert broke_through
+    assert !t.is_solid(cx, milli_to_cell_y(300))
+    assert d.action is Action.Walk { y, .. } && y < -1500
+}
+
+test "digger stops when hitting steel" {
+    let t = test_terrain(2)
+    let sx: i32 = 5600
+    let cx = milli_to_cell_x(sx)
+    let sy = cell_top_milli_y(milli_to_cell_y(-1760))
+    let d = Droplet {
+        action: Action.Dig { x: sx, y: sy, wait: 0 }
+        heading: Heading.Right
+        step: 0
+        climber: false
+        floater: false
+        fuse: 0
+    }
+    for _ in 0..20 { let _ = d.step_terrain(mut t) }
+    assert d.action is Action.Walk { .. }
+    assert t.cell_at(cx, milli_to_cell_y(-2000)) == Cell.Steel
+}
+
+test "builder lays bricks into terrain and bomber craters them" {
+    let t = flat_terrain(20)
+    let y0 = cell_top_milli_y(20)
+    let d = Droplet {
+        action: Action.Build { x: 0, y: y0, laid: 0 }
+        heading: Heading.Right
+        step: 0
+        climber: false
+        floater: false
+        fuse: 0
+    }
+    for _ in 0..(BUILD_STEPS_PER_CYCLE * 2) { let _ = d.step_terrain(mut t) }
+    let bcx = milli_to_cell_x(0) + 4
+    let bcy = milli_to_cell_y(y0) + 1
+    assert t.cell_at(bcx, bcy) == Cell.Brick
+    let b = Droplet {
+        action: Action.Bomb { x: cell_center_milli_x(bcx), y: y0 }
+        heading: Heading.Right
+        step: 0
+        climber: false
+        floater: false
+        fuse: 0
+    }
+    let outcome = StepOutcome.Alive
+    for _ in 0..(BOMB_TOTAL_STEPS + 2) {
+        let o = b.step_terrain(mut t)
+        if o != StepOutcome.Alive { outcome = o }
+    }
+    assert outcome == StepOutcome.Lost
+    assert !b.is_active()
+    assert t.cell_at(bcx, bcy) == Cell.Air
+}
+
+test "climber scales vertical wall and steps onto top ledge" {
+    let t = flat_terrain(20)
+    let y0 = cell_top_milli_y(20)
+    let wall_cx = milli_to_cell_x(400)
+    for cy in 21i32..=46 {
+        for cx in wall_cx..(wall_cx + 40) {
+            let _ = t.set_cell(cx, cy, Cell.Plaster, false)
+        }
+    }
+    let d = Droplet {
+        action: Action.Walk { x: 0, y: y0 }
+        heading: Heading.Right
+        step: 0
+        climber: true
+        floater: false
+        fuse: 0
+    }
+    let climbed = false
+    for _ in 0..260 {
+        let _ = d.step_terrain(mut t)
+        if d.action is Action.Climb { .. } { climbed = true }
+    }
+    assert climbed
+    assert d.action is Action.Walk { y, .. } && y >= cell_top_milli_y(45)
+}
+
+test "game spawns droplets, blockers reverse walkers, and exit saves them" {
+    provide { std.sys.Host } {
+        let model = std.sys.Fs.read("../web/models/droplet.glb")?
+        let t = test_terrain(0)
+        let rig = Rig.read(model)?
+        let game = Game {
+            rig
+            terrain: t
+            droplets: [NOBODY; 100]
+            tick: 0
+            spawn_x: DEFAULT_SPAWN_X
+            spawn_y: DEFAULT_SPAWN_Y
+            exit_x: DEFAULT_EXIT_X
+            exit_y: DEFAULT_EXIT_Y
+            total_to_spawn: 3
+            spawned: 0
+            saved: 0
+            lost: 0
+            spawn_timer: 0
+            release_rate: 50
+            min_rate: 50
+            spawning: true
+        }
+        let _ = game.advance()
+        assert game.spawned == 1
+        assert game.active_count() == 1
+        let y_floor = cell_top_milli_y(40)
+        game.terrain = flat_terrain(40)
+        game.droplets[0] = Droplet {
+            action: Action.Block { x: 1000, y: y_floor }
+            heading: Heading.Right
+            step: 0
+            climber: false
+            floater: false
+            fuse: 0
+        }
+        game.droplets[1] = walker_at(1000 - BLOCK_STOP - 10, y_floor, Heading.Right)
+        game.spawning = false
+        let _ = game.advance()
+        assert game.droplets[1].heading == Heading.Left
+        game.exit_x = 4000
+        game.exit_y = y_floor
+        game.droplets[2] = walker_at(2980, y_floor, Heading.Right)
+        for _ in 0..(EXIT_LEAP_STEPS + 5) { let _ = game.advance() }
+        assert game.saved == 1
+        let buf: [f32; 440] = [0.0; 440]
+        assert write_poses(game, 0.0, mut buf) == 2u32
+    }
 }

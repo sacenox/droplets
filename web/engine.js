@@ -2,15 +2,33 @@ const MODEL_VERTICES = 8192;
 const MODEL_INDICES = 32768;
 const STAGE_VERTICES = 8192;
 const STAGE_INDICES = 16384;
-const MOST_BRICKS = 32;
 const PROBLEM_BYTES = 512;
+const MOST_DROPLETS = 100;
+const MODEL_FLOATS = 21;
+const STAGE_FLOATS = 6;
+const BURST_FLOATS = 10;
+const ROW_FLOATS = 88;
+const TERRAIN_FLOATS = 8;
+const CHUNK_MAX_VERTS = 4096;
+const CHUNK_MAX_INDICES = 16384;
+const BACK_MAX_VERTS = 6144;
+const BACK_MAX_INDICES = 32768;
+const MAX_EVENTS = 32;
+const MAX_CRUMBS = 180;
+const CRUMB_BOX_VERTS = 24;
+const CRUMB_BOX_INDICES = 36;
+const MAX_GLOWS = 6;
 
-export const MODEL_FLOATS = 21;
-export const STAGE_FLOATS = 6;
-export const BURST_FLOATS = 10;
-export const HEADER_FLOATS = 40;
-export const ROW_FLOATS = 88;
 export const STEP_SECONDS = 1 / 60;
+
+const BOX_FACES = [
+  { n: [0, 0, 1], c: [[-1, -1, 1], [1, -1, 1], [1, 1, 1], [-1, 1, 1]] },
+  { n: [0, 0, -1], c: [[1, -1, -1], [-1, -1, -1], [-1, 1, -1], [1, 1, -1]] },
+  { n: [0, 1, 0], c: [[-1, 1, 1], [1, 1, 1], [1, 1, -1], [-1, 1, -1]] },
+  { n: [0, -1, 0], c: [[-1, -1, -1], [1, -1, -1], [1, -1, 1], [-1, -1, 1]] },
+  { n: [1, 0, 0], c: [[1, -1, 1], [1, -1, -1], [1, 1, -1], [1, 1, 1]] },
+  { n: [-1, 0, 0], c: [[-1, -1, -1], [-1, -1, 1], [-1, 1, 1], [-1, 1, -1]] },
+];
 
 async function fetchBytes(path) {
   const response = await fetch(path);
@@ -18,7 +36,55 @@ async function fetchBytes(path) {
   return response.arrayBuffer();
 }
 
-export async function loadEngine(count) {
+function uploadStaticMesh(gl, { vertices, indices }, stride, sizes) {
+  const vao = gl.createVertexArray();
+  const vbo = gl.createBuffer();
+  const ibo = gl.createBuffer();
+  gl.bindVertexArray(vao);
+  gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
+  gl.bufferData(gl.ARRAY_BUFFER, vertices, gl.STATIC_DRAW);
+  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ibo);
+  gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, indices, gl.STATIC_DRAW);
+  let offset = 0;
+  sizes.forEach((size, location) => {
+    gl.enableVertexAttribArray(location);
+    gl.vertexAttribPointer(location, size, gl.FLOAT, false, stride * 4, offset * 4);
+    offset += size;
+  });
+  gl.bindVertexArray(null);
+  return { vao, count: indices.length };
+}
+
+function createTerrainSlot(gl) {
+  const vao = gl.createVertexArray();
+  const vbo = gl.createBuffer();
+  const ibo = gl.createBuffer();
+  gl.bindVertexArray(vao);
+  gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
+  const stride = TERRAIN_FLOATS * 4;
+  gl.enableVertexAttribArray(0);
+  gl.vertexAttribPointer(0, 3, gl.FLOAT, false, stride, 0);
+  gl.enableVertexAttribArray(1);
+  gl.vertexAttribPointer(1, 3, gl.FLOAT, false, stride, 12);
+  gl.enableVertexAttribArray(2);
+  gl.vertexAttribPointer(2, 2, gl.FLOAT, false, stride, 24);
+  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ibo);
+  gl.bindVertexArray(null);
+  return { vao, vbo, ibo, count: 0 };
+}
+
+function uploadTerrainSlot(gl, slot, verts, idxs) {
+  slot.count = idxs.length;
+  if (idxs.length === 0) return;
+  gl.bindVertexArray(slot.vao);
+  gl.bindBuffer(gl.ARRAY_BUFFER, slot.vbo);
+  gl.bufferData(gl.ARRAY_BUFFER, verts, gl.DYNAMIC_DRAW);
+  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, slot.ibo);
+  gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, idxs, gl.DYNAMIC_DRAW);
+  gl.bindVertexArray(null);
+}
+
+export async function loadEngine(gl, initialPreset = 0) {
   const [code, modelFile] = await Promise.all([fetchBytes('droplets.wasm'), fetchBytes('models/droplet.glb')]);
   const { instance } = await WebAssembly.instantiate(code, {});
   const blood = instance.exports;
@@ -26,28 +92,25 @@ export async function loadEngine(count) {
 
   function reserve(bytes) {
     const at = blood.blood_alloc(bytes, 16) >>> 0;
-    if (!at) throw new Error(`The game could not reserve ${bytes} bytes. Close other tabs and reload.`);
+    if (!at) throw new Error(`Reserving ${bytes} WASM bytes failed.`);
     return at;
   }
   const floats = (at, length) => new Float32Array(blood.memory.buffer, at, length);
   const wholes = (at, length) => new Uint32Array(blood.memory.buffer, at, length);
 
   const modelSize = modelFile.byteLength;
-  const model = reserve(modelSize);
-  new Uint8Array(blood.memory.buffer, model, modelSize).set(new Uint8Array(modelFile));
-  const problem = reserve(PROBLEM_BYTES);
+  const modelPtr = reserve(modelSize);
+  new Uint8Array(blood.memory.buffer, modelPtr, modelSize).set(new Uint8Array(modelFile));
+  const problemPtr = reserve(PROBLEM_BYTES);
   function check(length) {
-    if (length > 0) throw new Error(new TextDecoder().decode(new Uint8Array(blood.memory.buffer, problem, length)));
+    if (length > 0) throw new Error(new TextDecoder().decode(new Uint8Array(blood.memory.buffer, problemPtr, length)));
   }
 
-  const game = reserve(blood.droplets_game_bytes());
-  check(blood.droplets_start(game, model, modelSize, count, problem, PROBLEM_BYTES));
-  const frameFloats = HEADER_FLOATS + ROW_FLOATS * count;
-  const frame = reserve(frameFloats * 4);
-  const brickFloats = MOST_BRICKS * 4;
-  const bricks = reserve(brickFloats * 4);
+  let currentPreset = ((initialPreset % 3) + 3) % 3;
+  const gamePtr = reserve(blood.droplets_game_bytes());
+  check(blood.droplets_start(gamePtr, modelPtr, modelSize, currentPreset, problemPtr, PROBLEM_BYTES));
 
-  function mesh(vertexFloats, indexCount, write) {
+  function extractMesh(vertexFloats, indexCount, write) {
     const vertices = reserve(vertexFloats * 4);
     const indices = reserve(indexCount * 4);
     const used = write(vertices, vertexFloats, indices, indexCount);
@@ -58,20 +121,322 @@ export async function loadEngine(count) {
     return copy;
   }
 
+  const dropletMesh = uploadStaticMesh(
+    gl,
+    extractMesh(MODEL_VERTICES * MODEL_FLOATS, MODEL_INDICES, (...room) => blood.droplets_model(modelPtr, modelSize, ...room, problemPtr, PROBLEM_BYTES)),
+    MODEL_FLOATS,
+    [3, 3, 3, 3, 4, 4, 1],
+  );
+  const bubbleMesh = uploadStaticMesh(
+    gl,
+    extractMesh(STAGE_VERTICES * STAGE_FLOATS, STAGE_INDICES, (...room) => blood.droplets_bubble(...room)),
+    STAGE_FLOATS,
+    [3, 3],
+  );
+  const burstMesh = uploadStaticMesh(
+    gl,
+    extractMesh(STAGE_VERTICES * BURST_FLOATS, STAGE_INDICES, (...room) => blood.droplets_burst(...room)),
+    BURST_FLOATS,
+    [3, 3, 3, 1],
+  );
+  blood.blood_free(modelPtr, modelSize);
+
+  const poseFloats = MOST_DROPLETS * ROW_FLOATS;
+  const poseBufPtr = reserve(poseFloats * 4);
+  const poseTexture = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, poseTexture);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  gl.bindTexture(gl.TEXTURE_2D, null);
+
+  const glows = new Float32Array(MAX_GLOWS * 4);
+  let activePoseRows = 0;
+
+  function updatePoses(ahead) {
+    activePoseRows = blood.droplets_poses(gamePtr, ahead, poseBufPtr, poseFloats);
+    glows.fill(0);
+    if (activePoseRows <= 0) return 0;
+    const data = floats(poseBufPtr, activePoseRows * ROW_FLOATS);
+    let slot = 0;
+    for (let i = 0; i < activePoseRows && slot < MAX_GLOWS; i++) {
+      const row = i * ROW_FLOATS;
+      const shell = data[row + 1];
+      const swell = data[row + 3];
+      let strength = 0;
+      if (swell > 0.02) strength = swell;
+      else if (shell < 0 && -shell < 0.35) strength = (1 + shell / 0.35) * 1.45;
+      if (strength <= 0) continue;
+      glows[slot * 4] = data[row + 7];
+      glows[slot * 4 + 1] = data[row + 11] + 0.52;
+      glows[slot * 4 + 2] = data[row + 15];
+      glows[slot * 4 + 3] = strength;
+      slot++;
+    }
+    return activePoseRows;
+  }
+
+  const chunkCount = blood.droplets_terrain_chunk_count();
+  const vertBufPtr = reserve(BACK_MAX_VERTS * TERRAIN_FLOATS * 4);
+  const idxBufPtr = reserve(BACK_MAX_INDICES * 4);
+  const countsPtr = reserve(8);
+  const eventsPtr = reserve(MAX_EVENTS * 4 * 4);
+
+  const backSlot = createTerrainSlot(gl);
+  const chunkSlots = Array.from({ length: chunkCount }, () => createTerrainSlot(gl));
+  const crumbSlot = createTerrainSlot(gl);
+  const crumbVerts = new Float32Array(MAX_CRUMBS * CRUMB_BOX_VERTS * TERRAIN_FLOATS);
+  const crumbIdxs = new Uint32Array(MAX_CRUMBS * CRUMB_BOX_INDICES);
+  for (let i = 0; i < MAX_CRUMBS; i++) {
+    for (let f = 0; f < 6; f++) {
+      const vb = i * CRUMB_BOX_VERTS + f * 4;
+      const ib = i * CRUMB_BOX_INDICES + f * 6;
+      crumbIdxs[ib] = vb;
+      crumbIdxs[ib + 1] = vb + 1;
+      crumbIdxs[ib + 2] = vb + 2;
+      crumbIdxs[ib + 3] = vb;
+      crumbIdxs[ib + 4] = vb + 2;
+      crumbIdxs[ib + 5] = vb + 3;
+    }
+  }
+  gl.bindVertexArray(crumbSlot.vao);
+  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, crumbSlot.ibo);
+  gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, crumbIdxs, gl.STATIC_DRAW);
+  gl.bindVertexArray(null);
+
+  const crumbs = [];
+  let rngState = 1337;
+  function rand() {
+    rngState = (rngState * 1664525 + 1013904223) >>> 0;
+    return rngState / 4294967296;
+  }
+
+  function spawnCrumbs(wx, wy, wz, power) {
+    const count = Math.min(18, Math.max(3, Math.round(power * 7)));
+    for (let i = 0; i < count; i++) {
+      if (crumbs.length >= MAX_CRUMBS) crumbs.shift();
+      const angle = rand() * Math.PI * 2;
+      const speed = (0.6 + rand() * 2.1) * Math.min(1.6, 0.7 + power * 0.45);
+      crumbs.push({
+        x: wx + (rand() - 0.5) * 0.28,
+        y: wy + (rand() - 0.5) * 0.24,
+        z: Math.min(2.96, wz + (rand() - 0.35) * 0.42),
+        vx: Math.cos(angle) * speed,
+        vy: Math.sin(angle) * speed * 0.65 + 0.7 + rand() * 0.9,
+        vz: (rand() - 0.45) * 0.7,
+        size: 0.032 + rand() * 0.044,
+        rot: rand() * Math.PI * 2,
+        spin: (rand() - 0.5) * 9.0,
+        life: 0.75 + rand() * 0.85,
+        age: 0,
+      });
+    }
+  }
+
+  function drainEvents() {
+    const n = blood.droplets_terrain_events(gamePtr, eventsPtr, MAX_EVENTS * 4);
+    if (n <= 0) return false;
+    const ev = floats(eventsPtr, n * 4);
+    for (let i = 0; i < n; i++) {
+      spawnCrumbs(ev[i * 4], ev[i * 4 + 1], ev[i * 4 + 2], ev[i * 4 + 3]);
+    }
+    return true;
+  }
+
+  function stepCrumbs(dt) {
+    if (crumbs.length === 0) {
+      crumbSlot.count = 0;
+      return false;
+    }
+    let write = 0;
+    for (let i = 0; i < crumbs.length; i++) {
+      const p = crumbs[i];
+      p.age += dt;
+      if (p.age >= p.life) continue;
+      p.vy -= 9.5 * dt;
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      p.z = Math.max(-0.4, Math.min(3.0, p.z + p.vz * dt));
+      p.rot += p.spin * dt;
+      if (p.y < -3.32) {
+        p.y = -3.32;
+        p.vy = -p.vy * 0.22;
+        p.vx *= 0.65;
+        p.vz *= 0.65;
+      }
+      crumbs[write++] = p;
+    }
+    crumbs.length = write;
+
+    let off = 0;
+    for (let i = 0; i < crumbs.length; i++) {
+      const p = crumbs[i];
+      const fade = 1 - Math.max(0, (p.age - p.life * 0.65) / (p.life * 0.35));
+      const s = p.size * fade;
+      const ca = Math.cos(p.rot);
+      const sa = Math.sin(p.rot);
+      for (let f = 0; f < 6; f++) {
+        const face = BOX_FACES[f];
+        const nx = face.n[0] * ca - face.n[1] * sa;
+        const ny = face.n[0] * sa + face.n[1] * ca;
+        const nz = face.n[2];
+        for (let k = 0; k < 4; k++) {
+          const c = face.c[k];
+          const lx = c[0] * s;
+          const ly = c[1] * s * 0.78;
+          const lz = c[2] * s * 0.85;
+          crumbVerts[off++] = p.x + lx * ca - ly * sa;
+          crumbVerts[off++] = p.y + lx * sa + ly * ca;
+          crumbVerts[off++] = p.z + lz;
+          crumbVerts[off++] = nx;
+          crumbVerts[off++] = ny;
+          crumbVerts[off++] = nz;
+          crumbVerts[off++] = 0.96;
+          crumbVerts[off++] = 1.0;
+        }
+      }
+    }
+    crumbSlot.count = crumbs.length * CRUMB_BOX_INDICES;
+    if (crumbs.length > 0) {
+      gl.bindBuffer(gl.ARRAY_BUFFER, crumbSlot.vbo);
+      gl.bufferData(gl.ARRAY_BUFFER, crumbVerts.subarray(0, off), gl.DYNAMIC_DRAW);
+    }
+    return true;
+  }
+
+  function rebuildBackwall() {
+    blood.droplets_terrain_build_backwall(gamePtr, vertBufPtr, BACK_MAX_VERTS * TERRAIN_FLOATS, idxBufPtr, BACK_MAX_INDICES, countsPtr, 2);
+    const counts = wholes(countsPtr, 2);
+    uploadTerrainSlot(gl, backSlot, floats(vertBufPtr, counts[0] * TERRAIN_FLOATS), wholes(idxBufPtr, counts[1]));
+  }
+
+  function syncDirtyChunks() {
+    let rebuilt = 0;
+    for (let ch = 0; ch < chunkCount; ch++) {
+      if (!blood.droplets_terrain_chunk_dirty(gamePtr, ch)) continue;
+      blood.droplets_terrain_build_chunk(gamePtr, ch, vertBufPtr, CHUNK_MAX_VERTS * TERRAIN_FLOATS, idxBufPtr, CHUNK_MAX_INDICES, countsPtr, 2);
+      const counts = wholes(countsPtr, 2);
+      uploadTerrainSlot(gl, chunkSlots[ch], floats(vertBufPtr, counts[0] * TERRAIN_FLOATS), wholes(idxBufPtr, counts[1]));
+      rebuilt++;
+    }
+    return rebuilt;
+  }
+
+  function reset(preset) {
+    currentPreset = ((preset % 3) + 3) % 3;
+    crumbs.length = 0;
+    crumbSlot.count = 0;
+    blood.droplets_reset(gamePtr, currentPreset);
+    rebuildBackwall();
+    syncDirtyChunks();
+    updatePoses(0);
+  }
+
+  rebuildBackwall();
+  syncDirtyChunks();
+  updatePoses(0);
+
+  const terrain = {
+    hidden: false,
+    draw(glCtx, shadowPass) {
+      if (backSlot.count > 0) {
+        glCtx.bindVertexArray(backSlot.vao);
+        glCtx.drawElements(glCtx.TRIANGLES, backSlot.count, glCtx.UNSIGNED_INT, 0);
+      }
+      for (let i = 0; i < chunkSlots.length; i++) {
+        const slot = chunkSlots[i];
+        if (slot.count === 0) continue;
+        glCtx.bindVertexArray(slot.vao);
+        glCtx.drawElements(glCtx.TRIANGLES, slot.count, glCtx.UNSIGNED_INT, 0);
+      }
+      if (!shadowPass && crumbSlot.count > 0) {
+        glCtx.bindVertexArray(crumbSlot.vao);
+        glCtx.drawElements(glCtx.TRIANGLES, crumbSlot.count, glCtx.UNSIGNED_INT, 0);
+      }
+      glCtx.bindVertexArray(null);
+    },
+  };
+
+  const droplets = {
+    hidden: false,
+    glows,
+    get count() { return activePoseRows; },
+    uploadPoses(glCtx) {
+      if (activePoseRows <= 0) return;
+      glCtx.activeTexture(glCtx.TEXTURE5);
+      glCtx.bindTexture(glCtx.TEXTURE_2D, poseTexture);
+      glCtx.texImage2D(
+        glCtx.TEXTURE_2D,
+        0,
+        glCtx.RGBA32F,
+        ROW_FLOATS / 4,
+        activePoseRows,
+        0,
+        glCtx.RGBA,
+        glCtx.FLOAT,
+        floats(poseBufPtr, activePoseRows * ROW_FLOATS),
+      );
+    },
+    bindPoses(glCtx, unit) {
+      glCtx.activeTexture(glCtx.TEXTURE0 + unit);
+      glCtx.bindTexture(glCtx.TEXTURE_2D, poseTexture);
+    },
+    drawDroplets(glCtx) {
+      if (activePoseRows <= 0) return;
+      glCtx.bindVertexArray(dropletMesh.vao);
+      glCtx.drawElementsInstanced(glCtx.TRIANGLES, dropletMesh.count, glCtx.UNSIGNED_INT, 0, activePoseRows);
+      glCtx.bindVertexArray(null);
+    },
+    drawBursts(glCtx) {
+      if (activePoseRows <= 0) return;
+      glCtx.bindVertexArray(burstMesh.vao);
+      glCtx.drawElementsInstanced(glCtx.TRIANGLES, burstMesh.count, glCtx.UNSIGNED_INT, 0, activePoseRows);
+      glCtx.bindVertexArray(null);
+    },
+    drawBubbles(glCtx) {
+      if (activePoseRows <= 0) return;
+      glCtx.bindVertexArray(bubbleMesh.vao);
+      glCtx.cullFace(glCtx.FRONT);
+      glCtx.drawElementsInstanced(glCtx.TRIANGLES, bubbleMesh.count, glCtx.UNSIGNED_INT, 0, activePoseRows);
+      glCtx.cullFace(glCtx.BACK);
+      glCtx.drawElementsInstanced(glCtx.TRIANGLES, bubbleMesh.count, glCtx.UNSIGNED_INT, 0, activePoseRows);
+      glCtx.bindVertexArray(null);
+    },
+  };
+
   return {
-    model: mesh(MODEL_VERTICES * MODEL_FLOATS, MODEL_INDICES, (...room) => blood.droplets_model(model, modelSize, ...room, problem, PROBLEM_BYTES)),
-    stage: mesh(STAGE_VERTICES * STAGE_FLOATS, STAGE_INDICES, (...room) => blood.droplets_stage(...room)),
-    bubble: mesh(STAGE_VERTICES * STAGE_FLOATS, STAGE_INDICES, (...room) => blood.droplets_bubble(...room)),
-    burst: mesh(STAGE_VERTICES * BURST_FLOATS, STAGE_INDICES, (...room) => blood.droplets_burst(...room)),
-    brick: mesh(STAGE_VERTICES * STAGE_FLOATS, STAGE_INDICES, (...room) => blood.droplets_brick(...room)),
-    vialCollar: mesh(STAGE_VERTICES * STAGE_FLOATS, STAGE_INDICES, (...room) => blood.droplets_vial_collar(...room)),
-    vialFill: mesh(STAGE_VERTICES * STAGE_FLOATS, STAGE_INDICES, (...room) => blood.droplets_vial_fill(...room)),
-    vialGlass: mesh(STAGE_VERTICES * STAGE_FLOATS, STAGE_INDICES, (...room) => blood.droplets_vial_glass(...room)),
-    advance: () => blood.droplets_advance(game),
-    frame(aspect, view, ahead) {
-      const rows = blood.droplets_frame(game, aspect, view.x, view.y, view.z, view.yaw, view.pitch, view.height, ahead, frame, frameFloats);
-      const brickCount = blood.droplets_bricks(game, ahead, bricks, brickFloats);
-      return { rows, numbers: floats(frame, frameFloats), brickCount, bricks: floats(bricks, brickCount * 4) };
+    terrain,
+    droplets,
+    get preset() { return currentPreset; },
+    reset,
+    advance() {
+      blood.droplets_advance(gamePtr);
+      drainEvents();
+      return syncDirtyChunks();
+    },
+    updatePoses,
+    stepCrumbs,
+    assignSkill(slot, wx, wy) {
+      return blood.droplets_assign_skill(gamePtr, slot, wx, wy);
+    },
+    nuke() {
+      blood.droplets_nuke(gamePtr);
+    },
+    setRate(rate) {
+      return blood.droplets_set_rate(gamePtr, rate);
+    },
+    activeCount() {
+      return blood.droplets_active_count(gamePtr);
+    },
+    savedCount() {
+      return blood.droplets_saved_count(gamePtr);
+    },
+    hasSpawning() {
+      return blood.droplets_has_spawning(gamePtr) !== 0;
+    },
+    solidPct() {
+      return blood.droplets_terrain_solid_pct(gamePtr);
     },
   };
 }

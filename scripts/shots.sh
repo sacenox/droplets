@@ -14,10 +14,10 @@ shot() {
   echo "$1 $(tab eval 'document.getElementById("problem").textContent || "no problem"')"
 }
 trap 'tab close >/dev/null' EXIT
-shot game "" 1280 720
-shot close "?height=6&count=30" 1280 720
-shot phone "" 844 390
+shot game "?warmup=420" 1280 720
+shot cabinet "?view=cabinet" 1280 720
+shot phone "?warmup=420" 844 390
 tab set viewport 1280 720 >/dev/null
-tab open "http://127.0.0.1:4188/?count=100" >/dev/null
+tab open "http://127.0.0.1:4188/?warmup=300" >/dev/null
 sleep 1
-echo "100 droplets, frames per second: $(tab eval 'new Promise(done => { let frames = 0; const start = performance.now(); const count = () => { frames++; performance.now() - start < 3000 ? requestAnimationFrame(count) : done((frames / 3).toFixed(1)); }; count(); })')"
+echo "live scene, frames per second: $(tab eval 'new Promise(done => { let frames = 0; const start = performance.now(); const count = () => { frames++; performance.now() - start < 3000 ? requestAnimationFrame(count) : done((frames / 3).toFixed(1)); }; count(); })')"
