@@ -43,6 +43,14 @@ pub const EXIT_LEAP_STEPS: i32 = 72
 pub const EXIT_STEPS_PER_CYCLE: i32 = 120
 pub const EXIT_X: i32 = 200
 pub const EXIT_FLOOR: i32 = MINE_FLOOR
+pub const SPAWN_DRIP_STEPS: i32 = 72
+pub const SPAWN_FALL_STEPS: i32 = 20
+pub const SPAWN_WALK_STEPS: i32 = STEPS_PER_CYCLE
+pub const SPAWN_STEPS_PER_CYCLE: i32 = SPAWN_DRIP_STEPS + SPAWN_FALL_STEPS + SPAWN_WALK_STEPS
+pub const SPAWN_X: i32 = -11200
+pub const SPAWN_NOZZLE_Y: i32 = 4700
+pub const SPAWN_HANDOFF_Y: i32 = SPAWN_NOZZLE_Y - 1860
+pub const SPAWN_FLOOR: i32 = CLIMB_BASE
 pub const WALK_MILLI_PER_STEP: i32 = 13
 pub const CLIMB_MILLI_PER_STEP: i32 = 9
 pub const FLOAT_MILLI_PER_STEP: i32 = 10
@@ -80,6 +88,7 @@ priv const MOST_DIGGERS: i32 = 2
 priv const MOST_FALLERS: i32 = 2
 priv const MOST_SPLATTERS: i32 = 2
 priv const MOST_EXITERS: i32 = 2
+priv const MOST_SPAWNERS: i32 = 2
 priv const WALK_SPAWN_LEFT: i32 = -8200
 priv const WALK_SPAWN_RIGHT: i32 = 0
 
@@ -102,6 +111,7 @@ pub enum Action {
     Fall { x: i32, y: i32 }
     Splat { x: i32, floor: i32 }
     Exit { x: i32, floor: i32 }
+    Spawn { x: i32, nozzle_y: i32, floor: i32 }
 }
 
 @repr(C)
@@ -172,6 +182,10 @@ pub fn exiter_count(count: i32) -> i32 {
     if count < 28 { 0 } else { MOST_EXITERS }
 }
 
+pub fn spawner_count(count: i32) -> i32 {
+    if count < 30 { 0 } else { MOST_SPAWNERS }
+}
+
 pub fn Droplet.cycle_steps(d: Droplet) -> i32 {
     match d.action {
         Action.Float { .. } => FLOAT_STEPS_PER_CYCLE
@@ -184,6 +198,7 @@ pub fn Droplet.cycle_steps(d: Droplet) -> i32 {
         Action.Fall { .. } => FALL_STEPS_PER_CYCLE
         Action.Splat { .. } => SPLAT_STEPS_PER_CYCLE
         Action.Exit { .. } => EXIT_STEPS_PER_CYCLE
+        Action.Spawn { .. } => SPAWN_STEPS_PER_CYCLE
         Action.Walk { .. } => STEPS_PER_CYCLE
         Action.Climb { .. } => STEPS_PER_CYCLE
     }
@@ -203,6 +218,7 @@ pub fn Droplet.bubble(d: Droplet) -> f32 {
         Action.Fall { .. } => 0.0
         Action.Splat { .. } => 0.0
         Action.Exit { .. } => 0.0
+        Action.Spawn { .. } => 0.0
     }
 }
 
@@ -220,6 +236,7 @@ pub fn Droplet.crust(d: Droplet) -> f32 {
         Action.Fall { .. } => 0.0
         Action.Splat { .. } => 0.0
         Action.Exit { .. } => 0.0
+        Action.Spawn { .. } => 0.0
     }
 }
 
@@ -242,6 +259,7 @@ pub fn Droplet.burst(d: Droplet, ahead: f32) -> f32 {
         Action.Fall { .. } => 0.0
         Action.Splat { .. } => 0.0
         Action.Exit { .. } => 0.0
+        Action.Spawn { .. } => 0.0
     }
 }
 
@@ -268,6 +286,7 @@ pub fn Droplet.splash(d: Droplet, ahead: f32) -> f32 {
         Action.Dig { .. } => 0.0
         Action.Fall { .. } => 0.0
         Action.Exit { .. } => 0.0
+        Action.Spawn { .. } => 0.0
     }
 }
 
@@ -283,6 +302,7 @@ pub fn Droplet.spread(index: i32, count: i32) -> Droplet {
     let fallers = faller_count(count)
     let splatters = splatter_count(count)
     let exiters = exiter_count(count)
+    let spawners = spawner_count(count)
     if index < climbers {
         let face = index % 6
         let pillar = PILLAR_X[face.to_u64() / 2]
@@ -367,8 +387,13 @@ pub fn Droplet.spread(index: i32, count: i32) -> Droplet {
         let step = if exit_index == 0 { 36 } else { 96 }
         return Droplet { action: Action.Exit { x: EXIT_X, floor: EXIT_FLOOR }, heading, step }
     }
-    let walk_index = index - climbers - floaters - bombers - blockers - builders - bashers - miners - diggers - fallers - splatters - exiters
-    let walkers = count - climbers - floaters - bombers - blockers - builders - bashers - miners - diggers - fallers - splatters - exiters
+    if index < climbers + floaters + bombers + blockers + builders + bashers + miners + diggers + fallers + splatters + exiters + spawners {
+        let spawn_index = index - climbers - floaters - bombers - blockers - builders - bashers - miners - diggers - fallers - splatters - exiters
+        let step = if spawn_index == 0 { 40 } else { 106 }
+        return Droplet { action: Action.Spawn { x: SPAWN_X, nozzle_y: SPAWN_NOZZLE_Y, floor: SPAWN_FLOOR }, heading: Heading.Right, step }
+    }
+    let walk_index = index - climbers - floaters - bombers - blockers - builders - bashers - miners - diggers - fallers - splatters - exiters - spawners
+    let walkers = count - climbers - floaters - bombers - blockers - builders - bashers - miners - diggers - fallers - splatters - exiters - spawners
     let row = walk_index % 2
     let per_row = std.num.max((walkers + 1 - row) / 2, 1)
     let heading = if row == 0 { Heading.Right } else { Heading.Left }
@@ -413,6 +438,7 @@ pub fn Droplet.advance(mut d: Droplet) {
         }
         Action.Splat { x, floor } => Action.Splat { x, floor }
         Action.Exit { x, floor } => Action.Exit { x, floor }
+        Action.Spawn { x, nozzle_y, floor } => Action.Spawn { x, nozzle_y, floor }
     }
 }
 
@@ -441,6 +467,17 @@ pub fn Droplet.place(d: Droplet, ahead: f32) -> Vec3 {
             vec3(x.to_f32() / 1000.0, floor.to_f32() / 1000.0, 0.8)
         }
         Action.Exit { x, floor } => vec3(x.to_f32() / 1000.0, floor.to_f32() / 1000.0, 0.8)
+        Action.Spawn { x, nozzle_y, floor } => if d.step < SPAWN_DRIP_STEPS {
+            vec3(x.to_f32() / 1000.0, nozzle_y.to_f32() / 1000.0, 0.8)
+        } else if d.step < SPAWN_DRIP_STEPS + SPAWN_FALL_STEPS {
+            let t = std.f32.min(((d.step - SPAWN_DRIP_STEPS).to_f32() + ahead) / SPAWN_FALL_STEPS.to_f32(), 1.0)
+            let start_y = (nozzle_y - 1860).to_f32()
+            let y = start_y + (floor.to_f32() - start_y) * t
+            vec3(x.to_f32() / 1000.0, y / 1000.0, 0.8)
+        } else {
+            let walk_step = (d.step - SPAWN_DRIP_STEPS - SPAWN_FALL_STEPS).to_f32() + ahead
+            vec3((x.to_f32() + walk_step * WALK_MILLI_PER_STEP.to_f32()) / 1000.0, floor.to_f32() / 1000.0, 0.8)
+        }
     }
 }
 
@@ -459,6 +496,13 @@ pub fn Droplet.phase(d: Droplet, ahead: f32) -> f32 {
             std.f32.min(((d.step - SPLAT_FALL_STEPS).to_f32() + ahead) / SPLAT_IMPACT_STEPS.to_f32(), 1.0)
         }
         Action.Exit { .. } => std.f32.min((d.step.to_f32() + ahead) / EXIT_LEAP_STEPS.to_f32(), 1.0)
+        Action.Spawn { .. } => if d.step < SPAWN_DRIP_STEPS {
+            std.f32.min((d.step.to_f32() + ahead) / SPAWN_DRIP_STEPS.to_f32(), 1.0)
+        } else if d.step < SPAWN_DRIP_STEPS + SPAWN_FALL_STEPS {
+            std.f32.min((((d.step - SPAWN_DRIP_STEPS) % FALL_STEPS_PER_CYCLE).to_f32() + ahead) / FALL_STEPS_PER_CYCLE.to_f32(), 1.0)
+        } else {
+            std.f32.min(((d.step - SPAWN_DRIP_STEPS - SPAWN_FALL_STEPS).to_f32() + ahead) / SPAWN_WALK_STEPS.to_f32(), 1.0)
+        }
         Action.Walk { .. } => std.f32.min((d.step.to_f32() + ahead) / STEPS_PER_CYCLE.to_f32(), 1.0)
         Action.Climb { .. } => std.f32.min((d.step.to_f32() + ahead) / STEPS_PER_CYCLE.to_f32(), 1.0)
         Action.Float { .. } => std.f32.min((d.step.to_f32() + ahead) / FLOAT_STEPS_PER_CYCLE.to_f32(), 1.0)
@@ -499,6 +543,13 @@ pub fn Droplet.pose(d: Droplet, rig: Rig, ahead: f32) -> Pose {
         Action.Exit { .. } => match d.heading {
             Heading.Right => rig.exit_right
             Heading.Left => rig.exit_left
+        }
+        Action.Spawn { .. } => if d.step < SPAWN_DRIP_STEPS {
+            rig.spawn
+        } else if d.step < SPAWN_DRIP_STEPS + SPAWN_FALL_STEPS {
+            rig.fall
+        } else {
+            rig.walk_right
         }
     }
     rig.pose(clip, d.phase(ahead), d.place(ahead))

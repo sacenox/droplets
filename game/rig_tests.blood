@@ -315,6 +315,30 @@ test "exits leap cleanly over the glass vial rim from both sides" {
     }
 }
 
+test "spawn emerges as a bead, clings to the spout, snaps free, and matches fall" {
+    provide { std.sys.Host } {
+        let rig = Rig.read(std.sys.Fs.read("../web/models/droplet.glb")?)?
+        let bead = rig.pose(rig.spawn, 0.0, ZERO)
+        let cling = rig.pose(rig.spawn, 9.0 / 16.0, ZERO)
+        let recoil = rig.pose(rig.spawn, 11.0 / 16.0, ZERO)
+        let handoff = rig.pose(rig.spawn, 1.0, ZERO)
+        let fall = rig.pose(rig.fall, 0.0, vec3(0.0, -1.86, 0.0))
+        assert bead.swell == 0.0
+        assert cling.swell == 0.0
+        assert handoff.swell == 0.0
+        let bead_scale = std.f32.sqrt(bead.joints[ROOT_JOINT].x.dot(bead.joints[ROOT_JOINT].x))
+        let cling_scale = std.f32.sqrt(cling.joints[ROOT_JOINT].x.dot(cling.joints[ROOT_JOINT].x))
+        assert bead_scale < 0.25
+        assert cling_scale > 0.99
+        assert cling.squash < -0.80
+        assert recoil.squash - cling.squash > 0.50
+        let handoff_body = handoff.joints[BODY_JOINT].direction(vec3(0.0, 0.42, 0.0)).plus(handoff.joints[BODY_JOINT].origin)
+        let fall_body = fall.joints[BODY_JOINT].direction(vec3(0.0, 0.42, 0.0)).plus(fall.joints[BODY_JOINT].origin)
+        let gap = handoff_body.minus(fall_body)
+        assert std.f32.sqrt(gap.dot(gap)) < 0.005
+    }
+}
+
 priv fn tip_lean(rig: Rig, clip: Clip) -> f32 {
     let total: f32 = 0.0
     for step in 0..STEPS_PER_CYCLE {

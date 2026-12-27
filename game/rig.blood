@@ -11,7 +11,7 @@ pub struct Joint { pub parent: u64, pub unbind: Affine }
 
 @repr(C)
 @derive(Copy)
-pub struct Key { pub turn: Quat, pub offset: Vec3 }
+pub struct Key { pub turn: Quat, pub offset: Vec3, pub scale: Vec3 }
 
 @repr(C)
 pub struct Clip { pub keys: [Key; 119], pub squash: [f32; 17], pub swell: [f32; 17] }
@@ -38,11 +38,13 @@ pub struct Rig {
     pub splat: Clip
     pub exit_right: Clip
     pub exit_left: Clip
+    pub spawn: Clip
 }
 
 pub struct Pose { pub joints: [Affine; 7], pub squash: f32, pub swell: f32 }
 
-priv const STILL: Key = Key { turn: NO_TURN, offset: ZERO }
+priv const ONE: Vec3 = Vec3 { x: 1.0, y: 1.0, z: 1.0 }
+priv const STILL: Key = Key { turn: NO_TURN, offset: ZERO, scale: ONE }
 priv const IDENTITY: Affine = Affine {
     x: Vec3 { x: 1.0, y: 0.0, z: 0.0 }, y: Vec3 { x: 0.0, y: 1.0, z: 0.0 }, z: Vec3 { x: 0.0, y: 0.0, z: 1.0 }, origin: ZERO
 }
@@ -91,6 +93,8 @@ priv fn read_clip(glb: Glb, bytes: [u8], doc: std.json.Cursor, name: str, joint_
                     clip.keys[k * JOINTS + joint].turn = values.quat(bytes, m.before).mix(values.quat(bytes, m.after), m.blend)
                 } else if path == "translation" && joint < JOINTS {
                     clip.keys[k * JOINTS + joint].offset = values.vec3(bytes, m.before).mix(values.vec3(bytes, m.after), m.blend)
+                } else if path == "scale" && joint < JOINTS {
+                    clip.keys[k * JOINTS + joint].scale = values.vec3(bytes, m.before).mix(values.vec3(bytes, m.after), m.blend)
                 }
             }
             tracks += 1
@@ -164,6 +168,7 @@ pub fn Rig.read(bytes: [u8]) -> Rig fails { ModelError, std.json.Bad } {
         splat: read_clip(glb, bytes, doc, "splat", joint_of, body)?
         exit_right: read_clip(glb, bytes, doc, "exit.right", joint_of, body)?
         exit_left: read_clip(glb, bytes, doc, "exit.left", joint_of, body)?
+        spawn: read_clip(glb, bytes, doc, "spawn", joint_of, body)?
     }
 }
 
@@ -176,7 +181,9 @@ pub fn Rig.pose(rig: Rig, clip: Clip, phase: f32, place: Vec3) -> Pose {
     for j in 0..JOINTS {
         let a = clip.keys[before * JOINTS + j]
         let b = clip.keys[(before + 1) * JOINTS + j]
-        let own = Affine.placed(a.turn.mix(b.turn, blend), a.offset.mix(b.offset, blend))
+        let placed = Affine.placed(a.turn.mix(b.turn, blend), a.offset.mix(b.offset, blend))
+        let s = a.scale.mix(b.scale, blend)
+        let own = Affine { x: placed.x.times(s.x), y: placed.y.times(s.y), z: placed.z.times(s.z), origin: placed.origin }
         let parent = rig.joints[j].parent
         world[j] = if parent == NO_PARENT { Affine { origin: own.origin.plus(place), ..own } } else { world[parent].after(own) }
         skin[j] = world[j].after(rig.joints[j].unbind)

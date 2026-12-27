@@ -41,10 +41,14 @@ test "a full cycle returns to the same pose" {
     let splat_start = sp.step
     for _ in 0..SPLAT_STEPS_PER_CYCLE { sp.advance() }
     assert sp.step == splat_start
-    let ex = Droplet.spread(climber_count(36) + floater_count(36) + bomber_count(36) + blocker_count(36) + builder_count(36) + basher_count(36) + miner_count(36) + digger_count(36) + faller_count(36) + splatter_count(36), 36)
+    let ex = Droplet.spread(climber_count(38) + floater_count(38) + bomber_count(38) + blocker_count(38) + builder_count(38) + basher_count(38) + miner_count(38) + digger_count(38) + faller_count(38) + splatter_count(38), 38)
     let exit_start = ex.step
     for _ in 0..EXIT_STEPS_PER_CYCLE { ex.advance() }
     assert ex.step == exit_start
+    let sw = Droplet.spread(climber_count(38) + floater_count(38) + bomber_count(38) + blocker_count(38) + builder_count(38) + basher_count(38) + miner_count(38) + digger_count(38) + faller_count(38) + splatter_count(38) + exiter_count(38), 38)
+    let spawn_start = sw.step
+    for _ in 0..SPAWN_STEPS_PER_CYCLE { sw.advance() }
+    assert sw.step == spawn_start
 }
 
 test "walkers wrap at both ends of the lane" {
@@ -128,18 +132,30 @@ test "splatters fall, emit splash beads on impact, hold flat, and restart" {
     assert s.burst(0.0) == 0.0
 }
 
-test "spread places all 12 showcase behaviors for default count" {
-    assert climber_count(36) == 6
-    assert floater_count(36) == 6
-    assert bomber_count(36) == 2
-    assert blocker_count(36) == 4
-    assert builder_count(36) == 2
-    assert basher_count(36) == 2
-    assert miner_count(36) == 2
-    assert digger_count(36) == 2
-    assert faller_count(36) == 2
-    assert splatter_count(36) == 2
-    assert exiter_count(36) == 2
+test "spawners drip from the nozzle, hand off smoothly into fall, and step onto the shelf" {
+    let s = Droplet { action: Action.Spawn { x: SPAWN_X, nozzle_y: SPAWN_NOZZLE_Y, floor: SPAWN_FLOOR }, heading: Heading.Right, step: 0 }
+    assert s.place(0.0).y == SPAWN_NOZZLE_Y.to_f32() / 1000.0
+    for _ in 0..SPAWN_DRIP_STEPS { s.advance() }
+    assert std.f32.abs(s.place(0.0).y - SPAWN_HANDOFF_Y.to_f32() / 1000.0) < 0.001
+    for _ in 0..SPAWN_FALL_STEPS { s.advance() }
+    assert std.f32.abs(s.place(0.0).y - SPAWN_FLOOR.to_f32() / 1000.0) < 0.001
+    for _ in 0..SPAWN_WALK_STEPS { s.advance() }
+    assert s.step == 0
+}
+
+test "spread places all 13 showcase behaviors for default count" {
+    assert climber_count(38) == 6
+    assert floater_count(38) == 6
+    assert bomber_count(38) == 2
+    assert blocker_count(38) == 4
+    assert builder_count(38) == 2
+    assert basher_count(38) == 2
+    assert miner_count(38) == 2
+    assert digger_count(38) == 2
+    assert faller_count(38) == 2
+    assert splatter_count(38) == 2
+    assert exiter_count(38) == 2
+    assert spawner_count(38) == 2
     let climbers: i32 = 0
     let floaters: i32 = 0
     let bombers: i32 = 0
@@ -151,9 +167,10 @@ test "spread places all 12 showcase behaviors for default count" {
     let fallers: i32 = 0
     let splatters: i32 = 0
     let exiters: i32 = 0
+    let spawners: i32 = 0
     let walkers: i32 = 0
-    for i in 0..36 {
-        let d = Droplet.spread(i.to_i32(), 36)
+    for i in 0..38 {
+        let d = Droplet.spread(i.to_i32(), 38)
         match d.action {
             Action.Climb { wall, y } => {
                 assert y >= CLIMB_LOW && y < CLIMB_HIGH
@@ -231,6 +248,14 @@ test "spread places all 12 showcase behaviors for default count" {
                 assert d.crust() == 0.0
                 exiters += 1
             }
+            Action.Spawn { x, nozzle_y, floor } => {
+                assert x == SPAWN_X
+                assert nozzle_y == SPAWN_NOZZLE_Y
+                assert floor == SPAWN_FLOOR
+                assert d.bubble() == 0.0
+                assert d.crust() == 0.0
+                spawners += 1
+            }
             Action.Walk { x, .. } => {
                 assert x >= WALK_LEFT_END && x <= WALK_RIGHT_END
                 assert d.bubble() == 0.0
@@ -250,5 +275,6 @@ test "spread places all 12 showcase behaviors for default count" {
     assert fallers == 2
     assert splatters == 2
     assert exiters == 2
+    assert spawners == 2
     assert walkers == 4
 }
