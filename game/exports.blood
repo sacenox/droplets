@@ -37,11 +37,19 @@ pub fn stage_mesh(mut vertices: [f32], mut indices: [u32]) -> u32 {
     write_stage(mut vertices, mut indices).indices.to_u32()
 }
 
+@export("droplets_bubble")
+pub fn bubble_mesh(mut vertices: [f32], mut indices: [u32]) -> u32 {
+    write_bubble(mut vertices, mut indices).indices.to_u32()
+}
+
 @export("droplets_advance")
 pub fn advance(mut game: Game) { game.advance() }
 
 @export("droplets_frame")
-pub fn frame(game: Game, aspect: f32, height: f32, ahead: f32, mut out: [f32]) -> u32 {
-    write_frame(game, aspect, height, ahead, mut out)
+pub fn frame(
+    game: Game, aspect: f32, target_x: f32, target_y: f32, target_z: f32, yaw: f32, pitch: f32, height: f32, ahead: f32,
+    mut out: [f32]
+) -> u32 {
+    write_frame(game, aspect, target_x, target_y, target_z, yaw, pitch, height, ahead, mut out)
     game.count.to_u32()
 }

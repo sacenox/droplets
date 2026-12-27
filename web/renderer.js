@@ -36,9 +36,10 @@ function uploadMesh(gl, { vertices, indices }, stride, sizes) {
 export function createRenderer(canvas, engine) {
   const gl = canvas.getContext('webgl2', { antialias: true });
   if (!gl) throw new Error('This browser offers no WebGL2. Open the game in a current Chrome, Firefox, or Safari.');
-  const programs = Object.fromEntries(['dropletShadow', 'stageShadow', 'droplet', 'stage'].map(name => [name, buildProgram(gl, name)]));
+  const programs = Object.fromEntries(['dropletShadow', 'stageShadow', 'droplet', 'stage', 'bubble'].map(name => [name, buildProgram(gl, name)]));
   const model = uploadMesh(gl, engine.model, MODEL_FLOATS, [3, 3, 3, 4, 4, 1]);
   const stage = uploadMesh(gl, engine.stage, STAGE_FLOATS, [3, 3]);
+  const bubble = uploadMesh(gl, engine.bubble, STAGE_FLOATS, [3, 3]);
 
   const poses = gl.createTexture();
   gl.bindTexture(gl.TEXTURE_2D, poses);
@@ -78,6 +79,20 @@ export function createRenderer(canvas, engine) {
     gl.drawElementsInstanced(gl.TRIANGLES, model.count, gl.UNSIGNED_INT, 0, rows);
   }
 
+  function drawBubbles(numbers, rows) {
+    use('bubble', numbers);
+    gl.bindVertexArray(bubble.array);
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+    gl.depthMask(false);
+    gl.cullFace(gl.FRONT);
+    gl.drawElementsInstanced(gl.TRIANGLES, bubble.count, gl.UNSIGNED_INT, 0, rows);
+    gl.cullFace(gl.BACK);
+    gl.drawElementsInstanced(gl.TRIANGLES, bubble.count, gl.UNSIGNED_INT, 0, rows);
+    gl.depthMask(true);
+    gl.disable(gl.BLEND);
+  }
+
   gl.enable(gl.DEPTH_TEST);
   gl.enable(gl.CULL_FACE);
   gl.clearColor(0.03, 0.04, 0.06, 1);
@@ -95,5 +110,6 @@ export function createRenderer(canvas, engine) {
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     gl.viewport(0, 0, canvas.width, canvas.height);
     drawScene('stage', 'droplet', numbers, rows);
+    drawBubbles(numbers, rows);
   };
 }

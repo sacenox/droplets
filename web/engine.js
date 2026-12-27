@@ -57,9 +57,10 @@ export async function loadEngine(count) {
   return {
     model: mesh(MODEL_VERTICES * MODEL_FLOATS, MODEL_INDICES, (...room) => blood.droplets_model(model, modelSize, ...room, problem, PROBLEM_BYTES)),
     stage: mesh(STAGE_VERTICES * STAGE_FLOATS, STAGE_INDICES, (...room) => blood.droplets_stage(...room)),
+    bubble: mesh(STAGE_VERTICES * STAGE_FLOATS, STAGE_INDICES, (...room) => blood.droplets_bubble(...room)),
     advance: () => blood.droplets_advance(game),
-    frame(aspect, height, ahead) {
-      const rows = blood.droplets_frame(game, aspect, height, ahead, frame, frameFloats);
+    frame(aspect, view, ahead) {
+      const rows = blood.droplets_frame(game, aspect, view.x, view.y, view.z, view.yaw, view.pitch, view.height, ahead, frame, frameFloats);
       return { rows, numbers: floats(frame, frameFloats) };
     },
   };

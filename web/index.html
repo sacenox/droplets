@@ -6,7 +6,8 @@
 <link rel="icon" href="data:,">
 <style>
   html, body { margin: 0; height: 100%; background: #10151f; overflow: hidden }
-  canvas { display: block; width: 100%; height: 100% }
+  canvas { display: block; width: 100%; height: 100%; touch-action: none; cursor: grab }
+  canvas.dragging { cursor: grabbing }
   #problem { position: fixed; inset: 0; margin: auto; height: fit-content; max-width: 60ch; color: #e9e4da; font: 16px/1.5 sans-serif }
 </style>
 <canvas id="view" aria-label="Droplets animation showcase in a plaster diorama"></canvas>

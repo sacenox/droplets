@@ -1,5 +1,6 @@
 namespace droplets
 
+priv const ROOT_JOINT: u64 = 0
 priv const BODY_JOINT: u64 = 1
 priv const TIP_JOINT: u64 = 4
 priv const LEFT_FOOT: u64 = 5
@@ -35,6 +36,21 @@ priv fn climb_slide(rig: Rig, heading: Heading, joint: u64, side: f32, start_ste
     worst
 }
 
+priv fn float_reach(rig: Rig, clip: Clip) -> f32 {
+    let worst: f32 = 0.0
+    for step in 0..STEPS_PER_CYCLE {
+        let pose = rig.pose(clip, step.to_f32() / STEPS_PER_CYCLE.to_f32(), ZERO)
+        let center = pose.joints[ROOT_JOINT].origin.plus(vec3(0.0, 0.48, 0.0))
+        let tip = pose.joints[TIP_JOINT].direction(vec3(0.0, 1.0, 0.0)).plus(pose.joints[TIP_JOINT].origin).minus(center)
+        let left = pose.joints[LEFT_FOOT].direction(vec3(0.105, 0.0, 0.0)).plus(pose.joints[LEFT_FOOT].origin).minus(center)
+        let right = pose.joints[RIGHT_FOOT].direction(vec3(-0.105, 0.0, 0.0)).plus(pose.joints[RIGHT_FOOT].origin).minus(center)
+        worst = std.f32.max(worst, std.f32.sqrt(tip.dot(tip)))
+        worst = std.f32.max(worst, std.f32.sqrt(left.dot(left)))
+        worst = std.f32.max(worst, std.f32.sqrt(right.dot(right)))
+    }
+    worst
+}
+
 test "planted feet stay put in both walks" {
     provide { std.sys.Host } {
         let model = std.sys.Fs.read("../web/models/droplet.glb")?
@@ -64,6 +80,14 @@ test "climbers stay on the air side of the wall" {
             assert right_body.direction(vec3(0.0, 0.4, 0.0)).plus(right_body.origin).x < -0.15
             assert left_body.direction(vec3(0.0, 0.4, 0.0)).plus(left_body.origin).x > 0.15
         }
+    }
+}
+
+test "floaters stay inside their bubbles in both directions" {
+    provide { std.sys.Host } {
+        let rig = Rig.read(std.sys.Fs.read("../web/models/droplet.glb")?)?
+        assert float_reach(rig, rig.float_right) < BUBBLE_RADIUS - 0.10
+        assert float_reach(rig, rig.float_left) < BUBBLE_RADIUS - 0.10
     }
 }
 

@@ -2,6 +2,9 @@ namespace droplets
 
 pub const MODEL_FLOATS: u64 = 18
 pub const STAGE_FLOATS: u64 = 6
+priv const BUBBLE_RINGS: u64 = 20
+priv const BUBBLE_SEGMENTS: u64 = 32
+priv const PI: f32 = 3.1415927
 
 @derive(Copy)
 pub struct MeshSize { pub vertices: u64, pub indices: u64 }
@@ -74,16 +77,49 @@ priv fn slab(mut vertices: [f32], mut indices: [u32], start: MeshSize, low: Vec3
 
 pub fn write_stage(mut vertices: [f32], mut indices: [u32]) -> MeshSize {
     let size = MeshSize { vertices: 0, indices: 0 }
-    size = slab(mut vertices, mut indices, size, vec3(-20.0, -12.0, -1.8), vec3(20.0, 12.0, -1.4))
-    size = slab(mut vertices, mut indices, size, vec3(-12.0, -7.5, -1.5), vec3(12.0, WALK_LEFT_FLOOR.to_f32() / 1000.0, 1.4))
-    size = slab(mut vertices, mut indices, size, vec3(-12.0, -1.2, -1.5), vec3(12.0, WALK_RIGHT_FLOOR.to_f32() / 1000.0, 1.4))
+    size = slab(mut vertices, mut indices, size, vec3(-24.0, -14.0, -1.8), vec3(24.0, 14.0, -1.4))
+    size = slab(mut vertices, mut indices, size, vec3(-12.5, -7.5, -1.5), vec3(12.5, WALK_LEFT_FLOOR.to_f32() / 1000.0, 1.4))
+    size = slab(mut vertices, mut indices, size, vec3(-12.5, -1.2, -1.5), vec3(1.8, WALK_RIGHT_FLOOR.to_f32() / 1000.0, 1.4))
     let climb_base = CLIMB_BASE.to_f32() / 1000.0
     let climb_top = CLIMB_TOP.to_f32() / 1000.0
     let half = PILLAR_HALF.to_f32() / 1000.0
-    size = slab(mut vertices, mut indices, size, vec3(-12.0, 1.4, -1.5), vec3(12.0, climb_base, 1.4))
-    for i in 0..4 {
+    size = slab(mut vertices, mut indices, size, vec3(-12.5, 1.4, -1.5), vec3(1.8, climb_base, 1.4))
+    for i in 0..3 {
         let cx = PILLAR_X[i].to_f32() / 1000.0
         size = slab(mut vertices, mut indices, size, vec3(cx - half, climb_base, -1.4), vec3(cx + half, climb_top, 1.04))
     }
     size
+}
+
+pub fn write_bubble(mut vertices: [f32], mut indices: [u32]) -> MeshSize {
+    let v: u64 = 0
+    for ring in 0..=BUBBLE_RINGS {
+        let phi = PI * ring.to_f32() / BUBBLE_RINGS.to_f32()
+        let sp = std.f32.sin(phi)
+        let cp = std.f32.cos(phi)
+        for seg in 0..=BUBBLE_SEGMENTS {
+            let theta = 2.0 * PI * seg.to_f32() / BUBBLE_SEGMENTS.to_f32()
+            let p = vec3(sp * std.f32.cos(theta), cp, sp * std.f32.sin(theta))
+            let at = v * STAGE_FLOATS
+            put(mut vertices, at, p)
+            put(mut vertices, at + 3, p)
+            v += 1
+        }
+    }
+    let idx: u64 = 0
+    let stride = BUBBLE_SEGMENTS + 1
+    for ring in 0..BUBBLE_RINGS {
+        for seg in 0..BUBBLE_SEGMENTS {
+            let a = (ring * stride + seg).to_u32()
+            let b = a + stride.to_u32()
+            indices[idx] = a
+            indices[idx + 1] = a + 1
+            indices[idx + 2] = b
+            indices[idx + 3] = a + 1
+            indices[idx + 4] = b + 1
+            indices[idx + 5] = b
+            idx += 6
+        }
+    }
+    MeshSize { vertices: v, indices: idx }
 }

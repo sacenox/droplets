@@ -3,14 +3,8 @@ precision highp float;
 precision highp sampler2DShadow;
 `;
 
-const POSE = `
+const JOINT_FETCH = `
 uniform highp sampler2D poses;
-layout(location=0) in vec3 position;
-layout(location=1) in vec3 normal;
-layout(location=2) in vec3 squash;
-layout(location=3) in vec4 joints;
-layout(location=4) in vec4 weights;
-layout(location=5) in float eye;
 mat4x3 joint(float index) {
   int at = 1 + int(index) * 3;
   return transpose(mat3x4(
@@ -18,6 +12,15 @@ mat4x3 joint(float index) {
     texelFetch(poses, ivec2(at + 1, gl_InstanceID), 0),
     texelFetch(poses, ivec2(at + 2, gl_InstanceID), 0)));
 }
+`;
+
+const POSE = `${JOINT_FETCH}
+layout(location=0) in vec3 position;
+layout(location=1) in vec3 normal;
+layout(location=2) in vec3 squash;
+layout(location=3) in vec4 joints;
+layout(location=4) in vec4 weights;
+layout(location=5) in float eye;
 mat4x3 skin() {
   return joint(joints.x) * weights.x + joint(joints.y) * weights.y + joint(joints.z) * weights.z + joint(joints.w) * weights.w;
 }
@@ -111,6 +114,59 @@ void main() {
   vec3 glow = LAMP_COLOR * vec3(0.15, 0.002, 0.004) * focus * exp(-absorb.x * depth * 0.5);
   vec3 cloudy = vec3(0.026, 0.0003, 0.0010) * (LAMP_COLOR * light * clamp(dot(n, lamp) * 0.6 + 0.4, 0.0, 1.0) + 0.35);
   color = vec4(display((clear * 0.8 + glow + cloudy) * (1.0 - fresnel) + shine * fresnel), 1.0);
+}`,
+};
+
+export const bubble = {
+  vertex: `${HEAD}${JOINT_FETCH}
+layout(location=0) in vec3 position;
+layout(location=1) in vec3 normal;
+uniform mat4 view;
+out vec3 world;
+out vec3 facing;
+void main() {
+  vec4 meta = texelFetch(poses, ivec2(0, gl_InstanceID), 0);
+  float radius = meta.y;
+  if (radius <= 0.0) {
+    gl_Position = vec4(0.0, 0.0, 2.0, 1.0);
+    return;
+  }
+  float wobble = sin(meta.z * 6.2831853) * 0.014;
+  vec3 stretch = vec3(1.0 - wobble * 0.5, 1.0 + wobble, 1.0 - wobble * 0.5);
+  vec3 center = (joint(0.0) * vec4(0.0, 0.0, 0.0, 1.0)) + vec3(0.0, 0.48, 0.0);
+  world = center + position * stretch * radius;
+  facing = normalize(normal / stretch);
+  gl_Position = view * vec4(world, 1.0);
+}`,
+  fragment: `${HEAD}${ROOM}
+uniform vec3 camera;
+in vec3 world;
+in vec3 facing;
+out vec4 color;
+void main() {
+  vec3 n = normalize(facing);
+  if (!gl_FrontFacing) n = -n;
+  vec3 v = normalize(camera - world);
+  float straight = clamp(dot(n, v), 0.0, 1.0);
+  float fresnel = pow(1.0 - straight, 3.0);
+  float edge = pow(1.0 - straight, 5.4);
+  vec3 refl = room(reflect(-v, n));
+  vec3 reflSrgb = display(refl);
+  float windowHit = smoothstep(0.60, 1.9, dot(refl, vec3(0.3, 0.5, 0.2)));
+  float spec = pow(max(dot(reflect(-lamp, n), v), 0.0), 80.0);
+  float fillSpec = pow(max(dot(reflect(-normalize(vec3(0.68, -0.35, 0.64)), n), v), 0.0), 32.0);
+  if (!gl_FrontFacing) {
+    float alpha = 0.012 + 0.16 * fresnel;
+    vec3 rimCol = mix(vec3(0.46, 0.44, 0.41), reflSrgb, 0.55);
+    vec3 glint = vec3(0.98, 0.96, 0.93) * (0.28 * fillSpec + 0.18 * spec + 0.12 * windowHit);
+    color = vec4(rimCol * alpha + glint, alpha);
+    return;
+  }
+  float alpha = clamp(0.02 + 0.34 * fresnel + 0.26 * edge + 0.14 * windowHit, 0.0, 0.85);
+  vec3 contour = mix(vec3(0.32, 0.31, 0.29), vec3(0.92, 0.90, 0.86), smoothstep(-0.2, 0.75, dot(n, lamp)));
+  vec3 coat = mix(contour, reflSrgb, 0.50 + 0.45 * windowHit);
+  vec3 highlight = vec3(1.0, 0.98, 0.94) * (0.62 * spec + 0.24 * windowHit + 0.16 * fillSpec);
+  color = vec4(coat * alpha + highlight, alpha);
 }`,
 };
 
