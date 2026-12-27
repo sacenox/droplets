@@ -1,0 +1,132 @@
+use baku;
+
+priv const HUB: [f32; 3] = [-5.9, -2.15, 3.45]
+priv const HOSE: f32 = 0.145
+
+priv fn body(mut p: Part) {
+    lathe(mut p, origin(), [
+        [0.0, -0.05], [0.405, -0.05], [0.405, -0.002], [0.48, -0.002], [0.48, -0.05], [0.655, -0.05], [0.685, -0.034], [0.685, -0.003], [0.53, -0.003], [0.53, 0.368]
+        [0.755, 0.368], [0.775, 0.386], [0.775, 0.428], [0.757, 0.446], [0.675, 0.452], [0.66, 0.462], [0.645, 0.476], [0.645, 0.55], [0.63, 0.574], [0.6, 0.586]
+        [0.46, 0.594], [0.44, 0.61], [0.25, 0.61], [0.25, 0.668], [0.235, 0.684], [0.15, 0.688], [0.15, 0.71], [0.172, 0.718], [0.145, 0.762], [0.166, 0.77]
+        [0.14, 0.812], [0.112, 0.82], [0.105, 0.87], [0.0, 0.87]
+    ], Lathe { segments: 44 })
+    lathe(mut p, origin(), [
+        [0.474, -0.6], [0.605, -0.6], [0.628, -0.585], [0.628, -0.552], [0.605, -0.537], [0.58, -0.53], [0.575, -0.518], [0.575, -0.426], [0.58, -0.414]
+        [0.6, -0.408], [0.618, -0.394], [0.618, -0.364], [0.6, -0.35], [0.474, -0.35], [0.474, -0.6]
+    ], Lathe { segments: 40 })
+    let arm = frame([0.0, 0.0, -0.48], [-1.0, 0.0, 0.0], TOWARD)
+    lathe(mut p, arm, [[0.125, 0.5], [0.125, 0.61], [0.14, 0.62], [0.14, 0.645]], Lathe { segments: 20 })
+    lathe(mut p, arm, [[0.1, 0.635], [0.165, 0.635], [0.18, 0.65], [0.18, 0.805], [0.165, 0.82], [0.07, 0.82]], Lathe { segments: 40, knurl: 0.012 })
+    lathe(mut p, arm, [
+        [0.115, 0.81], [0.115, 0.85], [0.1, 0.872], [0.094, 0.88], [0.094, 2.29], [0.108, 2.298], [0.12, 2.315], [0.12, 2.35], [0.108, 2.367], [0.094, 2.375], [0.094, 2.42]
+    ], Lathe { segments: 20 })
+    lathe(mut p, arm, [[0.07, 2.405], [0.145, 2.405], [0.16, 2.42], [0.16, 2.56], [0.145, 2.575], [0.1, 2.575]], Lathe { segments: 40, knurl: 0.012 })
+    lathe(mut p, arm, [
+        [0.13, 2.57], [0.13, 2.64], [0.15, 2.67], [0.2, 2.692], [0.31, 2.702], [0.325, 2.716], [0.325, 2.748], [0.375, 2.756], [0.39, 2.772], [0.39, 2.884], [0.0, 2.884]
+    ], Lathe { segments: 44 })
+}
+
+priv fn dripper(mut p: Part) {
+    lathe(mut p, origin(), [
+        [0.0, -1.85], [0.034, -1.85], [0.05, -1.842], [0.055, -1.825], [0.064, -1.64], [0.075, -1.585], [0.11, -1.55], [0.18, -1.52], [0.27, -1.47], [0.35, -1.4]
+        [0.415, -1.315], [0.455, -1.235], [0.47, -1.16], [0.47, -0.21], [0.488, -0.194], [0.492, -0.17], [0.486, -0.148], [0.47, -0.134], [0.47, -0.12]
+        [0.487, -0.106], [0.49, -0.085], [0.484, -0.067], [0.47, -0.056], [0.47, -0.004], [0.435, -0.004], [0.435, -0.26]
+    ], Lathe { segments: 32 })
+}
+
+priv const ROUTE: [[f32; 3]; 15] = [
+    [-5.9, -2.15, 4.28], [-5.9, -2.15, 4.5], [-6.134, -2.16, 4.975], [-6.775, -2.21, 5.323], [-7.65, -2.28, 5.45], [-8.92, -2.4, 4.97], [-9.45, -2.48, 3.82]
+    [-9.66, -2.62, 1.9], [-9.76, -2.82, -0.5], [-9.93, -3.1, -2.7], [-10.35, -3.42, -4.35], [-11.15, -3.86, -5.2], [-12.3, -4.35, -5.45], [-13.9, -4.84, -5.455], [-15.5, -5.2, -5.455]
+]
+
+priv fn route(i: u64, t: f32) -> [f32; 3] {
+    let n = ROUTE.len()
+    let a = ROUTE[i]
+    let b = ROUTE[i + 1u64]
+    let gap = span(a, b)
+    let lead: [f32; 3] = if i == 0u64 { [0.0, 0.0, 1.0] } else { unit(add(unit(add(b, a, -1.0)), unit(add(a, ROUTE[i - 1u64], -1.0)), gap / span(a, ROUTE[i - 1u64]))) }
+    let trail: [f32; 3] = if i + 2u64 == n { unit(add(b, a, -1.0)) } else { unit(add(unit(add(b, a, -1.0)), unit(add(ROUTE[i + 2u64], b, -1.0)), gap / span(ROUTE[i + 2u64], b))) }
+    let s = 1.0 - t
+    let c = add(a, lead, gap / 3.0)
+    let d = add(b, trail, -gap / 3.0)
+    let q = [0.0f32, 0.0, 0.0]
+    for k in 0u64..3u64 { q[k] = s * s * s * a[k] + 3.0 * s * s * t * c[k] + 3.0 * s * t * t * d[k] + t * t * t * b[k] }
+    q
+}
+
+priv fn hose(mut p: Part) {
+    let path: Vec<[f32; 3]> = [ROUTE[0]]
+    let before = ROUTE[0]
+    let heading = UP
+    for i in 0u64..(ROUTE.len() - 1u64) {
+        for k in 1u32..41u32 {
+            let q = route(i, k.to_f32() / 40.0)
+            q[2] = q[2].max(-5.6 + HOSE)
+            let course = unit(add(q, before, -1.0))
+            let gap = span(q, path[path.len() - 1u64])
+            if gap >= 0.5 || (gap > 0.06 && dot(course, heading) < 0.996) {
+                path.push(q)
+                heading = course
+            }
+            before = q
+        }
+    }
+    path[path.len() - 1u64] = ROUTE[ROUTE.len() - 1u64]
+    let rings: Vec<Vec<[f32; 3]>> = []
+    let side: [f32; 3] = [0.0, -1.0, 0.0]
+    let last = path.len() - 1u64
+    for i in 0u64..path.len() {
+        let ahead = if i == 0u64 { UP } else { add(path[if i == last { i } else { i + 1u64 }], path[i - 1u64], -1.0) }
+        let f = frame(add(path[i], ROUTE[0], -1.0), ahead, side)
+        side = f.x
+        let lips: Vec<[f32; 2]> = [[HOSE, 0.0]]
+        if i == 0u64 { lips = [[0.112, 0.03], [0.112, 0.004], [0.122, 0.0], [HOSE - 0.008, 0.0], [HOSE, 0.01]] }
+        if i == last { lips = [[HOSE, -0.01], [HOSE - 0.008, 0.0], [0.095, 0.0], [0.085, -0.01], [0.08, -0.25], [0.0, -0.25]] }
+        for lip in lips {
+            let loop3: Vec<[f32; 3]> = []
+            for q in ring(lip[0], lip[1], 16) { loop3.push(place(f, q[0], q[1], q[2])) }
+            rings.push(loop3)
+        }
+    }
+    skin(mut p, rings, Skin { scale: 0.6, rows: 6 })
+}
+
+priv fn reservoir(mut p: Part) {
+    lathe(mut p, origin(), [
+        [0.0, -0.28], [0.05, -0.274], [0.15, -0.242], [0.24, -0.19], [0.315, -0.115], [0.37, -0.03], [0.4, 0.05], [0.41, 0.13], [0.41, 0.642], [0.406, 0.65]
+    ], Lathe { segments: 32, scale: 0.8 })
+    dish(mut p, origin(), [[0.406, 0.65], [0.392, 0.63], [0.36, 0.614], [0.28, 0.604], [0.14, 0.6], [0.0, 0.599]], 32, 0.8)
+}
+
+priv fn drop(mut p: Part) {
+    let bead: Vec<[f32; 2]> = [[0.0, -0.36]]
+    for k in 1u32..8u32 {
+        let angle = k.to_f32() * 0.29
+        bead.push([0.11 * angle.sin(), -0.25 - 0.11 * angle.cos()])
+    }
+    for point in [[0.079f32, -0.158], [0.06, -0.12], [0.044, -0.08], [0.035, -0.045], [0.033, -0.02], [0.038, 0.0], [0.0, 0.0]] { bead.push(point) }
+    lathe(mut p, origin(), bead, Lathe { segments: 20 })
+}
+
+pub fn spawner(s: baku.Scene) needs { baku.Baku } fails { baku.BaError } {
+    let p = part(9.4, 4.66)
+    begin(mut p)
+    body(mut p)
+    begin(mut p)
+    hose(mut p)
+    begin(mut p)
+    reservoir(mut p)
+    begin(mut p)
+    drop(mut p)
+    pack(mut p)
+    let wet = s.find_material("Prop blood")?
+    let _ = finish(s, p, Piece { index: 0, name: "SpawnerBody", pivot: HUB })?.mat(s.find_material("Prop brass")?)?
+    let _ = finish(s, p, Piece { index: 1, name: "SpawnerTube", pivot: ROUTE[0], crease: 60.0 })?.mat(rubber(s)?)?
+    let _ = finish(s, p, Piece { index: 2, name: "SpawnerBlood", pivot: [HUB[0], HUB[1], 2.2], crease: 80.0 })?.mat(wet)?
+    let _ = finish(s, p, Piece { index: 3, name: "SpawnerDrop", pivot: [HUB[0], HUB[1], 1.6], crease: 180.0 })?.mat(wet)?
+    let g = part(3.2, 2.5)
+    begin(mut g)
+    dripper(mut g)
+    pack(mut g)
+    let _ = finish(s, g, Piece { index: 0, name: "SpawnerGlass", pivot: HUB, crease: 80.0 })?.mat(blown_glass(s, "Dripper glass", false)?)?
+}

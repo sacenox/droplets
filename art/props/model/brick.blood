@@ -1,0 +1,89 @@
+use baku;
+
+priv const HALF: [f32; 3] = [0.42, 0.36, 0.11]
+priv const MARGIN: f32 = 0.026
+
+priv fn hash(x: f32, y: f32, z: f32) -> f32 {
+    let n = (x * 127.1 + y * 311.7 + z * 74.7).sin() * 4375.85
+    n - n.floor()
+}
+
+priv fn grit(q: [f32; 3], scale: f32) -> f32 {
+    let total: f32 = 0.0
+    let a: [f32; 3] = [q[0] * scale + 31.0, q[1] * scale + 17.0, q[2] * scale + 5.0]
+    let b: [f32; 3] = [a[0].floor(), a[1].floor(), a[2].floor()]
+    for i in 0u32..8u32 {
+        let c: [f32; 3] = [(i % 2u32).to_f32(), (i / 2u32 % 2u32).to_f32(), (i / 4u32).to_f32()]
+        let w: f32 = 1.0
+        for k in 0u64..3u64 {
+            let t = a[k] - b[k]
+            let s = t * t * (3.0 - 2.0 * t)
+            w = w * (if c[k] > 0.5 { s } else { 1.0 - s })
+        }
+        total = total + w * hash(b[0] + c[0], b[1] + c[1], b[2] + c[2])
+    }
+    total * 2.0 - 1.0
+}
+
+priv fn weather(q: [f32; 3], fine: bool) -> [f32; 3] {
+    let chip = 0.05 * (grit(q, 7.0) - 0.15).max(0.0)
+    let sink = 0.004 * (0.5 + 0.5 * grit(q, 5.0))
+    if fine {
+        chip = chip + 0.016 * (grit(q, 19.0) - 0.1).max(0.0)
+        sink = sink + 0.0022 * (0.5 + 0.5 * grit(q, 23.0)) + 0.0014 * (0.5 + 0.5 * grit(q, 51.0)) + 0.02 * (grit(q, 17.0) - 0.6).max(0.0)
+    }
+    let round = 0.014 + chip
+    let inner = q
+    for k in 0u64..3u64 { inner[k] = q[k].max(round - HALF[k]).min(HALF[k] - round) }
+    let away = add(q, inner, -1.0)
+    let out = add(inner, away, (round - sink) / dot(away, away).sqrt())
+    let foot = if q[2] < -HALF[2] + 0.0001 && (q[0] - inner[0]).abs() + (q[1] - inner[1]).abs() < 0.0001 { 0.0 } else { (out[2] + HALF[2]).max(0.0) }
+    [out[0], out[1], foot]
+}
+
+priv fn slab(mut p: Part, cells: u32, fine: bool) {
+    let axes: [[u64; 3]; 6] = [[0, 2, 1], [2, 0, 1], [1, 2, 0], [2, 1, 0], [0, 1, 2], [1, 0, 2]]
+    for side in 0u64..6u64 {
+        let a = axes[side]
+        let low = side == 0u64 || side == 3u64 || side == 5u64
+        let count: [u32; 2] = [cells, cells]
+        for k in 0u64..2u64 { if a[k] == 2u64 { count[k] = if fine { cells / 3u32 } else { 4u32 } } }
+        let rows: Vec<Vec<[f32; 3]>> = []
+        for j in 0u32..(count[1] + 1u32) {
+            let row: Vec<[f32; 3]> = []
+            for i in 0u32..(count[0] + 1u32) {
+                let q: [f32; 3] = [0.0, 0.0, 0.0]
+                let n: [u32; 2] = [i, j]
+                for k in 0u64..2u64 {
+                    let h = HALF[a[k]]
+                    q[a[k]] = if fine {
+                        2.0 * h * n[k].to_f32() / count[k].to_f32() - h
+                    } else if n[k] == 0u32 {
+                        -h
+                    } else if n[k] == count[k] {
+                        h
+                    } else {
+                        MARGIN - h + 2.0 * (h - MARGIN) * (n[k] - 1u32).to_f32() / (count[k] - 2u32).to_f32()
+                    }
+                }
+                q[a[2]] = if low { -HALF[a[2]] } else { HALF[a[2]] }
+                row.push(weather(q, fine))
+            }
+            rows.push(row)
+        }
+        skin(mut p, rows, Skin { closed: false })
+    }
+}
+
+pub fn brick(s: baku.Scene) needs { baku.Baku } fails { baku.BaError } {
+    let chalk = plaster(s)?
+    let p = part(1.94, 1.94)
+    begin(mut p)
+    slab(mut p, 10, false)
+    pack(mut p)
+    let _ = finish(s, p, Piece { index: 0, name: "BuilderBrick", pivot: [0.0, 0.0, 0.0], crease: 180.0 })?.mat(chalk)?
+    let h = part(1.94, 1.94)
+    begin(mut h)
+    slab(mut h, 210, true)
+    let _ = finish(s, h, Piece { index: 0, name: "BrickHigh", pivot: [0.0, 0.0, 0.0], crease: 180.0 })?.mat(chalk)?
+}

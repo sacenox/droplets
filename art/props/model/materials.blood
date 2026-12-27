@@ -1,0 +1,142 @@
+use baku;
+
+pub fn aged_brass(s: baku.Scene, name: str, polish: f32) -> baku.Mat needs { baku.Baku } fails { baku.BaError } {
+    let g = s.graph(name)?
+    let at = g.geometry()?
+    let cloud = g.noise(0.9, 7.0, 0.66)?.input("vector", at, "position")?
+    let speck = g.noise(9.0, 5.0, 0.7)?.input("vector", at, "position")?
+    let blend = g.math("MULTIPLY_ADD")?.input("Value", speck, "fac")?.float("Value_001", 0.5)?.input("Value_002", cloud, "fac")?
+    let tone = g.map_range(0.55, 0.95, polish, 1.0, true)?.input("value", blend, "value")?
+    let ramp = g.color_ramp([
+        baku.RampStop { pos: 0.0, color: [0.066, 0.049, 0.026, 1.0] }
+        baku.RampStop { pos: 0.45, color: [0.16, 0.118, 0.062, 1.0] }
+        baku.RampStop { pos: 1.0, color: [0.27, 0.202, 0.108, 1.0] }
+    ])?.input("fac", tone, "result")?
+    let hollow = g.ao(0.14, 16)?.flag("only_local", true)?
+    let grime = g.map_range(0.3, 0.85, 0.5 * polish, 1.0, true)?.input("value", hollow, "ao")?
+    let dirty = g.mix_color("MIX", 0.5)?.vec("a", [0.028, 0.017, 0.009])?.input("b", ramp, "color")?.input("factor", grime, "result")?
+    let corners = g.ao(0.03, 16)?.flag("inside", true)?.flag("only_local", true)?
+    let edge = g.map_range(0.8, 0.45, 0.0, 0.85, true)?.input("value", corners, "ao")?
+    let worn = g.math("MULTIPLY")?.input("Value", edge, "result")?.input("Value_001", tone, "result")?
+    let rubbed = g.mix_color("MIX", 0.5)?.vec("b", [0.4, 0.305, 0.16])?.input("a", dirty, "result")?.input("factor", worn, "value")?
+    let base = g.map_range(0.0, 1.0, 0.6, 0.38, true)?.input("value", tone, "result")?
+    let rough = g.math("MULTIPLY_ADD")?.input("Value", worn, "value")?.float("Value_001", -0.1)?.input("Value_002", base, "result")?
+    let dents = g.noise(2.6, 7.0, 0.66)?.input("vector", at, "position")?
+    let bump = g.bump(0.2, 0.025)?.input("height", dents, "fac")?
+    let _ = g.bsdf().float("metallic", 1.0)?.input("base_color", rubbed, "result")?.input("roughness", rough, "value")?.input("normal", bump, "normal")?
+    g.mat
+}
+
+pub fn rubber(s: baku.Scene) -> baku.Mat needs { baku.Baku } fails { baku.BaError } {
+    let g = s.graph("Prop rubber")?
+    let at = g.geometry()?
+    let cloud = g.noise(1.3, 6.0, 0.62)?.input("vector", at, "position")?
+    let grain = g.noise(26.0, 5.0, 0.7)?.input("vector", at, "position")?
+    let ramp = g.color_ramp([
+        baku.RampStop { pos: 0.32, color: [0.03, 0.022, 0.018, 1.0] }
+        baku.RampStop { pos: 0.55, color: [0.046, 0.034, 0.028, 1.0] }
+        baku.RampStop { pos: 0.75, color: [0.064, 0.048, 0.04, 1.0] }
+    ])?.input("fac", cloud, "fac")?
+    let rough = g.map_range(0.3, 0.7, 0.68, 0.78, true)?.input("value", grain, "fac")?
+    let height = g.math("MULTIPLY_ADD")?.input("Value", grain, "fac")?.float("Value_001", 0.3)?.input("Value_002", cloud, "fac")?
+    let bump = g.bump(0.25, 0.03)?.input("height", height, "value")?
+    let _ = g.bsdf().input("base_color", ramp, "color")?.input("roughness", rough, "result")?.input("normal", bump, "normal")?.float("specular_ior_level", 0.35)?
+    g.mat
+}
+
+pub fn plaster(s: baku.Scene) -> baku.Mat needs { baku.Baku } fails { baku.BaError } {
+    let g = s.graph("Bone plaster")?
+    let at = g.tex_coord()?
+    let cloud = g.noise(2.2, 5.0, 0.58)?.input("vector", at, "object")?
+    let chalk = g.noise(9.0, 7.0, 0.66)?.input("vector", at, "object")?
+    let grain = g.noise(46.0, 5.0, 0.7)?.input("vector", at, "object")?
+    let blend = g.math("MULTIPLY_ADD")?.input("Value", chalk, "fac")?.float("Value_001", 0.6)?.input("Value_002", cloud, "fac")?
+    let tone = g.map_range(0.6, 1.0, 0.0, 1.0, true)?.input("value", blend, "value")?
+    let ramp = g.color_ramp([
+        baku.RampStop { pos: 0.0, color: [0.655, 0.605, 0.53, 1.0] }
+        baku.RampStop { pos: 1.0, color: [0.8, 0.752, 0.68, 1.0] }
+    ])?.input("fac", tone, "result")?
+    let cell = g.voronoi(13.0, "F1")?.input("vector", at, "object")?
+    let sparse = g.noise(5.0, 3.0, 0.5)?.input("vector", at, "object")?
+    let size = g.map_range(0.48, 0.75, 0.0, 0.2, true)?.input("value", sparse, "fac")?
+    let gap = g.math("SUBTRACT")?.input("Value", size, "result")?.input("Value_001", cell, "distance")?
+    let pore = g.map_range(0.0, 0.05, 0.0, 1.0, true)?.input("value", gap, "value")?
+    let faint = g.math("MULTIPLY")?.input("Value", pore, "result")?.float("Value_001", 0.3)?
+    let pitted = g.mix_color("MIX", 0.5)?.vec("b", [0.42, 0.37, 0.31])?.input("a", ramp, "color")?.input("factor", faint, "value")?
+    let hollow = g.ao(0.02, 16)?.flag("only_local", true)?
+    let seam = g.map_range(0.45, 0.9, 0.55, 1.0, true)?.input("value", hollow, "ao")?
+    let colour = g.mix_color("MIX", 0.5)?.vec("a", [0.42, 0.37, 0.31])?.input("b", pitted, "result")?.input("factor", seam, "result")?
+    let rough = g.map_range(0.3, 0.7, 0.88, 0.94, true)?.input("value", chalk, "fac")?
+    let sweep = g.mapping([0.0, 0.0, 0.0], [0.0, 0.0, 0.3], [3.0, 14.0, 22.0])?.input("vector", at, "object")?
+    let strokes = g.noise(1.2, 4.0, 0.5)?.input("vector", sweep, "vector")?
+    let soft = g.math("MULTIPLY_ADD")?.input("Value", grain, "fac")?.float("Value_001", 0.2)?.input("Value_002", chalk, "fac")?
+    let drawn = g.math("MULTIPLY_ADD")?.input("Value", strokes, "fac")?.float("Value_001", 0.4)?.input("Value_002", soft, "value")?
+    let height = g.math("MULTIPLY_ADD")?.input("Value", pore, "result")?.float("Value_001", -0.7)?.input("Value_002", drawn, "value")?
+    let bump = g.bump(0.3, 0.022)?.input("height", height, "value")?
+    let _ = g.bsdf().input("base_color", colour, "result")?.input("roughness", rough, "result")?.input("normal", bump, "normal")?.float("specular_ior_level", 0.25)?
+    g.mat
+}
+
+pub fn blood(s: baku.Scene) -> baku.Mat needs { baku.Baku } fails { baku.BaError } {
+    let g = s.graph("Prop blood")?
+    let depth = g.ao(0.16, 24)?.flag("inside", true)?.flag("only_local", true)?
+    let edge = g.map_range(0.25, 0.75, 1.0, 0.0, true)?.input("value", depth, "ao")?
+    let colour = g.mix_color("MIX", 0.5)?.vec("a", [0.22, 0.01, 0.022])?.vec("b", [0.34, 0.012, 0.028])?.input("factor", edge, "result")?
+    let _ = g.bsdf().input("base_color", colour, "result")?.float("roughness", 0.1)?.float("coat_weight", 0.25)?.float("coat_roughness", 0.04)?
+    g.mat
+}
+
+priv fn marks(g: baku.MatGraph) -> baku.ShaderNode needs { baku.Baku } fails { baku.BaError } {
+    let at = g.node("separate_xyz")?.input("vector", g.tex_coord()?, "object")?
+    let angle = g.math("ARCTAN2")?.input("Value", at, "y")?.input("Value_001", at, "x")?
+    let u = g.map_range(-3.14159265, 3.14159265, 0.0, 1.0, true)?.input("value", angle, "value")?
+    let v = g.map_range(0.0, 2.2, 0.0, 1.0, true)?.input("value", at, "z")?
+    let spot = g.node("combine_xyz")?.input("x", u, "result")?.input("y", v, "result")?
+    g.image_tex("build/maps/props-marks.png", "Non-Color")?.input("vector", spot, "vector")?
+}
+
+priv fn sheen(g: baku.MatGraph, fac: baku.ShaderNode, outlet: str) -> baku.ShaderNode needs { baku.Baku } fails { baku.BaError } {
+    let ray = g.light_path()?
+    let unseen = g.math("MAXIMUM")?.input("Value", ray, "is_shadow_ray")?.input("Value_001", g.geometry()?, "backfacing")?
+    let seen = g.math("SUBTRACT")?.float("Value", 1.0)?.input("Value_001", unseen, "value")?
+    g.math("MULTIPLY")?.input("Value", fac, outlet)?.input("Value_001", seen, "value")?
+}
+
+pub fn blown_glass(s: baku.Scene, name: str, etched: bool) -> baku.Mat needs { baku.Baku } fails { baku.BaError } {
+    let g = s.graph(name)?
+    let shine = g.principled()?.vec("base_color", [1.0, 1.0, 1.0])?.float("metallic", 1.0)?.float("roughness", 0.04)?
+    let half = g.map_range(0.02, 0.7, 0.035, 0.95, true)?.input("value", g.fresnel(1.5)?, "fac")?
+    let wall = g.color_ramp([
+        baku.RampStop { pos: 0.35, color: [0.96, 0.98, 0.97, 1.0] }
+        baku.RampStop { pos: 0.72, color: [0.74, 0.8, 0.76, 1.0] }
+        baku.RampStop { pos: 0.92, color: [0.3, 0.36, 0.33, 1.0] }
+    ])?.input("fac", g.layer_weight(0.5)?, "facing")?
+    let clear = g.transparent([1.0, 1.0, 1.0])?.input("color", wall, "color")?
+    let mix = g.mix_shader(0.1)?.input("fac", sheen(g, half, "result")?, "value")?.input("closure1", clear, "BSDF")?.input("closure2", shine, "BSDF")?
+    if etched {
+        let paint = g.principled()?.vec("base_color", [0.2, 0.115, 0.045])?.float("roughness", 0.5)?
+        let printed = g.mix_shader(0.0)?.input("fac", marks(g)?, "color")?.input("closure1", mix, "closure")?.input("closure2", paint, "BSDF")?
+        let _ = g.output("surface", printed, "closure")?
+    } else {
+        let _ = g.output("surface", mix, "closure")?
+    }
+    g.mat
+}
+
+pub fn lens_glass(s: baku.Scene) -> baku.Mat needs { baku.Baku } fails { baku.BaError } {
+    let g = s.graph("Loupe glass")?
+    let shine = g.principled()?.vec("base_color", [1.0, 1.0, 1.0])?.float("metallic", 1.0)?.float("roughness", 0.03)?
+    let at = g.node("separate_xyz")?.input("vector", g.tex_coord()?, "object")?
+    let flat = g.node("combine_xyz")?.input("x", at, "x")?.input("y", at, "z")?
+    let radius = g.vector_math("LENGTH")?.input("Vector", flat, "vector")?
+    let bevel = g.color_ramp([
+        baku.RampStop { pos: 0.0, color: [0.035, 0.035, 0.035, 1.0] }
+        baku.RampStop { pos: 0.86, color: [0.05, 0.05, 0.05, 1.0] }
+        baku.RampStop { pos: 0.92, color: [0.16, 0.16, 0.16, 1.0] }
+        baku.RampStop { pos: 0.945, color: [0.4, 0.4, 0.4, 1.0] }
+        baku.RampStop { pos: 1.0, color: [0.3, 0.3, 0.3, 1.0] }
+    ])?.input("fac", g.map_range(0.0, 1.325, 0.0, 1.0, true)?.input("value", radius, "value")?, "result")?
+    let mix = g.mix_shader(0.1)?.input("fac", sheen(g, bevel, "color")?, "value")?.input("closure1", g.transparent([0.985, 0.992, 0.988])?, "BSDF")?.input("closure2", shine, "BSDF")?
+    let _ = g.output("surface", mix, "closure")?
+    g.mat
+}

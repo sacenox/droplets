@@ -1,0 +1,12 @@
+use baku;
+
+pub fn run(s: baku.Scene) needs { baku.Baku } fails { baku.BaError } {
+    let _ = aged_brass(s, "Prop brass", 0.25)?
+    let _ = aged_brass(s, "Loupe brass", 0.35)?
+    let _ = blood(s)?
+    spawner(s)?
+    vial(s)?
+    loupe(s)?
+    brick(s)?
+    s.save_blend_ex("build/props-parts.blend", baku.SaveBlendOptions { relative_remap: true, autopack: true })?
+}

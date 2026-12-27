@@ -1,0 +1,80 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/../.."
+self="$PWD/art/props/build.sh"
+mkdir -p build/maps web/models
+log="build/props-$$.log"
+trap 'rm -f "$log"' EXIT
+baku() { ./scripts/baku.sh "$@" > "$log" 2>&1 || { cat "$log"; exit 1; }; }
+pair() {
+    "$self" $1 & first=$!
+    "$self" $2 & second=$!
+    wait "$first"
+    wait "$second"
+}
+
+surroundings() {
+    [ -f build/clay.blend ] || ./art/environment/build.sh clay
+    [ -f build/environment-parts.blend ] || ./art/environment/build.sh model
+    [ -f build/lamp-parts.blend ] || ./art/lamp/build.sh model
+}
+model() {
+    ./art/props/marks.sh
+    baku run art/props/model/ --no-qa
+}
+veil() {
+    magick "build/maps/props-$1-veil.png" -alpha off -channel R -separate +channel -colorspace Gray "build/maps/props-$1-alpha.png"
+    magick "build/maps/props-$1-veil.png" -alpha off -channel G -separate +channel -colorspace Gray -level 25%,75% "build/maps/props-$1-ink.png"
+    magick \( "build/maps/props-$1-ink.png" -alpha off -evaluate multiply 0 -fill '#c9d2cb' -colorize 100 -set colorspace sRGB -type TrueColor \) \
+        \( +clone -fill '#7b5a30' -colorize 100 \) \( "build/maps/props-$1-ink.png" -morphology Dilate Disk:1 \) -composite -type TrueColor "build/maps/props-$1-tint.png"
+    magick "build/maps/props-$1-ink.png" -evaluate multiply 0.9 "build/maps/props-$1-alpha.png" -compose Lighten -composite "build/maps/props-$1-cover.png"
+    magick "build/maps/props-$1-tint.png" "build/maps/props-$1-cover.png" -alpha off -compose CopyOpacity -composite -depth 8 -strip "PNG32:build/maps/props-$1.png"
+}
+bake() {
+    baku run art/props/game/ --no-qa -- only="$1"
+    case "$1" in dripper | jar | lens) veil "$1"; return ;; esac
+    magick "build/maps/props-$1-albedo.png" -alpha off -set colorspace RGB -colorspace sRGB -depth 8 -strip -sampling-factor 4:4:4 -quality 90 "build/maps/props-$1-albedo.jpg"
+    magick "build/maps/props-$1-normal.png" -alpha off -strip -sampling-factor 4:4:4 -quality 90 "build/maps/props-$1-normal.jpg"
+    for map in roughness metallic; do
+        magick "build/maps/props-$1-$map.png" -alpha off -colorspace Gray -resize 50% -depth 8 -strip "build/maps/props-$1-$map-game.png"
+    done
+}
+export_models() {
+    session="props-$$"
+    baku run art/props/game/ --session "$session" --no-qa
+    ./scripts/baku.sh --session "$session" scene.inspect --type_filter MESH > build/props-pivots.json
+    baku run art/props/game/ --session "$session" --no-qa -- only=local
+    write spawner '"SpawnerBody","SpawnerGlass","SpawnerTube","SpawnerBlood","SpawnerDrop"'
+    write vial '"ExitVialGlass","ExitVialCollar","ExitVialFill"'
+    write loupe '"LoupeMount","LoupeArmOuter","LoupeArmInner","LoupeRing","LoupeLens"'
+    write brick '"BuilderBrick"'
+    baku --session "$session" session.shutdown
+}
+write() {
+    baku --session "$session" asset.export --path "web/models/props-$1.glb" --objects "[$2]"
+    python3 -I art/props/pivots.py "web/models/props-$1.glb" build/props-pivots.json
+    chmod 644 "web/models/props-$1.glb"
+}
+shot() {
+    out="$1"
+    shift
+    baku run art/props/look/ --no-qa -- spp="${SPP:-256}" out="build/$out.png" "$@"
+}
+
+case "${1:-all}" in
+    all)
+        surroundings
+        model
+        pair "bake spawner" "bake loupe"
+        pair "bake vial" "bake brick"
+        pair "bake dripper" "bake jar"
+        "$self" bake lens
+        export_models
+        pair "shot props-hero shot=hero save=true" "shot props-game-hero shot=hero game=true"
+        pair "shot props-spawner-close shot=spawner-close" "shot props-vial-brick-close shot=vial-brick-close"
+        pair "shot props-loupe-close shot=loupe-close" "shot props-game-loupe-close shot=loupe-close game=true"
+        pair "shot props-game-spawner-close shot=spawner-close game=true" "shot props-game-vial-brick-close shot=vial-brick-close game=true"
+        ;;
+    pair) shift; pair "$@" ;;
+    *) "$@" ;;
+esac
