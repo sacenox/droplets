@@ -40,12 +40,22 @@ function glassLayer(part) {
   return 6;
 }
 
+function projectUv(viewProj, point) {
+  const x = viewProj[0] * point[0] + viewProj[4] * point[1] + viewProj[8] * point[2] + viewProj[12];
+  const y = viewProj[1] * point[0] + viewProj[5] * point[1] + viewProj[9] * point[2] + viewProj[13];
+  const w = viewProj[3] * point[0] + viewProj[7] * point[1] + viewProj[11] * point[2] + viewProj[15];
+  const inv = Math.abs(w) > 1e-6 ? 1 / w : 1;
+  return [(x * inv) * 0.5 + 0.5, (y * inv) * 0.5 + 0.5];
+}
+
 export function createRenderer(gl, parts) {
-  const programs = Object.fromEntries(['backdrop', 'pbrShadow', 'pbr', 'glass'].map(name => [name, buildProgram(gl, name)]));
+  const programs = Object.fromEntries(['backdrop', 'pbrShadow', 'pbr', 'glass', 'loupeLens', 'present'].map(name => [name, buildProgram(gl, name)]));
   const opaque = parts.filter(p => p.material.alphaMode !== 'BLEND');
   const shadowCasters = opaque.filter(p => p.name !== 'LampBulb' && !p.name.startsWith('SlotBulb'));
-  const transparent = parts.filter(p => p.material.alphaMode === 'BLEND');
+  const loupeLenses = parts.filter(p => p.name === 'LoupeLens');
+  const transparent = parts.filter(p => p.material.alphaMode === 'BLEND' && p.name !== 'LoupeLens');
   const emptyVao = gl.createVertexArray();
+  const samples = Math.min(4, gl.getParameter(gl.MAX_SAMPLES) || 1);
 
   const shadows = gl.createTexture();
   gl.bindTexture(gl.TEXTURE_2D, shadows);
@@ -61,6 +71,60 @@ export function createRenderer(gl, parts) {
   gl.bindFramebuffer(gl.FRAMEBUFFER, shadowTarget);
   gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, shadows, 0);
   gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+
+  let targetW = 0;
+  let targetH = 0;
+  let msaaFbo = null;
+  let msaaColor = null;
+  let msaaDepth = null;
+  let sceneFbo = null;
+  let sceneTex = null;
+
+  function ensureTargets(w, h) {
+    if (w === targetW && h === targetH && msaaFbo && sceneFbo) return;
+    if (msaaFbo) gl.deleteFramebuffer(msaaFbo);
+    if (msaaColor) gl.deleteRenderbuffer(msaaColor);
+    if (msaaDepth) gl.deleteRenderbuffer(msaaDepth);
+    if (sceneFbo) gl.deleteFramebuffer(sceneFbo);
+    if (sceneTex) gl.deleteTexture(sceneTex);
+
+    msaaColor = gl.createRenderbuffer();
+    gl.bindRenderbuffer(gl.RENDERBUFFER, msaaColor);
+    if (samples > 1) gl.renderbufferStorageMultisample(gl.RENDERBUFFER, samples, gl.RGBA8, w, h);
+    else gl.renderbufferStorage(gl.RENDERBUFFER, gl.RGBA8, w, h);
+
+    msaaDepth = gl.createRenderbuffer();
+    gl.bindRenderbuffer(gl.RENDERBUFFER, msaaDepth);
+    if (samples > 1) gl.renderbufferStorageMultisample(gl.RENDERBUFFER, samples, gl.DEPTH_COMPONENT24, w, h);
+    else gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT24, w, h);
+
+    msaaFbo = gl.createFramebuffer();
+    gl.bindFramebuffer(gl.FRAMEBUFFER, msaaFbo);
+    gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.RENDERBUFFER, msaaColor);
+    gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, msaaDepth);
+    if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) {
+      throw new Error('Scene MSAA framebuffer setup failed.');
+    }
+
+    sceneTex = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, sceneTex);
+    gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, w, h);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+
+    sceneFbo = gl.createFramebuffer();
+    gl.bindFramebuffer(gl.FRAMEBUFFER, sceneFbo);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, sceneTex, 0);
+    if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) {
+      throw new Error('Scene resolve framebuffer setup failed.');
+    }
+
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    targetW = w;
+    targetH = h;
+  }
 
   let shadowDirty = true;
 
@@ -85,9 +149,13 @@ export function createRenderer(gl, parts) {
   }
 
   function draw(camera, slotLight) {
+    const w = gl.canvas.width;
+    const h = gl.canvas.height;
+    ensureTargets(w, h);
     if (shadowDirty) renderShadowMap(camera.lampView);
 
-    gl.viewport(0, 0, gl.canvas.width, gl.canvas.height);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, msaaFbo);
+    gl.viewport(0, 0, w, h);
     gl.clearColor(0.02, 0.035, 0.05, 1);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
 
@@ -169,8 +237,59 @@ export function createRenderer(gl, parts) {
       drawPart(gl, part);
     }
 
-    gl.depthMask(true);
+    if (loupeLenses.length > 0) {
+      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, msaaFbo);
+      gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, sceneFbo);
+      gl.blitFramebuffer(0, 0, w, h, 0, 0, w, h, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+
+      gl.bindFramebuffer(gl.FRAMEBUFFER, msaaFbo);
+      gl.disable(gl.BLEND);
+      gl.depthMask(true);
+      gl.enable(gl.CULL_FACE);
+      const lensProg = programs.loupeLens;
+      gl.useProgram(lensProg.program);
+      gl.uniformMatrix4fv(lensProg.at('view'), false, camera.viewProj);
+      gl.uniform3fv(lensProg.at('camera'), camera.position);
+      gl.uniform3fv(lensProg.at('slotLightPos'), slotLight.position);
+      gl.uniform3fv(lensProg.at('slotLightColor'), slotLight.color);
+      gl.uniform2f(lensProg.at('resolution'), w, h);
+      gl.uniform1i(lensProg.at('sceneMap'), 0);
+      gl.uniform1i(lensProg.at('baseMap'), 1);
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, sceneTex);
+      const lensModelLoc = lensProg.at('model');
+      const lensCenterLoc = lensProg.at('lensCenterUv');
+      for (const part of loupeLenses) {
+        const centerWorld = transformPoint(part.model, part.localCenter);
+        const centerUv = projectUv(camera.viewProj, centerWorld);
+        gl.activeTexture(gl.TEXTURE1);
+        gl.bindTexture(gl.TEXTURE_2D, part.material.baseMap);
+        gl.uniformMatrix4fv(lensModelLoc, false, part.model);
+        gl.uniform2f(lensCenterLoc, centerUv[0], centerUv[1]);
+        gl.uniform1f(lensProg.at('roughnessFactor'), part.material.roughness);
+        drawPart(gl, part);
+      }
+    }
+
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, msaaFbo);
+    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, sceneFbo);
+    gl.blitFramebuffer(0, 0, w, h, 0, 0, w, h, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.viewport(0, 0, w, h);
+    gl.disable(gl.DEPTH_TEST);
+    gl.depthMask(false);
     gl.disable(gl.BLEND);
+    gl.disable(gl.CULL_FACE);
+    const presentProg = programs.present;
+    gl.useProgram(presentProg.program);
+    gl.uniform1i(presentProg.at('sourceMap'), 0);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, sceneTex);
+    gl.bindVertexArray(emptyVao);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+
+    gl.depthMask(true);
     gl.bindVertexArray(null);
   }
 

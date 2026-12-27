@@ -24,7 +24,20 @@ const LIFT_HEIGHT = 0.72;
 const DIGIT_STEP = (Math.PI * 2) / 10;
 const LOUPE_HINGE = [-8.83, -1.85, 3.72];
 const LOUPE_HERO = [-3.8, 1.05, 3.72];
+const LOUPE_REST_LEN = Math.hypot(LOUPE_HERO[0] - LOUPE_HINGE[0], LOUPE_HERO[1] - LOUPE_HINGE[1]);
 const LOUPE_REST_ANGLE = Math.atan2(LOUPE_HERO[1] - LOUPE_HINGE[1], LOUPE_HERO[0] - LOUPE_HINGE[0]);
+const LOUPE_STAGES = ['LoupeArmStage1', 'LoupeArmStage2', 'LoupeArmStage3', 'LoupeArmStage4', 'LoupeArmStage5'];
+const LOUPE_ROOM = [2.45, 2.35, 2.35, 2.35, 2.35, 1.244];
+const LOUPE_ROOM_TOTAL = LOUPE_ROOM.reduce((a, b) => a + b, 0);
+const LOUPE_SHORTEST = 4.75;
+const LOUPE_MOUNT_MIN_Y = -2.9;
+const LOUPE_MOUNT_MAX_Y = 2.55;
+const TANK_HIT_X = 8.65;
+const TANK_HIT_Y = 3.35;
+const LOUPE_MIN_X = -7.55;
+const LOUPE_MAX_X = 7.65;
+const LOUPE_MIN_Y = -2.55;
+const LOUPE_MAX_Y = 2.65;
 const STAIR_COUNT = 6;
 const STAIR_START = [0.9, -2.65, 2.15];
 const STAIR_STEP = [0.36, 0.2, 0];
@@ -42,6 +55,64 @@ function multiplyMat4(a, b) {
     }
   }
   return out;
+}
+
+function invertMat4(m) {
+  const out = new Float32Array(16);
+  const a00 = m[0], a01 = m[1], a02 = m[2], a03 = m[3];
+  const a10 = m[4], a11 = m[5], a12 = m[6], a13 = m[7];
+  const a20 = m[8], a21 = m[9], a22 = m[10], a23 = m[11];
+  const a30 = m[12], a31 = m[13], a32 = m[14], a33 = m[15];
+  const b00 = a00 * a11 - a01 * a10;
+  const b01 = a00 * a12 - a02 * a10;
+  const b02 = a00 * a13 - a03 * a10;
+  const b03 = a01 * a12 - a02 * a11;
+  const b04 = a01 * a13 - a03 * a11;
+  const b05 = a02 * a13 - a03 * a12;
+  const b06 = a20 * a31 - a21 * a30;
+  const b07 = a20 * a32 - a22 * a30;
+  const b08 = a20 * a33 - a23 * a30;
+  const b09 = a21 * a32 - a22 * a31;
+  const b10 = a21 * a33 - a23 * a31;
+  const b11 = a22 * a33 - a23 * a32;
+  let det = b00 * b11 - b01 * b10 + b02 * b09 + b03 * b08 - b04 * b07 + b05 * b06;
+  if (Math.abs(det) < 1e-12) return null;
+  det = 1 / det;
+  out[0] = (a11 * b11 - a12 * b10 + a13 * b09) * det;
+  out[1] = (a02 * b10 - a01 * b11 - a03 * b09) * det;
+  out[2] = (a31 * b05 - a32 * b04 + a33 * b03) * det;
+  out[3] = (a22 * b04 - a21 * b05 - a23 * b03) * det;
+  out[4] = (a12 * b08 - a10 * b11 - a13 * b07) * det;
+  out[5] = (a00 * b11 - a02 * b08 + a03 * b07) * det;
+  out[6] = (a32 * b02 - a30 * b05 - a33 * b01) * det;
+  out[7] = (a20 * b05 - a22 * b02 + a23 * b01) * det;
+  out[8] = (a10 * b10 - a11 * b08 + a13 * b06) * det;
+  out[9] = (a01 * b08 - a00 * b10 - a03 * b06) * det;
+  out[10] = (a30 * b04 - a31 * b02 + a33 * b00) * det;
+  out[11] = (a21 * b02 - a20 * b04 - a23 * b00) * det;
+  out[12] = (a11 * b07 - a10 * b09 - a12 * b06) * det;
+  out[13] = (a00 * b09 - a01 * b07 + a02 * b06) * det;
+  out[14] = (a31 * b01 - a30 * b03 - a32 * b00) * det;
+  out[15] = (a20 * b03 - a21 * b01 + a22 * b00) * det;
+  return out;
+}
+
+function unprojectPoint(inv, nx, ny, nz) {
+  const x = inv[0] * nx + inv[4] * ny + inv[8] * nz + inv[12];
+  const y = inv[1] * nx + inv[5] * ny + inv[9] * nz + inv[13];
+  const z = inv[2] * nx + inv[6] * ny + inv[10] * nz + inv[14];
+  const w = inv[3] * nx + inv[7] * ny + inv[11] * nz + inv[15];
+  const invW = Math.abs(w) > 1e-8 ? 1 / w : 1;
+  return [x * invW, y * invW, z * invW];
+}
+
+function mountTargetFor(lx, ly) {
+  const dx = lx - LOUPE_HINGE[0];
+  const dRest = Math.hypot(dx, ly - LOUPE_HINGE[1]);
+  if (dRest >= LOUPE_SHORTEST) return LOUPE_HINGE[1];
+  const needY = Math.sqrt(Math.max(0, LOUPE_SHORTEST * LOUPE_SHORTEST - dx * dx));
+  if (ly < -0.45) return Math.max(LOUPE_HINGE[1], Math.min(LOUPE_MOUNT_MAX_Y, ly + needY));
+  return Math.max(LOUPE_MOUNT_MIN_Y, Math.min(LOUPE_HINGE[1], ly - needY));
 }
 
 function lookAt(eye, target) {
@@ -96,7 +167,7 @@ function makeLampView() {
 const canvas = document.getElementById('view');
 
 try {
-  const gl = canvas.getContext('webgl2', { antialias: true, alpha: false });
+  const gl = canvas.getContext('webgl2', { antialias: false, alpha: false });
   if (!gl) throw new Error('This browser offers no WebGL2. Open the scene in a current Chrome, Firefox, or Safari.');
 
   const fallbacks = createFallbackTextures(gl);
@@ -142,9 +213,10 @@ try {
 
   const propState = {
     vialFill: 0.55,
-    loupeTrack: false,
+    loupeLocked: false,
     loupePos: LOUPE_HERO.slice(),
     loupeTarget: LOUPE_HERO.slice(),
+    mountY: LOUPE_HINGE[1],
     dropPhase: 0,
     dropping: false,
   };
@@ -180,14 +252,33 @@ try {
       propState.loupePos[0] = propState.loupeTarget[0];
       propState.loupePos[1] = propState.loupeTarget[1];
     }
+    const targetMountY = mountTargetFor(propState.loupePos[0], propState.loupePos[1]);
+    const nextMountY = propState.mountY + (targetMountY - propState.mountY) * Math.min(1, dt * 12);
+    if (Math.abs(nextMountY - targetMountY) > 0.002) {
+      propState.mountY = nextMountY;
+      moving = true;
+    } else {
+      propState.mountY = targetMountY;
+    }
     const dx = propState.loupePos[0] - LOUPE_HINGE[0];
-    const dy = propState.loupePos[1] - LOUPE_HINGE[1];
+    const dy = propState.loupePos[1] - propState.mountY;
+    const length = Math.hypot(dx, dy) || 1;
+    const ux = dx / length;
+    const uy = dy / length;
     const deltaAngle = Math.atan2(dy, dx) - LOUPE_REST_ANGLE;
     const armRot = quatAxisAngle(0, 0, 1, deltaAngle);
     const loupeOffset = [propState.loupePos[0] - LOUPE_HERO[0], propState.loupePos[1] - LOUPE_HERO[1], 0];
+    const mountOffsetY = propState.mountY - LOUPE_HINGE[1];
+    const grow = Math.max(0, length - LOUPE_REST_LEN);
+    let slide = Math.min(0, length - LOUPE_SHORTEST);
+    setNode('LoupeMount', [0, mountOffsetY, 0], null, null);
+    setNode('LoupeArmOuter', [ux * slide, mountOffsetY + uy * slide, 0], armRot, null);
+    for (let i = 0; i < LOUPE_STAGES.length; i++) {
+      slide += grow * LOUPE_ROOM[i] / LOUPE_ROOM_TOTAL;
+      setNode(LOUPE_STAGES[i], [ux * slide, mountOffsetY + uy * slide, 0], armRot, null);
+    }
     setNode('LoupeRing', loupeOffset, null, null);
     setNode('LoupeLens', loupeOffset, null, null);
-    setNode('LoupeArmOuter', null, armRot, null);
     setNode('LoupeArmInner', loupeOffset, armRot, null);
 
     if (propState.dropping) {
@@ -261,26 +352,31 @@ try {
 
   function resetCamera() {
     Object.assign(cameraState, { yaw: 0, pitch: 0, zoom: 1, panX: 0, panY: 0, custom: false });
-    propState.loupeTrack = false;
+    propState.loupeLocked = false;
     propState.loupeTarget = LOUPE_HERO.slice();
     dirty = true;
   }
 
   function aimLoupeFromPointer(clientX, clientY) {
     const rect = canvas.getBoundingClientRect();
-    const nx = ((clientX - rect.left) / Math.max(1, rect.width)) * 2 - 1;
-    const ny = 1 - ((clientY - rect.top) / Math.max(1, rect.height)) * 2;
-    const wx = nx * 9.6;
-    const wy = ny * 5.2 + 0.5;
-    let dx = wx - LOUPE_HINGE[0];
-    let dy = wy - LOUPE_HINGE[1];
-    const dist = Math.hypot(dx, dy) || 1;
-    const clamped = Math.max(3.8, Math.min(7.2, dist));
-    dx = (dx / dist) * clamped;
-    dy = (dy / dist) * clamped;
-    propState.loupeTarget[0] = Math.max(-6.8, Math.min(6.4, LOUPE_HINGE[0] + dx));
-    propState.loupeTarget[1] = Math.max(-2.1, Math.min(2.6, LOUPE_HINGE[1] + dy));
-    dirty = true;
+    if (rect.width < 1 || rect.height < 1) return;
+    const nx = ((clientX - rect.left) / rect.width) * 2 - 1;
+    const ny = 1 - ((clientY - rect.top) / rect.height) * 2;
+    const camera = computeCamera(rect.width / rect.height);
+    const inv = invertMat4(camera.viewProj);
+    if (!inv) return;
+    const p0 = unprojectPoint(inv, nx, ny, -1);
+    const p1 = unprojectPoint(inv, nx, ny, 1);
+    const dz = p1[2] - p0[2];
+    if (Math.abs(dz) < 1e-6) return;
+    const t = (LOUPE_HERO[2] - p0[2]) / dz;
+    const wx = p0[0] + (p1[0] - p0[0]) * t;
+    const wy = p0[1] + (p1[1] - p0[1]) * t;
+    if (Math.abs(wx) <= TANK_HIT_X && Math.abs(wy) <= TANK_HIT_Y) {
+      propState.loupeTarget[0] = Math.max(LOUPE_MIN_X, Math.min(LOUPE_MAX_X, wx));
+      propState.loupeTarget[1] = Math.max(LOUPE_MIN_Y, Math.min(LOUPE_MAX_Y, wy));
+      dirty = true;
+    }
   }
 
   canvas.addEventListener('pointerdown', e => {
@@ -288,7 +384,7 @@ try {
     dragging = { id: e.pointerId, x: e.clientX, y: e.clientY, mode: (e.button === 2 || e.shiftKey) ? 'pan' : 'orbit' };
   });
   canvas.addEventListener('pointermove', e => {
-    if (propState.loupeTrack && !dragging) aimLoupeFromPointer(e.clientX, e.clientY);
+    if (!propState.loupeLocked && !dragging) aimLoupeFromPointer(e.clientX, e.clientY);
     if (!dragging || e.pointerId !== dragging.id) return;
     const dx = e.clientX - dragging.x;
     const dy = e.clientY - dragging.y;
@@ -306,6 +402,12 @@ try {
       cameraState.panY += dy * 0.03 * cameraState.zoom;
     }
     dirty = true;
+  });
+  canvas.addEventListener('pointerleave', () => {
+    if (!propState.loupeLocked && !dragging) {
+      propState.loupeTarget = LOUPE_HERO.slice();
+      dirty = true;
+    }
   });
   canvas.addEventListener('pointerup', e => { if (dragging?.id === e.pointerId) dragging = null; });
   canvas.addEventListener('pointercancel', e => { if (dragging?.id === e.pointerId) dragging = null; });
@@ -352,8 +454,7 @@ try {
       draw.invalidateShadows();
       dirty = true;
     } else if (e.key === 'l' || e.key === 'L') {
-      propState.loupeTrack = !propState.loupeTrack;
-      if (!propState.loupeTrack) propState.loupeTarget = LOUPE_HERO.slice();
+      propState.loupeLocked = !propState.loupeLocked;
       dirty = true;
     } else if (e.key === 'd' || e.key === 'D') {
       propState.dropping = true;

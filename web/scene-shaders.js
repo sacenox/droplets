@@ -294,3 +294,117 @@ void main() {
   color = vec4(display(litGlass), outAlpha);
 }`,
 };
+
+export const loupeLens = {
+  vertex: `${HEAD}
+layout(location=0) in vec3 position;
+layout(location=1) in vec3 normal;
+layout(location=3) in vec2 texcoord;
+uniform mat4 view;
+uniform mat4 model;
+out vec3 world;
+out vec3 vNormal;
+out vec3 vLocalPos;
+out vec2 vUv;
+void main() {
+  vec4 w = model * vec4(position, 1.0);
+  world = w.xyz;
+  vNormal = mat3(model) * normal;
+  vLocalPos = position;
+  vUv = texcoord;
+  gl_Position = view * w;
+}`,
+  fragment: `${HEAD}${COMMON}
+uniform vec3 camera;
+uniform vec3 slotLightPos;
+uniform vec3 slotLightColor;
+uniform vec2 resolution;
+uniform vec2 lensCenterUv;
+uniform sampler2D sceneMap;
+uniform sampler2D baseMap;
+uniform float roughnessFactor;
+in vec3 world;
+in vec3 vNormal;
+in vec3 vLocalPos;
+in vec2 vUv;
+out vec4 color;
+
+vec3 toLinear(vec3 s) {
+  return mix(s / 12.92, pow((s + 0.055) / 1.055, vec3(2.4)), step(0.04045, s));
+}
+
+vec3 toSrgb(vec3 l) {
+  l = clamp(l, 0.0, 1.0);
+  return mix(l * 12.92, 1.055 * pow(l, vec3(1.0 / 2.4)) - 0.055, step(0.0031308, l));
+}
+
+void main() {
+  vec3 n = normalize(vNormal);
+  if (!gl_FrontFacing) n = -n;
+  vec3 v = normalize(camera - world);
+  float ndv = clamp(dot(n, v), 0.0, 1.0);
+  float fresnel = 0.04 + 0.96 * pow(1.0 - ndv, 4.2);
+
+  float r = clamp(length(vLocalPos.xy) / 1.325, 0.0, 1.0);
+  vec2 screenUv = gl_FragCoord.xy / resolution;
+  vec2 delta = screenUv - lensCenterUv;
+  float edgeWarp = mix(1.0, 0.72, smoothstep(0.52, 1.0, r) * r);
+  vec2 sampleOffset = (delta / 1.75) * edgeWarp;
+  float disp = 0.014 * r * r;
+  vec2 uvR = clamp(lensCenterUv + sampleOffset * (1.0 + disp), vec2(0.001), vec2(0.999));
+  vec2 uvG = clamp(lensCenterUv + sampleOffset, vec2(0.001), vec2(0.999));
+  vec2 uvB = clamp(lensCenterUv + sampleOffset * (1.0 - disp), vec2(0.001), vec2(0.999));
+  vec3 srgbScene = vec3(
+    texture(sceneMap, uvR).r,
+    texture(sceneMap, uvG).g,
+    texture(sceneMap, uvB).b
+  );
+
+  vec3 glassTrans = mix(vec3(0.995, 1.0, 0.99), vec3(0.84, 0.91, 0.87), smoothstep(0.86, 1.0, r));
+  vec3 base = toLinear(srgbScene) * glassTrans;
+
+  vec3 hKey = normalize(v + KEY_DIR);
+  vec3 hRim = normalize(v + RIM_R_DIR);
+  float specKey = pow(max(dot(n, hKey), 0.0), mix(240.0, 48.0, roughnessFactor)) * 1.05;
+  float specRim = pow(max(dot(n, hRim), 0.0), mix(160.0, 32.0, roughnessFactor)) * 0.35;
+  vec3 glint = KEY_COLOR * specKey + RIM_COLOR * specRim;
+
+  vec3 toBulb = BULB_POS - world;
+  float dist2 = dot(toBulb, toBulb);
+  vec3 hBulb = normalize(v + toBulb * inversesqrt(max(dist2, 1e-4)));
+  glint += BULB_COLOR * (1.0 / (1.0 + 0.08 * dist2)) * pow(max(dot(n, hBulb), 0.0), 140.0) * 0.2;
+
+  if (dot(slotLightColor, slotLightColor) > 0.001) {
+    vec3 toSlot = slotLightPos - world;
+    float sdist2 = dot(toSlot, toSlot);
+    vec3 hSlot = normalize(v + toSlot * inversesqrt(max(sdist2, 1e-4)));
+    glint += slotLightColor * (1.0 / (0.2 + 1.2 * sdist2)) * (pow(max(dot(n, hSlot), 0.0), 90.0) * 0.24 + fresnel * 0.1);
+  }
+
+  vec3 refl = envRadiance(reflect(-v, n), max(roughnessFactor, 0.03));
+  vec4 veil = texture(baseMap, vUv);
+  float bevelRim = smoothstep(0.88, 0.99, r);
+  float rimBlend = clamp(fresnel * 0.25 + bevelRim * 0.36 + veil.a * 0.18, 0.0, 0.52);
+  vec3 surface = refl * (fresnel * 0.55 + bevelRim * 0.28) + glint * 0.42 + veil.rgb * veil.a * 0.26;
+  vec3 softSurface = surface / (1.0 + surface * 0.9);
+  vec3 outLinear = mix(base, base * 0.88 + softSurface, rimBlend) + softSurface * 0.28;
+  color = vec4(toSrgb(outLinear), 1.0);
+}`,
+};
+
+export const present = {
+  vertex: `${HEAD}
+out vec2 uv;
+void main() {
+  vec2 pos = vec2((gl_VertexID == 1) ? 3.0 : -1.0, (gl_VertexID == 2) ? 3.0 : -1.0);
+  uv = pos * 0.5 + 0.5;
+  gl_Position = vec4(pos, 0.0, 1.0);
+}`,
+  fragment: `${HEAD}
+uniform sampler2D sourceMap;
+in vec2 uv;
+out vec4 color;
+void main() {
+  color = vec4(texture(sourceMap, uv).rgb, 1.0);
+}`,
+};
