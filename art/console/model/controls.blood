@@ -1,5 +1,7 @@
 use baku;
 
+priv const KEY: Rect = Rect { x0: -0.3925, y0: -0.2825, x1: 0.3925, y1: 0.2825 }
+
 priv fn drum(mut p: Part) {
     let segments: u32 = 30
     let f = counter(LOWER)
@@ -48,19 +50,57 @@ priv fn mounted(o: baku.Obj, f: Frame) -> baku.Obj needs { baku.Baku } fails { b
     o.at(f.o[0], f.o[1], f.o[2])?.rot(tilt(), 0.0, 0.0)?
 }
 
-priv fn pane(s: baku.Scene, name: str, r: Rect, depth: f32, image: str, glow: f32) needs { baku.Baku } fails { baku.BaError } {
+priv fn face(mut p: Part, cell: f32) {
+    let top = rounded(grown(KEY, -0.072), 0.04)
+    let tris: Vec<u32> = []
+    for k in 1u32..(top.len().to_u32() - 1u32) { for value in [0u32, k, k + 1u32] { tris.push(value) } }
+    sheet(mut p, moved(origin(), 0.0, 0.0, 0.195), top, tris, [cell, 2.0], 2.0)
+}
+
+priv fn skirt(mut p: Part) {
+    let f = origin()
+    skin(mut p, [
+        loop3(f, rounded(KEY, 0.06), -0.01), loop3(f, rounded(KEY, 0.06), 0.03), loop3(f, rounded(grown(KEY, -0.04), 0.055), 0.165)
+        loop3(f, rounded(grown(KEY, -0.05), 0.05), 0.185), loop3(f, rounded(grown(KEY, -0.072), 0.04), 0.195)
+    ], 1.0, true)
+}
+
+priv fn keys(s: baku.Scene, sheet: Part, brass: baku.Mat) needs { baku.Baku } fails { baku.BaError } {
+    let names: [str; 4] = ["ButtonCabinet", "ButtonFastForward", "ButtonRestart", "ButtonAudio"]
+    let caps: Vec<Part> = []
+    let shelf = beside(sheet)
+    for i in 0u32..4u32 {
+        let k = beside(shelf)
+        face(mut k, i.to_f32())
+        shelf = beside(k)
+        caps.push(k)
+    }
+    for i in 0u32..4u32 {
+        let k = caps[i.to_u64()]
+        k.x = shelf.x
+        k.y = shelf.y
+        k.row = shelf.row
+        skirt(mut k)
+        shelf = beside(k)
+        let x = (SCREEN.x0 + SCREEN.x1) * 0.5 + (if i % 2u32 == 0u32 { -0.4175 } else { 0.4175 })
+        let y = (SCREEN.y0 + SCREEN.y1) * 0.5 + (if i < 2u32 { 0.3075 } else { -0.3075 })
+        let _ = mounted(finish(s, k, names[i.to_u64()])?.mat(brass)?, moved(wing(1.0), x, y, 0.0))?
+    }
+}
+
+priv fn pane(s: baku.Scene, name: str, r: Rect, image: str) needs { baku.Baku } fails { baku.BaError } {
     let x = (r.x1 - r.x0) * 0.5
     let y = (r.y1 - r.y0) * 0.5
     let o = s.mesh(name, [-x, -y, 0.0, x, -y, 0.0, x, y, 0.0, -x, y, 0.0], [0u32, 1u32, 2u32, 0u32, 2u32, 3u32])?
-        .uv_named("UVMap", [0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 0.0, 0.0, 1.0, 1.0, 0.0, 1.0])?.mat(display(s, name.clone(), image, glow)?)?
-    let _ = mounted(o, moved(wing(1.0), (r.x0 + r.x1) * 0.5, (r.y0 + r.y1) * 0.5, -depth))?
+        .uv_named("UVMap", [0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 0.0, 0.0, 1.0, 1.0, 0.0, 1.0])?.mat(display(s, name.clone(), image)?)?
+    let _ = mounted(o, moved(wing(1.0), (r.x0 + r.x1) * 0.5, (r.y0 + r.y1) * 0.5, 0.0))?
 }
 
 pub fn controls(s: baku.Scene) needs { baku.Baku } fails { baku.BaError } {
     let brass = aged_brass(s, "Handled brass", 0.5)?
     let left = wing(-1.0)
     let right = wing(1.0)
-    let a = part(4.4, 1.7)
+    let a = part(6.5, 2.60677)
     knob(mut a)
     let b = beside(a)
     let _ = mounted(finish(s, a, "KnobRateDown")?.mat(brass)?, moved(left, -0.92, UPPER + 0.45, 0.0))?
@@ -75,14 +115,16 @@ pub fn controls(s: baku.Scene) needs { baku.Baku } fails { baku.BaError } {
     let _ = mounted(finish(s, d, "ButtonNuke")?.mat(crimson(s)?)?, moved(right, -1.13, 1.0, 0.0))?
     let ivory = enamel(s)?
     let names: [str; 4] = ["CounterRateTens", "CounterRateOnes", "CounterMinTens", "CounterMinOnes"]
+    let last = beside(shared)
     for i in 0u32..4u32 {
         let e = beside(shared)
         drum(mut e)
+        last = beside(e)
         let axis = moved(counter(if i < 2u32 { LOWER } else { UPPER }), if i % 2u32 == 0u32 { -0.162 } else { 0.162 }, 0.0, -DRUM - 0.05)
         let _ = finish(s, e, names[i.to_u64()])?.mat(ivory)?.at(axis.o[0], axis.o[1], axis.o[2])?
     }
-    pane(s, "MinimapScreen", SCREEN, 0.04, "minimap", 0.15)?
+    keys(s, last, aged_brass(s, "Key brass", 0.68)?)?
     let strips: [str; 3] = ["ReadoutOut", "ReadoutIn", "ReadoutTime"]
     let images: [str; 3] = ["out", "in", "time"]
-    for i in 0u32..3u32 { pane(s, strips[i.to_u64()], readout(i), 0.0, images[i.to_u64()], 0.0)? }
+    for i in 0u32..3u32 { pane(s, strips[i.to_u64()], readout(i), images[i.to_u64()])? }
 }

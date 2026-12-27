@@ -29,8 +29,23 @@ for marks in \
     set -- "$@" "$work/n$n.png"
     n=$((n + 1))
 done
-magick montage "$@" -tile 8x2 -geometry 512x512+0+0 -background black "$work/half.png"
-magick "$work/half.png" -background black -gravity north -extent 4096x2048 -blur 0x1.2 -colorspace Gray -depth 8 -strip "$maps/console-stamps.png"
+drawers="fill white rectangle 156,174 355,337"
+for y in 190 238 286; do
+    for x in 172 232 292; do
+        drawers="$drawers fill black rectangle $x,$y $((x + 47)),$((y + 35)) fill white rectangle $((x + 15)),$((y + 14)) $((x + 32)),$((y + 21))"
+    done
+done
+for icon in \
+    "$drawers" \
+    "fill white polygon 158,172 158,340 262,256 polygon 254,172 254,340 358,256" \
+    "fill none stroke white stroke-width 26 ellipse 256,266 64,62 -12,250 stroke none fill white polygon 228,164 228,250 294,207" \
+    "fill white polygon 146,222 188,222 250,168 250,344 188,290 146,290 fill none stroke white stroke-width 22 ellipse 252,256 46,48 -52,52 ellipse 252,256 94,92 -52,52"; do
+    magick -size 512x512 xc:black -draw "$icon" "$work/n$n.png"
+    set -- "$@" "$work/n$n.png"
+    n=$((n + 1))
+done
+magick montage "$@" -tile 8x3 -geometry 512x512+0+0 -background black "$work/rows.png"
+magick "$work/rows.png" -background black -gravity north -extent 4096x2048 -fill gray80 -draw 'rectangle 2048,1536 2559,2047' -blur 0x1.2 -colorspace Gray -depth 8 -strip "$maps/console-stamps.png"
 
 set --
 for digit in 9 8 7 6 5 4 3 2 1 0; do
@@ -46,12 +61,3 @@ strip() {
 strip out 00
 strip in 00
 strip time 0:00
-
-terrain="path 'M 60,96 L 964,96 L 964,590 L 60,590 Z
-M 330,150 C 420,142 470,186 540,176 C 600,146 640,140 700,170 C 760,190 830,170 880,240 C 905,330 900,400 880,452 L 700,456 L 690,470 C 660,500 660,520 610,526 L 330,524 C 280,500 200,480 150,450 C 140,400 190,356 250,350 C 330,366 380,388 440,362 C 520,352 590,372 640,366 L 640,300 L 90,300 L 96,200 C 180,190 250,170 330,150 Z
-M 716,300 L 800,300 C 820,320 812,360 780,366 L 716,368 Z'"
-magick -size 1024x691 radial-gradient:'#141b1d-#07090a' \
-    \( -size 1024x691 xc:none -fill '#77807a' -draw "fill-rule evenodd $terrain" -blur 0x1.5 -channel A -evaluate multiply 0.62 +channel \) -composite \
-    -fill none -stroke '#d8d2b4' -strokewidth 7 \
-    -draw "path 'M 250,250 L 250,190 L 330,190 M 610,190 L 690,190 L 690,250 M 690,430 L 690,490 L 610,490 M 330,490 L 250,490 L 250,430'" \
-    -depth 8 -strip "$maps/console-minimap.png"

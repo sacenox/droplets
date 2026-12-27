@@ -4,6 +4,7 @@ pub const TURN: f32 = 6.2831853
 pub const UP: [f32; 3] = [0.0, 0.0, 1.0]
 pub const RIGHT: [f32; 3] = [1.0, 0.0, 0.0]
 pub const BLANK: [f32; 2] = [0.0, 3.0]
+pub const TARNISH: [f32; 2] = [4.0, 3.0]
 
 pub struct Part { pub xyz: Vec<f32>, pub tris: Vec<u32>, pub uv: Vec<f32>, pub mark: Vec<f32>, pub charts: Vec<[f32; 5]>, pub width: f32, pub height: f32, pub x: f32, pub y: f32, pub row: f32 }
 
@@ -197,8 +198,8 @@ pub fn sheet(mut p: Part, f: Frame, points: Vec<[f32; 2]>, tris: Vec<u32>, cell:
     let stamped = cell[1] < 2.5
     for index in tris {
         let q = points[index.to_u64()]
-        let mu = if stamped { (cell[0] + 0.5 + q[0]) / 8.0 } else { 0.0005 }
-        let mv = if stamped { 1.0 - (cell[1] + 0.5 - q[1]) / 4.0 } else { 0.0005 }
+        let mu = if stamped { (cell[0] + 0.5 + q[0]) / 8.0 } else { (cell[0] + 0.5) / 8.0 }
+        let mv = if stamped { 1.0 - (cell[1] + 0.5 - q[1]) / 4.0 } else { 1.0 - (cell[1] + 0.5) / 4.0 }
         corner(mut p, base + index, at[0] + (q[0] - lo[0]) * scale, at[1] + (q[1] - lo[1]) * scale, mu, mv)
     }
 }

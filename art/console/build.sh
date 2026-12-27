@@ -35,7 +35,7 @@ bake() {
 export_models() {
     session="console-$$"
     names='"ConsoleChassis","KnobRateDown","KnobRateUp","CounterMinTens","CounterMinOnes","CounterRateTens","CounterRateOnes"'
-    names="$names,\"ButtonPause\",\"ButtonNuke\",\"MinimapScreen\",\"ReadoutOut\",\"ReadoutIn\",\"ReadoutTime\""
+    names="$names,\"ButtonPause\",\"ButtonNuke\",\"ButtonCabinet\",\"ButtonFastForward\",\"ButtonRestart\",\"ButtonAudio\",\"ReadoutOut\",\"ReadoutIn\",\"ReadoutTime\""
     for i in 1 2 3 4 5 6 7 8; do names="$names,\"Ampoule$i\",\"AmpouleInsert$i\",\"SlotBulb$i\""; done
     baku run art/console/game/ --session "$session" --no-qa
     ./scripts/baku.sh --session "$session" scene.inspect --type_filter MESH > build/console-pivots.json
@@ -66,7 +66,7 @@ case "${1:-all}" in
         pair "shot console-game-hero shot=hero $game_glb" "shot console-game-lift shot=closeup lift=true $game_glb"
         pair "shot console-left shot=left" "shot console-right shot=right"
         wings
-        shot console-game-closeup shot=closeup $game_glb
+        pair "shot console-game-closeup shot=closeup $game_glb" "shot console-game-right shot=right $game_glb"
         ;;
     *) "$@" ;;
 esac

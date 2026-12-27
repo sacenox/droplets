@@ -10,12 +10,12 @@ priv fn rivet(mut p: Part, f: Frame) {
     lathe(mut p, f, [[0.036, -0.005], [0.03, 0.017], [0.0, 0.026]], Lathe { segments: 8 })
 }
 
-priv fn rim(mut p: Part, f: Frame, r: Rect, width: f32, height: f32, depth: f32) {
+priv fn rim(mut p: Part, f: Frame, r: Rect, width: f32, height: f32, depth: f32, soft: f32) {
     let out = grown(r, width)
     let lip = grown(r, width * 0.35)
     let rings: Vec<Vec<[f32; 3]>> = [
-        loop3(f, rounded(out, 0.05), -0.01), loop3(f, rounded(out, 0.05), height * 0.75), loop3(f, rounded(grown(out, -0.018), 0.035), height)
-        loop3(f, rounded(lip, 0.03), height), loop3(f, rounded(r, 0.022), height * 0.4), loop3(f, rounded(r, 0.022), -depth)
+        loop3(f, rounded(out, 0.05 + soft), -0.01), loop3(f, rounded(out, 0.05 + soft), height * 0.75), loop3(f, rounded(grown(out, -0.018), 0.035 + soft), height)
+        loop3(f, rounded(lip, 0.03 + soft), height), loop3(f, rounded(r, 0.022 + soft), height * 0.4), loop3(f, rounded(r, 0.022 + soft), -depth)
     ]
     skin(mut p, rings, 1.0, true)
 }
@@ -52,7 +52,7 @@ priv fn cowl(mut p: Part, v: f32) {
     skin(mut p, [foot, loop3(f, rounded(face, 0.06), -0.045), loop3(f, rounded(face, 0.06), -0.022), loop3(f, rounded(grown(face, -0.022), 0.038), 0.0)], 1.0, true)
     let window = Rect { x0: -0.335, y0: -0.2, x1: 0.335, y1: 0.2 }
     panel(mut p, f, grown(face, -0.022), 0.038, [window])
-    rim(mut p, f, window, 0.055, 0.04, 0.09)
+    rim(mut p, f, window, 0.055, 0.04, 0.09, 0.0)
     for x in [-0.455f32, 0.455] { for y in [-0.27f32, 0.27] { rivet(mut p, moved(f, x, y, 0.0)) } }
 }
 
@@ -173,11 +173,13 @@ pub fn chassis(s: baku.Scene) -> baku.Obj needs { baku.Baku } fails { baku.BaErr
         slab(mut p, moved(left, -0.24, v + 0.45, 0.0), circle(0.17, 24), 0.03, 0.012, [if k == 0u32 { 4.0 } else { 3.0 }, 1.0])
         lathe(mut p, moved(right, -1.13, if k == 0u32 { 1.0 } else { 1.98 }, 0.0), [[0.3, -0.01], [0.295, 0.055], [0.265, 0.09], [0.24, 0.09], [0.225, 0.075], [0.225, -0.01]], Lathe { segments: 28 })
     }
-    rim(mut p, right, SCREEN, 0.17, 0.075, 0.05)
+    rim(mut p, right, SCREEN, 0.17, 0.075, WELL, 0.05)
+    let floor: Vec<[f32; 2]> = [[SCREEN.x0, SCREEN.y0], [SCREEN.x1, SCREEN.y0], [SCREEN.x1, SCREEN.y1], [SCREEN.x0, SCREEN.y1]]
+    sheet(mut p, moved(right, 0.0, 0.0, -WELL), floor, [0u32, 1u32, 2u32, 0u32, 2u32, 3u32], TARNISH, 0.6)
     for x in [SCREEN.x0 - 0.1, SCREEN.x1 + 0.1] { for y in [SCREEN.y0 - 0.1, SCREEN.y1 + 0.1] { rivet(mut p, moved(right, x, y, 0.073)) } }
     for i in 0u32..3u32 {
         let r = readout(i)
-        rim(mut p, right, r, 0.05, 0.022, 0.03)
+        rim(mut p, right, r, 0.05, 0.022, 0.03, 0.0)
         slab(mut p, moved(right, (r.x0 + r.x1) * 0.5, 2.46, 0.0), rounded(Rect { x0: -0.3, y0: -0.13, x1: 0.3, y1: 0.13 }, 0.04), 0.022, 0.01, [i.to_f32(), 1.0])
     }
     pack(mut p)

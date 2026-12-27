@@ -2,7 +2,7 @@ use baku;
 
 priv struct Atlas { pub key: str, pub width: u32, pub height: u32 }
 
-priv const METALS: [str; 2] = ["Aged brass", "Handled brass"]
+priv const METALS: [str; 3] = ["Aged brass", "Handled brass", "Key brass"]
 priv const OTHERS: [str; 7] = ["Crimson enamel", "Drum enamel", "Droplet blood", "Swollen blood", "Dried blood", "Droplet eye", "Bone plaster"]
 
 priv fn bake(s: baku.Scene, o: baku.Obj, a: Atlas, kind: baku.BakeType, map: str, samples: u32, format: baku.BakeFormat) needs { baku.Baku } fails { baku.BaError } {
@@ -28,7 +28,7 @@ priv fn maps(s: baku.Scene, o: baku.Obj, a: Atlas) needs { baku.Baku } fails { b
     for name in names { let _ = s.find_material(name)?.graph().bsdf().float("metallic", 1.0)?.float("emission_strength", 0.0)? }
     bake(s, o, a, baku.BakeType.Roughness, "roughness", 4u32, baku.BakeFormat.Png8)?
     for name in names {
-        let metal: f32 = if name == "Aged brass" || name == "Handled brass" { 1.0 } else { 0.0 }
+        let metal: f32 = if name == "Aged brass" || name == "Handled brass" || name == "Key brass" { 1.0 } else { 0.0 }
         let _ = s.find_material(name)?.graph().bsdf().float("roughness", metal)?
     }
     bake(s, o, a, baku.BakeType.Roughness, "metallic", 4u32, baku.BakeFormat.Png8)?
@@ -91,8 +91,8 @@ pub fn run(s: baku.Scene) needs { baku.Baku } fails { baku.BaError } {
     let _ = s.import_asset("build/console-parts.blend")?
     if only == "chassis" { maps(s, s.object("ConsoleChassis")?, Atlas { key: "chassis", width: 3072, height: 2240 })? }
     if only == "parts" {
-        let whole = s.object("KnobRateDown")?.join([s.object("KnobRateUp")?, s.object("ButtonPause")?, s.object("ButtonNuke")?, s.object("CounterMinTens")?])?
-        maps(s, whole, Atlas { key: "parts", width: 1024, height: 396 })?
+        let whole = s.object("KnobRateDown")?.join([s.object("KnobRateUp")?, s.object("ButtonPause")?, s.object("ButtonNuke")?, s.object("CounterMinTens")?, s.object("ButtonCabinet")?, s.object("ButtonFastForward")?, s.object("ButtonRestart")?, s.object("ButtonAudio")?])?
+        maps(s, whole, Atlas { key: "parts", width: 1536, height: 616 })?
     }
     if only == "bulb" {
         let _ = s.find_material("Slot bulb 1")?.graph().bsdf().float("emission_strength", 1.0)?
@@ -110,7 +110,7 @@ pub fn run(s: baku.Scene) needs { baku.Baku } fails { baku.BaError } {
     if only == "" {
         dress(s, "ConsoleChassis", baked(s, "Game console chassis", "chassis", 0.0)?)?
         let parts = baked(s, "Game console parts", "parts", 0.0)?
-        for name in ["KnobRateDown", "KnobRateUp", "ButtonPause", "ButtonNuke", "CounterMinTens", "CounterMinOnes", "CounterRateTens", "CounterRateOnes"] { dress(s, name, parts)? }
+        for name in ["KnobRateDown", "KnobRateUp", "ButtonPause", "ButtonNuke", "ButtonCabinet", "ButtonFastForward", "ButtonRestart", "ButtonAudio", "CounterMinTens", "CounterMinOnes", "CounterRateTens", "CounterRateOnes"] { dress(s, name, parts)? }
         let vials = glass(s)?
         let specimens = baked(s, "Game console inserts", "inserts", 0.0)?
         for i in 1u32..9u32 {

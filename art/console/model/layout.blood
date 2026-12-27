@@ -11,7 +11,8 @@ pub const LOWER: f32 = 0.42
 pub const UPPER: f32 = 1.72
 pub const COUNTER: f32 = 0.75
 pub const DRUM: f32 = 0.56
-pub const SCREEN: Rect = Rect { x0: -0.55, y0: 0.5, x1: 1.11, y1: 1.62 }
+pub const SCREEN: Rect = Rect { x0: -0.57, y0: 0.39, x1: 1.13, y1: 1.65 }
+pub const WELL: f32 = 0.1
 
 pub fn slot(i: u32) -> f32 { -4.9 + 1.4 * i.to_f32() }
 

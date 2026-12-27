@@ -121,10 +121,8 @@ pub fn enamel(s: baku.Scene) -> baku.Mat needs { baku.Baku } fails { baku.BaErro
     g.mat
 }
 
-pub fn display(s: baku.Scene, name: str, image: str, glow: f32) -> baku.Mat needs { baku.Baku } fails { baku.BaError } {
-    let mat = s.material("Display $name", baku.Pbr { base_color: [1.0, 1.0, 1.0], roughness: 0.22, emission: [1.0, 1.0, 1.0], emission_strength: glow })?.albedo_map("build/maps/console-$image.png")?
-    if glow > 0.0 { let _ = mat.map_image(4, s.image_load("build/maps/console-$image.png", baku.ColorSpace {})?, glow)? }
-    mat
+pub fn display(s: baku.Scene, name: str, image: str) -> baku.Mat needs { baku.Baku } fails { baku.BaError } {
+    s.material("Display $name", baku.Pbr { base_color: [1.0, 1.0, 1.0], roughness: 0.22, emission: [1.0, 1.0, 1.0], emission_strength: 0.0 })?.albedo_map("build/maps/console-$image.png")?
 }
 
 pub fn blood(s: baku.Scene, name: str, thick: [f32; 3], thin: [f32; 3], glow: f32) -> baku.Mat needs { baku.Baku } fails { baku.BaError } {

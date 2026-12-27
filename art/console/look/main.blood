@@ -75,7 +75,6 @@ pub fn run(s: baku.Scene) needs { baku.Baku } fails { baku.BaError } {
     if baku.arg_bool("game", false) {
         for i in 1u32..9u32 { let _ = s.find_material("Game slot bulb $i")?.graph().bsdf().float("emission_strength", 0.04)? }
     }
-    let _ = s.find_material("Display MinimapScreen")?.graph().bsdf().float("emission_strength", 0.15)?
     if baku.arg_bool("lift", false) {
         for name in ["Ampoule2", "AmpouleInsert2"] { let _ = s.object(name)?.move_by(0.0, 0.0, 0.72)? }
         let glow = s.find_material(if baku.arg_bool("game", false) { "Game slot bulb 2" } else { "Slot bulb 2" })?
