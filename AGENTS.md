@@ -2,6 +2,10 @@
 
 A browser puzzle game: guide a crowd of blood droplets through a glass-cased plaster diorama. It borrows the mechanics of Lemmings.
 
+## Guardrails
+
+NO Web panels, or web uis. Match the concept art with 3d controls.
+
 ## Reference projects
 
 | Project | Useful for |
@@ -15,10 +19,10 @@ Run `scripts/art.sh <asset> --brief "<task>" [--contract <file>] [--model <name>
 
 ## Implementation plan
 
-Droplets faithfully reproduces classic Amiga Lemmings mechanics inside a photographed glass-and-plaster diorama. Never invent blood-pooling ground or non-Lemmings skills.
+Droplets faithfully reproduces classic Amiga Lemmings mechanics inside a photographed glass-and-plaster diorama. Never invent blood-pooling ground or non-Lemmings skills. Build visuals first so every scene and character matches `docs/concepts/` before gameplay logic lands.
 
-1. **Phase 1 — Playable vertical slice:** Levels 1 ("Just Dig!") and 2 ("Only Floaters") with Digger and Floater skills, a 60 Hz integer destructible terrain mask, dynamic 3D cutaway plaster mesh generation, drip-chamber spawning, exit vial accounting, Pause, Nuke, horizontal camera pan, droplet picking, minimap readout, rigid diorama props, and an aged-brass control strip.
-2. **Phase 2 — Full classic skill set:** All eight classic Lemmings skills in canonical order (Climber, Floater, Bomber, Blocker, Builder, Basher, Miner, Digger) plus indestructible steel terrain and traps/hazards.
-3. **Phase 3 — Diegetic console and lookdev:** Photographed 3D aged-brass control bar, glass skill ampoules holding posed droplets, brass optical loupe, warm desk-lamp shadow lookdev, and thick specimen glass matching `docs/concepts/02-interface.png`.
-4. **Phase 4 — Level pack, cabinet select, and audio:** 8 to 12 original puzzle levels across difficulty tiers, antique wooden specimen-cabinet level selection matching `docs/concepts/03-cabinet.png`, and tactile mechanical/miniature sound effects.
-5. **Phase 5 — Intro film and polish:** Baku/Bloodshot animated opening sequence matching `docs/concepts/04-intro-drip.png`, `05-intro-chasm.png`, and `06-intro-title.png`, performance tuning, and blind playtest polish.
+1. **Stage 1 — Full 3D assets and assembled scene (no gameplay):** Model and bake every static scene asset in shared `art/environment/` world coordinates (table surface `Z = -5.6`, tank frame `X ∈ [-9.05, 9.05]`, `Y ∈ [-3.55, 3.55]`, `Z ∈ [-3.75, 3.82]`, droplet height `1.0`): antique brass desk lamp, aged-brass Lemmings control console (separate interactive nodes for knobs, eight ampoules, switches, and minimap bezel), in-tank and cursor props (drip-chamber spawner with tube, exit glass vial, brass optical loupe, plaster builder brick), and antique wooden specimen-cabinet level select (`docs/concepts/03-cabinet.png`). Assemble the full static 3D scene in WebGL2 with matched lighting, glass, and framing before adding gameplay.
+2. **Stage 2 — All droplet animations and showcase:** Extend `art/droplet/` with every classic Lemmings action and state (Climber, Floater in bubble, Bomber, Blocker with hardened cracked finish, Builder, Basher, Miner, Digger, plus Fall, Splat, and Exit) and build a browser test scene displaying all animation permutations.
+3. **Stage 3 — Levels 1 & 2 geometry, destruction, and vertical slice:** Replace the static clay sculpt with a 60 Hz integer destructible terrain mask and dynamic 3D cutaway plaster mesh; implement Levels 1 ("Just Dig!") and 2 ("Only Floaters") with drip-chamber spawning, exit vial accounting, droplet picking, Digger and Floater skills, Pause, Nuke, horizontal camera pan, and minimap readout.
+4. **Stage 4 — Full classic skill set, level pack, cabinet select, and audio:** Wire all eight classic skills in canonical order, indestructible steel terrain, traps/hazards, 8 to 12 original levels selectable from the 3D specimen cabinet, and tactile miniature sound effects.
+5. **Stage 5 — Intro film and polish:** Baku/Bloodshot animated opening sequence matching `docs/concepts/04-intro-drip.png`, `05-intro-chasm.png`, and `06-intro-title.png`, performance tuning, and blind playtest polish.
