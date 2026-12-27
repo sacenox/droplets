@@ -1,0 +1,347 @@
+use baku;
+
+pub const TURN: f32 = 6.2831853
+pub const UP: [f32; 3] = [0.0, 0.0, 1.0]
+pub const DOWN: [f32; 3] = [0.0, 0.0, -1.0]
+pub const RIGHT: [f32; 3] = [1.0, 0.0, 0.0]
+pub const TOWARD: [f32; 3] = [0.0, -1.0, 0.0]
+
+pub const WOOD: u32 = 0
+pub const BRASS: u32 = 1
+pub const CARD: u32 = 2
+pub const CORK: u32 = 3
+
+pub struct Chart { pub x: f32, pub y: f32, pub w: f32, pub h: f32, pub start: u64, pub tag: u32 }
+
+pub struct Part { pub xyz: Vec<f32>, pub tris: Vec<u32>, pub uv: Vec<f32>, pub grain: Vec<f32>, pub charts: Vec<Chart>, pub width: f32, pub height: f32, pub x: f32, pub y: f32, pub row: f32, pub tag: u32 }
+
+@derive(Copy)
+pub struct Frame { pub o: [f32; 3], pub x: [f32; 3], pub y: [f32; 3], pub z: [f32; 3] }
+
+@derive(Copy)
+pub struct Rect { pub x0: f32, pub y0: f32, pub x1: f32, pub y1: f32 }
+
+@derive(Copy)
+pub struct Skin { pub scale: f32 = 1.0, pub closed: bool = false, pub axis: [f32; 3] = [1.0, 0.0, 0.0], pub grain: [f32; 2] = [0.0, 0.0] }
+
+pub struct Board { pub lo: [f32; 3], pub hi: [f32; 3], pub axis: u64 = 0, pub bevel: f32 = 0.014, pub scale: f32 = 1.0, pub grain: [f32; 2] = [0.0, 0.0], pub from: u64 = 0, pub count: u64 = 9 }
+
+pub fn part(width: f32, height: f32) -> Part {
+    Part { xyz: [], tris: [], uv: [], grain: [], charts: [], width, height, x: 0.03, y: 0.03, row: 0.0, tag: 0 }
+}
+
+pub fn add(a: [f32; 3], b: [f32; 3], k: f32) -> [f32; 3] { [a[0] + b[0] * k, a[1] + b[1] * k, a[2] + b[2] * k] }
+
+pub fn dot(a: [f32; 3], b: [f32; 3]) -> f32 { a[0] * b[0] + a[1] * b[1] + a[2] * b[2] }
+
+pub fn cross(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
+    [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+}
+
+pub fn unit(a: [f32; 3]) -> [f32; 3] {
+    let k = 1.0 / dot(a, a).sqrt()
+    [a[0] * k, a[1] * k, a[2] * k]
+}
+
+pub fn span(a: [f32; 3], b: [f32; 3]) -> f32 {
+    let d = add(b, a, -1.0)
+    dot(d, d).sqrt()
+}
+
+pub fn frame(o: [f32; 3], axis: [f32; 3], hint: [f32; 3]) -> Frame {
+    let z = unit(axis)
+    let x = unit(add(hint, z, -dot(hint, z)))
+    Frame { o, x, y: cross(z, x), z }
+}
+
+pub fn facing(x: f32, y: f32, z: f32) -> Frame { frame([x, y, z], TOWARD, RIGHT) }
+
+pub fn place(f: Frame, x: f32, y: f32, z: f32) -> [f32; 3] { add(add(add(f.o, f.x, x), f.y, y), f.z, z) }
+
+pub fn moved(f: Frame, x: f32, y: f32, z: f32) -> Frame { Frame { o: place(f, x, y, z), x: f.x, y: f.y, z: f.z } }
+
+priv fn chart(mut p: Part, w: f32, h: f32) -> [f32; 2] {
+    if p.x + w + 0.03 > p.width {
+        p.x = 0.03
+        p.y = p.y + p.row + 0.04
+        p.row = 0.0
+    }
+    let at: [f32; 2] = [p.x, p.y]
+    p.charts.push(Chart { x: p.x, y: p.y, w, h, start: p.tris.len(), tag: p.tag })
+    p.x = p.x + w + 0.04
+    if h > p.row { p.row = h }
+    at
+}
+
+priv fn corner(mut p: Part, index: u32, u: f32, v: f32, gu: f32, gv: f32) {
+    p.tris.push(index)
+    p.uv.push(u / p.width)
+    p.uv.push(v / p.height)
+    p.grain.push(gu)
+    p.grain.push(gv)
+}
+
+priv fn grained(mut p: Part, k: Skin, index: u32, u: f32, v: f32, across: f32) {
+    let i = index.to_u64() * 3u64
+    let at: [f32; 3] = [p.xyz[i], p.xyz[i + 1u64], p.xyz[i + 2u64]]
+    corner(mut p, index, u, v + across * k.scale, dot(at, k.axis) + k.grain[0], across + k.grain[1])
+}
+
+pub fn skin(mut p: Part, rings: Vec<Vec<[f32; 3]>>, k: Skin) {
+    let first: Vec<u32> = []
+    let across: Vec<f32> = []
+    let along: Vec<f32> = [0.0]
+    let total: f32 = 0.0
+    for r in 0u64..rings.len() {
+        let n = rings[r].len()
+        if r > 0u64 {
+            let widest: f32 = 0.0
+            let m = rings[r - 1u64].len()
+            for c in 0u64..(if n > m { n } else { m }) { widest = widest.max(span(rings[r - 1u64][c % m], rings[r][c % n])) }
+            total = total + widest
+        }
+        across.push(total)
+        first.push((p.xyz.len() / 3u64).to_u32())
+        let lengths: Vec<f32> = [0.0]
+        let round: f32 = 0.0
+        for c in 0u64..n {
+            for value in rings[r][c] { p.xyz.push(value) }
+            if k.closed || c + 1u64 < n {
+                round = round + span(rings[r][c], rings[r][(c + 1u64) % n])
+                lengths.push(round)
+            }
+        }
+        if round > along[along.len() - 1u64] { along = lengths }
+    }
+    let columns = along.len() - 1u64
+    let at = chart(mut p, along[columns] * k.scale, total * k.scale)
+    for r in 0u64..(rings.len() - 1u64) {
+        let low = rings[r].len() > 1u64
+        let high = rings[r + 1u64].len() > 1u64
+        let a = across[r]
+        let b = across[r + 1u64]
+        for c in 0u64..columns {
+            let c0 = c.to_u32()
+            let c1 = if k.closed { ((c + 1u64) % columns).to_u32() } else { c0 + 1u32 }
+            let u0 = at[0] + along[c] * k.scale
+            let u1 = at[0] + along[c + 1u64] * k.scale
+            let um = (u0 + u1) * 0.5
+            if low {
+                grained(mut p, k, first[r] + c0, u0, at[1], a)
+                grained(mut p, k, first[r] + c1, u1, at[1], a)
+                if high { grained(mut p, k, first[r + 1u64] + c1, u1, at[1], b) } else { grained(mut p, k, first[r + 1u64], um, at[1], b) }
+            }
+            if high {
+                if low { grained(mut p, k, first[r] + c0, u0, at[1], a) } else { grained(mut p, k, first[r], um, at[1], a) }
+                grained(mut p, k, first[r + 1u64] + c1, u1, at[1], b)
+                grained(mut p, k, first[r + 1u64] + c0, u0, at[1], b)
+            }
+        }
+    }
+}
+
+pub fn lathe(mut p: Part, f: Frame, profile: Vec<[f32; 2]>, segments: u32, scale: f32) {
+    let rings: Vec<Vec<[f32; 3]>> = []
+    for point in profile {
+        let ring: Vec<[f32; 3]> = []
+        if point[0] < 0.0001 {
+            ring.push(place(f, 0.0, 0.0, point[1]))
+        } else {
+            for c in 0u32..segments {
+                let angle = c.to_f32() * TURN / segments.to_f32()
+                ring.push(place(f, point[0] * angle.cos(), point[0] * angle.sin(), point[1]))
+            }
+        }
+        rings.push(ring)
+    }
+    skin(mut p, rings, Skin { scale, closed: true })
+}
+
+pub fn sheet(mut p: Part, f: Frame, points: Vec<[f32; 2]>, tris: Vec<u32>, k: Skin) {
+    let base = (p.xyz.len() / 3u64).to_u32()
+    let lo: [f32; 2] = [1000.0, 1000.0]
+    let hi: [f32; 2] = [-1000.0, -1000.0]
+    for q in points {
+        for value in place(f, q[0], q[1], 0.0) { p.xyz.push(value) }
+        for n in 0u64..2u64 {
+            lo[n] = lo[n].min(q[n])
+            hi[n] = hi[n].max(q[n])
+        }
+    }
+    let at = chart(mut p, (hi[0] - lo[0]) * k.scale, (hi[1] - lo[1]) * k.scale)
+    for index in tris {
+        let q = points[index.to_u64()]
+        corner(mut p, base + index, at[0] + (q[0] - lo[0]) * k.scale, at[1] + (q[1] - lo[1]) * k.scale, q[0] * k.axis[0] + k.grain[0], q[1] + k.grain[1])
+    }
+}
+
+pub fn fan(mut p: Part, f: Frame, rim: Vec<[f32; 2]>, k: Skin) {
+    let tris: Vec<u32> = []
+    for c in 1u32..(rim.len().to_u32() - 1u32) { for value in [0u32, c, c + 1u32] { tris.push(value) } }
+    sheet(mut p, f, rim, tris, k)
+}
+
+pub fn quad(mut p: Part, f: Frame, r: Rect, k: Skin) {
+    fan(mut p, f, [[r.x0, r.y0], [r.x1, r.y0], [r.x1, r.y1], [r.x0, r.y1]], k)
+}
+
+pub fn board(mut p: Part, b: Board) {
+    let i = (b.axis + 1u64) % 3u64
+    let j = (b.axis + 2u64) % 3u64
+    let e = b.bevel
+    let loop2: [[f32; 2]; 9] = [
+        [b.lo[i], b.lo[j] + e], [b.lo[i], b.hi[j] - e], [b.lo[i] + e, b.hi[j]], [b.hi[i] - e, b.hi[j]]
+        [b.hi[i], b.hi[j] - e], [b.hi[i], b.lo[j] + e], [b.hi[i] - e, b.lo[j]], [b.lo[i] + e, b.lo[j]], [b.lo[i], b.lo[j] + e]
+    ]
+    let rings: Vec<Vec<[f32; 3]>> = []
+    let axis: [f32; 3] = [0.0, 0.0, 0.0]
+    axis[b.axis] = 1.0
+    for n in 0u64..b.count {
+        let q = loop2[(b.from + n) % 8u64]
+        let from: [f32; 3] = b.lo
+        from[i] = q[0]
+        from[j] = q[1]
+        let to = from
+        to[b.axis] = b.hi[b.axis]
+        rings.push([from, to])
+    }
+    skin(mut p, rings, Skin { scale: b.scale, axis, grain: b.grain })
+    if b.count < 9u64 { return }
+    for side in 0u64..2u64 {
+        let o: [f32; 3] = [0.0, 0.0, 0.0]
+        let x: [f32; 3] = [0.0, 0.0, 0.0]
+        let out: [f32; 3] = [0.0, 0.0, 0.0]
+        let sign: f32 = if side == 0u64 { -1.0 } else { 1.0 }
+        o[b.axis] = if side == 0u64 { b.lo[b.axis] } else { b.hi[b.axis] }
+        x[i] = 1.0
+        out[b.axis] = sign
+        let rim: Vec<[f32; 2]> = []
+        for n in 0u64..8u64 {
+            let q = loop2[if side == 0u64 { n } else { 7u64 - n }]
+            rim.push([q[0], q[1] * sign])
+        }
+        fan(mut p, frame(o, out, x), rim, Skin { scale: b.scale * 0.6, axis: [0.15, 0.0, 0.0], grain: b.grain })
+    }
+}
+
+pub fn mitred(mut p: Part, f: Frame, outer: Rect, inner: Rect, profile: Vec<[f32; 2]>, k: Skin) {
+    let from: [[f32; 2]; 4] = [[outer.x0, outer.y0], [outer.x1, outer.y0], [outer.x1, outer.y1], [outer.x0, outer.y1]]
+    let to: [[f32; 2]; 4] = [[inner.x0, inner.y0], [inner.x1, inner.y0], [inner.x1, inner.y1], [inner.x0, inner.y1]]
+    for side in 0u64..4u64 {
+        let rings: Vec<Vec<[f32; 3]>> = []
+        for q in profile {
+            let ring: Vec<[f32; 3]> = []
+            for c in [side, (side + 1u64) % 4u64] {
+                ring.push(place(f, from[c][0] + (to[c][0] - from[c][0]) * q[0], from[c][1] + (to[c][1] - from[c][1]) * q[0], q[1]))
+            }
+            rings.push(ring)
+        }
+        let axis = if side % 2u64 == 0u64 { f.x } else { f.y }
+        skin(mut p, rings, Skin { scale: k.scale, axis, grain: [k.grain[0] + 13.0 * side.to_f32(), k.grain[1] + 5.0 * side.to_f32()] })
+    }
+}
+
+pub fn tube(mut p: Part, path: Vec<[f32; 3]>, radius: f32, segments: u32, scale: f32) {
+    let line: Vec<[f32; 3]> = []
+    let last = path.len() - 1u64
+    for i in 0u64..last {
+        let a = if i == 0u64 { path[0] } else { path[i - 1u64] }
+        let d = if i + 1u64 == last { path[last] } else { path[i + 2u64] }
+        for step in 0u32..4u32 {
+            let t = step.to_f32() / 4.0
+            let q: [f32; 3] = [0.0, 0.0, 0.0]
+            for n in 0u64..3u64 {
+                let b = path[i][n]
+                let c = path[i + 1u64][n]
+                q[n] = 0.5 * (2.0 * b + (c - a[n]) * t + (2.0 * a[n] - 5.0 * b + 4.0 * c - d[n]) * t * t + (3.0 * b - a[n] - 3.0 * c + d[n]) * t * t * t)
+            }
+            line.push(q)
+        }
+    }
+    line.push(path[last])
+    let rings: Vec<Vec<[f32; 3]>> = []
+    for i in 0u64..line.len() {
+        let before = if i == 0u64 { line[0] } else { line[i - 1u64] }
+        let after = if i + 1u64 == line.len() { line[i] } else { line[i + 1u64] }
+        let f = frame(line[i], add(after, before, -1.0), RIGHT)
+        let ring: Vec<[f32; 3]> = []
+        for c in 0u32..segments {
+            let angle = c.to_f32() * TURN / segments.to_f32()
+            ring.push(place(f, radius * angle.cos(), radius * angle.sin(), 0.0))
+        }
+        rings.push(ring)
+    }
+    skin(mut p, rings, Skin { scale, closed: true })
+}
+
+pub fn rivet(mut p: Part, f: Frame, radius: f32) {
+    lathe(mut p, f, [[radius, -0.004], [radius * 0.94, radius * 0.3], [radius * 0.55, radius * 0.66], [0.0, radius * 0.78]], 10, 1.0)
+}
+
+pub fn pack(mut p: Part, top: f32) {
+    let placed: Vec<bool> = []
+    for c in p.charts { placed.push(false) }
+    let old = p.charts.clone()
+    p.charts = []
+    p.x = 0.03
+    p.y = top
+    p.row = 0.0
+    for n in 0u64..old.len() {
+        let best = old.len()
+        for i in 0u64..old.len() {
+            let fits = p.x + old[i].w + 0.03 <= p.width
+            if !placed[i] && fits && (best == old.len() || old[i].h > old[best].h) { best = i }
+        }
+        if best == old.len() {
+            for i in 0u64..old.len() { if !placed[i] && (best == old.len() || old[i].h > old[best].h) { best = i } }
+        }
+        placed[best] = true
+        let at = chart(mut p, old[best].w, old[best].h)
+        let end = if best + 1u64 < old.len() { old[best + 1u64].start } else { p.tris.len() }
+        for k in old[best].start..end {
+            p.uv[k * 2u64] = p.uv[k * 2u64] + (at[0] - old[best].x) / p.width
+            p.uv[k * 2u64 + 1u64] = p.uv[k * 2u64 + 1u64] + (at[1] - old[best].y) / p.height
+        }
+    }
+    p.charts = old
+}
+
+pub fn finish(s: baku.Scene, p: Part, name: str, mats: Vec<baku.Mat>, angle: f32) -> baku.Obj needs { baku.Baku } fails { baku.BaError } {
+    let used = p.y + p.row + 0.03
+    assert used <= p.height
+    let pieces: Vec<baku.Obj> = []
+    for tag in 0u32..mats.len().to_u32() {
+        let slot: Vec<u32> = []
+        for i in 0u64..(p.xyz.len() / 3u64) { slot.push(0u32) }
+        let xyz: Vec<f32> = []
+        let tris: Vec<u32> = []
+        let uv: Vec<f32> = []
+        let grain: Vec<f32> = []
+        for c in 0u64..p.charts.len() {
+            if p.charts[c].tag == tag {
+                let end = if c + 1u64 < p.charts.len() { p.charts[c + 1u64].start } else { p.tris.len() }
+                for k in p.charts[c].start..end {
+                    let v = p.tris[k].to_u64()
+                    if slot[v] == 0u32 {
+                        for n in 0u64..3u64 { xyz.push(p.xyz[v * 3u64 + n]) }
+                        slot[v] = (xyz.len() / 3u64).to_u32()
+                    }
+                    tris.push(slot[v] - 1u32)
+                    for n in 0u64..2u64 {
+                        uv.push(p.uv[k * 2u64 + n])
+                        grain.push(p.grain[k * 2u64 + n])
+                    }
+                }
+            }
+        }
+        if tris.len() > 0u64 {
+            let o = s.mesh(if pieces.len() == 0u64 { name.clone() } else { "$name piece $tag" }, xyz, tris)?.uv_named("UVMap", uv)?.uv_named("Grain", grain)?
+            let _ = o.uv_set_active_render("UVMap")?
+            pieces.push(o.smooth(angle)?.mat(mats[tag.to_u64()])?)
+        }
+    }
+    if pieces.len() == 1u64 { return pieces[0] }
+    let rest: Vec<baku.Obj> = []
+    for i in 1u64..pieces.len() { rest.push(pieces[i]) }
+    pieces[0].join(rest)?
+}

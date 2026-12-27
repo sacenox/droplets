@@ -1,0 +1,15 @@
+pub const LEFT: f32 = 0.85
+pub const RIGHT_SIDE: f32 = 16.35
+pub const FACE: f32 = 14.6
+pub const WALL: f32 = 18.8
+pub const COLUMNS: [f32; 4] = [2.9825, 6.7275, 10.4725, 14.2175]
+pub const ROWS: [f32; 3] = [1.74, -0.9, -3.54]
+pub const CELL: [f32; 2] = [1.7725, 1.22]
+pub const HALF: [f32; 2] = [1.7425, 1.19]
+pub const MIDDLE: f32 = 16.54
+pub const FRONT: f32 = -1.92
+pub const BACK: f32 = 1.92
+pub const VIAL: [f32; 3] = [1.07, -2.155, -1.165]
+pub const LAMP: [f32; 3] = [0.0, 0.45, 0.76]
+
+pub fn rest(i: u32) -> [f32; 3] { [COLUMNS[(i % 4u32).to_u64()], MIDDLE, ROWS[(i / 4u32).to_u64()]] }

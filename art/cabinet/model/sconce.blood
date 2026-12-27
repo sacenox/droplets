@@ -1,0 +1,73 @@
+use baku;
+
+pub const ROSETTE: [f32; 3] = [4.6, 18.8, 4.65]
+priv const HOOD: [f32; 3] = [3.7, 15.8, 4.75]
+priv const REACH: f32 = 1.3
+priv const RADIUS: f32 = 0.29
+priv const GAP: f32 = 0.95
+
+priv fn arc(radius: f32, from: f32, to: f32, steps: u32) -> Vec<[f32; 2]> {
+    let out: Vec<[f32; 2]> = []
+    for k in 0u32..(steps + 1u32) {
+        let angle = from + (to - from) * k.to_f32() / steps.to_f32()
+        out.push([radius * angle.sin(), -radius * angle.cos()])
+    }
+    out
+}
+
+priv fn along(mut p: Part, section: Vec<[f32; 2]>, half: f32, scale: f32) {
+    let rows: Vec<Vec<[f32; 3]>> = []
+    for q in section { rows.push([[HOOD[0] - half, HOOD[1] + q[0], HOOD[2] + q[1]], [HOOD[0] + half, HOOD[1] + q[0], HOOD[2] + q[1]]]) }
+    skin(mut p, rows, Skin { scale })
+}
+
+pub fn sconce(mut p: Part) {
+    p.tag = BRASS
+    lathe(mut p, facing(ROSETTE[0], ROSETTE[1], ROSETTE[2]), [
+        [0.4, 0.0], [0.4, 0.045], [0.385, 0.066], [0.345, 0.075], [0.325, 0.066], [0.31, 0.072], [0.29, 0.1], [0.22, 0.13], [0.15, 0.145]
+        [0.13, 0.17], [0.125, 0.23], [0.105, 0.26], [0.07, 0.27]
+    ], 32, 1.0)
+    for k in 0u32..3u32 {
+        let angle = TURN * (k.to_f32() / 3.0 + 0.25)
+        rivet(mut p, facing(ROSETTE[0] + 0.255 * angle.cos(), ROSETTE[1] - 0.112, ROSETTE[2] + 0.255 * angle.sin()), 0.032)
+    }
+    tube(mut p, [[4.6, 18.62, 4.65], [4.6, 18.3, 4.68], [4.57, 17.9, 4.88], [4.5, 17.4, 5.2], [4.42, 16.9, 5.4], [4.36, 16.4, 5.42], [4.31, 16.03, 5.28], [4.3, 15.82, 5.02]], 0.068, 12, 1.0)
+    lathe(mut p, frame([4.3, 15.8, 5.02], UP, RIGHT), [[0.15, -0.03], [0.15, 0.025], [0.135, 0.042], [0.105, 0.05], [0.105, 0.1], [0.09, 0.115], [0.068, 0.118]], 16, 1.0)
+    let around = arc(RADIUS, -GAP, GAP - TURN, 22)
+    along(mut p, around, REACH, 1.0)
+    let inside = arc(RADIUS - 0.022, GAP - TURN, -GAP, 14)
+    along(mut p, inside, REACH, 0.4)
+    for k in 0u64..2u64 {
+        let lip: Vec<[f32; 2]> = if k == 0u64 { [inside[inside.len() - 1u64], around[0]] } else { [around[around.len() - 1u64], inside[0]] }
+        along(mut p, lip, REACH, 1.0)
+    }
+    for side in [-1.0f32, 1.0] {
+        let f = frame([HOOD[0] + side * (REACH - 0.02), HOOD[1], HOOD[2]], [side, 0.0, 0.0], UP)
+        lathe(mut p, f, [[RADIUS - 0.03, 0.0], [RADIUS + 0.012, 0.0], [RADIUS + 0.016, 0.02], [RADIUS + 0.012, 0.045], [RADIUS - 0.01, 0.055], [0.21, 0.06], [0.19, 0.052], [0.06, 0.06], [0.052, 0.085], [0.03, 0.1], [0.0, 0.104]], 24, 1.0)
+        lathe(mut p, moved(f, 0.0, 0.0, -0.001), [[0.0, 0.0], [RADIUS - 0.02, 0.0]], 24, 0.3)
+        let rows: Vec<Vec<[f32; 3]>> = []
+        for q in [[RADIUS - 0.004, -0.03], [RADIUS + 0.012, -0.018], [RADIUS + 0.012, 0.018], [RADIUS - 0.004, 0.03]] {
+            let row: Vec<[f32; 3]> = []
+            for step in arc(q[0], GAP - TURN, -GAP, 22) { row.push([HOOD[0] + side * 0.86 + q[1], HOOD[1] + step[0], HOOD[2] + step[1]]) }
+            rows.push(row)
+        }
+        skin(mut p, rows, Skin {})
+    }
+}
+
+pub fn sconce_bulb(s: baku.Scene, mat: baku.Mat) needs { baku.Baku } fails { baku.BaError } {
+    let p = part(2.8, 2.2)
+    p.y = 1.6
+    let rows: Vec<Vec<[f32; 3]>> = []
+    for step in 0u32..7u32 {
+        let across = step.to_f32() / 6.0 * 2.0 - 1.0
+        let row: Vec<[f32; 3]> = []
+        for c in 0u32..9u32 {
+            let x = c.to_f32() / 8.0 * 2.0 - 1.0
+            row.push([x * (REACH - 0.025), -across * 0.222, -0.158 - 0.07 * (1.0 - across * across)])
+        }
+        rows.push(row)
+    }
+    skin(mut p, rows, Skin {})
+    let _ = finish(s, p, "CabinetSconceBulb", [mat], 60.0)?.at(HOOD[0], HOOD[1], HOOD[2])?
+}
