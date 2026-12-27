@@ -37,9 +37,16 @@ function uploadMesh(gl, { vertices, indices }, stride, sizes) {
 export function createRenderer(canvas, engine) {
   const gl = canvas.getContext('webgl2', { antialias: true });
   if (!gl) throw new Error('This browser offers no WebGL2. Open the game in a current Chrome, Firefox, or Safari.');
-  const programs = Object.fromEntries(['dropletShadow', 'stageShadow', 'droplet', 'stage', 'bubble', 'burst'].map(name => [name, buildProgram(gl, name)]));
+  const programs = Object.fromEntries(['dropletShadow', 'stageShadow', 'brickShadow', 'droplet', 'stage', 'brick', 'bubble', 'burst'].map(name => [name, buildProgram(gl, name)]));
   const model = uploadMesh(gl, engine.model, MODEL_FLOATS, [3, 3, 3, 3, 4, 4, 1]);
   const stage = uploadMesh(gl, engine.stage, STAGE_FLOATS, [3, 3]);
+  const brick = uploadMesh(gl, engine.brick, STAGE_FLOATS, [3, 3]);
+  const brickPlacements = gl.createBuffer();
+  gl.bindVertexArray(brick.array);
+  gl.bindBuffer(gl.ARRAY_BUFFER, brickPlacements);
+  gl.enableVertexAttribArray(2);
+  gl.vertexAttribPointer(2, 4, gl.FLOAT, false, 16, 0);
+  gl.vertexAttribDivisor(2, 1);
   const bubble = uploadMesh(gl, engine.bubble, STAGE_FLOATS, [3, 3]);
   const burst = uploadMesh(gl, engine.burst, BURST_FLOATS, [3, 3, 3, 1]);
   const glows = new Float32Array(MAX_GLOWS * 4);
@@ -93,11 +100,16 @@ export function createRenderer(canvas, engine) {
     if (glowsAt) gl.uniform4fv(glowsAt, glows);
   }
 
-  function drawScene(stageProgram, dropletProgram, numbers, rows) {
+  function drawScene(stageProgram, brickProgram, dropletProgram, numbers, rows, brickCount) {
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     use(stageProgram, numbers);
     gl.bindVertexArray(stage.array);
     gl.drawElements(gl.TRIANGLES, stage.count, gl.UNSIGNED_INT, 0);
+    if (brickCount > 0) {
+      use(brickProgram, numbers);
+      gl.bindVertexArray(brick.array);
+      gl.drawElementsInstanced(gl.TRIANGLES, brick.count, gl.UNSIGNED_INT, 0, brickCount);
+    }
     use(dropletProgram, numbers);
     gl.bindVertexArray(model.array);
     gl.drawElementsInstanced(gl.TRIANGLES, model.count, gl.UNSIGNED_INT, 0, rows);
@@ -127,8 +139,12 @@ export function createRenderer(canvas, engine) {
   gl.enable(gl.CULL_FACE);
   gl.clearColor(0.03, 0.04, 0.06, 1);
 
-  return function draw({ rows, numbers }) {
+  return function draw({ rows, numbers, brickCount, bricks }) {
     collectGlows(numbers, rows);
+    if (brickCount > 0) {
+      gl.bindBuffer(gl.ARRAY_BUFFER, brickPlacements);
+      gl.bufferData(gl.ARRAY_BUFFER, bricks, gl.DYNAMIC_DRAW);
+    }
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, poses);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, ROW_FLOATS / 4, rows, 0, gl.RGBA, gl.FLOAT, numbers.subarray(HEADER_FLOATS));
@@ -136,11 +152,11 @@ export function createRenderer(canvas, engine) {
     gl.bindTexture(gl.TEXTURE_2D, null);
     gl.bindFramebuffer(gl.FRAMEBUFFER, shadowTarget);
     gl.viewport(0, 0, SHADOW_SIZE, SHADOW_SIZE);
-    drawScene('stageShadow', 'dropletShadow', numbers, rows);
+    drawScene('stageShadow', 'brickShadow', 'dropletShadow', numbers, rows, brickCount);
     gl.bindTexture(gl.TEXTURE_2D, shadows);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     gl.viewport(0, 0, canvas.width, canvas.height);
-    drawScene('stage', 'droplet', numbers, rows);
+    drawScene('stage', 'brick', 'droplet', numbers, rows, brickCount);
     drawBursts(numbers, rows);
     drawBubbles(numbers, rows);
   };

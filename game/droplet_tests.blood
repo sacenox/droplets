@@ -1,22 +1,26 @@
 namespace droplets
 
 test "a full cycle returns to the same pose" {
-    let d = Droplet.spread(0, 28)
+    let d = Droplet.spread(0, 30)
     let start = d.step
     for _ in 0..STEPS_PER_CYCLE { d.advance() }
     assert d.step == start
-    let f = Droplet.spread(climber_count(28), 28)
+    let f = Droplet.spread(climber_count(30), 30)
     let float_start = f.step
     for _ in 0..FLOAT_STEPS_PER_CYCLE { f.advance() }
     assert f.step == float_start
-    let b = Droplet.spread(climber_count(28) + floater_count(28), 28)
+    let b = Droplet.spread(climber_count(30) + floater_count(30), 30)
     let bomb_start = b.step
     for _ in 0..BOMB_STEPS_PER_CYCLE { b.advance() }
     assert b.step == bomb_start
-    let k = Droplet.spread(climber_count(28) + floater_count(28) + bomber_count(28), 28)
+    let k = Droplet.spread(climber_count(30) + floater_count(30) + bomber_count(30), 30)
     let block_start = k.step
     for _ in 0..BLOCK_STEPS_PER_CYCLE { k.advance() }
     assert k.step == block_start
+    let u = Droplet.spread(climber_count(30) + floater_count(30) + bomber_count(30) + blocker_count(30), 30)
+    let build_start = u.step
+    for _ in 0..BUILD_STEPS_PER_CYCLE { u.advance() }
+    assert u.step == build_start
 }
 
 test "walkers wrap at both ends of the lane" {
@@ -66,18 +70,37 @@ test "blockers stay put and reverse approaching walkers on the same floor" {
     }
 }
 
-test "spread places climbers, floaters, bombers, blockers, and walkers for default count" {
-    assert climber_count(28) == 6
-    assert floater_count(28) == 6
-    assert bomber_count(28) == 4
-    assert blocker_count(28) == 4
+test "builders climb brick by brick, emit laid bricks, and wrap cleanly" {
+    provide { std.sys.Host } {
+        let model = std.sys.Fs.read("../web/models/droplet.glb")?
+        let game = Game.new(model, 1)?
+        game.droplets[0] = Droplet { action: Action.Build { start_x: 3400, start_y: BUILD_FLOOR, brick: 0 }, heading: Heading.Right, step: 0 }
+        let buf: [f32; 64] = [0.0; 64]
+        assert write_bricks(game, 0.0, mut buf) == 0u32
+        for _ in 0..BUILD_LAY_STEP { game.advance() }
+        assert write_bricks(game, 0.0, mut buf) == 1u32
+        for _ in BUILD_LAY_STEP..BUILD_STEPS_PER_CYCLE { game.advance() }
+        assert game.droplets[0].action is Action.Build { brick: next_brick, .. } && next_brick == 1
+        assert write_bricks(game, 0.0, mut buf) == 1u32
+        for _ in 0..(BUILD_STEPS_PER_CYCLE * (BUILD_BRICKS - 1)) { game.advance() }
+        assert game.droplets[0].action is Action.Build { brick: wrapped, .. } && wrapped == 0
+    }
+}
+
+test "spread places climbers, floaters, bombers, blockers, builders, and walkers for default count" {
+    assert climber_count(30) == 6
+    assert floater_count(30) == 6
+    assert bomber_count(30) == 4
+    assert blocker_count(30) == 4
+    assert builder_count(30) == 2
     let climbers: i32 = 0
     let floaters: i32 = 0
     let bombers: i32 = 0
     let blockers: i32 = 0
+    let builders: i32 = 0
     let walkers: i32 = 0
-    for i in 0..28 {
-        let d = Droplet.spread(i.to_i32(), 28)
+    for i in 0..30 {
+        let d = Droplet.spread(i.to_i32(), 30)
         match d.action {
             Action.Climb { wall, y } => {
                 assert y >= CLIMB_LOW && y < CLIMB_HIGH
@@ -106,6 +129,13 @@ test "spread places climbers, floaters, bombers, blockers, and walkers for defau
                 assert d.crust() == 1.0
                 blockers += 1
             }
+            Action.Build { start_y, brick, .. } => {
+                assert start_y == BUILD_FLOOR
+                assert brick >= 0 && brick < BUILD_BRICKS
+                assert d.bubble() == 0.0
+                assert d.crust() == 0.0
+                builders += 1
+            }
             Action.Walk { x, .. } => {
                 assert x >= WALK_LEFT_END && x <= WALK_RIGHT_END
                 assert d.bubble() == 0.0
@@ -118,5 +148,6 @@ test "spread places climbers, floaters, bombers, blockers, and walkers for defau
     assert floaters == 6
     assert bombers == 4
     assert blockers == 4
+    assert builders == 2
     assert walkers == 8
 }

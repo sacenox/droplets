@@ -71,6 +71,19 @@ export const stageShadow = {
   fragment: `${HEAD}void main() {}`,
 };
 
+export const brickShadow = {
+  vertex: `${HEAD}
+layout(location=0) in vec3 position;
+layout(location=2) in vec4 placement;
+uniform mat4 lampView;
+void main() {
+  float s = mix(0.65, 1.0, placement.w);
+  vec3 world = placement.xyz + vec3(position.x * s, position.y * s + (1.0 - placement.w) * 0.04, position.z * s);
+  gl_Position = lampView * vec4(world, 1.0);
+}`,
+  fragment: `${HEAD}void main() {}`,
+};
+
 export const droplet = {
   vertex: `${HEAD}${POSE}
 uniform mat4 view;
@@ -363,5 +376,55 @@ void main() {
     ember += vec3(1.0, 0.045, 0.038) * strength * (0.58 * side / (0.28 + d2 * 1.45));
   }
   color = vec4(display(plaster * (LAMP_COLOR * 0.36 * sun + sky + ember)), 1.0);
+}`,
+};
+
+export const brick = {
+  vertex: `${HEAD}
+layout(location=0) in vec3 position;
+layout(location=1) in vec3 normal;
+layout(location=2) in vec4 placement;
+uniform mat4 view;
+out vec3 world;
+out vec3 facing;
+out float shade;
+void main() {
+  float s = mix(0.65, 1.0, placement.w);
+  world = placement.xyz + vec3(position.x * s, position.y * s + (1.0 - placement.w) * 0.04, position.z * s);
+  facing = normal;
+  shade = 0.96 + 0.08 * fract(sin(float(gl_InstanceID) * 19.37 + 1.7) * 43758.5453);
+  gl_Position = view * vec4(world, 1.0);
+}`,
+  fragment: `${HEAD}${ROOM}${SHADOW}
+uniform vec4 glows[6];
+in vec3 world;
+in vec3 facing;
+in float shade;
+out vec4 color;
+float grain(vec3 p) {
+  vec3 i = floor(p), f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  vec4 h = vec4(0, 1, 57, 58) + dot(i, vec3(1, 57, 113));
+  vec4 a = fract(sin(h) * 43758.5453), b = fract(sin(h + 113.0) * 43758.5453);
+  vec4 z = mix(a, b, f.z);
+  vec2 y = mix(z.xy, z.zw, f.y);
+  return mix(y.x, y.y, f.x);
+}
+void main() {
+  vec3 n = normalize(facing);
+  float rough = grain(world * 5.0) * 0.55 + grain(world * 17.0) * 0.3 + grain(world * 47.0) * 0.15;
+  vec3 plaster = vec3(0.80, 0.765, 0.70) * shade * (0.91 + 0.15 * rough);
+  float sun = max(dot(n, lamp), 0.0) * lit(world, n);
+  vec3 sky = mix(vec3(0.20, 0.185, 0.165), vec3(0.18, 0.21, 0.27), n.y * 0.5 + 0.5);
+  vec3 ember = vec3(0.0);
+  for (int i = 0; i < 6; i++) {
+    float strength = glows[i].w;
+    if (strength <= 0.0) continue;
+    vec3 delta = glows[i].xyz - world;
+    float d2 = dot(delta, delta);
+    float side = max(dot(n, normalize(delta)), 0.0);
+    ember += vec3(1.0, 0.045, 0.038) * strength * (0.58 * side / (0.28 + d2 * 1.45));
+  }
+  color = vec4(display(plaster * (LAMP_COLOR * 0.38 * sun + sky + ember)), 1.0);
 }`,
 };

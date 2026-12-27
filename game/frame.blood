@@ -80,3 +80,32 @@ pub fn write_frame(
         }
     }
 }
+
+pub fn write_bricks(game: Game, ahead: f32, mut out: [f32]) -> u32 {
+    let written: u64 = 0
+    for i in 0..game.count {
+        let d = game.droplets[i]
+        if d.action is Action.Build { start_x, start_y, brick } {
+            let sign = d.heading.sign()
+            let now = d.step.to_f32() + ahead
+            let total = if now >= BUILD_LAY_STEP.to_f32() { brick + 1 } else { brick }
+            for k in 0..total {
+                if written * 4 + 4 > out.len { return written.to_u32() }
+                let pop: f32 = if k < brick {
+                    1.0
+                } else {
+                    let t = std.f32.min(std.f32.max((now - BUILD_LAY_STEP.to_f32()) / 5.0, 0.0), 1.0)
+                    t * t * (3.0 - 2.0 * t)
+                }
+                let bx = (start_x + sign * (k * BUILD_STEP_X + 567)).to_f32() / 1000.0
+                let by = (start_y + k * BUILD_STEP_Y).to_f32() / 1000.0
+                out[written * 4] = bx
+                out[written * 4 + 1] = by
+                out[written * 4 + 2] = 0.78
+                out[written * 4 + 3] = pop
+                written += 1
+            }
+        }
+    }
+    written.to_u32()
+}

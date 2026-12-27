@@ -2,6 +2,7 @@ const MODEL_VERTICES = 8192;
 const MODEL_INDICES = 32768;
 const STAGE_VERTICES = 1024;
 const STAGE_INDICES = 4096;
+const MOST_BRICKS = 32;
 const PROBLEM_BYTES = 512;
 
 export const MODEL_FLOATS = 21;
@@ -43,6 +44,8 @@ export async function loadEngine(count) {
   check(blood.droplets_start(game, model, modelSize, count, problem, PROBLEM_BYTES));
   const frameFloats = HEADER_FLOATS + ROW_FLOATS * count;
   const frame = reserve(frameFloats * 4);
+  const brickFloats = MOST_BRICKS * 4;
+  const bricks = reserve(brickFloats * 4);
 
   function mesh(vertexFloats, indexCount, write) {
     const vertices = reserve(vertexFloats * 4);
@@ -60,10 +63,12 @@ export async function loadEngine(count) {
     stage: mesh(STAGE_VERTICES * STAGE_FLOATS, STAGE_INDICES, (...room) => blood.droplets_stage(...room)),
     bubble: mesh(STAGE_VERTICES * STAGE_FLOATS, STAGE_INDICES, (...room) => blood.droplets_bubble(...room)),
     burst: mesh(STAGE_VERTICES * BURST_FLOATS, STAGE_INDICES, (...room) => blood.droplets_burst(...room)),
+    brick: mesh(STAGE_VERTICES * STAGE_FLOATS, STAGE_INDICES, (...room) => blood.droplets_brick(...room)),
     advance: () => blood.droplets_advance(game),
     frame(aspect, view, ahead) {
       const rows = blood.droplets_frame(game, aspect, view.x, view.y, view.z, view.yaw, view.pitch, view.height, ahead, frame, frameFloats);
-      return { rows, numbers: floats(frame, frameFloats) };
+      const brickCount = blood.droplets_bricks(game, ahead, bricks, brickFloats);
+      return { rows, numbers: floats(frame, frameFloats), brickCount, bricks: floats(bricks, brickCount * 4) };
     },
   };
 }

@@ -127,6 +127,24 @@ test "blocker holds wide planted feet with zero swell and seamless loop" {
     }
 }
 
+priv fn build_seam(rig: Rig, clip: Clip, heading: f32) -> f32 {
+    let start = rig.pose(clip, 0.0, ZERO)
+    let end = rig.pose(clip, 1.0, ZERO)
+    assert start.swell == 0.0
+    assert end.swell == 0.0
+    let shift = vec3(heading * BUILD_STEP_X.to_f32() / 1000.0, BUILD_STEP_Y.to_f32() / 1000.0, 0.0)
+    let gap = end.joints[BODY_JOINT].origin.minus(start.joints[BODY_JOINT].origin).minus(shift)
+    std.f32.sqrt(gap.dot(gap))
+}
+
+test "builders advance one exact stair step in both directions" {
+    provide { std.sys.Host } {
+        let rig = Rig.read(std.sys.Fs.read("../web/models/droplet.glb")?)?
+        assert build_seam(rig, rig.build_right, 1.0) < 0.002
+        assert build_seam(rig, rig.build_left, -1.0) < 0.002
+    }
+}
+
 priv fn tip_lean(rig: Rig, clip: Clip) -> f32 {
     let total: f32 = 0.0
     for step in 0..STEPS_PER_CYCLE {
