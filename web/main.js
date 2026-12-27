@@ -14,6 +14,7 @@ const ASSETS = [
 ];
 
 const LONGEST_FRAME = 0.1;
+const MAX_DPR = 1.5;
 const HERO_FOCAL = 65.0;
 const HERO_SENSOR = 36.0;
 const HERO_SHIFT_Y = -0.2507;
@@ -866,8 +867,9 @@ try {
   function frame(now) {
     const dt = Math.min(LONGEST_FRAME, Math.max(0.001, (now - last) / 1000));
     last = now;
-    const width = Math.max(1, Math.round(canvas.clientWidth * devicePixelRatio));
-    const height = Math.max(1, Math.round(canvas.clientHeight * devicePixelRatio));
+    const dpr = Math.min(window.devicePixelRatio || 1, MAX_DPR);
+    const width = Math.max(1, Math.round(canvas.clientWidth * dpr));
+    const height = Math.max(1, Math.round(canvas.clientHeight * dpr));
     if (canvas.width !== width || canvas.height !== height) {
       canvas.width = width;
       canvas.height = height;

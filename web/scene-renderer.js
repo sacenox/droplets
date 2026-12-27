@@ -50,6 +50,42 @@ function projectUv(viewProj, point) {
   return [(x * inv) * 0.5 + 0.5, (y * inv) * 0.5 + 0.5];
 }
 
+function projectBounds(viewProj, parts, w, h) {
+  let minX = w;
+  let minY = h;
+  let maxX = 0;
+  let maxY = 0;
+  for (const part of parts) {
+    const lo = part.localMin;
+    const hi = part.localMax;
+    for (let ix = 0; ix < 2; ix++) {
+      const lx = ix ? hi[0] : lo[0];
+      for (let iy = 0; iy < 2; iy++) {
+        const ly = iy ? hi[1] : lo[1];
+        for (let iz = 0; iz < 2; iz++) {
+          const p = transformPoint(part.model, [lx, ly, iz ? hi[2] : lo[2]]);
+          const cw = viewProj[3] * p[0] + viewProj[7] * p[1] + viewProj[11] * p[2] + viewProj[15];
+          if (cw <= 0.001) return [0, 0, w, h];
+          const inv = 1 / cw;
+          const cx = ((viewProj[0] * p[0] + viewProj[4] * p[1] + viewProj[8] * p[2] + viewProj[12]) * inv * 0.5 + 0.5) * w;
+          const cy = ((viewProj[1] * p[0] + viewProj[5] * p[1] + viewProj[9] * p[2] + viewProj[13]) * inv * 0.5 + 0.5) * h;
+          if (cx < minX) minX = cx;
+          if (cx > maxX) maxX = cx;
+          if (cy < minY) minY = cy;
+          if (cy > maxY) maxY = cy;
+        }
+      }
+    }
+  }
+  const pad = 4;
+  return [
+    Math.max(0, Math.floor(minX) - pad),
+    Math.max(0, Math.floor(minY) - pad),
+    Math.min(w, Math.ceil(maxX) + pad),
+    Math.min(h, Math.ceil(maxY) + pad),
+  ];
+}
+
 export function createRenderer(gl, parts, dynamicTerrain = null, dropletPass = null) {
   const programs = {
     backdrop: buildProgram(gl, 'backdrop'),
@@ -87,7 +123,6 @@ export function createRenderer(gl, parts, dynamicTerrain = null, dropletPass = n
       ['view', 'camera', 'slotLightPos', 'slotLightColor', 'resolution', 'model', 'lensCenterUv', 'roughnessFactor'],
       { sceneMap: 0, baseMap: 1 },
     ),
-    present: buildProgram(gl, 'present', [], { sourceMap: 0 }),
   };
 
   const materialIds = new Map();
@@ -110,7 +145,7 @@ export function createRenderer(gl, parts, dynamicTerrain = null, dropletPass = n
   const loupeLenses = parts.filter(p => p.name === 'LoupeLens');
   const transparent = parts.filter(p => p.material.alphaMode === 'BLEND' && p.name !== 'LoupeLens');
   const emptyVao = gl.createVertexArray();
-  const samples = Math.min(4, gl.getParameter(gl.MAX_SAMPLES) || 1);
+  const samples = Math.min(2, gl.getParameter(gl.MAX_SAMPLES) || 1);
 
   const staticShadowDepth = gl.createRenderbuffer();
   gl.bindRenderbuffer(gl.RENDERBUFFER, staticShadowDepth);
@@ -158,8 +193,8 @@ export function createRenderer(gl, parts, dynamicTerrain = null, dropletPass = n
 
     msaaColor = gl.createRenderbuffer();
     gl.bindRenderbuffer(gl.RENDERBUFFER, msaaColor);
-    if (samples > 1) gl.renderbufferStorageMultisample(gl.RENDERBUFFER, samples, gl.RGBA8, w, h);
-    else gl.renderbufferStorage(gl.RENDERBUFFER, gl.RGBA8, w, h);
+    if (samples > 1) gl.renderbufferStorageMultisample(gl.RENDERBUFFER, samples, gl.RGB8, w, h);
+    else gl.renderbufferStorage(gl.RENDERBUFFER, gl.RGB8, w, h);
 
     msaaDepth = gl.createRenderbuffer();
     gl.bindRenderbuffer(gl.RENDERBUFFER, msaaDepth);
@@ -176,7 +211,7 @@ export function createRenderer(gl, parts, dynamicTerrain = null, dropletPass = n
 
     sceneTex = gl.createTexture();
     gl.bindTexture(gl.TEXTURE_2D, sceneTex);
-    gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, w, h);
+    gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGB8, w, h);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
@@ -269,15 +304,9 @@ export function createRenderer(gl, parts, dynamicTerrain = null, dropletPass = n
     gl.clearColor(0.02, 0.035, 0.05, 1);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
 
-    gl.disable(gl.DEPTH_TEST);
-    gl.depthMask(false);
-    gl.disable(gl.BLEND);
-    gl.useProgram(programs.backdrop.program);
-    gl.bindVertexArray(emptyVao);
-    gl.drawArrays(gl.TRIANGLES, 0, 3);
-
     gl.enable(gl.DEPTH_TEST);
     gl.depthMask(true);
+    gl.disable(gl.BLEND);
     gl.enable(gl.CULL_FACE);
     gl.cullFace(gl.BACK);
     gl.activeTexture(gl.TEXTURE4);
@@ -379,6 +408,14 @@ export function createRenderer(gl, parts, dynamicTerrain = null, dropletPass = n
       }
     }
 
+    gl.depthFunc(gl.LEQUAL);
+    gl.depthMask(false);
+    gl.disable(gl.CULL_FACE);
+    gl.useProgram(programs.backdrop.program);
+    gl.bindVertexArray(emptyVao);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    gl.depthFunc(gl.LESS);
+
     const glassProg = programs.glass;
     const glassLoc = glassProg.loc;
 
@@ -450,9 +487,12 @@ export function createRenderer(gl, parts, dynamicTerrain = null, dropletPass = n
       drawBubbles();
       drawGlass(tankFront);
 
-      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, msaaFbo);
-      gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, sceneFbo);
-      gl.blitFramebuffer(0, 0, w, h, 0, 0, w, h, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+      const [bx0, by0, bx1, by1] = projectBounds(camera.viewProj, visibleLenses, w, h);
+      if (bx1 > bx0 && by1 > by0) {
+        gl.bindFramebuffer(gl.READ_FRAMEBUFFER, msaaFbo);
+        gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, sceneFbo);
+        gl.blitFramebuffer(bx0, by0, bx1, by1, bx0, by0, bx1, by1, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+      }
 
       gl.bindFramebuffer(gl.FRAMEBUFFER, msaaFbo);
       gl.disable(gl.BLEND);
@@ -488,20 +528,10 @@ export function createRenderer(gl, parts, dynamicTerrain = null, dropletPass = n
     }
 
     gl.bindFramebuffer(gl.READ_FRAMEBUFFER, msaaFbo);
-    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, sceneFbo);
+    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, null);
     gl.blitFramebuffer(0, 0, w, h, 0, 0, w, h, gl.COLOR_BUFFER_BIT, gl.NEAREST);
-
+    gl.invalidateFramebuffer(gl.READ_FRAMEBUFFER, [gl.COLOR_ATTACHMENT0, gl.DEPTH_ATTACHMENT]);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-    gl.viewport(0, 0, w, h);
-    gl.disable(gl.DEPTH_TEST);
-    gl.depthMask(false);
-    gl.disable(gl.BLEND);
-    gl.disable(gl.CULL_FACE);
-    gl.useProgram(programs.present.program);
-    gl.activeTexture(gl.TEXTURE0);
-    gl.bindTexture(gl.TEXTURE_2D, sceneTex);
-    gl.bindVertexArray(emptyVao);
-    gl.drawArrays(gl.TRIANGLES, 0, 3);
 
     gl.depthMask(true);
     gl.bindVertexArray(null);

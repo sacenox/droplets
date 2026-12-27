@@ -50,10 +50,14 @@ float lit(vec3 world, vec3 n, vec3 lightDir) {
   float slope = 1.0 - max(dot(n, lightDir), 0.0);
   vec3 p = (lampView * vec4(world + n * (0.025 + 0.045 * slope), 1.0)).xyz * 0.5 + 0.5;
   if (p.x <= 0.0 || p.x >= 1.0 || p.y <= 0.0 || p.y >= 1.0 || p.z >= 1.0) return 1.0;
-  float sum = 0.0;
-  for (int y = -1; y <= 2; y++) for (int x = -1; x <= 2; x++)
-    sum += texture(shadows, vec3(p.xy + (vec2(x, y) - 0.5) * 2.2 / 2048.0, p.z - 0.0007));
-  return sum / 16.0;
+  float z = p.z - 0.0007;
+  vec2 t = vec2(1.7 / 2048.0, 0.65 / 2048.0);
+  float sum = texture(shadows, vec3(p.xy, z));
+  sum += texture(shadows, vec3(p.xy + t, z));
+  sum += texture(shadows, vec3(p.xy - t, z));
+  sum += texture(shadows, vec3(p.xy + vec2(-t.y, t.x), z));
+  sum += texture(shadows, vec3(p.xy + vec2(t.y, -t.x), z));
+  return sum * 0.2;
 }
 `;
 
@@ -63,7 +67,7 @@ out vec2 uv;
 void main() {
   vec2 pos = vec2((gl_VertexID == 1) ? 3.0 : -1.0, (gl_VertexID == 2) ? 3.0 : -1.0);
   uv = pos * 0.5 + 0.5;
-  gl_Position = vec4(pos, 0.9999, 1.0);
+  gl_Position = vec4(pos, 1.0, 1.0);
 }`,
   fragment: `${HEAD}${COMMON}
 in vec2 uv;
@@ -262,7 +266,9 @@ void main() {
   vec3 specEnv = envRadiance(r, rough) * fEnv * (1.0 - rough * 0.48) * mix(0.55, 1.0, cavityAo);
   total += kdEnv * albedo * irr + specEnv;
 
-  total += texture(emissiveMap, vUv).rgb * emissiveFactor;
+  if (dot(emissiveFactor, emissiveFactor) > 0.0) {
+    total += texture(emissiveMap, vUv).rgb * emissiveFactor;
+  }
   color = vec4(display(total), 1.0);
 }`,
 };
@@ -430,23 +436,6 @@ void main() {
 }`,
 };
 
-export const present = {
-  vertex: `${HEAD}
-out vec2 uv;
-void main() {
-  vec2 pos = vec2((gl_VertexID == 1) ? 3.0 : -1.0, (gl_VertexID == 2) ? 3.0 : -1.0);
-  uv = pos * 0.5 + 0.5;
-  gl_Position = vec4(pos, 0.0, 1.0);
-}`,
-  fragment: `${HEAD}
-uniform sampler2D sourceMap;
-in vec2 uv;
-out vec4 color;
-void main() {
-  color = vec4(texture(sourceMap, uv).rgb, 1.0);
-}`,
-};
-
 export const plasterShadow = {
   vertex: `${HEAD}
 layout(location=0) in vec3 position;
@@ -482,45 +471,41 @@ in vec2 vAoMat;
 out vec4 color;
 
 vec3 hash3(vec3 p) {
-  p = vec3(dot(p, vec3(127.1, 311.7, 74.7)), dot(p, vec3(269.5, 183.3, 246.1)), dot(p, vec3(113.5, 271.9, 124.6)));
-  return fract(sin(p) * 43758.5453);
+  p = fract(p * vec3(0.1031, 0.1030, 0.0973));
+  p += dot(p, p.yxz + 33.33);
+  return fract((p.xxy + p.yxx) * p.zyx);
+}
+
+vec4 hash4(vec4 p) {
+  p = fract((p + 19.19) * 0.1031);
+  p *= p + 33.33;
+  return fract((p + p) * p);
 }
 
 float noise3(vec3 p) {
   vec3 i = floor(p), f = fract(p);
   f = f * f * (3.0 - 2.0 * f);
-  vec4 h = vec4(0, 1, 57, 58) + dot(i, vec3(1, 57, 113));
-  vec4 a = fract(sin(h) * 43758.5453), b = fract(sin(h + 113.0) * 43758.5453);
-  vec4 z = mix(a, b, f.z);
+  vec4 h = vec4(0.0, 1.0, 57.0, 58.0) + dot(i, vec3(1.0, 57.0, 113.0));
+  vec4 z = mix(hash4(h), hash4(h + 113.0), f.z);
   vec2 y = mix(z.xy, z.zw, f.y);
   return mix(y.x, y.y, f.x);
 }
 
-float fbm3(vec3 p) {
-  return noise3(p) * 0.54 + noise3(p * 2.07 + vec3(7.3, 1.9, 4.1)) * 0.29 + noise3(p * 4.31 + vec3(19.1, 11.7, 8.3)) * 0.17;
-}
-
-float voronoiF1(vec3 x) {
-  vec3 n = floor(x), f = fract(x);
-  float md = 8.0;
-  for (int k = -1; k <= 1; k++) for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) {
-    vec3 g = vec3(float(i), float(j), float(k));
-    vec3 r = g + hash3(n + g) - f;
-    md = min(md, dot(r, r));
-  }
-  return sqrt(md);
+float fbm2(vec3 p) {
+  return noise3(p) * 0.65 + noise3(p * 2.07 + vec3(7.3, 1.9, 4.1)) * 0.35;
 }
 
 vec2 voronoiFacet(vec3 x) {
-  vec3 n = floor(x), f = fract(x);
+  vec3 n = floor(x - 0.5);
+  vec3 f = x - n;
   float d1 = 8.0;
   float d2 = 8.0;
   vec3 bestR = vec3(0.0);
   float bestKey = 0.0;
-  for (int k = -1; k <= 1; k++) for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) {
+  for (int k = 0; k <= 1; k++) for (int j = 0; j <= 1; j++) for (int i = 0; i <= 1; i++) {
     vec3 g = vec3(float(i), float(j), float(k));
     vec3 h = hash3(n + g);
-    vec3 r = g + h - f;
+    vec3 r = g + (0.2 + 0.6 * h) - f;
     float d = dot(r, r);
     if (d < d1) {
       d2 = d1;
@@ -598,7 +583,7 @@ void main() {
     vec2 rv = abs(plate - 0.5);
     float rivetDist = length(rv - vec2(0.36, 0.36));
     float rivet = smoothstep(0.075, 0.03, rivetDist);
-    float wear = fbm3(world * 3.5);
+    float wear = fbm2(world * 3.5);
     albedo = mix(vec3(0.11, 0.115, 0.125), vec3(0.24, 0.23, 0.21), smoothstep(0.3, 0.78, wear));
     albedo = mix(albedo, vec3(0.34, 0.29, 0.22), rivet * 0.55);
     albedo *= 1.0 - seam * 0.45;
@@ -607,7 +592,7 @@ void main() {
     float h = rivet * 0.38 - seam * 0.55 + (noise3(world * 24.0) - 0.5) * 0.08;
     n = bumpNormal(world, geomN, h, 0.025);
   } else if (matId > 1.5) {
-    float grain = fbm3(world * 8.5);
+    float grain = fbm2(world * 8.5);
     float fine = noise3(world * 34.0);
     float stepIdx = floor((world.y + 3.42) / 0.15 + 0.02);
     float blockHash = fract(sin(stepIdx * 19.37 + 3.1) * 43758.5453);
@@ -619,8 +604,8 @@ void main() {
     n = bumpNormal(world, geomN, h, 0.016);
   } else {
     float fresh = clamp(matId, 0.0, 1.0);
-    float cloud = fbm3(world * 0.55);
-    float chalk = fbm3(world * 3.8 + vec3(4.1, 2.3, 8.7));
+    float cloud = fbm2(world * 0.55);
+    float chalk = fbm2(world * 3.8 + vec3(4.1, 2.3, 8.7));
     float grain = noise3(world * 19.0);
     float micro = noise3(world * 46.0);
     float tone = clamp((cloud + chalk * 0.62 - 0.48) * 1.45, 0.0, 1.0);
@@ -630,23 +615,33 @@ void main() {
     float isFlatFloor = smoothstep(0.55, 0.92, geomN.y);
     float carveMask = (1.0 - isFrontFace) * (1.0 - 0.82 * isFlatFloor);
 
-    vec3 warp = world + vec3(fbm3(world * 0.58 + 3.0) - 0.5, fbm3(world * 0.58 + 11.0) - 0.5, 0.0) * 0.45;
-    vec2 broadKnife = voronoiFacet(vec3(warp.x * 0.72 + warp.y * 0.36, warp.y * 1.05 - warp.x * 0.36, warp.z * 0.75));
-    vec2 fineKnife = voronoiFacet(vec3(warp.x * 1.45 + warp.y * 0.78, warp.y * 2.15 - warp.x * 0.65, warp.z * 1.25));
-    float knifeH = (broadKnife.x * 0.72 + fineKnife.x * 0.34) * carveMask;
-    float knifeCrease = clamp(broadKnife.y * 0.55 + fineKnife.y * 0.35, 0.0, 1.0) * carveMask;
-    albedo *= 1.0 - knifeCrease * 0.095;
+    float knifeH = 0.0;
+    if (carveMask > 0.01) {
+      vec3 warp = world + vec3(noise3(world * 0.58 + 3.0) - 0.5, noise3(world * 0.58 + 11.0) - 0.5, 0.0) * 0.45;
+      vec2 broadKnife = voronoiFacet(vec3(warp.x * 0.72 + warp.y * 0.36, warp.y * 1.05 - warp.x * 0.36, warp.z * 0.75));
+      float fineRidge = abs(noise3(vec3(warp.x * 2.1 + warp.y * 1.1, warp.y * 2.9 - warp.x * 0.9, warp.z * 1.8)) - 0.5) * 2.0;
+      knifeH = (broadKnife.x * 0.76 + (fineRidge - 0.45) * 0.24) * carveMask;
+      float knifeCrease = clamp(broadKnife.y * 0.62 + (1.0 - fineRidge) * 0.22, 0.0, 1.0) * carveMask;
+      albedo *= 1.0 - knifeCrease * 0.095;
+    }
 
     float sparse = noise3(world * 1.55 + vec3(13.2, 5.4, 9.1));
     float poreSize = smoothstep(0.56, 0.80, sparse) * 0.11;
-    float cell = voronoiF1(world * 2.8);
-    float pore = smoothstep(poreSize, max(poreSize - 0.055, 0.001), cell) * step(0.015, poreSize);
-    albedo = mix(albedo, vec3(0.52, 0.46, 0.39), pore * 0.22);
+    float pore = 0.0;
+    if (poreSize > 0.015) {
+      vec3 px = world * 2.8;
+      float cell = length(0.15 + 0.70 * hash3(floor(px)) - fract(px));
+      pore = smoothstep(poreSize, max(poreSize - 0.055, 0.001), cell);
+      albedo = mix(albedo, vec3(0.52, 0.46, 0.39), pore * 0.22);
+    }
 
     vec3 sweep = vec3(world.x * 0.65 + world.y * 0.38, world.y * 1.15 - world.x * 0.28, world.z * 2.4);
-    float strokes = fbm3(sweep * 1.65);
-    float chisel = fbm3(world * 8.5 + vec3(21.0, 7.0, 3.0));
-    albedo = mix(albedo, albedo * vec3(1.05, 1.045, 1.035) + vec3(0.020, 0.018, 0.014), fresh * (0.45 + 0.55 * chisel));
+    float strokes = noise3(sweep * 1.65);
+    float chisel = 0.5;
+    if (fresh > 0.001) {
+      chisel = fbm2(world * 8.5 + vec3(21.0, 7.0, 3.0));
+      albedo = mix(albedo, albedo * vec3(1.05, 1.045, 1.035) + vec3(0.020, 0.018, 0.014), fresh * (0.45 + 0.55 * chisel));
+    }
 
     rough = mix(0.88, 0.94, chalk);
     float height = chalk * 0.42 + grain * 0.14 + micro * 0.06 + strokes * 0.16 + knifeH * 1.35 - pore * 0.55 + fresh * (chisel - 0.5) * 0.45;
@@ -795,39 +790,41 @@ in float crust;
 out vec4 color;
 
 vec3 hash3(vec3 p) {
-  p = vec3(dot(p, vec3(127.1, 311.7, 74.7)), dot(p, vec3(269.5, 183.3, 246.1)), dot(p, vec3(113.5, 271.9, 124.6)));
-  return fract(sin(p) * 43758.5453);
+  p = fract(p * vec3(0.1031, 0.1030, 0.0973));
+  p += dot(p, p.yxz + 33.33);
+  return fract((p.xxy + p.yxx) * p.zyx);
+}
+vec4 hash4(vec4 p) {
+  p = fract((p + 19.19) * 0.1031);
+  p *= p + 33.33;
+  return fract((p + p) * p);
 }
 float noise3(vec3 p) {
   vec3 i = floor(p), f = fract(p);
   f = f * f * (3.0 - 2.0 * f);
-  vec4 h = vec4(0, 1, 57, 58) + dot(i, vec3(1, 57, 113));
-  vec4 a = fract(sin(h) * 43758.5453), b = fract(sin(h + 113.0) * 43758.5453);
-  vec4 z = mix(a, b, f.z);
+  vec4 h = vec4(0.0, 1.0, 57.0, 58.0) + dot(i, vec3(1.0, 57.0, 113.0));
+  vec4 z = mix(hash4(h), hash4(h + 113.0), f.z);
   vec2 y = mix(z.xy, z.zw, f.y);
   return mix(y.x, y.y, f.x);
 }
-float fbm3(vec3 p) {
-  return noise3(p) * 0.56 + noise3(p * 2.13 + 7.3) * 0.29 + noise3(p * 4.47 + 19.1) * 0.15;
+float fbm2(vec3 p) {
+  return noise3(p) * 0.66 + noise3(p * 2.13 + 7.3) * 0.34;
 }
 float voronoiEdge(vec3 x) {
-  vec3 n = floor(x), f = fract(x);
-  vec3 mg = vec3(0.0), mr = vec3(0.0);
-  float md = 8.0;
-  for (int k = -1; k <= 1; k++) for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) {
+  vec3 n = floor(x - 0.5);
+  vec3 f = x - n;
+  float d1 = 8.0, d2 = 8.0;
+  vec3 r1 = vec3(0.0), r2 = vec3(0.0);
+  for (int k = 0; k <= 1; k++) for (int j = 0; j <= 1; j++) for (int i = 0; i <= 1; i++) {
     vec3 g = vec3(float(i), float(j), float(k));
-    vec3 r = g + hash3(n + g) - f;
+    vec3 r = g + (0.15 + 0.70 * hash3(n + g)) - f;
     float d = dot(r, r);
-    if (d < md) { md = d; mr = r; mg = g; }
+    if (d < d1) { d2 = d1; r2 = r1; d1 = d; r1 = r; }
+    else if (d < d2) { d2 = d; r2 = r; }
   }
-  md = 8.0;
-  for (int k = -1; k <= 1; k++) for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) {
-    vec3 g = mg + vec3(float(i), float(j), float(k));
-    vec3 r = g + hash3(n + g) - f;
-    vec3 diff = r - mr;
-    if (dot(diff, diff) > 0.0001) md = min(md, dot(0.5 * (mr + r), normalize(diff)));
-  }
-  return md;
+  vec3 diff = r2 - r1;
+  float len = length(diff);
+  return len > 0.0001 ? dot(0.5 * (r1 + r2), diff / len) : 0.0;
 }
 vec3 bumpNormal(vec3 pos, vec3 n, float h, float strength) {
   vec3 dpdx = dFdx(pos), dpdy = dFdy(pos);
@@ -843,40 +840,28 @@ void main() {
   vec3 n = normalize(facing);
   if (!gl_FrontFacing) n = -n;
   vec3 v = normalize(camera - world);
-  float straight = clamp(dot(n, v), 0.0, 1.0);
-  float fresnel = 0.028 + 0.62 * pow(1.0 - straight, 5.0);
-  float light = lit(world, n, KEY_DIR);
-  vec3 hKey = normalize(v + KEY_DIR);
-  vec3 hFill = normalize(v + FILL_DIR);
-  vec3 shine = envRadiance(reflect(-v, n), 0.06) * mix(0.65, 1.15, light);
-  shine += KEY_COLOR * pow(max(dot(n, hKey), 0.0), 140.0) * 1.45 * mix(0.4, 1.0, light);
-  shine += FILL_COLOR * pow(max(dot(n, hFill), 0.0), 54.0) * 0.85;
-  shine += RIM_COLOR * pow(max(dot(n, normalize(v + RIM_R_DIR)), 0.0), 64.0) * 0.65;
 
-  if (isEye > 0.5) {
-    color = vec4(display(vec3(0.004) + shine * (0.04 + fresnel)), 1.0);
-    return;
-  }
-
-  if (crust > 0.01) {
+  if (isEye <= 0.5 && crust > 0.01) {
     vec3 p = localPos;
-    vec3 w1 = vec3(fbm3(p * 6.0 + vec3(1.7, 9.2, 4.1)), fbm3(p * 6.0 + vec3(8.3, 2.8, 13.4)), fbm3(p * 6.0 + vec3(4.9, 11.5, 2.3))) - 0.5;
-    vec3 w2 = vec3(noise3(p * 20.0 + 3.1), noise3(p * 20.0 + 11.7), noise3(p * 20.0 + 23.4)) - 0.5;
-    vec3 q = p + w1 * 0.13 + w2 * 0.018;
+    vec3 w1 = vec3(noise3(p * 6.0 + vec3(1.7, 9.2, 4.1)), noise3(p * 6.0 + vec3(8.3, 2.8, 13.4)), noise3(p * 6.0 + vec3(4.9, 11.5, 2.3))) - 0.5;
+    vec3 q = p + w1 * 0.13;
     float dMajor = voronoiEdge(q * 4.4 + vec3(1.6, 0.9, 2.4));
-    float dFine = voronoiEdge((p + w1 * 0.07) * 9.5 + vec3(9.2, 4.1, 6.5));
     float bulk = smoothstep(0.15, 0.30, p.y) * smoothstep(1.00, 0.78, p.y);
     float eyeDist = length(vec3(abs(p.x) - 0.19, p.y - 0.42, p.z - 0.32));
     float shy = smoothstep(0.11, 0.055, eyeDist) * 0.018 + smoothstep(0.18, 0.10, p.y) * 0.025;
-    float width = (0.016 + 0.022 * (fbm3(p * 4.5 + 14.0) - 0.35)) * (0.45 + 0.55 * bulk) - shy;
+    float width = (0.016 + 0.022 * (noise3(p * 4.5 + 14.0) - 0.35)) * (0.45 + 0.55 * bulk) - shy;
     float majorCrack = smoothstep(width + 0.012, width - 0.004, dMajor) * smoothstep(0.0, 0.008, width);
     float majorSoft = smoothstep(width + 0.028, width - 0.004, dMajor) * smoothstep(0.0, 0.008, width);
-    float finePatch = smoothstep(0.46, 0.72, fbm3(p * 5.4 + 27.0)) * smoothstep(0.14, 0.24, p.y);
-    float fineCrack = smoothstep(0.020 * finePatch + 0.007, 0.002, dFine) * finePatch * 0.75;
+    float finePatch = smoothstep(0.46, 0.72, noise3(p * 5.4 + 27.0)) * smoothstep(0.14, 0.24, p.y);
+    float fineCrack = 0.0;
+    if (finePatch > 0.05) {
+      float dFine = voronoiEdge((p + w1 * 0.07) * 9.5 + vec3(9.2, 4.1, 6.5));
+      fineCrack = smoothstep(0.020 * finePatch + 0.007, 0.002, dFine) * finePatch * 0.75;
+    }
     float split = max(majorCrack, fineCrack);
     float rim = smoothstep(width + 0.075, width + 0.010, dMajor) * (1.0 - majorCrack) * smoothstep(0.0, 0.008, width);
-    float cloud = fbm3(p * 5.0 + 3.0);
-    float dust = fbm3(p * 14.0 + 17.0);
+    float cloud = fbm2(p * 5.0 + 3.0);
+    float dust = fbm2(p * 14.0 + 17.0);
     float grit = noise3(p * 44.0);
     float height = rim * 0.22 - majorSoft * 0.95 - fineCrack * 0.35 + (dust - 0.5) * 0.24 + (grit - 0.5) * 0.14;
     vec3 bn = bumpNormal(world, n, height, 0.018);
@@ -894,6 +879,21 @@ void main() {
     float dryRim = pow(1.0 - clamp(dot(bn, v), 0.0, 1.0), 3.0) * 0.012 * (1.0 - split);
     vec3 solid = albedo * (KEY_COLOR * 0.42 * sun + FILL_COLOR * max(dot(bn, FILL_DIR), 0.0) + sky * 1.1) * ao + KEY_COLOR * matteSpec + vec3(0.15, 0.12, 0.10) * dryRim;
     color = vec4(display(solid), 1.0);
+    return;
+  }
+
+  float straight = clamp(dot(n, v), 0.0, 1.0);
+  float fresnel = 0.028 + 0.62 * pow(1.0 - straight, 5.0);
+  float light = lit(world, n, KEY_DIR);
+  vec3 hKey = normalize(v + KEY_DIR);
+  vec3 hFill = normalize(v + FILL_DIR);
+  vec3 shine = envRadiance(reflect(-v, n), 0.06) * mix(0.65, 1.15, light);
+  shine += KEY_COLOR * pow(max(dot(n, hKey), 0.0), 140.0) * 1.45 * mix(0.4, 1.0, light);
+  shine += FILL_COLOR * pow(max(dot(n, hFill), 0.0), 54.0) * 0.85;
+  shine += RIM_COLOR * pow(max(dot(n, normalize(v + RIM_R_DIR)), 0.0), 64.0) * 0.65;
+
+  if (isEye > 0.5) {
+    color = vec4(display(vec3(0.004) + shine * (0.04 + fresnel)), 1.0);
     return;
   }
 
