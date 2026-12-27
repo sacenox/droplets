@@ -6,6 +6,7 @@ priv const CLIMB_LEFT: u32 = 64
 priv const CLIMB_SPEED: f32 = 0.0225
 priv const FLOAT_RIGHT: u32 = 96
 priv const FLOAT_LEFT: u32 = 128
+priv const BOMB: u32 = 160
 priv const SWAY_X: f32 = 0.035
 priv const SWAY_Z: f32 = 0.018
 priv const BUBBLE_Z: f32 = 0.48
@@ -184,6 +185,13 @@ priv fn floater(s: baku.Scene, body: baku.Obj, eyes: baku.Obj, skin: Skin, glass
     let _ = s.sphere("Bubble $name", BUBBLE_RADIUS, 160)?.smooth(180.0)?.at(x + heading * SWAY_X * beat.sin(), 0.0, z + BUBBLE_Z - SWAY_Z * beat.cos())?.mat(glass)?
 }
 
+priv fn studio(s: baku.Scene) needs { baku.Baku } fails { baku.BaError } {
+    let _ = s.plane("Floor", 240.0, 240.0)?.mat(trowelled(s)?)?
+    s.sky(0.2, 0.205, 0.215)?
+    s.color_config(baku.ColorConfig { view_transform: "AgX", look: "AgX - Medium High Contrast", exposure: 0.5, gamma: 1.0 })?
+    let _ = s.light(baku.sun(3.3, 0.25).at(-3.6, -2.0, 5.4).look_at(0.0, 0.0, 0.0).temperature(4900.0))?.ray_visibility(58u32)?
+}
+
 priv fn float(s: baku.Scene, shot: str, offset: u32) needs { baku.Baku } fails { baku.BaError } {
     let actor = s.import_blend("build/droplet-film.blend")?
     let body = actor.part("Body")?
@@ -201,10 +209,7 @@ priv fn float(s: baku.Scene, shot: str, offset: u32) needs { baku.Baku } fails {
     }
     body.hide()?
     eyes.hide()?
-    let _ = s.plane("Floor", 240.0, 240.0)?.mat(trowelled(s)?)?
-    s.sky(0.2, 0.205, 0.215)?
-    s.color_config(baku.ColorConfig { view_transform: "AgX", look: "AgX - Medium High Contrast", exposure: 0.5, gamma: 1.0 })?
-    let _ = s.light(baku.sun(3.3, 0.25).at(-3.6, -2.0, 5.4).look_at(0.0, 0.0, 0.0).temperature(4900.0))?.ray_visibility(58u32)?
+    studio(s)?
     let camera = if shot == "float_hero" {
         let _ = s.light(baku.area(520.0, 2.6).at(-4.2, 0.4, 4.2).look_at(0.0, 0.0, 1.1).temperature(5600.0))?.hide_from_camera()?.ray_visibility(4u32)?
         let _ = s.light(baku.area(420.0, 1.5).at(-3.8, 6.9, 2.7).look_at(0.0, 0.0, 1.1))?.hide_from_camera()?.ray_visibility(4u32)?
@@ -213,6 +218,54 @@ priv fn float(s: baku.Scene, shot: str, offset: u32) needs { baku.Baku } fails {
         let _ = s.light(baku.area(26000.0, 18.0).at(-29.0, 3.0, 21.0).look_at(0.0, 0.0, 1.1).temperature(5600.0))?.hide_from_camera()?.ray_visibility(4u32)?
         let _ = s.light(baku.area(23000.0, 11.0).at(-28.5, 51.6, 13.0).look_at(0.0, 0.0, 1.1))?.hide_from_camera()?.ray_visibility(4u32)?
         baku.camera(85.0).at(0.0, -29.5, 11.0).look_at(0.0, 0.0, 1.35)
+    }
+    s.shot(baku.Shot { frame: 0, name: shot.clone(), camera })?
+}
+
+priv fn pressure(frame: u32) -> f32 {
+    let t = ((frame.to_f32() - 1.0) / 8.5).max(0.0).min(1.0)
+    t * t * (3.0 - 2.0 * t)
+}
+
+priv fn blend(a: f32, b: f32, t: f32) -> f32 { a + (b - a) * t }
+
+priv fn molten(s: baku.Scene, name: str, heat: f32) -> baku.Mat needs { baku.Baku } fails { baku.BaError } {
+    let g = s.graph("Molten blood $name")?
+    let core = g.map_range(0.0, 0.85, 0.2 * heat, 0.0, true)?.input("value", g.layer_weight(0.5)?, "facing")?
+    let skin = g.principled()?.input("emission_strength", core, "result")?.vec("emission_color", [1.0, 0.002, 0.05])?.vec("base_color", [0.62, 0.003, 0.012])?.float("roughness", 0.035)?.float("ior", 1.36)?.float("transmission_weight", 0.88)?.float("subsurface_weight", 0.06)?.float("coat_weight", 0.3)?.float("coat_roughness", 0.02)?
+    let stain = g.transparent([0.42, 0.12, 0.10])?
+    let surface = g.mix_shader(0.0)?.input("fac", g.light_path()?, "is_shadow_ray")?.input("closure1", skin, "BSDF")?.input("closure2", stain, "BSDF")?
+    let _ = g.output("surface", surface, "closure")?
+    let drink = g.node("volume_absorption")?.vec("color", [blend(0.72, 0.92, heat), 0.0, 0.03])?.float("density", blend(9.0, 14.0, heat))?
+    let _ = g.output("volume", drink, "volume")?
+    g.mat
+}
+
+priv fn bomb(s: baku.Scene, shot: str, offset: u32) needs { baku.Baku } fails { baku.BaError } {
+    let actor = s.import_blend("build/droplet-film.blend")?
+    let body = actor.part("Body")?
+    let eyes = actor.part("Eyes")?
+    let eye = s.material("Bomber eye", baku.Pbr { base_color: [0.002, 0.0015, 0.002], roughness: 0.05, specular: 0.12 })?
+    let count = if shot == "bomb_hero" { 1u32 } else { 8u32 }
+    for i in 0u32..count {
+        let step = i * 2u32 + offset
+        let frame = if step > CYCLE { CYCLE } else { step }
+        let x = (i.to_f32() - (count.to_f32() - 1.0) * 0.5) * 1.12
+        s.frame(BOMB + frame)?
+        freeze(s, body, "Body $i", x, 0.0, molten(s, "$i", pressure(frame))?)?
+        freeze(s, eyes, "Eyes $i", x, 0.0, eye)?
+        let _ = s.object("Body $i")?.remesh(0.008)?.smooth_verts(0.5, 28)?.smooth(180.0)?
+        let _ = s.light(baku.point(14.0 * pressure(frame), 0.12).at(x, 0.0, 0.5).color(1.0, 0.04, 0.04))?.hide_from_camera()?.ray_visibility(2u32)?
+    }
+    body.hide()?
+    eyes.hide()?
+    studio(s)?
+    let camera = if shot == "bomb_hero" {
+        let _ = s.light(baku.area(800.0, 3.4).at(-4.2, -3.2, 4.2).look_at(0.0, 0.0, 0.5).temperature(5600.0))?.hide_from_camera()?.ray_visibility(4u32)?
+        baku.camera(85.0).at(0.0, -3.9, 1.6).look_at(0.08, 0.0, 0.54)
+    } else {
+        let _ = s.light(baku.area(26000.0, 14.0).at(-29.0, -22.0, 28.0).look_at(0.0, 0.0, 0.5).temperature(5600.0))?.hide_from_camera()?.ray_visibility(4u32)?
+        baku.camera(85.0).at(0.0, -22.0, 7.0).look_at(0.0, 0.0, 0.5)
     }
     s.shot(baku.Shot { frame: 0, name: shot.clone(), camera })?
 }
@@ -230,6 +283,7 @@ pub fn run(s: baku.Scene) needs { baku.Baku } fails { baku.BaError } {
     let shot = baku.arg_str("shot", "strip")
     if shot == "climb_hero" || shot == "climb_strip" { return climb(s, shot, baku.arg_u32("frame", if shot == "climb_hero" { 9u32 } else { 0u32 }))? }
     if shot == "float_hero" || shot == "float_strip" { return float(s, shot, baku.arg_u32("frame", 0u32))? }
+    if shot == "bomb_hero" || shot == "bomb_strip" { return bomb(s, shot, baku.arg_u32("frame", if shot == "bomb_hero" { 12u32 } else { 0u32 }))? }
     let actor = s.import_blend("build/droplet-film.blend")?
     let body = actor.part("Body")?
     let eyes = actor.part("Eyes")?

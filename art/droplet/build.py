@@ -3,6 +3,7 @@ import sys
 
 import bpy
 from mathutils import Matrix, Quaternion, Vector
+from mathutils.bvhtree import BVHTree
 
 FPS = 24
 CYCLE = 16
@@ -34,7 +35,12 @@ FLOAT_HIP = Vector((0.0, 0.0, 0.09))
 BUBBLE_CENTER = Vector((0.0, 0.0, 0.48))
 BUBBLE_RADIUS = 0.72
 BUBBLE_CLEARANCE = 0.10
-FILM_START = {"climb.right": 32, "climb.left": 64, "float.right": 96, "float.left": 128}
+BOMB = "bomb"
+BOMB_STANCE = 0.145
+BOMB_SPLAY = 12
+BOMB_WIDTH = (1.32, 1.65)
+SWELL_WIDTH = 0.43
+FILM_START = {"climb.right": 32, "climb.left": 64, "float.right": 96, "float.left": 128, BOMB: 160}
 TRIANGLES = {"film": 40000, "game": 2600}
 VOXEL = 0.011
 
@@ -84,6 +90,10 @@ def select(objects):
     bpy.context.view_layer.objects.active = objects[0]
 
 
+def curl_at(z):
+    return 0.11 * max(((z - BODY_BOTTOM) / (BODY_TOP - BODY_BOTTOM) - 0.4) / 0.6, 0) ** 2
+
+
 def teardrop():
     rings = []
     count = 72
@@ -91,10 +101,9 @@ def teardrop():
         angle = math.pi * (1 - i / count)
         height = (1 + math.cos(angle)) / 2
         radius = BODY_RADIUS * math.sin(angle) * math.sin(angle / 2) ** TAPER
-        curl = 0.11 * max((height - 0.4) / 0.6, 0) ** 2
         z = BODY_BOTTOM + (BODY_TOP - BODY_BOTTOM) * height
         radius += 0.034 * math.sin(angle) ** 0.5 * height ** 6
-        rings.append((Vector((0, curl, z)), radius, radius))
+        rings.append((Vector((0, curl_at(z), z)), radius, radius))
     return tube("Body", rings)
 
 
@@ -164,8 +173,7 @@ def rig():
     parent = "body"
     for i, z in enumerate(TIP_JOINTS):
         end = TIP_JOINTS[i + 1] if i + 1 < len(TIP_JOINTS) else BODY_TOP
-        curl = 0.11 * max(((z - BODY_BOTTOM) / (BODY_TOP - BODY_BOTTOM) - 0.4) / 0.6, 0) ** 2
-        bone(f"tip{i + 1}", (0, curl, z), end - z, parent)
+        bone(f"tip{i + 1}", (0, curl_at(z), z), end - z, parent)
         parent = f"tip{i + 1}"
     for name, side in (("foot.L", 1), ("foot.R", -1)):
         bone(name, (side * FOOT_X, 0, ANKLE_Z), 0.06, "root")
@@ -193,7 +201,25 @@ def squash_point(co, amount):
     return Vector((co.x * wide, co.y * wide, co.z - (co.z - 0.12) * amount * free))
 
 
-def bind(obj, armature, weights_at):
+def swell_point(co):
+    dome = 1 - 0.06 * ((co.z - 0.46) / 0.26) ** 2 if co.z < 0.72 else 0.94
+    neck = 0.26 * smoothstep(0.70, 0.88, co.z) * (1 - smoothstep(0.90, 1.02, co.z))
+    wide = 1 + SWELL_WIDTH * smoothstep(0.09, 0.22, co.z) * dome * (1 - smoothstep(0.67, 0.90, co.z)) - neck
+    axis = curl_at(co.z)
+    lift = 0.055 * smoothstep(0.10, 0.28, co.z) + 0.085 * smoothstep(0.24, 0.74, co.z) + 0.05 * smoothstep(0.72, 1.0, co.z)
+    return Vector((co.x * wide, axis + (co.y - axis) * wide, co.z + lift))
+
+
+def swell_eyes(eyes):
+    shift = {}
+    for side in (1, -1):
+        bead = [v.co for v in eyes.data.vertices if v.co.x * side > 0]
+        anchor = sum(bead, Vector()) / len(bead)
+        shift[side] = swell_point(anchor) - anchor
+    return lambda co: co + shift[1 if co.x > 0 else -1]
+
+
+def bind(obj, armature, weights_at, swell_at):
     obj.parent = armature
     obj.modifiers.new("Armature", "ARMATURE").object = armature
     groups = {b.name: obj.vertex_groups.new(name=b.name) for b in armature.data.bones if b.name != "root"}
@@ -206,6 +232,10 @@ def bind(obj, armature, weights_at):
     key.slider_min = -1
     for v, point in zip(obj.data.vertices, key.data):
         point.co = squash_point(v.co, 0.20)
+    key = obj.shape_key_add(name="Swell")
+    key.slider_min, key.slider_max = 0.0, 1.5
+    for v, point in zip(obj.data.vertices, key.data):
+        point.co = swell_at(v.co)
 
 
 def tilt(direction, degrees):
@@ -314,6 +344,38 @@ def float_pose(phase):
     return pose, 0.08 * lag(1.1)
 
 
+def bomb_pose(progress):
+    frame = progress * CYCLE
+    fill = smoothstep(1, 9.5, frame)
+    strain = smoothstep(8, 11, frame)
+    throb = strain * math.cos(math.tau * (frame - 10) / 3)
+    fear = 0.12 + 0.63 * smoothstep(2, 10, frame) + 0.25 * smoothstep(10, 16, frame)
+    crouch = 1 - smoothstep(1, 7, frame)
+    swell = fill + 0.005 * strain + 0.05 * throb
+    front = Vector((0, -1, 0))
+    right = Vector((1, 0, 0))
+
+    def shake(period, delay=0.0):
+        return fear * math.cos(math.tau * (frame - delay) / period)
+
+    pose = {
+        "root": (Quaternion(), Vector()),
+        "body": (
+            Quaternion((0, 0, 1), math.radians(3.5 * shake(2))) @ tilt(right, 3 * shake(2.3)) @ tilt(front, 1.6 * shake(2.7) + 3 * crouch),
+            Vector((0.008 * shake(2.3), 0, 0.010 * throb - 0.012 * crouch)),
+        ),
+    }
+    for i, (lean, whip) in enumerate(((4, 2), (11, 4), (19, 9))):
+        delay = 0.35 * (i + 1)
+        turn = tilt(right, lean - whip * shake(2.3, delay)) @ tilt(front, 0.7 * whip * shake(2.7, delay))
+        joint = Vector((0, curl_at(TIP_JOINTS[i]), TIP_JOINTS[i]))
+        pivot = swell * (swell_point(joint) - joint)
+        pose[f"tip{i + 1}"] = (turn, pivot - turn @ pivot)
+    for name, side in (("foot.L", 1), ("foot.R", -1)):
+        pose[name] = (Quaternion((0, 0, 1), math.radians(side * BOMB_SPLAY)), Vector((side * (BOMB_STANCE - FOOT_X), 0, 0)))
+    return pose, 0.30 * crouch - 0.05 * throb, swell
+
+
 def mirrored(pose):
     swap = {"foot.L": "foot.R", "foot.R": "foot.L"}
     return {
@@ -322,12 +384,15 @@ def mirrored(pose):
     }
 
 
-def clip_pose(name, phase):
+def clip_pose(name, progress):
+    if name == BOMB:
+        return bomb_pose(progress)
+    phase = progress % 1
     if name in FACING:
-        return walk_pose(phase, FACING[name])
+        return *walk_pose(phase, FACING[name]), 0.0
     headings, posing = (CLIMBING, climb_pose) if name in CLIMBING else (FLOATING, float_pose)
     pose, squash = posing(phase)
-    return (pose if headings[name] > 0 else mirrored(pose)), squash
+    return (pose if headings[name] > 0 else mirrored(pose)), squash, 0.0
 
 
 def owners(armature, meshes):
@@ -342,14 +407,14 @@ def play(armature, meshes, name):
 
 
 def animate(armature, meshes, starts):
-    clips = (*FACING, *CLIMBING, *FLOATING)
+    clips = (*FACING, *CLIMBING, *FLOATING, BOMB)
     for name in clips:
         action = bpy.data.actions.new(name)
         action.use_fake_user = True
         for owner in owners(armature, meshes):
             owner.animation_data_create().action = action
         for frame in range(CYCLE + 1):
-            pose, squash = clip_pose(name, frame / CYCLE % 1)
+            pose, squash, swell = clip_pose(name, frame / CYCLE)
             for bone_name, (rotation, offset) in pose.items():
                 bone = armature.pose.bones[bone_name]
                 rest = bone.bone.matrix_local.to_3x3()
@@ -359,9 +424,10 @@ def animate(armature, meshes, starts):
                 bone.keyframe_insert("rotation_quaternion", frame=frame)
                 bone.keyframe_insert("location", frame=frame)
             for mesh in meshes:
-                key = mesh.data.shape_keys.key_blocks["Squash"]
-                key.value = squash
-                key.keyframe_insert("value", frame=frame)
+                for shape, value in (("Squash", squash), ("Swell", swell)):
+                    key = mesh.data.shape_keys.key_blocks[shape]
+                    key.value = value
+                    key.keyframe_insert("value", frame=frame)
     for owner in owners(armature, meshes):
         slot = owner.animation_data.action_slot
         for name in clips:
@@ -380,11 +446,11 @@ def posed(obj):
     return [obj.matrix_world @ v.co for v in mesh.vertices]
 
 
-def slide(body, side, travel, first=0):
+def slide(body, side, travel, first=0, frames=CYCLE // 2):
     soles = [v.index for v in body.data.vertices if v.co.z < 0.004 and v.co.x * side > 0]
     worst = 0.0
     start = None
-    for frame in range(first, first + CYCLE // 2 + 1):
+    for frame in range(first, first + frames + 1):
         bpy.context.scene.frame_set(frame)
         points = posed(body)
         points = [points[i] + travel * frame for i in soles]
@@ -435,6 +501,53 @@ def check_float(armature, meshes):
     play(armature, meshes, "walk.right")
 
 
+def eye_contact(body, eyes):
+    tree = BVHTree.FromPolygons(posed(body), [p.vertices for p in body.data.polygons])
+    points = posed(eyes)
+    proud, sunk = [], []
+    for side in (1, -1):
+        heights = []
+        for v, p in zip(eyes.data.vertices, points):
+            if v.co.x * side > 0:
+                surface, normal, _, _ = tree.find_nearest(p)
+                heights.append((p - surface).dot(normal))
+        proud.append(max(heights))
+        sunk.append(min(heights))
+    return min(proud), max(sunk)
+
+
+def check_bomb(armature, meshes):
+    body, eyes = meshes
+    play(armature, meshes, BOMB)
+    worst = max(slide(body, side, Vector(), frames=CYCLE)[1] for side in (1, -1))
+    soles = [v.index for v in body.data.vertices if v.co.z < 0.004]
+    rest = [v.co.x for v in body.data.vertices]
+    lowest, widths, contacts = [], [], []
+    for frame in range(CYCLE + 1):
+        bpy.context.scene.frame_set(frame)
+        points = posed(body)
+        lowest.append(min(points[i].z for i in soles))
+        if frame >= 10:
+            across = [p.x for p in points]
+            widths.append((max(across) - min(across)) / (max(rest) - min(rest)))
+            contacts.append(eye_contact(body, eyes))
+    peak = max(widths)
+    proud, sunk = min(c[0] for c in contacts), max(c[1] for c in contacts)
+    print(f"bomb: peak swell width {peak:.3f}x, planted feet slide {worst:.4f}, sole height {min(lowest):.4f} to {max(lowest):.4f}")
+    print(f"bomb: eye beads stand {proud:.4f} proud of the belly, bead backs sit {-sunk:.4f} under the skin")
+    if worst > 0.01:
+        raise RuntimeError(f"bomb planted foot slides {worst:.4f} units. Hold both feet still in bomb_pose.")
+    if min(lowest) < -0.008 or max(lowest) > 0.012:
+        raise RuntimeError(f"bomb soles span {min(lowest):.4f} to {max(lowest):.4f}. Plant both feet on z = 0 in bomb_pose.")
+    if not BOMB_WIDTH[0] <= peak < BOMB_WIDTH[1]:
+        raise RuntimeError(f"bomb swells to {peak:.3f}x rest width. Tune SWELL_WIDTH into {BOMB_WIDTH}.")
+    if proud < 0.01:
+        raise RuntimeError(f"bomb eye stands only {proud:.4f} units proud of the belly. Raise the shift in swell_eyes.")
+    if sunk > 0.0:
+        raise RuntimeError(f"bomb eye floats {sunk:.4f} units off the belly. Lower the shift in swell_eyes.")
+    play(armature, meshes, "walk.right")
+
+
 def main():
     detail, path = sys.argv[sys.argv.index("--") + 1:]
     bpy.ops.wm.read_factory_settings(use_empty=True)
@@ -449,8 +562,8 @@ def main():
         obj.data.materials.clear()
         obj.data.materials.append(material)
     armature = rig()
-    bind(body, armature, body_weights)
-    bind(eyes, armature, lambda co: {"body": 1.0})
+    bind(body, armature, body_weights, swell_point)
+    bind(eyes, armature, lambda co: {"body": 1.0}, swell_eyes(eyes))
     meshes = [body, eyes]
     animate(armature, meshes, FILM_START if detail == "film" else {})
     soles, worst = slide(body, 1, Vector((2 * STRIDE / CYCLE, 0, 0)))
@@ -459,8 +572,11 @@ def main():
         raise RuntimeError(f"Planted foot slides {worst:.4f} units. Match foot_path to STRIDE.")
     check_climb(armature, meshes)
     check_float(armature, meshes)
+    check_bomb(armature, meshes)
     scene.frame_set(0)
     if path.endswith(".glb"):
+        for owner in owners(armature, meshes):
+            owner.animation_data.action = None
         bpy.ops.export_scene.gltf(
             filepath=path, export_animation_mode="NLA_TRACKS", export_try_sparse_sk=False,
             export_morph_normal=False, export_force_sampling=True, export_optimize_animation_size=False,
