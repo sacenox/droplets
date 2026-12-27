@@ -26,7 +26,7 @@ mat4x3 skin() {
   return joint(joints.x) * weights.x + joint(joints.y) * weights.y + joint(joints.z) * weights.z + joint(joints.w) * weights.w;
 }
 vec4 meta() { return texelFetch(poses, ivec2(0, gl_InstanceID), 0); }
-vec3 shaped(vec4 m) { return position + squash * m.x + swell * m.w; }
+vec3 shaped(vec4 m) { return position + squash * m.x + swell * max(m.w, 0.0); }
 `;
 
 const ROOM = `
@@ -76,9 +76,11 @@ export const droplet = {
 uniform mat4 view;
 out vec3 world;
 out vec3 facing;
+out vec3 localPos;
 out float girth;
 out float isEye;
 out float heat;
+out float crust;
 void main() {
   vec4 m = meta();
   if (m.y < 0.0) {
@@ -89,20 +91,68 @@ void main() {
   vec3 p = shaped(m);
   world = skinMatrix * vec4(p, 1.0);
   facing = mat3(skinMatrix) * normal;
+  localPos = position;
   float leg = 1.0 - smoothstep(0.10, 0.22, p.y);
   girth = mix(length(p.xz), 0.07, leg);
   isEye = eye;
   heat = clamp(m.w, 0.0, 1.2);
+  crust = clamp(-m.w, 0.0, 1.0);
   gl_Position = view * vec4(world, 1.0);
 }`,
   fragment: `${HEAD}${ROOM}${SHADOW}
 uniform vec3 camera;
 in vec3 world;
 in vec3 facing;
+in vec3 localPos;
 in float girth;
 in float isEye;
 in float heat;
+in float crust;
 out vec4 color;
+vec3 hash3(vec3 p) {
+  p = vec3(dot(p, vec3(127.1, 311.7, 74.7)), dot(p, vec3(269.5, 183.3, 246.1)), dot(p, vec3(113.5, 271.9, 124.6)));
+  return fract(sin(p) * 43758.5453);
+}
+float noise3(vec3 p) {
+  vec3 i = floor(p), f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  vec4 h = vec4(0, 1, 57, 58) + dot(i, vec3(1, 57, 113));
+  vec4 a = fract(sin(h) * 43758.5453), b = fract(sin(h + 113.0) * 43758.5453);
+  vec4 z = mix(a, b, f.z);
+  vec2 y = mix(z.xy, z.zw, f.y);
+  return mix(y.x, y.y, f.x);
+}
+float fbm3(vec3 p) {
+  return noise3(p) * 0.56 + noise3(p * 2.13 + 7.3) * 0.29 + noise3(p * 4.47 + 19.1) * 0.15;
+}
+float voronoiEdge(vec3 x) {
+  vec3 n = floor(x), f = fract(x);
+  vec3 mg = vec3(0.0), mr = vec3(0.0);
+  float md = 8.0;
+  for (int k = -1; k <= 1; k++) for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) {
+    vec3 g = vec3(float(i), float(j), float(k));
+    vec3 r = g + hash3(n + g) - f;
+    float d = dot(r, r);
+    if (d < md) { md = d; mr = r; mg = g; }
+  }
+  md = 8.0;
+  for (int k = -1; k <= 1; k++) for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) {
+    vec3 g = mg + vec3(float(i), float(j), float(k));
+    vec3 r = g + hash3(n + g) - f;
+    vec3 diff = r - mr;
+    if (dot(diff, diff) > 0.0001) md = min(md, dot(0.5 * (mr + r), normalize(diff)));
+  }
+  return md;
+}
+vec3 bumpNormal(vec3 pos, vec3 n, float h, float strength) {
+  vec3 dpdx = dFdx(pos), dpdy = dFdy(pos);
+  float dhdx = dFdx(h), dhdy = dFdy(h);
+  vec3 r1 = cross(dpdy, n), r2 = cross(n, dpdx);
+  float det = dot(dpdx, r1);
+  if (abs(det) < 1e-8) return n;
+  vec3 grad = sign(det) * (dhdx * r1 + dhdy * r2);
+  return normalize(abs(det) * n - strength * grad);
+}
 void main() {
   vec3 n = normalize(facing);
   vec3 v = normalize(camera - world);
@@ -112,6 +162,44 @@ void main() {
   vec3 shine = room(reflect(-v, n)) * mix(0.55, 1.0, light);
   if (isEye > 0.5) {
     color = vec4(display(vec3(0.004) + shine * (0.03 + fresnel)), 1.0);
+    return;
+  }
+  if (crust > 0.01) {
+    vec3 p = localPos;
+    vec3 w1 = vec3(fbm3(p * 6.0 + vec3(1.7, 9.2, 4.1)), fbm3(p * 6.0 + vec3(8.3, 2.8, 13.4)), fbm3(p * 6.0 + vec3(4.9, 11.5, 2.3))) - 0.5;
+    vec3 w2 = vec3(noise3(p * 20.0 + 3.1), noise3(p * 20.0 + 11.7), noise3(p * 20.0 + 23.4)) - 0.5;
+    vec3 q = p + w1 * 0.13 + w2 * 0.018;
+    float dMajor = voronoiEdge(q * 4.4 + vec3(1.6, 0.9, 2.4));
+    float dFine = voronoiEdge((p + w1 * 0.07) * 9.5 + vec3(9.2, 4.1, 6.5));
+    float bulk = smoothstep(0.15, 0.30, p.y) * smoothstep(1.00, 0.78, p.y);
+    float eyeDist = length(vec3(abs(p.x) - 0.19, p.y - 0.42, p.z - 0.32));
+    float shy = smoothstep(0.11, 0.055, eyeDist) * 0.018 + smoothstep(0.18, 0.10, p.y) * 0.025;
+    float width = (0.016 + 0.022 * (fbm3(p * 4.5 + 14.0) - 0.35)) * (0.45 + 0.55 * bulk) - shy;
+    float majorCrack = smoothstep(width + 0.012, width - 0.004, dMajor) * smoothstep(0.0, 0.008, width);
+    float majorSoft = smoothstep(width + 0.028, width - 0.004, dMajor) * smoothstep(0.0, 0.008, width);
+    float finePatch = smoothstep(0.46, 0.72, fbm3(p * 5.4 + 27.0)) * smoothstep(0.14, 0.24, p.y);
+    float fineCrack = smoothstep(0.020 * finePatch + 0.007, 0.002, dFine) * finePatch * 0.75;
+    float split = max(majorCrack, fineCrack);
+    float rim = smoothstep(width + 0.075, width + 0.010, dMajor) * (1.0 - majorCrack) * smoothstep(0.0, 0.008, width);
+    float cloud = fbm3(p * 5.0 + 3.0);
+    float dust = fbm3(p * 14.0 + 17.0);
+    float grit = noise3(p * 44.0);
+    float height = rim * 0.22 - majorSoft * 0.95 - fineCrack * 0.35 + (dust - 0.5) * 0.24 + (grit - 0.5) * 0.14;
+    vec3 bn = bumpNormal(world, n, height, 0.018);
+    vec3 darkCrust = vec3(0.036, 0.013, 0.011);
+    vec3 midCrust = vec3(0.082, 0.024, 0.019);
+    vec3 warmDust = vec3(0.132, 0.050, 0.038);
+    vec3 albedo = mix(darkCrust, midCrust, smoothstep(0.28, 0.72, cloud));
+    albedo = mix(albedo, warmDust, smoothstep(0.48, 0.76, dust) * 0.38 + rim * 0.14);
+    albedo = mix(albedo, vec3(0.005, 0.002, 0.002), split);
+    float ao = mix(1.0, 0.24, split) * mix(0.84, 1.0, smoothstep(0.0, 0.14, p.y));
+    float sun = max(dot(bn, lamp), 0.0) * lit(world, bn);
+    vec3 sky = mix(vec3(0.26, 0.23, 0.21), vec3(0.22, 0.24, 0.29), bn.y * 0.5 + 0.5);
+    vec3 hVec = normalize(lamp + v);
+    float matteSpec = pow(max(dot(bn, hVec), 0.0), 4.5) * 0.010 * sun * (1.0 - split);
+    float dryRim = pow(1.0 - clamp(dot(bn, v), 0.0, 1.0), 3.0) * 0.012 * (1.0 - split);
+    vec3 solid = albedo * (LAMP_COLOR * 0.38 * sun + sky * 1.15) * ao + LAMP_COLOR * matteSpec + vec3(0.15, 0.12, 0.10) * dryRim;
+    color = vec4(display(solid), 1.0);
     return;
   }
   float glow = clamp(heat, 0.0, 1.0);

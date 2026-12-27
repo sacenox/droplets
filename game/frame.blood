@@ -58,11 +58,12 @@ pub fn write_frame(
         let droplet = game.droplets[i]
         let pose = droplet.pose(game.rig, ahead)
         let burst = droplet.burst(ahead)
+        let crust = droplet.crust()
         let row = HEADER_FLOATS + i * ROW_FLOATS
         frame[row] = pose.squash
         frame[row + 1] = if burst > 0.0 { -burst } else { droplet.bubble() }
         frame[row + 2] = droplet.phase(ahead)
-        frame[row + 3] = if burst > 0.0 { 0.0 } else { pose.swell }
+        frame[row + 3] = if burst > 0.0 { 0.0 } else if crust > 0.0 { -crust } else { pose.swell }
         for j in 0..JOINTS {
             let m = pose.joints[j]
             let at = row + 4 + j * 12

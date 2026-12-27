@@ -6,6 +6,7 @@ pub const FLOAT_STEPS_PER_CYCLE: i32 = 80
 pub const BOMB_SWELL_STEPS: i32 = 122
 pub const BOMB_BURST_STEPS: i32 = 38
 pub const BOMB_STEPS_PER_CYCLE: i32 = 160
+pub const BLOCK_STEPS_PER_CYCLE: i32 = 80
 pub const WALK_MILLI_PER_STEP: i32 = 13
 pub const CLIMB_MILLI_PER_STEP: i32 = 9
 pub const FLOAT_MILLI_PER_STEP: i32 = 10
@@ -24,11 +25,17 @@ pub const FLOAT_LOW: i32 = 0
 pub const FLOAT_HIGH: i32 = 5600
 pub const BOMB_X: [i32; 4] = [3200, 5400, 7600, 9800]
 pub const BOMB_FLOOR: i32 = WALK_LEFT_FLOOR
+pub const BLOCK_X: [i32; 4] = [-9400, 1100, -9400, 1400]
+pub const BLOCK_FLOOR: [i32; 4] = [WALK_RIGHT_FLOOR, WALK_RIGHT_FLOOR, WALK_LEFT_FLOOR, WALK_LEFT_FLOOR]
+pub const BLOCK_STOP: i32 = 820
 pub const BUBBLE_RADIUS: f32 = 0.72
 pub const MOST_DROPLETS: u64 = 100
 priv const MOST_CLIMBERS: i32 = 12
 priv const MOST_FLOATERS: i32 = 15
 priv const MOST_BOMBERS: i32 = 4
+priv const MOST_BLOCKERS: i32 = 4
+priv const WALK_SPAWN_LEFT: i32 = -8200
+priv const WALK_SPAWN_RIGHT: i32 = 0
 
 @repr(C, u8)
 @derive(Copy)
@@ -41,6 +48,7 @@ pub enum Action {
     Climb { wall: i32, y: i32 }
     Float { x: i32, y: i32 }
     Bomb { x: i32, floor: i32 }
+    Block { x: i32, floor: i32 }
 }
 
 @repr(C)
@@ -60,22 +68,34 @@ pub fn Heading.sign(h: Heading) -> i32 {
     }
 }
 
+pub fn Heading.flip(h: Heading) -> Heading {
+    match h {
+        Heading.Right => Heading.Left
+        Heading.Left => Heading.Right
+    }
+}
+
 pub fn climber_count(count: i32) -> i32 {
-    if count < 4 { 0 } else { std.num.min((count + 3) / 4, MOST_CLIMBERS) }
+    if count < 4 { 0 } else { std.num.min((count + 2) / 5, MOST_CLIMBERS) }
 }
 
 pub fn floater_count(count: i32) -> i32 {
-    if count < 6 { 0 } else { std.num.min((count + 3) / 4, MOST_FLOATERS) }
+    if count < 6 { 0 } else { std.num.min((count + 2) / 5, MOST_FLOATERS) }
 }
 
 pub fn bomber_count(count: i32) -> i32 {
     if count < 8 { 0 } else { std.num.min(count / 6, MOST_BOMBERS) }
 }
 
+pub fn blocker_count(count: i32) -> i32 {
+    if count < 10 { 0 } else if count < 20 { 2 } else { MOST_BLOCKERS }
+}
+
 pub fn Droplet.cycle_steps(d: Droplet) -> i32 {
     match d.action {
         Action.Float { .. } => FLOAT_STEPS_PER_CYCLE
         Action.Bomb { .. } => BOMB_STEPS_PER_CYCLE
+        Action.Block { .. } => BLOCK_STEPS_PER_CYCLE
         Action.Walk { .. } => STEPS_PER_CYCLE
         Action.Climb { .. } => STEPS_PER_CYCLE
     }
@@ -86,6 +106,17 @@ pub fn Droplet.bubble(d: Droplet) -> f32 {
         Action.Float { .. } => BUBBLE_RADIUS
         Action.Walk { .. } => 0.0
         Action.Climb { .. } => 0.0
+        Action.Bomb { .. } => 0.0
+        Action.Block { .. } => 0.0
+    }
+}
+
+pub fn Droplet.crust(d: Droplet) -> f32 {
+    match d.action {
+        Action.Block { .. } => 1.0
+        Action.Walk { .. } => 0.0
+        Action.Climb { .. } => 0.0
+        Action.Float { .. } => 0.0
         Action.Bomb { .. } => 0.0
     }
 }
@@ -101,6 +132,7 @@ pub fn Droplet.burst(d: Droplet, ahead: f32) -> f32 {
         Action.Walk { .. } => 0.0
         Action.Climb { .. } => 0.0
         Action.Float { .. } => 0.0
+        Action.Block { .. } => 0.0
     }
 }
 
@@ -108,6 +140,7 @@ pub fn Droplet.spread(index: i32, count: i32) -> Droplet {
     let climbers = climber_count(count)
     let floaters = floater_count(count)
     let bombers = bomber_count(count)
+    let blockers = blocker_count(count)
     if index < climbers {
         let face = index % 6
         let pillar = PILLAR_X[face.to_u64() / 2]
@@ -138,14 +171,21 @@ pub fn Droplet.spread(index: i32, count: i32) -> Droplet {
         let step = (bomb_index * 40 + 15) % BOMB_STEPS_PER_CYCLE
         return Droplet { action: Action.Bomb { x, floor: BOMB_FLOOR }, heading: Heading.Right, step }
     }
-    let walk_index = index - climbers - floaters - bombers
-    let walkers = count - climbers - floaters - bombers
+    if index < climbers + floaters + bombers + blockers {
+        let block_index = index - climbers - floaters - bombers
+        let x = BLOCK_X[block_index.to_u64()]
+        let floor = BLOCK_FLOOR[block_index.to_u64()]
+        let step = (block_index * 20) % BLOCK_STEPS_PER_CYCLE
+        return Droplet { action: Action.Block { x, floor }, heading: Heading.Right, step }
+    }
+    let walk_index = index - climbers - floaters - bombers - blockers
+    let walkers = count - climbers - floaters - bombers - blockers
     let row = walk_index % 2
     let per_row = (walkers + 1 - row) / 2
     let heading = if row == 0 { Heading.Right } else { Heading.Left }
     let floor = if row == 0 { WALK_RIGHT_FLOOR } else { WALK_LEFT_FLOOR }
-    let span = WALK_RIGHT_END - WALK_LEFT_END
-    let x = WALK_LEFT_END + (walk_index / 2) * span / per_row
+    let span = WALK_SPAWN_RIGHT - WALK_SPAWN_LEFT
+    let x = WALK_SPAWN_LEFT + (walk_index / 2) * span / per_row
     Droplet { action: Action.Walk { x, floor }, heading, step: (index * 23) % STEPS_PER_CYCLE }
 }
 
@@ -169,6 +209,7 @@ pub fn Droplet.advance(mut d: Droplet) {
             Action.Float { x, y: wrapped }
         }
         Action.Bomb { x, floor } => Action.Bomb { x, floor }
+        Action.Block { x, floor } => Action.Block { x, floor }
     }
 }
 
@@ -178,12 +219,14 @@ pub fn Droplet.place(d: Droplet, ahead: f32) -> Vec3 {
         Action.Climb { wall, y } => vec3(wall.to_f32() / 1000.0, (y.to_f32() + CLIMB_MILLI_PER_STEP.to_f32() * ahead) / 1000.0, 0.8)
         Action.Float { x, y } => vec3(x.to_f32() / 1000.0, (y.to_f32() - FLOAT_MILLI_PER_STEP.to_f32() * ahead) / 1000.0, 0.8)
         Action.Bomb { x, floor } => vec3(x.to_f32() / 1000.0, floor.to_f32() / 1000.0, 0.8)
+        Action.Block { x, floor } => vec3(x.to_f32() / 1000.0, floor.to_f32() / 1000.0, 0.8)
     }
 }
 
 pub fn Droplet.phase(d: Droplet, ahead: f32) -> f32 {
     match d.action {
         Action.Bomb { .. } => std.f32.min((d.step.to_f32() + ahead) / BOMB_SWELL_STEPS.to_f32(), 1.0)
+        Action.Block { .. } => std.f32.min((d.step.to_f32() + ahead) / BLOCK_STEPS_PER_CYCLE.to_f32(), 1.0)
         Action.Walk { .. } => std.f32.min((d.step.to_f32() + ahead) / STEPS_PER_CYCLE.to_f32(), 1.0)
         Action.Climb { .. } => std.f32.min((d.step.to_f32() + ahead) / STEPS_PER_CYCLE.to_f32(), 1.0)
         Action.Float { .. } => std.f32.min((d.step.to_f32() + ahead) / FLOAT_STEPS_PER_CYCLE.to_f32(), 1.0)
@@ -205,6 +248,7 @@ pub fn Droplet.pose(d: Droplet, rig: Rig, ahead: f32) -> Pose {
             Heading.Left => rig.float_left
         }
         Action.Bomb { .. } => rig.bomb
+        Action.Block { .. } => rig.block
     }
     rig.pose(clip, d.phase(ahead), d.place(ahead))
 }

@@ -106,6 +106,27 @@ test "bomber swells from rest to full pressure on planted feet" {
     }
 }
 
+test "blocker holds wide planted feet with zero swell and seamless loop" {
+    provide { std.sys.Host } {
+        let rig = Rig.read(std.sys.Fs.read("../web/models/droplet.glb")?)?
+        let start = rig.pose(rig.block, 0.0, ZERO)
+        let end = rig.pose(rig.block, 1.0, ZERO)
+        assert start.swell == 0.0
+        let first_left = start.joints[LEFT_FOOT].origin
+        let first_right = start.joints[RIGHT_FOOT].origin
+        let loop_gap = end.joints[BODY_JOINT].origin.minus(start.joints[BODY_JOINT].origin)
+        assert std.f32.sqrt(loop_gap.dot(loop_gap)) < 0.001
+        for step in 0..STEPS_PER_CYCLE {
+            let p = rig.pose(rig.block, step.to_f32() / STEPS_PER_CYCLE.to_f32(), ZERO)
+            assert p.swell == 0.0
+            let dl = p.joints[LEFT_FOOT].origin.minus(first_left)
+            let dr = p.joints[RIGHT_FOOT].origin.minus(first_right)
+            assert std.f32.sqrt(dl.dot(dl)) < 0.005
+            assert std.f32.sqrt(dr.dot(dr)) < 0.005
+        }
+    }
+}
+
 priv fn tip_lean(rig: Rig, clip: Clip) -> f32 {
     let total: f32 = 0.0
     for step in 0..STEPS_PER_CYCLE {

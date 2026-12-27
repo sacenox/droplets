@@ -10,5 +10,20 @@ pub fn Game.new(model: [u8], count: u64) -> Game fails { ModelError, std.json.Ba
 }
 
 pub fn Game.advance(mut game: Game) {
-    for i in 0..game.count { game.droplets[i].advance() }
+    for i in 0..game.count {
+        game.droplets[i].advance()
+        if game.droplets[i].action is Action.Walk { x, floor } {
+            for j in 0..game.count {
+                if game.droplets[j].action is Action.Block { x: bx, floor: bf } && bf == floor {
+                    let sign = game.droplets[i].heading.sign()
+                    let gap = (bx - x) * sign
+                    if gap > 0 && gap <= BLOCK_STOP {
+                        game.droplets[i].heading = game.droplets[i].heading.flip()
+                        game.droplets[i].action = Action.Walk { x: bx - sign * BLOCK_STOP, floor }
+                        break
+                    }
+                }
+            }
+        }
+    }
 }

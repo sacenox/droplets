@@ -1,18 +1,22 @@
 namespace droplets
 
 test "a full cycle returns to the same pose" {
-    let d = Droplet.spread(0, 24)
+    let d = Droplet.spread(0, 28)
     let start = d.step
     for _ in 0..STEPS_PER_CYCLE { d.advance() }
     assert d.step == start
-    let f = Droplet.spread(climber_count(24), 24)
+    let f = Droplet.spread(climber_count(28), 28)
     let float_start = f.step
     for _ in 0..FLOAT_STEPS_PER_CYCLE { f.advance() }
     assert f.step == float_start
-    let b = Droplet.spread(climber_count(24) + floater_count(24), 24)
+    let b = Droplet.spread(climber_count(28) + floater_count(28), 28)
     let bomb_start = b.step
     for _ in 0..BOMB_STEPS_PER_CYCLE { b.advance() }
     assert b.step == bomb_start
+    let k = Droplet.spread(climber_count(28) + floater_count(28) + bomber_count(28), 28)
+    let block_start = k.step
+    for _ in 0..BLOCK_STEPS_PER_CYCLE { k.advance() }
+    assert k.step == block_start
 }
 
 test "walkers wrap at both ends of the lane" {
@@ -48,38 +52,64 @@ test "bombers stay put, swell, burst, and restart" {
     assert b.burst(0.0) == 0.0
 }
 
-test "spread places climbers, floaters, bombers, and walkers for default count" {
-    assert climber_count(24) == 6
-    assert floater_count(24) == 6
-    assert bomber_count(24) == 4
+test "blockers stay put and reverse approaching walkers on the same floor" {
+    provide { std.sys.Host } {
+        let model = std.sys.Fs.read("../web/models/droplet.glb")?
+        let game = Game.new(model, 2)?
+        game.droplets[0] = Droplet { action: Action.Block { x: 1100, floor: WALK_RIGHT_FLOOR }, heading: Heading.Right, step: 0 }
+        game.droplets[1] = Droplet { action: Action.Walk { x: 1100 - BLOCK_STOP - 5, floor: WALK_RIGHT_FLOOR }, heading: Heading.Right, step: 0 }
+        assert game.droplets[0].crust() == 1.0
+        game.advance()
+        assert game.droplets[0].action is Action.Block { x: bx, floor: bf } && bx == 1100 && bf == WALK_RIGHT_FLOOR
+        assert game.droplets[1].heading is Heading.Left
+        assert game.droplets[1].action is Action.Walk { x: wx, .. } && wx == 1100 - BLOCK_STOP
+    }
+}
+
+test "spread places climbers, floaters, bombers, blockers, and walkers for default count" {
+    assert climber_count(28) == 6
+    assert floater_count(28) == 6
+    assert bomber_count(28) == 4
+    assert blocker_count(28) == 4
     let climbers: i32 = 0
     let floaters: i32 = 0
     let bombers: i32 = 0
+    let blockers: i32 = 0
     let walkers: i32 = 0
-    for i in 0..24 {
-        let d = Droplet.spread(i.to_i32(), 24)
+    for i in 0..28 {
+        let d = Droplet.spread(i.to_i32(), 28)
         match d.action {
             Action.Climb { wall, y } => {
                 assert y >= CLIMB_LOW && y < CLIMB_HIGH
                 assert wall != 0
                 assert d.bubble() == 0.0
+                assert d.crust() == 0.0
                 climbers += 1
             }
             Action.Float { x, y } => {
                 assert y >= FLOAT_LOW && y < FLOAT_HIGH
                 assert x >= FLOAT_X[0]
                 assert d.bubble() == BUBBLE_RADIUS
+                assert d.crust() == 0.0
                 floaters += 1
             }
             Action.Bomb { x, floor } => {
                 assert floor == BOMB_FLOOR
                 assert x >= BOMB_X[0]
                 assert d.bubble() == 0.0
+                assert d.crust() == 0.0
                 bombers += 1
+            }
+            Action.Block { floor, .. } => {
+                assert floor == WALK_RIGHT_FLOOR || floor == WALK_LEFT_FLOOR
+                assert d.bubble() == 0.0
+                assert d.crust() == 1.0
+                blockers += 1
             }
             Action.Walk { x, .. } => {
                 assert x >= WALK_LEFT_END && x <= WALK_RIGHT_END
                 assert d.bubble() == 0.0
+                assert d.crust() == 0.0
                 walkers += 1
             }
         }
@@ -87,5 +117,6 @@ test "spread places climbers, floaters, bombers, and walkers for default count" 
     assert climbers == 6
     assert floaters == 6
     assert bombers == 4
+    assert blockers == 4
     assert walkers == 8
 }
