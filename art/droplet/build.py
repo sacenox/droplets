@@ -17,6 +17,16 @@ ANKLE_Z = 0.07
 TIP_JOINTS = (0.47, 0.64, 0.81)
 FACING = {"walk.right": 1, "walk.left": -1}
 FACING_YAW = math.radians(40)
+CLIMB_STRIDE = 0.18
+CLIMBING = {"climb.right": 1, "climb.left": -1}
+CLIMB_YAW = math.radians(48)
+CLIMB_LEAN = 21
+CLIMB_CENTER = Vector((-0.325, 0.0, 0.295))
+CLIMB_PEEL = 0.12
+CLIMB_SPLAY = 14
+CLIMB_SPREAD = 0.135
+SOLE = Vector((0.111, -0.040, 0.0))
+FILM_START = {"climb.right": 32, "climb.left": 64}
 TRIANGLES = {"film": 40000, "game": 2600}
 VOXEL = 0.011
 
@@ -230,14 +240,84 @@ def walk_pose(phase, heading):
     return pose, 0.27 * math.cos(beat - 0.45)
 
 
-def animate(armature, meshes):
-    for name, heading in FACING.items():
+def climb_foot(phase):
+    if phase < 0.5:
+        return CLIMB_STRIDE * (0.5 - phase / 0.5), 0.0, 0.0
+    swing = (phase - 0.5) / 0.5
+    reach = CLIMB_STRIDE * (-0.5 + smoothstep(0, 1, swing) ** 1.8)
+    return reach, CLIMB_PEEL * math.sin(math.pi * swing), 60 * math.sin(math.pi * swing)
+
+
+def climb_pose(phase):
+    beat = 2 * math.tau * phase
+    sway = math.sin(math.tau * phase)
+    away = Vector((-1, 0, 0))
+    turn = tilt(away, CLIMB_LEAN) @ Quaternion((0, 0, 1), CLIMB_YAW)
+    into = turn.inverted()
+    root = CLIMB_CENTER - turn @ Vector((0, 0, 0.4))
+    back = Vector((0, 1, 0))
+    across = Vector((1, 0, 0))
+
+    def lag(delay):
+        return math.sin(beat - delay)
+
+    pose = {
+        "root": (turn, root),
+        "body": (
+            Quaternion((0, 0, 1), math.radians(5 * sway)) @ tilt(back, 2.5 * lag(0.6)) @ tilt(across, 4 * sway),
+            into @ Vector((0.006 * math.cos(beat - 0.35), 0.014 * sway, -0.024 * math.cos(beat - 0.35))),
+        ),
+    }
+    for i, (rest, swing) in enumerate(((-4, 3), (-1, 5), (8, 9))):
+        bend = tilt(back, rest + swing * lag(1.5 + 0.75 * i))
+        side = tilt(across, -(3 + 3 * i) * math.sin(math.tau * phase - 0.9 - 0.45 * i))
+        pose[f"tip{i + 1}"] = (bend @ side, Vector())
+    flat = Quaternion((1, 0, 0), math.radians(CLIMB_SPLAY)) @ Matrix(((0, 0, -1), (1, 0, 0), (0, -1, 0))).to_quaternion()
+    for name, side, offset in (("foot.L", 1, 0.0), ("foot.R", -1, 0.5)):
+        reach, peel, pitch = climb_foot((phase + offset) % 1)
+        sole = Vector((side * SOLE.x, SOLE.y, SOLE.z))
+        ankle = Vector((side * FOOT_X, 0, ANKLE_Z))
+        facing = flat @ tilt(Vector((0, -1, 0)), pitch)
+        planted = Vector((-peel, side * CLIMB_SPREAD, reach)) + facing @ (ankle - sole)
+        pose[name] = (into @ facing, into @ (planted - root) - ankle)
+    return pose, 0.25 * math.cos(beat - 0.45)
+
+
+def mirrored(pose):
+    swap = {"foot.L": "foot.R", "foot.R": "foot.L"}
+    return {
+        swap.get(name, name): (Quaternion((q.w, q.x, -q.y, -q.z)), Vector((-offset.x, offset.y, offset.z)))
+        for name, (q, offset) in pose.items()
+    }
+
+
+def clip_pose(name, phase):
+    if name in FACING:
+        return walk_pose(phase, FACING[name])
+    pose, squash = climb_pose(phase)
+    return (pose if CLIMBING[name] > 0 else mirrored(pose)), squash
+
+
+def owners(armature, meshes):
+    return armature, *(m.data.shape_keys for m in meshes)
+
+
+def play(armature, meshes, name):
+    for owner in owners(armature, meshes):
+        action = bpy.data.actions[name]
+        owner.animation_data.action = action
+        owner.animation_data.action_slot = next(x for x in action.slots if x.target_id_type == owner.id_type and x.name_display == owner.name)
+
+
+def animate(armature, meshes, starts):
+    clips = (*FACING, *CLIMBING)
+    for name in clips:
         action = bpy.data.actions.new(name)
         action.use_fake_user = True
-        for owner in (armature, *(m.data.shape_keys for m in meshes)):
+        for owner in owners(armature, meshes):
             owner.animation_data_create().action = action
         for frame in range(CYCLE + 1):
-            pose, squash = walk_pose(frame / CYCLE % 1, heading)
+            pose, squash = clip_pose(name, frame / CYCLE % 1)
             for bone_name, (rotation, offset) in pose.items():
                 bone = armature.pose.bones[bone_name]
                 rest = bone.bone.matrix_local.to_3x3()
@@ -250,30 +330,62 @@ def animate(armature, meshes):
                 key = mesh.data.shape_keys.key_blocks["Squash"]
                 key.value = squash
                 key.keyframe_insert("value", frame=frame)
-    for owner in (armature, *(m.data.shape_keys for m in meshes)):
+    for owner in owners(armature, meshes):
         slot = owner.animation_data.action_slot
-        for name in FACING:
+        for name in clips:
             track = owner.animation_data.nla_tracks.new()
             track.name = name
-            strip = track.strips.new(name, 0, bpy.data.actions[name])
+            strip = track.strips.new(name, starts.get(name, 0), bpy.data.actions[name])
             strip.action_slot = next(x for x in strip.action.slots if x.identifier == slot.identifier)
-        owner.animation_data.action = bpy.data.actions["walk.right"]
-        owner.animation_data.action_slot = next(x for x in owner.animation_data.action.slots if x.identifier == slot.identifier)
+            if name in starts:
+                strip.extrapolation = "NOTHING"
+        owner.animation_data.action_extrapolation = "NOTHING"
+    play(armature, meshes, "walk.right")
 
 
-def slide(armature, body):
-    scene = bpy.context.scene
-    soles = [v.index for v in body.data.vertices if v.co.z < 0.004 and v.co.x > 0]
-    speed = 2 * STRIDE / CYCLE
+def posed(obj):
+    mesh = obj.evaluated_get(bpy.context.evaluated_depsgraph_get()).data
+    return [obj.matrix_world @ v.co for v in mesh.vertices]
+
+
+def slide(body, side, travel, first=0):
+    soles = [v.index for v in body.data.vertices if v.co.z < 0.004 and v.co.x * side > 0]
     worst = 0.0
     start = None
-    for frame in range(CYCLE // 2 + 1):
-        scene.frame_set(frame)
-        mesh = body.evaluated_get(bpy.context.evaluated_depsgraph_get()).data
-        points = [body.matrix_world @ mesh.vertices[i].co + Vector((speed * frame, 0, 0)) for i in soles]
+    for frame in range(first, first + CYCLE // 2 + 1):
+        bpy.context.scene.frame_set(frame)
+        points = posed(body)
+        points = [points[i] + travel * frame for i in soles]
         start = start or points
         worst = max(worst, max((p - q).length for p, q in zip(points, start)))
     return len(soles), worst
+
+
+def wall_contact(meshes, heading):
+    deepest = -math.inf
+    loosest = 0.0
+    for frame in range(CYCLE + 1):
+        bpy.context.scene.frame_set(frame)
+        reach = max(p.x * heading for mesh in meshes for p in posed(mesh))
+        deepest = max(deepest, reach)
+        loosest = min(loosest, reach)
+    return deepest, loosest
+
+
+def check_climb(armature, meshes):
+    speed = Vector((0, 0, 2 * CLIMB_STRIDE / CYCLE))
+    for name, heading in CLIMBING.items():
+        play(armature, meshes, name)
+        worst = max(slide(meshes[0], heading, speed)[1], slide(meshes[0], -heading, speed, CYCLE // 2)[1])
+        deepest, loosest = wall_contact(meshes, heading)
+        print(f"{name}: planted foot slides {worst:.4f}, deepest wall reach {deepest:.4f}, widest gap {-loosest:.4f}")
+        if worst > 0.01:
+            raise RuntimeError(f"{name} planted foot slides {worst:.4f} units. Match climb_foot to CLIMB_STRIDE.")
+        if deepest > 0.015:
+            raise RuntimeError(f"{name} reaches {deepest:.4f} units into the wall. Move CLIMB_CENTER away from x = 0.")
+        if loosest < -0.01:
+            raise RuntimeError(f"{name} floats {-loosest:.4f} units off the wall. Plant climb_foot on x = 0.")
+    play(armature, meshes, "walk.right")
 
 
 def main():
@@ -292,11 +404,13 @@ def main():
     armature = rig()
     bind(body, armature, body_weights)
     bind(eyes, armature, lambda co: {"body": 1.0})
-    animate(armature, [body, eyes])
-    soles, worst = slide(armature, body)
+    meshes = [body, eyes]
+    animate(armature, meshes, FILM_START if detail == "film" else {})
+    soles, worst = slide(body, 1, Vector((2 * STRIDE / CYCLE, 0, 0)))
     print(f"droplet {detail}: {len(body.data.polygons)} faces, {soles} sole points, planted foot slides {worst:.4f}")
     if worst > 0.01:
         raise RuntimeError(f"Planted foot slides {worst:.4f} units. Match foot_path to STRIDE.")
+    check_climb(armature, meshes)
     scene.frame_set(0)
     if path.endswith(".glb"):
         bpy.ops.export_scene.gltf(

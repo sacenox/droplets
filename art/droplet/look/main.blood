@@ -1,6 +1,9 @@
 use baku;
 
 priv const CYCLE: u32 = 16
+priv const CLIMB_RIGHT: u32 = 32
+priv const CLIMB_LEFT: u32 = 64
+priv const CLIMB_SPEED: f32 = 0.0225
 
 priv struct Skin { pub blood: baku.Mat, pub eye: baku.Mat }
 
@@ -14,11 +17,112 @@ priv fn skins(s: baku.Scene) -> Skin needs { baku.Baku } fails { baku.BaError } 
     Skin { blood, eye }
 }
 
-priv fn freeze(s: baku.Scene, source: baku.Obj, name: str, x: f32, y: f32, mat: baku.Mat) needs { baku.Baku } fails { baku.BaError } {
+priv fn freeze(s: baku.Scene, source: baku.Obj, name: str, x: f32, z: f32, mat: baku.Mat) needs { baku.Baku } fails { baku.BaError } {
     let m = source.read_evaluated_mesh()?
     let points: Vec<u32> = []
     for corner in m.triangles { points.push(m.corner_points[corner.to_u64()]) }
-    let _ = s.mesh(name, m.positions, points)?.smooth(180.0)?.at(x, y, 0.0)?.mat(mat)?
+    let _ = s.mesh(name, m.positions, points)?.smooth(180.0)?.at(x, 0.0, z)?.mat(mat)?
+}
+
+priv fn chalk(s: baku.Scene) -> baku.Mat needs { baku.Baku } fails { baku.BaError } {
+    let g = s.graph("Cast plaster")?
+    let at = g.tex_coord()?
+    let cloud = g.noise(1.6, 6.0, 0.6)?.input("vector", at, "object")?
+    let grain = g.noise(16.0, 8.0, 0.68)?.input("vector", at, "object")?
+    let ramp = g.color_ramp([
+        baku.RampStop { pos: 0.3, color: [0.66, 0.62, 0.55, 1.0] }
+        baku.RampStop { pos: 0.7, color: [0.8, 0.765, 0.7, 1.0] }
+    ])?.input("fac", cloud, "fac")?
+    let cell = g.voronoi(7.0, "F1")?.input("vector", at, "object")?
+    let size = g.map_range(0.52, 0.72, 0.0, 0.2, true)?.input("value", cloud, "fac")?
+    let gap = g.math("SUBTRACT")?.input("Value", size, "result")?.input("Value_001", cell, "distance")?
+    let pore = g.map_range(0.0, 0.08, 0.0, 1.0, true)?.input("value", gap, "value")?
+    let height = g.math("MULTIPLY_ADD")?.input("Value", pore, "result")?.float("Value_001", -0.6)?.input("Value_002", grain, "fac")?
+    let worn = g.bevel_node(0.03, 8)?
+    let bump = g.bump(0.45, 0.025)?.input("height", height, "value")?.input("normal", worn, "normal")?
+    let _ = g.bsdf().input("base_color", ramp, "color")?.input("normal", bump, "normal")?.float("roughness", 0.92)?.float("specular_ior_level", 0.25)?
+    g.mat
+}
+
+priv fn lattice(x: f32, y: f32, z: f32) -> f32 {
+    let v = (x * 127.1 + y * 311.7 + z * 74.7).sin() * 43758.547
+    v - v.floor()
+}
+
+priv fn lumps(p: [f32; 3]) -> f32 {
+    let base: [f32; 3] = [p[0].floor(), p[1].floor(), p[2].floor()]
+    let total: f32 = 0.0
+    for corner in 0u32..8u32 {
+        let step: [f32; 3] = [(corner % 2u32).to_f32(), (corner / 2u32 % 2u32).to_f32(), (corner / 4u32).to_f32()]
+        let weight: f32 = 1.0
+        for axis in 0u64..3u64 {
+            let t = p[axis] - base[axis]
+            let ease = t * t * (3.0 - 2.0 * t)
+            weight = weight * (if step[axis] > 0.5 { ease } else { 1.0 - ease })
+        }
+        total = total + weight * lattice(base[0] + step[0], base[1] + step[1], base[2] + step[2])
+    }
+    total
+}
+
+priv fn block(s: baku.Scene, name: str, size: [f32; 3], at: [f32; 3], mat: baku.Mat) needs { baku.Baku } fails { baku.BaError } {
+    let rough = s.rounded_box("$name cast", size[0], size[1], size[2], 0.03, 4)?.remesh(0.011)?
+    let m = rough.read_evaluated_mesh()?
+    let points: Vec<u32> = []
+    for corner in m.triangles { points.push(m.corner_points[corner.to_u64()]) }
+    let positions: Vec<f32> = []
+    for i in 0u64..(m.positions.len() / 3u64) {
+        let p: [f32; 3] = [m.positions[i * 3u64], m.positions[i * 3u64 + 1u64], m.positions[i * 3u64 + 2u64]]
+        let near: [f32; 3] = [0.0, 0.0, 0.0]
+        for axis in 0u64..3u64 { near[axis] = (1.0 - (size[axis] * 0.5 - p[axis].abs()) / 0.075).max(0.0).min(1.0) }
+        let edge = (near[0] * near[1]).max(near[1] * near[2]).max(near[2] * near[0])
+        let x = p[0] + at[0] * 3.0
+        let q: [f32; 3] = [0.64 * x + 0.77 * p[1], 0.48 * p[2] - 0.67 * x + 0.56 * p[1], 0.86 * p[2] + 0.38 * x - 0.32 * p[1]]
+        let chip = (lumps([q[0] * 5.3, q[1] * 5.3, q[2] * 5.3]) + 0.4 * lumps([q[0] * 17.0, q[1] * 17.0, q[2] * 17.0]) - 0.74).max(0.0)
+        let cut = edge * (0.008 + 0.13 * chip)
+        for axis in 0u64..3u64 {
+            let side: f32 = if p[axis] > 0.0 { 1.0 } else { -1.0 }
+            positions.push(p[axis] - side * near[axis] * cut)
+        }
+    }
+    let _ = s.mesh(name, positions, points)?.smooth(40.0)?.at(at[0], at[1], at[2])?.mat(mat)?
+    rough.delete()?
+}
+
+priv fn climber(s: baku.Scene, body: baku.Obj, eyes: baku.Obj, skin: Skin, name: str, clip: u32, frame: u32, x: f32, z: f32) needs { baku.Baku } fails { baku.BaError } {
+    s.frame(clip + frame % CYCLE)?
+    freeze(s, body, "Body $name", x, z, skin.blood)?
+    freeze(s, eyes, "Eyes $name", x, z, skin.eye)?
+}
+
+priv fn climb(s: baku.Scene, shot: str, offset: u32) needs { baku.Baku } fails { baku.BaError } {
+    let actor = s.import_blend("build/droplet-film.blend")?
+    let body = actor.part("Body")?
+    let eyes = actor.part("Eyes")?
+    let skin = skins(s)?
+    let plaster = chalk(s)?
+    if shot == "climb_hero" {
+        climber(s, body, eyes, skin, "0", CLIMB_RIGHT, offset, 0.0, 0.62)?
+        block(s, "Block", [0.72, 1.0, 1.42], [0.36, 0.14, 0.7], plaster)?
+    } else {
+        for i in 0u32..4u32 {
+            let x = (i.to_f32() - 1.5) * 2.2
+            let frame = i * 4u32
+            climber(s, body, eyes, skin, "right $i", CLIMB_RIGHT, frame + offset, x - 0.25, 0.42 + frame.to_f32() * CLIMB_SPEED)?
+            climber(s, body, eyes, skin, "left $i", CLIMB_LEFT, frame + 2u32 + offset, x + 0.25, 0.42 + (frame + 2u32).to_f32() * CLIMB_SPEED)?
+            block(s, "Block $i", [0.5, 0.62, 1.7], [x, 0.06, 0.83], plaster)?
+        }
+    }
+    body.hide()?
+    eyes.hide()?
+    room(s)?
+    let _ = s.light(baku.area(420.0, 5.0).at(-3.5, -7.0, 5.0).look_at(0.0, 0.0, 0.7).temperature(5600.0))?.hide_from_camera()?.ray_visibility(50u32)?
+    let camera = if shot == "climb_hero" {
+        baku.camera(85.0).at(-1.75, -4.45, 1.5).look_at(-0.02, 0.0, 0.76)
+    } else {
+        baku.camera(200.0).at(0.0, -49.0, 4.6).look_at(0.0, 0.0, 0.86)
+    }
+    s.shot(baku.Shot { frame: 0, name: shot.clone(), camera })?
 }
 
 priv fn room(s: baku.Scene) needs { baku.Baku } fails { baku.BaError } {
@@ -32,6 +136,7 @@ priv fn room(s: baku.Scene) needs { baku.Baku } fails { baku.BaError } {
 
 pub fn run(s: baku.Scene) needs { baku.Baku } fails { baku.BaError } {
     let shot = baku.arg_str("shot", "strip")
+    if shot == "climb_hero" || shot == "climb_strip" { return climb(s, shot, baku.arg_u32("frame", if shot == "climb_hero" { 9u32 } else { 0u32 }))? }
     let actor = s.import_blend("build/droplet-film.blend")?
     let body = actor.part("Body")?
     let eyes = actor.part("Eyes")?
