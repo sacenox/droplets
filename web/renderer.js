@@ -1,7 +1,8 @@
 import * as shaders from './shaders.js';
-import { HEADER_FLOATS, MODEL_FLOATS, ROW_FLOATS, STAGE_FLOATS } from './engine.js';
+import { BURST_FLOATS, HEADER_FLOATS, MODEL_FLOATS, ROW_FLOATS, STAGE_FLOATS } from './engine.js';
 
 const SHADOW_SIZE = 2048;
+const MAX_GLOWS = 6;
 
 function buildProgram(gl, name) {
   const program = gl.createProgram();
@@ -36,10 +37,12 @@ function uploadMesh(gl, { vertices, indices }, stride, sizes) {
 export function createRenderer(canvas, engine) {
   const gl = canvas.getContext('webgl2', { antialias: true });
   if (!gl) throw new Error('This browser offers no WebGL2. Open the game in a current Chrome, Firefox, or Safari.');
-  const programs = Object.fromEntries(['dropletShadow', 'stageShadow', 'droplet', 'stage', 'bubble'].map(name => [name, buildProgram(gl, name)]));
-  const model = uploadMesh(gl, engine.model, MODEL_FLOATS, [3, 3, 3, 4, 4, 1]);
+  const programs = Object.fromEntries(['dropletShadow', 'stageShadow', 'droplet', 'stage', 'bubble', 'burst'].map(name => [name, buildProgram(gl, name)]));
+  const model = uploadMesh(gl, engine.model, MODEL_FLOATS, [3, 3, 3, 3, 4, 4, 1]);
   const stage = uploadMesh(gl, engine.stage, STAGE_FLOATS, [3, 3]);
   const bubble = uploadMesh(gl, engine.bubble, STAGE_FLOATS, [3, 3]);
+  const burst = uploadMesh(gl, engine.burst, BURST_FLOATS, [3, 3, 3, 1]);
+  const glows = new Float32Array(MAX_GLOWS * 4);
 
   const poses = gl.createTexture();
   gl.bindTexture(gl.TEXTURE_2D, poses);
@@ -58,6 +61,25 @@ export function createRenderer(canvas, engine) {
   gl.bindFramebuffer(gl.FRAMEBUFFER, shadowTarget);
   gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, shadows, 0);
 
+  function collectGlows(numbers, rows) {
+    glows.fill(0);
+    let slot = 0;
+    for (let i = 0; i < rows && slot < MAX_GLOWS; i++) {
+      const row = HEADER_FLOATS + i * ROW_FLOATS;
+      const shell = numbers[row + 1];
+      const swell = numbers[row + 3];
+      let strength = 0;
+      if (swell > 0.02) strength = swell;
+      else if (shell < 0 && -shell < 0.35) strength = (1 + shell / 0.35) * 1.45;
+      if (strength <= 0) continue;
+      glows[slot * 4] = numbers[row + 7];
+      glows[slot * 4 + 1] = numbers[row + 11] + 0.52;
+      glows[slot * 4 + 2] = numbers[row + 15];
+      glows[slot * 4 + 3] = strength;
+      slot++;
+    }
+  }
+
   function use(name, numbers) {
     const { program, at } = programs[name];
     gl.useProgram(program);
@@ -67,6 +89,8 @@ export function createRenderer(canvas, engine) {
     gl.uniform3fv(at('lamp'), numbers.subarray(36, 39));
     gl.uniform1i(at('poses'), 0);
     gl.uniform1i(at('shadows'), 1);
+    const glowsAt = at('glows');
+    if (glowsAt) gl.uniform4fv(glowsAt, glows);
   }
 
   function drawScene(stageProgram, dropletProgram, numbers, rows) {
@@ -77,6 +101,12 @@ export function createRenderer(canvas, engine) {
     use(dropletProgram, numbers);
     gl.bindVertexArray(model.array);
     gl.drawElementsInstanced(gl.TRIANGLES, model.count, gl.UNSIGNED_INT, 0, rows);
+  }
+
+  function drawBursts(numbers, rows) {
+    use('burst', numbers);
+    gl.bindVertexArray(burst.array);
+    gl.drawElementsInstanced(gl.TRIANGLES, burst.count, gl.UNSIGNED_INT, 0, rows);
   }
 
   function drawBubbles(numbers, rows) {
@@ -98,6 +128,7 @@ export function createRenderer(canvas, engine) {
   gl.clearColor(0.03, 0.04, 0.06, 1);
 
   return function draw({ rows, numbers }) {
+    collectGlows(numbers, rows);
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, poses);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, ROW_FLOATS / 4, rows, 0, gl.RGBA, gl.FLOAT, numbers.subarray(HEADER_FLOATS));
@@ -110,6 +141,7 @@ export function createRenderer(canvas, engine) {
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     gl.viewport(0, 0, canvas.width, canvas.height);
     drawScene('stage', 'droplet', numbers, rows);
+    drawBursts(numbers, rows);
     drawBubbles(numbers, rows);
   };
 }

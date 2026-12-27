@@ -42,6 +42,11 @@ pub fn bubble_mesh(mut vertices: [f32], mut indices: [u32]) -> u32 {
     write_bubble(mut vertices, mut indices).indices.to_u32()
 }
 
+@export("droplets_burst")
+pub fn burst_mesh(mut vertices: [f32], mut indices: [u32]) -> u32 {
+    write_burst(mut vertices, mut indices).indices.to_u32()
+}
+
 @export("droplets_advance")
 pub fn advance(mut game: Game) { game.advance() }
 

@@ -4,8 +4,9 @@ const STAGE_VERTICES = 1024;
 const STAGE_INDICES = 4096;
 const PROBLEM_BYTES = 512;
 
-export const MODEL_FLOATS = 18;
+export const MODEL_FLOATS = 21;
 export const STAGE_FLOATS = 6;
+export const BURST_FLOATS = 10;
 export const HEADER_FLOATS = 40;
 export const ROW_FLOATS = 88;
 export const STEP_SECONDS = 1 / 60;
@@ -58,6 +59,7 @@ export async function loadEngine(count) {
     model: mesh(MODEL_VERTICES * MODEL_FLOATS, MODEL_INDICES, (...room) => blood.droplets_model(model, modelSize, ...room, problem, PROBLEM_BYTES)),
     stage: mesh(STAGE_VERTICES * STAGE_FLOATS, STAGE_INDICES, (...room) => blood.droplets_stage(...room)),
     bubble: mesh(STAGE_VERTICES * STAGE_FLOATS, STAGE_INDICES, (...room) => blood.droplets_bubble(...room)),
+    burst: mesh(STAGE_VERTICES * BURST_FLOATS, STAGE_INDICES, (...room) => blood.droplets_burst(...room)),
     advance: () => blood.droplets_advance(game),
     frame(aspect, view, ahead) {
       const rows = blood.droplets_frame(game, aspect, view.x, view.y, view.z, view.yaw, view.pitch, view.height, ahead, frame, frameFloats);

@@ -18,13 +18,15 @@ const POSE = `${JOINT_FETCH}
 layout(location=0) in vec3 position;
 layout(location=1) in vec3 normal;
 layout(location=2) in vec3 squash;
-layout(location=3) in vec4 joints;
-layout(location=4) in vec4 weights;
-layout(location=5) in float eye;
+layout(location=3) in vec3 swell;
+layout(location=4) in vec4 joints;
+layout(location=5) in vec4 weights;
+layout(location=6) in float eye;
 mat4x3 skin() {
   return joint(joints.x) * weights.x + joint(joints.y) * weights.y + joint(joints.z) * weights.z + joint(joints.w) * weights.w;
 }
-vec3 shaped() { return position + squash * texelFetch(poses, ivec2(0, gl_InstanceID), 0).x; }
+vec4 meta() { return texelFetch(poses, ivec2(0, gl_InstanceID), 0); }
+vec3 shaped(vec4 m) { return position + squash * m.x + swell * m.w; }
 `;
 
 const ROOM = `
@@ -60,7 +62,7 @@ float lit(vec3 world, vec3 n) {
 `;
 
 export const dropletShadow = {
-  vertex: `${HEAD}${POSE}uniform mat4 lampView; void main() { gl_Position = lampView * vec4(skin() * vec4(shaped(), 1.0), 1.0); }`,
+  vertex: `${HEAD}${POSE}uniform mat4 lampView; void main() { vec4 m = meta(); if (m.y < 0.0) { gl_Position = vec4(0.0, 0.0, 2.0, 1.0); return; } gl_Position = lampView * vec4(skin() * vec4(shaped(m), 1.0), 1.0); }`,
   fragment: `${HEAD}void main() {}`,
 };
 
@@ -76,14 +78,21 @@ out vec3 world;
 out vec3 facing;
 out float girth;
 out float isEye;
+out float heat;
 void main() {
-  mat4x3 m = skin();
-  vec3 p = shaped();
-  world = m * vec4(p, 1.0);
-  facing = mat3(m) * normal;
+  vec4 m = meta();
+  if (m.y < 0.0) {
+    gl_Position = vec4(0.0, 0.0, 2.0, 1.0);
+    return;
+  }
+  mat4x3 skinMatrix = skin();
+  vec3 p = shaped(m);
+  world = skinMatrix * vec4(p, 1.0);
+  facing = mat3(skinMatrix) * normal;
   float leg = 1.0 - smoothstep(0.10, 0.22, p.y);
   girth = mix(length(p.xz), 0.07, leg);
   isEye = eye;
+  heat = clamp(m.w, 0.0, 1.2);
   gl_Position = view * vec4(world, 1.0);
 }`,
   fragment: `${HEAD}${ROOM}${SHADOW}
@@ -92,6 +101,7 @@ in vec3 world;
 in vec3 facing;
 in float girth;
 in float isEye;
+in float heat;
 out vec4 color;
 void main() {
   vec3 n = normalize(facing);
@@ -104,16 +114,73 @@ void main() {
     color = vec4(display(vec3(0.004) + shine * (0.03 + fresnel)), 1.0);
     return;
   }
+  float glow = clamp(heat, 0.0, 1.0);
+  float pulse = max(heat - 0.96, 0.0) * 3.0;
   vec3 through = refract(-v, n, 1.0 / 1.36);
   float depth = 0.045 + 2.0 * girth * straight;
-  vec3 absorb = vec3(5.2, 30.0, 25.0);
+  vec3 absorb = vec3(mix(5.2, 2.05, glow), mix(30.0, 28.0, glow), mix(25.0, 24.0, glow));
   float floorGlow = smoothstep(0.25, -0.75, through.y);
   vec3 behind = PLASTER * mix(vec3(0.55, 0.58, 0.62), LAMP_COLOR * 0.42, 0.35 + 0.65 * floorGlow);
   vec3 clear = behind * exp(-absorb * depth);
   float focus = pow(clamp(dot(-lamp, n) * 0.5 + 0.5, 0.0, 1.0), 3.0) * light;
-  vec3 glow = LAMP_COLOR * vec3(0.15, 0.002, 0.004) * focus * exp(-absorb.x * depth * 0.5);
+  vec3 caustics = LAMP_COLOR * vec3(0.15, 0.002, 0.004) * focus * exp(-absorb.x * depth * 0.5);
   vec3 cloudy = vec3(0.026, 0.0003, 0.0010) * (LAMP_COLOR * light * clamp(dot(n, lamp) * 0.6 + 0.4, 0.0, 1.0) + 0.35);
-  color = vec4(display((clear * 0.8 + glow + cloudy) * (1.0 - fresnel) + shine * fresnel), 1.0);
+  float shade = 0.52 + 0.48 * clamp(dot(n, lamp) * 0.5 + 0.5, 0.0, 1.0);
+  float core = pow(straight, 1.45);
+  vec3 furnace = vec3(0.78, 0.002, 0.007) * glow * shade * (0.14 + 0.86 * core + 0.24 * pulse);
+  color = vec4(display((clear * 0.8 + caustics + cloudy + furnace) * (1.0 - fresnel) + shine * fresnel), 1.0);
+}`,
+};
+
+export const burst = {
+  vertex: `${HEAD}${JOINT_FETCH}
+layout(location=0) in vec3 position;
+layout(location=1) in vec3 normal;
+layout(location=2) in vec3 velocity;
+layout(location=3) in float radius;
+uniform mat4 view;
+out vec3 world;
+out vec3 facing;
+out float heat;
+void main() {
+  vec4 m = texelFetch(poses, ivec2(0, gl_InstanceID), 0);
+  if (m.y >= 0.0) {
+    gl_Position = vec4(0.0, 0.0, 2.0, 1.0);
+    return;
+  }
+  float t = -m.y;
+  if (t >= 0.92) {
+    gl_Position = vec4(0.0, 0.0, 2.0, 1.0);
+    return;
+  }
+  vec3 origin = joint(0.0) * vec4(0.0, 0.0, 0.0, 1.0);
+  float scale = radius * (1.0 - smoothstep(0.56, 0.92, t));
+  vec3 start = normalize(velocity) * 0.26;
+  vec3 pos = origin + vec3(0.0, 0.52, 0.0) + start + velocity * t + vec3(0.0, -5.2 * t * t, 0.0);
+  float floorY = origin.y + scale * 0.45;
+  float hit = step(pos.y, floorY);
+  pos.y = max(pos.y, floorY);
+  vec3 stretch = mix(vec3(1.0), vec3(1.35, 0.45, 1.35), hit);
+  world = pos + position * stretch * scale;
+  facing = normalize(normal / stretch);
+  heat = 1.0 - smoothstep(0.12, 0.80, t);
+  gl_Position = view * vec4(world, 1.0);
+}`,
+  fragment: `${HEAD}${ROOM}
+uniform vec3 camera;
+in vec3 world;
+in vec3 facing;
+in float heat;
+out vec4 color;
+void main() {
+  vec3 n = normalize(facing);
+  vec3 v = normalize(camera - world);
+  float straight = clamp(dot(n, v), 0.0, 1.0);
+  float fresnel = 0.024 + 0.976 * pow(1.0 - straight, 5.0);
+  vec3 shine = room(reflect(-v, n));
+  float sun = clamp(dot(n, lamp) * 0.5 + 0.5, 0.0, 1.0);
+  vec3 core = vec3(0.32, 0.002, 0.006) * (0.45 + 0.85 * sun) + vec3(0.76, 0.003, 0.009) * heat * (0.25 + 0.75 * pow(straight, 1.3));
+  color = vec4(display(core * (1.0 - fresnel) + shine * fresnel), 1.0);
 }`,
 };
 
@@ -179,6 +246,7 @@ out vec3 world;
 out vec3 facing;
 void main() { world = position; facing = normal; gl_Position = view * vec4(position, 1.0); }`,
   fragment: `${HEAD}${ROOM}${SHADOW}
+uniform vec4 glows[6];
 in vec3 world;
 in vec3 facing;
 out vec4 color;
@@ -197,6 +265,15 @@ void main() {
   vec3 plaster = PLASTER * (0.90 + 0.16 * rough);
   float sun = max(dot(n, lamp), 0.0) * lit(world, n);
   vec3 sky = mix(vec3(0.20, 0.185, 0.165), vec3(0.17, 0.20, 0.26), n.y * 0.5 + 0.5);
-  color = vec4(display(plaster * (LAMP_COLOR * 0.36 * sun + sky)), 1.0);
+  vec3 ember = vec3(0.0);
+  for (int i = 0; i < 6; i++) {
+    float strength = glows[i].w;
+    if (strength <= 0.0) continue;
+    vec3 delta = glows[i].xyz - world;
+    float d2 = dot(delta, delta);
+    float side = max(dot(n, normalize(delta)), 0.0);
+    ember += vec3(1.0, 0.045, 0.038) * strength * (0.58 * side / (0.28 + d2 * 1.45));
+  }
+  color = vec4(display(plaster * (LAMP_COLOR * 0.36 * sun + sky + ember)), 1.0);
 }`,
 };

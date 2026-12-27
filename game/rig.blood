@@ -14,7 +14,7 @@ pub struct Joint { pub parent: u64, pub unbind: Affine }
 pub struct Key { pub turn: Quat, pub offset: Vec3 }
 
 @repr(C)
-pub struct Clip { pub keys: [Key; 119], pub squash: [f32; 17] }
+pub struct Clip { pub keys: [Key; 119], pub squash: [f32; 17], pub swell: [f32; 17] }
 
 @repr(C)
 pub struct Rig {
@@ -25,9 +25,10 @@ pub struct Rig {
     pub climb_left: Clip
     pub float_right: Clip
     pub float_left: Clip
+    pub bomb: Clip
 }
 
-pub struct Pose { pub joints: [Affine; 7], pub squash: f32 }
+pub struct Pose { pub joints: [Affine; 7], pub squash: f32, pub swell: f32 }
 
 priv const STILL: Key = Key { turn: NO_TURN, offset: ZERO }
 priv const IDENTITY: Affine = Affine {
@@ -51,7 +52,7 @@ priv fn moment(times: Accessor, bytes: [u8], time: f32) -> Moment {
 }
 
 priv fn read_clip(glb: Glb, bytes: [u8], doc: std.json.Cursor, name: str, joint_of: [u64], body: u64) -> Clip fails { ModelError, std.json.Bad } {
-    let clip = Clip { keys: [STILL; 119], squash: [0.0; 17] }
+    let clip = Clip { keys: [STILL; 119], squash: [0.0; 17], swell: [0.0; 17] }
     let tracks: u64 = 0
     let animations = doc.field("animations")?
     while animations.next_elem()? is .Some(animation) {
@@ -64,11 +65,16 @@ priv fn read_clip(glb: Glb, bytes: [u8], doc: std.json.Cursor, name: str, joint_
             let node = channel.field("target")?.field("node")?.as_u64()?
             let path = channel.field("target")?.field("path")?.as_str()?
             let joint = joint_of[node]
+            let morphs = if times.count > 0 { values.count / times.count } else { 1 }
             for k in 0..KEYS {
                 let m = moment(times, bytes, CLIP_SECONDS * k.to_f32() / (KEYS - 1).to_f32())
                 if path == "weights" && node == body {
-                    let from = values.real(bytes, m.before, 0)
-                    clip.squash[k] = from + (values.real(bytes, m.after, 0) - from) * m.blend
+                    let from = values.real(bytes, m.before * morphs, 0)
+                    clip.squash[k] = from + (values.real(bytes, m.after * morphs, 0) - from) * m.blend
+                    if morphs > 1 {
+                        let swell_from = values.real(bytes, m.before * morphs + 1, 0)
+                        clip.swell[k] = swell_from + (values.real(bytes, m.after * morphs + 1, 0) - swell_from) * m.blend
+                    }
                 } else if path == "rotation" && joint < JOINTS {
                     clip.keys[k * JOINTS + joint].turn = values.quat(bytes, m.before).mix(values.quat(bytes, m.after), m.blend)
                 } else if path == "translation" && joint < JOINTS {
@@ -133,6 +139,7 @@ pub fn Rig.read(bytes: [u8]) -> Rig fails { ModelError, std.json.Bad } {
         climb_left: read_clip(glb, bytes, doc, "climb.left", joint_of, body)?
         float_right: read_clip(glb, bytes, doc, "float.right", joint_of, body)?
         float_left: read_clip(glb, bytes, doc, "float.left", joint_of, body)?
+        bomb: read_clip(glb, bytes, doc, "bomb", joint_of, body)?
     }
 }
 
@@ -151,5 +158,10 @@ pub fn Rig.pose(rig: Rig, clip: Clip, phase: f32, place: Vec3) -> Pose {
         skin[j] = world[j].after(rig.joints[j].unbind)
     }
     let from = clip.squash[before]
-    Pose { joints: skin, squash: from + (clip.squash[before + 1] - from) * blend }
+    let swell_from = clip.swell[before]
+    Pose {
+        joints: skin
+        squash: from + (clip.squash[before + 1] - from) * blend
+        swell: swell_from + (clip.swell[before + 1] - swell_from) * blend
+    }
 }

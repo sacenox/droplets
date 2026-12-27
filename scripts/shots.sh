@@ -15,7 +15,7 @@ shot() {
 }
 trap 'tab close >/dev/null' EXIT
 shot game "" 1280 720
-shot close "?height=6&count=22" 1280 720
+shot close "?height=6&count=24" 1280 720
 shot phone "" 844 390
 tab set viewport 1280 720 >/dev/null
 tab open "http://127.0.0.1:4188/?count=100" >/dev/null

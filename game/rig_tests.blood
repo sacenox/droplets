@@ -91,6 +91,21 @@ test "floaters stay inside their bubbles in both directions" {
     }
 }
 
+test "bomber swells from rest to full pressure on planted feet" {
+    provide { std.sys.Host } {
+        let rig = Rig.read(std.sys.Fs.read("../web/models/droplet.glb")?)?
+        let start = rig.pose(rig.bomb, 0.0, ZERO)
+        let peak = rig.pose(rig.bomb, 0.75, ZERO)
+        assert start.swell < 0.05
+        assert peak.swell > 0.95
+        assert rig.pose(rig.walk_right, 0.5, ZERO).swell == 0.0
+        let left_start = start.joints[LEFT_FOOT].origin
+        let left_peak = peak.joints[LEFT_FOOT].origin
+        let shift = left_peak.minus(left_start)
+        assert std.f32.sqrt(shift.dot(shift)) < 0.005
+    }
+}
+
 priv fn tip_lean(rig: Rig, clip: Clip) -> f32 {
     let total: f32 = 0.0
     for step in 0..STEPS_PER_CYCLE {

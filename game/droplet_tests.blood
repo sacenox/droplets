@@ -1,14 +1,18 @@
 namespace droplets
 
 test "a full cycle returns to the same pose" {
-    let d = Droplet.spread(0, 22)
+    let d = Droplet.spread(0, 24)
     let start = d.step
     for _ in 0..STEPS_PER_CYCLE { d.advance() }
     assert d.step == start
-    let f = Droplet.spread(climber_count(22), 22)
+    let f = Droplet.spread(climber_count(24), 24)
     let float_start = f.step
     for _ in 0..FLOAT_STEPS_PER_CYCLE { f.advance() }
     assert f.step == float_start
+    let b = Droplet.spread(climber_count(24) + floater_count(24), 24)
+    let bomb_start = b.step
+    for _ in 0..BOMB_STEPS_PER_CYCLE { b.advance() }
+    assert b.step == bomb_start
 }
 
 test "walkers wrap at both ends of the lane" {
@@ -33,14 +37,27 @@ test "floaters drift downward and wrap back to the top" {
     assert f.bubble() > 0.7
 }
 
-test "spread places climbers, floaters, and walkers for default count" {
-    assert climber_count(22) == 6
-    assert floater_count(22) == 6
+test "bombers stay put, swell, burst, and restart" {
+    let b = Droplet { action: Action.Bomb { x: BOMB_X[0], floor: BOMB_FLOOR }, heading: Heading.Right, step: BOMB_SWELL_STEPS - 1 }
+    assert b.burst(0.0) == 0.0
+    b.advance()
+    assert b.action is Action.Bomb { x: bx, floor: bf } && bx == BOMB_X[0] && bf == BOMB_FLOOR
+    assert b.burst(0.0) > 0.0
+    for _ in 0..BOMB_BURST_STEPS { b.advance() }
+    assert b.step == 0
+    assert b.burst(0.0) == 0.0
+}
+
+test "spread places climbers, floaters, bombers, and walkers for default count" {
+    assert climber_count(24) == 6
+    assert floater_count(24) == 6
+    assert bomber_count(24) == 4
     let climbers: i32 = 0
     let floaters: i32 = 0
+    let bombers: i32 = 0
     let walkers: i32 = 0
-    for i in 0..22 {
-        let d = Droplet.spread(i.to_i32(), 22)
+    for i in 0..24 {
+        let d = Droplet.spread(i.to_i32(), 24)
         match d.action {
             Action.Climb { wall, y } => {
                 assert y >= CLIMB_LOW && y < CLIMB_HIGH
@@ -54,6 +71,12 @@ test "spread places climbers, floaters, and walkers for default count" {
                 assert d.bubble() == BUBBLE_RADIUS
                 floaters += 1
             }
+            Action.Bomb { x, floor } => {
+                assert floor == BOMB_FLOOR
+                assert x >= BOMB_X[0]
+                assert d.bubble() == 0.0
+                bombers += 1
+            }
             Action.Walk { x, .. } => {
                 assert x >= WALK_LEFT_END && x <= WALK_RIGHT_END
                 assert d.bubble() == 0.0
@@ -63,5 +86,6 @@ test "spread places climbers, floaters, and walkers for default count" {
     }
     assert climbers == 6
     assert floaters == 6
-    assert walkers == 10
+    assert bombers == 4
+    assert walkers == 8
 }

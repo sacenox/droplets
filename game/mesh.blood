@@ -1,9 +1,13 @@
 namespace droplets
 
-pub const MODEL_FLOATS: u64 = 18
+pub const MODEL_FLOATS: u64 = 21
 pub const STAGE_FLOATS: u64 = 6
+pub const BURST_FLOATS: u64 = 10
 priv const BUBBLE_RINGS: u64 = 20
 priv const BUBBLE_SEGMENTS: u64 = 32
+priv const BURST_BEADS: u64 = 16
+priv const BURST_RINGS: u64 = 5
+priv const BURST_SEGMENTS: u64 = 8
 priv const PI: f32 = 3.1415927
 
 @derive(Copy)
@@ -27,6 +31,7 @@ pub fn write_model(bytes: [u8], mut vertices: [f32], mut indices: [u32]) -> Mesh
         let joint = glb.accessor(doc, attributes.field("JOINTS_0")?.as_u64()?)?
         let weight = glb.accessor(doc, attributes.field("WEIGHTS_0")?.as_u64()?)?
         let squash = glb.accessor(doc, primitive.field("targets")?.index(0)?.field("POSITION")?.as_u64()?)?
+        let swell = glb.accessor(doc, primitive.field("targets")?.index(1)?.field("POSITION")?.as_u64()?)?
         let index = glb.accessor(doc, primitive.field("indices")?.as_u64()?)?
         let material = doc.field("materials")?.index(primitive.field("material")?.as_u64()?)?.field("name")?.as_str()?
         let is_eye: f32 = if material == "Eye" { 1.0 } else { 0.0 }
@@ -38,11 +43,12 @@ pub fn write_model(bytes: [u8], mut vertices: [f32], mut indices: [u32]) -> Mesh
             put(mut vertices, at, position.vec3(bytes, i))
             put(mut vertices, at + 3, normal.vec3(bytes, i))
             put(mut vertices, at + 6, squash.vec3(bytes, i))
+            put(mut vertices, at + 9, swell.vec3(bytes, i))
             for k in 0..4 {
-                vertices[at + 9 + k] = joint.whole(bytes, i, k).to_f32()
-                vertices[at + 13 + k] = weight.real(bytes, i, k)
+                vertices[at + 12 + k] = joint.whole(bytes, i, k).to_f32()
+                vertices[at + 16 + k] = weight.real(bytes, i, k)
             }
-            vertices[at + 17] = is_eye
+            vertices[at + 20] = is_eye
         }
         for i in 0..index.count { indices[size.indices + i] = index.whole(bytes, i, 0) + size.vertices.to_u32() }
         size = MeshSize { vertices: size.vertices + position.count, indices: size.indices + index.count }
@@ -119,6 +125,51 @@ pub fn write_bubble(mut vertices: [f32], mut indices: [u32]) -> MeshSize {
             indices[idx + 4] = b + 1
             indices[idx + 5] = b
             idx += 6
+        }
+    }
+    MeshSize { vertices: v, indices: idx }
+}
+
+pub fn write_burst(mut vertices: [f32], mut indices: [u32]) -> MeshSize {
+    let v: u64 = 0
+    let idx: u64 = 0
+    let stride = BURST_SEGMENTS + 1
+    for bead in 0..BURST_BEADS {
+        let f = bead.to_f32()
+        let azimuth = f * 2.3999632 + 0.35
+        let elev = -0.15 + 1.15 * ((bead * 7 + 3) % 16).to_f32() / 15.0
+        let speed = 1.65 + 1.55 * ((bead * 11 + 5) % 16).to_f32() / 15.0
+        let horiz = speed * std.f32.cos(elev)
+        let vel = vec3(horiz * std.f32.cos(azimuth), 0.95 + speed * std.f32.sin(elev), horiz * std.f32.sin(azimuth) * 0.45)
+        let radius = 0.044 + 0.048 * ((bead * 5 + 1) % 16).to_f32() / 15.0
+        let base = v
+        for ring in 0..=BURST_RINGS {
+            let phi = PI * ring.to_f32() / BURST_RINGS.to_f32()
+            let sp = std.f32.sin(phi)
+            let cp = std.f32.cos(phi)
+            for seg in 0..=BURST_SEGMENTS {
+                let theta = 2.0 * PI * seg.to_f32() / BURST_SEGMENTS.to_f32()
+                let p = vec3(sp * std.f32.cos(theta), cp, sp * std.f32.sin(theta))
+                let at = v * BURST_FLOATS
+                put(mut vertices, at, p)
+                put(mut vertices, at + 3, p)
+                put(mut vertices, at + 6, vel)
+                vertices[at + 9] = radius
+                v += 1
+            }
+        }
+        for ring in 0..BURST_RINGS {
+            for seg in 0..BURST_SEGMENTS {
+                let a = (base + ring * stride + seg).to_u32()
+                let b = a + stride.to_u32()
+                indices[idx] = a
+                indices[idx + 1] = a + 1
+                indices[idx + 2] = b
+                indices[idx + 3] = a + 1
+                indices[idx + 4] = b + 1
+                indices[idx + 5] = b
+                idx += 6
+            }
         }
     }
     MeshSize { vertices: v, indices: idx }
