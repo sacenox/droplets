@@ -35,6 +35,7 @@ const CABINET_X1 = 16.09;
 const CABINET_Y0 = -4.86;
 const CABINET_Y1 = 3.06;
 const DRAWER_NODES = ['DrawerBody', 'DrawerGlass', 'DrawerVialFill', 'DrawerBulb', 'DrawerPlaster'];
+const HERO_OCCLUDED_DRAWERS = new Set([5, 6, 7, 9, 10, 11]);
 const CONSOLE_BUTTONS = ['ButtonPause', 'ButtonNuke', 'ButtonCabinet', 'ButtonFastForward', 'ButtonRestart', 'ButtonAudio'];
 const CONSOLE_PICKABLES = [
   'Ampoule1', 'Ampoule2', 'Ampoule3', 'Ampoule4', 'Ampoule5', 'Ampoule6', 'Ampoule7', 'Ampoule8',
@@ -286,26 +287,43 @@ try {
     }
   }
 
+  let lastVialKey = '';
+  let lastHideDrop = null;
+  let loupeInitialized = false;
+
   function applyProps(dt) {
-    let moving = false;
+    let staticChanged = false;
     const total = Math.max(1, engine.totalToSpawn());
     const vialFill = Math.max(0.08, Math.min(1.0, 0.08 + (engine.savedCount() / total) * 0.92));
-    const vialOffset = [engine.exitX() - VIAL_REST_X, engine.exitY() - VIAL_REST_Y, 0];
-    setNode('ExitVialGlass', vialOffset, null, null);
-    setNode('ExitVialCollar', vialOffset, null, null);
-    setNode('ExitVialFill', vialOffset, null, [1, vialFill, 1]);
-    const drops = byName.get('SpawnerDrop');
-    if (drops) {
-      const hideDrop = cabinetState.active || engine.hasSpawning();
-      for (const d of drops) d.hidden = hideDrop;
+    const exitX = engine.exitX();
+    const exitY = engine.exitY();
+    const vialKey = `${exitX},${exitY},${vialFill}`;
+    if (vialKey !== lastVialKey) {
+      lastVialKey = vialKey;
+      const vialOffset = [exitX - VIAL_REST_X, exitY - VIAL_REST_Y, 0];
+      setNode('ExitVialGlass', vialOffset, null, null);
+      setNode('ExitVialCollar', vialOffset, null, null);
+      setNode('ExitVialFill', vialOffset, null, [1, vialFill, 1]);
+      staticChanged = true;
+    }
+    const hideDrop = cabinetState.active || engine.hasSpawning();
+    if (hideDrop !== lastHideDrop) {
+      lastHideDrop = hideDrop;
+      const drops = byName.get('SpawnerDrop');
+      if (drops) {
+        for (const d of drops) d.hidden = hideDrop;
+      }
+      staticChanged = true;
     }
 
+    const prevX = propState.loupePos[0];
+    const prevY = propState.loupePos[1];
+    const prevMount = propState.mountY;
     const lx = propState.loupePos[0] + (propState.loupeTarget[0] - propState.loupePos[0]) * Math.min(1, dt * 14);
     const ly = propState.loupePos[1] + (propState.loupeTarget[1] - propState.loupePos[1]) * Math.min(1, dt * 14);
     if (Math.hypot(lx - propState.loupeTarget[0], ly - propState.loupeTarget[1]) > 0.002) {
       propState.loupePos[0] = lx;
       propState.loupePos[1] = ly;
-      moving = true;
     } else {
       propState.loupePos[0] = propState.loupeTarget[0];
       propState.loupePos[1] = propState.loupeTarget[1];
@@ -314,39 +332,52 @@ try {
     const nextMountY = propState.mountY + (targetMountY - propState.mountY) * Math.min(1, dt * 12);
     if (Math.abs(nextMountY - targetMountY) > 0.002) {
       propState.mountY = nextMountY;
-      moving = true;
     } else {
       propState.mountY = targetMountY;
     }
-    const dx = propState.loupePos[0] - LOUPE_HINGE[0];
-    const dy = propState.loupePos[1] - propState.mountY;
-    const length = Math.hypot(dx, dy) || 1;
-    const ux = dx / length;
-    const uy = dy / length;
-    const deltaAngle = Math.atan2(dy, dx) - LOUPE_REST_ANGLE;
-    const armRot = quatAxisAngle(0, 0, 1, deltaAngle);
-    const loupeOffset = [propState.loupePos[0] - LOUPE_HERO[0], propState.loupePos[1] - LOUPE_HERO[1], 0];
-    const mountOffsetY = propState.mountY - LOUPE_HINGE[1];
-    const grow = Math.max(0, length - LOUPE_REST_LEN);
-    let slide = Math.min(0, length - LOUPE_SHORTEST);
-    setNode('LoupeMount', [0, mountOffsetY, 0], null, null);
-    setNode('LoupeArmOuter', [ux * slide, mountOffsetY + uy * slide, 0], armRot, null);
-    for (let i = 0; i < LOUPE_STAGES.length; i++) {
-      slide += grow * LOUPE_ROOM[i] / LOUPE_ROOM_TOTAL;
-      setNode(LOUPE_STAGES[i], [ux * slide, mountOffsetY + uy * slide, 0], armRot, null);
+    const loupeMoved = !loupeInitialized
+      || propState.loupePos[0] !== prevX
+      || propState.loupePos[1] !== prevY
+      || propState.mountY !== prevMount;
+    if (loupeMoved) {
+      loupeInitialized = true;
+      const dx = propState.loupePos[0] - LOUPE_HINGE[0];
+      const dy = propState.loupePos[1] - propState.mountY;
+      const length = Math.hypot(dx, dy) || 1;
+      const ux = dx / length;
+      const uy = dy / length;
+      const deltaAngle = Math.atan2(dy, dx) - LOUPE_REST_ANGLE;
+      const armRot = quatAxisAngle(0, 0, 1, deltaAngle);
+      const loupeOffset = [propState.loupePos[0] - LOUPE_HERO[0], propState.loupePos[1] - LOUPE_HERO[1], 0];
+      const mountOffsetY = propState.mountY - LOUPE_HINGE[1];
+      const grow = Math.max(0, length - LOUPE_REST_LEN);
+      let slide = Math.min(0, length - LOUPE_SHORTEST);
+      setNode('LoupeMount', [0, mountOffsetY, 0], null, null);
+      setNode('LoupeArmOuter', [ux * slide, mountOffsetY + uy * slide, 0], armRot, null);
+      for (let i = 0; i < LOUPE_STAGES.length; i++) {
+        slide += grow * LOUPE_ROOM[i] / LOUPE_ROOM_TOTAL;
+        setNode(LOUPE_STAGES[i], [ux * slide, mountOffsetY + uy * slide, 0], armRot, null);
+      }
+      setNode('LoupeRing', loupeOffset, null, null);
+      setNode('LoupeLens', loupeOffset, null, null);
+      setNode('LoupeArmInner', loupeOffset, armRot, null);
     }
-    setNode('LoupeRing', loupeOffset, null, null);
-    setNode('LoupeLens', loupeOffset, null, null);
-    setNode('LoupeArmInner', loupeOffset, armRot, null);
-    return moving;
+    return { loupeMoved, staticChanged };
   }
+
+  let lastCounters = '';
 
   function applyConsole(dt) {
     let moving = false;
-    setNode('CounterMinTens', null, quatAxisAngle(1, 0, 0, Math.floor(consoleState.minRate / 10) * DIGIT_STEP));
-    setNode('CounterMinOnes', null, quatAxisAngle(1, 0, 0, (consoleState.minRate % 10) * DIGIT_STEP));
-    setNode('CounterRateTens', null, quatAxisAngle(1, 0, 0, Math.floor(consoleState.rate / 10) * DIGIT_STEP));
-    setNode('CounterRateOnes', null, quatAxisAngle(1, 0, 0, (consoleState.rate % 10) * DIGIT_STEP));
+    const counters = `${consoleState.minRate},${consoleState.rate}`;
+    if (counters !== lastCounters) {
+      lastCounters = counters;
+      setNode('CounterMinTens', null, quatAxisAngle(1, 0, 0, Math.floor(consoleState.minRate / 10) * DIGIT_STEP));
+      setNode('CounterMinOnes', null, quatAxisAngle(1, 0, 0, (consoleState.minRate % 10) * DIGIT_STEP));
+      setNode('CounterRateTens', null, quatAxisAngle(1, 0, 0, Math.floor(consoleState.rate / 10) * DIGIT_STEP));
+      setNode('CounterRateOnes', null, quatAxisAngle(1, 0, 0, (consoleState.rate % 10) * DIGIT_STEP));
+      moving = true;
+    }
 
     for (const [name, angleKey, targetKey] of [
       ['KnobRateDown', 'knobDownAngle', 'knobDownTarget'],
@@ -420,9 +451,16 @@ try {
     return moving;
   }
 
+  let lastCabinetFocus = null;
+  let lastHeroCull = null;
+
   function applyCabinet(dt) {
     let moving = false;
     const focus = cabinetState.active;
+    const heroCull = !focus && !cameraState.custom;
+    let shadowChanged = focus !== lastCabinetFocus || heroCull !== lastHeroCull;
+    lastCabinetFocus = focus;
+    lastHeroCull = heroCull;
     engine.terrain.hidden = focus;
     engine.droplets.hidden = focus;
     for (const part of foregroundParts) part.hidden = focus;
@@ -437,19 +475,27 @@ try {
       const done = cabinetState.completed.has(n);
       const isOpen = focus && cabinetState.openDrawer === n;
       const slideTarget = isOpen ? 1 : 0;
-      const nextSlide = cabinetState.slides[i] + (slideTarget - cabinetState.slides[i]) * Math.min(1, dt * 10);
+      const prevSlide = cabinetState.slides[i];
+      const nextSlide = prevSlide + (slideTarget - prevSlide) * Math.min(1, dt * 10);
       if (Math.abs(nextSlide - slideTarget) > 0.002) {
         cabinetState.slides[i] = nextSlide;
         moving = true;
       } else {
         cabinetState.slides[i] = slideTarget;
       }
+      if (cabinetState.slides[i] !== prevSlide) shadowChanged = true;
       const dz = cabinetState.slides[i] * CABINET_DRAWER_SLIDE;
       const offset = dz > 0.0005 ? [0, 0, dz] : null;
-      for (const prefix of DRAWER_NODES) setNode(`${prefix}${n}`, offset, null, null);
-      const fills = byName.get(`DrawerVialFill${n}`);
-      if (fills) {
-        for (const f of fills) f.hidden = !done;
+      const occluded = heroCull && HERO_OCCLUDED_DRAWERS.has(n);
+      for (const prefix of DRAWER_NODES) {
+        const nodeName = `${prefix}${n}`;
+        setNode(nodeName, offset, null, null);
+        const list = byName.get(nodeName);
+        if (!list) continue;
+        const hide = occluded
+          || (prefix === 'DrawerVialFill' && !done)
+          || (prefix === 'DrawerBulb' && heroCull);
+        for (const p of list) p.hidden = hide;
       }
       const glowTarget = focus && (done || isOpen) ? (isOpen ? 1.15 : 0.9) : 0;
       const nextGlow = cabinetState.glows[i] + (glowTarget - cabinetState.glows[i]) * Math.min(1, dt * 8);
@@ -478,7 +524,7 @@ try {
       }
     }
     drawerLights.count = lightCount;
-    return moving;
+    return { moving, shadowChanged };
   }
 
   const cameraState = { yaw: 0, pitch: 0.122, zoom: 1, panX: 0, panY: 0, custom: false };
@@ -515,7 +561,7 @@ try {
     if (cabinetState.active === active) return;
     cabinetState.active = active;
     Object.assign(cameraState, { yaw: 0, pitch: 0, zoom: 1, panX: 0, panY: 0, custom: false });
-    draw.invalidateShadows();
+    draw.invalidateStaticShadows();
     dirty = true;
   }
 
@@ -579,7 +625,7 @@ try {
     consoleState.nuked = false;
     consoleState.fastForward = false;
     consoleState.restartPulse = 0.18;
-    draw.invalidateShadows();
+    draw.invalidateStaticShadows();
     dirty = true;
   }
 
@@ -646,7 +692,7 @@ try {
     if (picked) {
       if (picked.startsWith('Ampoule')) {
         consoleState.selected = Number(picked.slice(7));
-        draw.invalidateShadows();
+        draw.invalidateStaticShadows();
         dirty = true;
       } else if (picked === 'KnobRateDown') {
         stepRate(-5);
@@ -675,7 +721,7 @@ try {
     const tankHit = tankHitAt(clientX, clientY);
     if (tankHit && consoleState.selected > 0) {
       if (engine.assignSkill(consoleState.selected, tankHit[0], tankHit[1])) {
-        draw.invalidateShadows();
+        draw.invalidateDynamicShadows();
         dirty = true;
       }
       return;
@@ -755,7 +801,7 @@ try {
     else if (e.key === 'Escape' && cabinetState.active) setCabinetView(false);
     else if (e.key >= '1' && e.key <= '8') {
       consoleState.selected = Number(e.key);
-      draw.invalidateShadows();
+      draw.invalidateStaticShadows();
       dirty = true;
     } else if (e.key === '-' || e.key === '_') {
       stepRate(-5);
@@ -829,25 +875,30 @@ try {
     }
 
     let simMoved = false;
+    let terrainRebuilt = 0;
     if (!consoleState.paused && !cabinetState.active) {
       unspent += dt * (consoleState.fastForward ? 3 : 1);
       while (unspent >= STEP_SECONDS) {
         unspent -= STEP_SECONDS;
-        engine.advance();
+        terrainRebuilt += engine.advance();
         simMoved = true;
       }
       engine.updatePoses(unspent / STEP_SECONDS);
     }
     const crumbsMoving = engine.stepCrumbs(dt);
     const consoleMoved = applyConsole(dt);
-    const propsMoved = applyProps(dt);
-    const cabinetMoved = applyCabinet(dt);
+    const propsStatus = applyProps(dt);
+    const cabinetStatus = applyCabinet(dt);
 
-    if (simMoved || consoleMoved || propsMoved || cabinetMoved) {
-      draw.invalidateShadows();
+    if (terrainRebuilt > 0 || consoleMoved || propsStatus.staticChanged || cabinetStatus.shadowChanged) {
+      draw.invalidateStaticShadows();
       dirty = true;
     }
-    if (crumbsMoving || (!consoleState.paused && engine.droplets.count > 0)) dirty = true;
+    if (simMoved || propsStatus.loupeMoved) {
+      draw.invalidateDynamicShadows();
+      dirty = true;
+    }
+    if (cabinetStatus.moving || crumbsMoving || (!consoleState.paused && engine.droplets.count > 0)) dirty = true;
 
     if (dirty) {
       dirty = false;

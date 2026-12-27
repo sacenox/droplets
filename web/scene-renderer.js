@@ -5,7 +5,7 @@ const SHADOW_SIZE = 2048;
 const MAX_GLOWS = 6;
 const EMPTY_GLOWS = new Float32Array(MAX_GLOWS * 4);
 
-function buildProgram(gl, name) {
+function buildProgram(gl, name, uniformNames = [], samplers = null) {
   const program = gl.createProgram();
   for (const [kind, source] of [[gl.VERTEX_SHADER, shaders[name].vertex], [gl.FRAGMENT_SHADER, shaders[name].fragment]]) {
     const shader = gl.createShader(kind);
@@ -16,14 +16,13 @@ function buildProgram(gl, name) {
   }
   gl.linkProgram(program);
   if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw new Error(`Shader ${name} failed: ${gl.getProgramInfoLog(program)}`);
-  const cache = new Map();
-  return {
-    program,
-    at(uniform) {
-      if (!cache.has(uniform)) cache.set(uniform, gl.getUniformLocation(program, uniform));
-      return cache.get(uniform);
-    },
-  };
+  const loc = {};
+  for (const u of uniformNames) loc[u.replace('[0]', '')] = gl.getUniformLocation(program, u);
+  if (samplers) {
+    gl.useProgram(program);
+    for (const [u, unit] of Object.entries(samplers)) gl.uniform1i(gl.getUniformLocation(program, u), unit);
+  }
+  return { program, loc };
 }
 
 function drawPart(gl, part) {
@@ -52,16 +51,76 @@ function projectUv(viewProj, point) {
 }
 
 export function createRenderer(gl, parts, dynamicTerrain = null, dropletPass = null) {
-  const programs = Object.fromEntries([
-    'backdrop', 'pbrShadow', 'pbr', 'plasterShadow', 'plaster',
-    'dropletShadow', 'droplet', 'burst', 'bubble', 'glass', 'loupeLens', 'present',
-  ].map(name => [name, buildProgram(gl, name)]));
-  const opaque = parts.filter(p => p.material.alphaMode !== 'BLEND');
-  const shadowCasters = opaque.filter(p => p.name !== 'LampBulb' && p.name !== 'CabinetSconceBulb' && !p.name.startsWith('SlotBulb') && !p.name.startsWith('DrawerBulb'));
+  const programs = {
+    backdrop: buildProgram(gl, 'backdrop'),
+    pbrShadow: buildProgram(gl, 'pbrShadow', ['lampView', 'model']),
+    pbr: buildProgram(
+      gl,
+      'pbr',
+      [
+        'view', 'lampView', 'camera', 'slotLightPos', 'slotLightColor', 'cabinetFocus',
+        'drawerLightCount', 'drawerLightPos[0]', 'drawerLightColor[0]', 'model',
+        'baseColorFactor', 'metallicFactor', 'roughnessFactor', 'emissiveFactor', 'normalScale', 'hasNormalMap',
+      ],
+      { baseMap: 0, mrMap: 1, normalMap: 2, emissiveMap: 3, shadows: 4 },
+    ),
+    plasterShadow: buildProgram(gl, 'plasterShadow', ['lampView']),
+    plaster: buildProgram(
+      gl,
+      'plaster',
+      ['view', 'lampView', 'camera', 'slotLightPos', 'slotLightColor', 'cabinetFocus', 'glows[0]'],
+      { shadows: 4 },
+    ),
+    dropletShadow: buildProgram(gl, 'dropletShadow', ['lampView'], { poses: 5 }),
+    droplet: buildProgram(gl, 'droplet', ['view', 'lampView', 'camera'], { shadows: 4, poses: 5 }),
+    burst: buildProgram(gl, 'burst', ['view', 'camera'], { poses: 5 }),
+    bubble: buildProgram(gl, 'bubble', ['view', 'camera'], { poses: 5 }),
+    glass: buildProgram(
+      gl,
+      'glass',
+      ['view', 'camera', 'slotLightPos', 'slotLightColor', 'model', 'baseColorFactor', 'roughnessFactor'],
+      { baseMap: 0 },
+    ),
+    loupeLens: buildProgram(
+      gl,
+      'loupeLens',
+      ['view', 'camera', 'slotLightPos', 'slotLightColor', 'resolution', 'model', 'lensCenterUv', 'roughnessFactor'],
+      { sceneMap: 0, baseMap: 1 },
+    ),
+    present: buildProgram(gl, 'present', [], { sourceMap: 0 }),
+  };
+
+  const materialIds = new Map();
+  let nextMaterialId = 0;
+  for (const part of parts) {
+    if (!materialIds.has(part.material)) materialIds.set(part.material, nextMaterialId++);
+  }
+
+  const opaque = parts
+    .filter(p => p.material.alphaMode !== 'BLEND')
+    .sort((a, b) => {
+      const ds = (a.material.doubleSided ? 1 : 0) - (b.material.doubleSided ? 1 : 0);
+      return ds !== 0 ? ds : materialIds.get(a.material) - materialIds.get(b.material);
+    });
+  const shadowCasters = opaque.filter(
+    p => p.name !== 'LampBulb' && p.name !== 'CabinetSconceBulb' && !p.name.startsWith('SlotBulb') && !p.name.startsWith('DrawerBulb'),
+  );
+  const staticShadowCasters = shadowCasters.filter(p => !p.name.startsWith('Loupe'));
+  const dynamicShadowCasters = shadowCasters.filter(p => p.name.startsWith('Loupe'));
   const loupeLenses = parts.filter(p => p.name === 'LoupeLens');
   const transparent = parts.filter(p => p.material.alphaMode === 'BLEND' && p.name !== 'LoupeLens');
   const emptyVao = gl.createVertexArray();
   const samples = Math.min(4, gl.getParameter(gl.MAX_SAMPLES) || 1);
+
+  const staticShadowDepth = gl.createRenderbuffer();
+  gl.bindRenderbuffer(gl.RENDERBUFFER, staticShadowDepth);
+  gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT24, SHADOW_SIZE, SHADOW_SIZE);
+  const staticShadowTarget = gl.createFramebuffer();
+  gl.bindFramebuffer(gl.FRAMEBUFFER, staticShadowTarget);
+  gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, staticShadowDepth);
+  if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) {
+    throw new Error('Static shadow framebuffer setup failed.');
+  }
 
   const shadows = gl.createTexture();
   gl.bindTexture(gl.TEXTURE_2D, shadows);
@@ -76,6 +135,9 @@ export function createRenderer(gl, parts, dynamicTerrain = null, dropletPass = n
   const shadowTarget = gl.createFramebuffer();
   gl.bindFramebuffer(gl.FRAMEBUFFER, shadowTarget);
   gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, shadows, 0);
+  if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) {
+    throw new Error('Shadow framebuffer setup failed.');
+  }
   gl.bindFramebuffer(gl.FRAMEBUFFER, null);
 
   let targetW = 0;
@@ -132,37 +194,60 @@ export function createRenderer(gl, parts, dynamicTerrain = null, dropletPass = n
     targetH = h;
   }
 
+  let staticShadowDirty = true;
   let shadowDirty = true;
 
   function renderShadowMap(lampView) {
-    gl.bindFramebuffer(gl.FRAMEBUFFER, shadowTarget);
+    gl.activeTexture(gl.TEXTURE4);
+    gl.bindTexture(gl.TEXTURE_2D, null);
     gl.viewport(0, 0, SHADOW_SIZE, SHADOW_SIZE);
     gl.enable(gl.DEPTH_TEST);
     gl.depthMask(true);
     gl.disable(gl.BLEND);
     gl.disable(gl.CULL_FACE);
-    gl.clear(gl.DEPTH_BUFFER_BIT);
-    const prog = programs.pbrShadow;
-    gl.useProgram(prog.program);
-    gl.uniformMatrix4fv(prog.at('lampView'), false, lampView);
-    const modelLoc = prog.at('model');
-    for (const part of shadowCasters) {
-      if (part.hidden) continue;
-      gl.uniformMatrix4fv(modelLoc, false, part.model);
-      drawPart(gl, part);
+
+    const pbrShadow = programs.pbrShadow;
+    if (staticShadowDirty) {
+      gl.bindFramebuffer(gl.FRAMEBUFFER, staticShadowTarget);
+      gl.clear(gl.DEPTH_BUFFER_BIT);
+      gl.useProgram(pbrShadow.program);
+      gl.uniformMatrix4fv(pbrShadow.loc.lampView, false, lampView);
+      const modelLoc = pbrShadow.loc.model;
+      for (const part of staticShadowCasters) {
+        if (part.hidden) continue;
+        gl.uniformMatrix4fv(modelLoc, false, part.model);
+        drawPart(gl, part);
+      }
+      if (dynamicTerrain && !dynamicTerrain.hidden) {
+        const tp = programs.plasterShadow;
+        gl.useProgram(tp.program);
+        gl.uniformMatrix4fv(tp.loc.lampView, false, lampView);
+        dynamicTerrain.draw(gl, true);
+      }
+      staticShadowDirty = false;
     }
-    if (dynamicTerrain && !dynamicTerrain.hidden) {
-      const tp = programs.plasterShadow;
-      gl.useProgram(tp.program);
-      gl.uniformMatrix4fv(tp.at('lampView'), false, lampView);
-      dynamicTerrain.draw(gl, true);
+
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, staticShadowTarget);
+    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, shadowTarget);
+    gl.blitFramebuffer(0, 0, SHADOW_SIZE, SHADOW_SIZE, 0, 0, SHADOW_SIZE, SHADOW_SIZE, gl.DEPTH_BUFFER_BIT, gl.NEAREST);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, shadowTarget);
+
+    let pbrBound = false;
+    const dynModelLoc = pbrShadow.loc.model;
+    for (const part of dynamicShadowCasters) {
+      if (part.hidden) continue;
+      if (!pbrBound) {
+        gl.useProgram(pbrShadow.program);
+        gl.uniformMatrix4fv(pbrShadow.loc.lampView, false, lampView);
+        pbrBound = true;
+      }
+      gl.uniformMatrix4fv(dynModelLoc, false, part.model);
+      drawPart(gl, part);
     }
     if (dropletPass && !dropletPass.hidden && dropletPass.count > 0) {
       const dp = programs.dropletShadow;
       gl.useProgram(dp.program);
-      gl.uniformMatrix4fv(dp.at('lampView'), false, lampView);
-      gl.uniform1i(dp.at('poses'), 5);
-      dropletPass.bindPoses(gl, 5);
+      gl.uniformMatrix4fv(dp.loc.lampView, false, lampView);
       dropletPass.drawDroplets(gl);
     }
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
@@ -193,95 +278,109 @@ export function createRenderer(gl, parts, dynamicTerrain = null, dropletPass = n
 
     gl.enable(gl.DEPTH_TEST);
     gl.depthMask(true);
-    const pbrProg = programs.pbr;
-    gl.useProgram(pbrProg.program);
-    gl.uniformMatrix4fv(pbrProg.at('view'), false, camera.viewProj);
-    gl.uniformMatrix4fv(pbrProg.at('lampView'), false, camera.lampView);
-    gl.uniform3fv(pbrProg.at('camera'), camera.position);
-    gl.uniform3fv(pbrProg.at('slotLightPos'), slotLight.position);
-    gl.uniform3fv(pbrProg.at('slotLightColor'), slotLight.color);
-    gl.uniform1f(pbrProg.at('cabinetFocus'), cabinetFocus);
-    gl.uniform1i(pbrProg.at('drawerLightCount'), drawerLights.count);
-    if (drawerLights.count > 0) {
-      gl.uniform3fv(pbrProg.at('drawerLightPos[0]'), drawerLights.positions);
-      gl.uniform3fv(pbrProg.at('drawerLightColor[0]'), drawerLights.colors);
-    }
-    gl.uniform1i(pbrProg.at('baseMap'), 0);
-    gl.uniform1i(pbrProg.at('mrMap'), 1);
-    gl.uniform1i(pbrProg.at('normalMap'), 2);
-    gl.uniform1i(pbrProg.at('emissiveMap'), 3);
-    gl.uniform1i(pbrProg.at('shadows'), 4);
+    gl.enable(gl.CULL_FACE);
+    gl.cullFace(gl.BACK);
     gl.activeTexture(gl.TEXTURE4);
     gl.bindTexture(gl.TEXTURE_2D, shadows);
-    const pbrModelLoc = pbrProg.at('model');
+
+    const pbrProg = programs.pbr;
+    const pbrLoc = pbrProg.loc;
+    gl.useProgram(pbrProg.program);
+    gl.uniformMatrix4fv(pbrLoc.view, false, camera.viewProj);
+    gl.uniformMatrix4fv(pbrLoc.lampView, false, camera.lampView);
+    gl.uniform3fv(pbrLoc.camera, camera.position);
+    gl.uniform3fv(pbrLoc.slotLightPos, slotLight.position);
+    gl.uniform3fv(pbrLoc.slotLightColor, slotLight.color);
+    gl.uniform1f(pbrLoc.cabinetFocus, cabinetFocus);
+    gl.uniform1i(pbrLoc.drawerLightCount, drawerLights.count);
+    if (drawerLights.count > 0) {
+      gl.uniform3fv(pbrLoc.drawerLightPos, drawerLights.positions);
+      gl.uniform3fv(pbrLoc.drawerLightColor, drawerLights.colors);
+    }
+
+    let cullEnabled = true;
+    let lastMat = null;
+    let lastBaseMap = null;
+    let lastMrMap = null;
+    let lastNormalMap = null;
+    let lastEmissiveMap = null;
 
     for (const part of opaque) {
       if (part.hidden) continue;
       const m = part.material;
-      if (m.doubleSided) gl.disable(gl.CULL_FACE);
-      else gl.enable(gl.CULL_FACE);
-      gl.uniformMatrix4fv(pbrModelLoc, false, part.model);
-      gl.activeTexture(gl.TEXTURE0);
-      gl.bindTexture(gl.TEXTURE_2D, m.baseMap);
-      gl.activeTexture(gl.TEXTURE1);
-      gl.bindTexture(gl.TEXTURE_2D, m.mrMap);
-      gl.activeTexture(gl.TEXTURE2);
-      gl.bindTexture(gl.TEXTURE_2D, m.normalMap);
-      gl.activeTexture(gl.TEXTURE3);
-      gl.bindTexture(gl.TEXTURE_2D, m.emissiveMap);
-      gl.uniform4fv(pbrProg.at('baseColorFactor'), m.baseColor);
-      gl.uniform1f(pbrProg.at('metallicFactor'), m.metallic);
-      gl.uniform1f(pbrProg.at('roughnessFactor'), m.roughness);
-      gl.uniform3fv(pbrProg.at('emissiveFactor'), m.emissive);
-      gl.uniform1f(pbrProg.at('normalScale'), m.normalScale);
-      gl.uniform1f(pbrProg.at('hasNormalMap'), m.hasNormalMap ? 1.0 : 0.0);
+      const wantCull = !m.doubleSided;
+      if (wantCull !== cullEnabled) {
+        if (wantCull) gl.enable(gl.CULL_FACE);
+        else gl.disable(gl.CULL_FACE);
+        cullEnabled = wantCull;
+      }
+      if (m !== lastMat) {
+        if (m.baseMap !== lastBaseMap) {
+          gl.activeTexture(gl.TEXTURE0);
+          gl.bindTexture(gl.TEXTURE_2D, m.baseMap);
+          lastBaseMap = m.baseMap;
+        }
+        if (m.mrMap !== lastMrMap) {
+          gl.activeTexture(gl.TEXTURE1);
+          gl.bindTexture(gl.TEXTURE_2D, m.mrMap);
+          lastMrMap = m.mrMap;
+        }
+        if (m.normalMap !== lastNormalMap) {
+          gl.activeTexture(gl.TEXTURE2);
+          gl.bindTexture(gl.TEXTURE_2D, m.normalMap);
+          lastNormalMap = m.normalMap;
+        }
+        if (m.emissiveMap !== lastEmissiveMap) {
+          gl.activeTexture(gl.TEXTURE3);
+          gl.bindTexture(gl.TEXTURE_2D, m.emissiveMap);
+          lastEmissiveMap = m.emissiveMap;
+        }
+        gl.uniform4fv(pbrLoc.baseColorFactor, m.baseColor);
+        gl.uniform1f(pbrLoc.metallicFactor, m.metallic);
+        gl.uniform1f(pbrLoc.roughnessFactor, m.roughness);
+        gl.uniform3fv(pbrLoc.emissiveFactor, m.emissive);
+        gl.uniform1f(pbrLoc.normalScale, m.normalScale);
+        gl.uniform1f(pbrLoc.hasNormalMap, m.hasNormalMap ? 1.0 : 0.0);
+        lastMat = m;
+      }
+      gl.uniformMatrix4fv(pbrLoc.model, false, part.model);
       drawPart(gl, part);
     }
+
+    if (!cullEnabled) gl.enable(gl.CULL_FACE);
 
     if (dynamicTerrain && !dynamicTerrain.hidden) {
       const tp = programs.plaster;
       gl.useProgram(tp.program);
-      gl.enable(gl.CULL_FACE);
-      gl.uniformMatrix4fv(tp.at('view'), false, camera.viewProj);
-      gl.uniformMatrix4fv(tp.at('lampView'), false, camera.lampView);
-      gl.uniform3fv(tp.at('camera'), camera.position);
-      gl.uniform3fv(tp.at('slotLightPos'), slotLight.position);
-      gl.uniform3fv(tp.at('slotLightColor'), slotLight.color);
-      gl.uniform1f(tp.at('cabinetFocus'), cabinetFocus);
-      gl.uniform4fv(tp.at('glows[0]'), glows);
-      gl.uniform1i(tp.at('shadows'), 4);
-      gl.activeTexture(gl.TEXTURE4);
-      gl.bindTexture(gl.TEXTURE_2D, shadows);
+      gl.uniformMatrix4fv(tp.loc.view, false, camera.viewProj);
+      gl.uniformMatrix4fv(tp.loc.lampView, false, camera.lampView);
+      gl.uniform3fv(tp.loc.camera, camera.position);
+      gl.uniform3fv(tp.loc.slotLightPos, slotLight.position);
+      gl.uniform3fv(tp.loc.slotLightColor, slotLight.color);
+      gl.uniform1f(tp.loc.cabinetFocus, cabinetFocus);
+      gl.uniform4fv(tp.loc.glows, glows);
       dynamicTerrain.draw(gl, false);
     }
 
     if (hasDroplets) {
-      gl.enable(gl.CULL_FACE);
-      gl.cullFace(gl.BACK);
-      gl.depthMask(true);
-      gl.disable(gl.BLEND);
-      dropletPass.bindPoses(gl, 5);
       const dp = programs.droplet;
       gl.useProgram(dp.program);
-      gl.uniformMatrix4fv(dp.at('view'), false, camera.viewProj);
-      gl.uniformMatrix4fv(dp.at('lampView'), false, camera.lampView);
-      gl.uniform3fv(dp.at('camera'), camera.position);
-      gl.uniform1i(dp.at('shadows'), 4);
-      gl.uniform1i(dp.at('poses'), 5);
-      gl.activeTexture(gl.TEXTURE4);
-      gl.bindTexture(gl.TEXTURE_2D, shadows);
+      gl.uniformMatrix4fv(dp.loc.view, false, camera.viewProj);
+      gl.uniformMatrix4fv(dp.loc.lampView, false, camera.lampView);
+      gl.uniform3fv(dp.loc.camera, camera.position);
       dropletPass.drawDroplets(gl);
 
-      const bp = programs.burst;
-      gl.useProgram(bp.program);
-      gl.uniformMatrix4fv(bp.at('view'), false, camera.viewProj);
-      gl.uniform3fv(bp.at('camera'), camera.position);
-      gl.uniform1i(bp.at('poses'), 5);
-      dropletPass.drawBursts(gl);
+      if (dropletPass.hasBursts) {
+        const bp = programs.burst;
+        gl.useProgram(bp.program);
+        gl.uniformMatrix4fv(bp.loc.view, false, camera.viewProj);
+        gl.uniform3fv(bp.loc.camera, camera.position);
+        dropletPass.drawBursts(gl);
+      }
     }
 
     const glassProg = programs.glass;
-    const glassModelLoc = glassProg.at('model');
+    const glassLoc = glassProg.loc;
 
     function drawGlass(items) {
       if (items.length === 0) return;
@@ -290,34 +389,39 @@ export function createRenderer(gl, parts, dynamicTerrain = null, dropletPass = n
       gl.depthMask(false);
       gl.disable(gl.CULL_FACE);
       gl.useProgram(glassProg.program);
-      gl.uniformMatrix4fv(glassProg.at('view'), false, camera.viewProj);
-      gl.uniform3fv(glassProg.at('camera'), camera.position);
-      gl.uniform3fv(glassProg.at('slotLightPos'), slotLight.position);
-      gl.uniform3fv(glassProg.at('slotLightColor'), slotLight.color);
-      gl.uniform1i(glassProg.at('baseMap'), 0);
+      gl.uniformMatrix4fv(glassLoc.view, false, camera.viewProj);
+      gl.uniform3fv(glassLoc.camera, camera.position);
+      gl.uniform3fv(glassLoc.slotLightPos, slotLight.position);
+      gl.uniform3fv(glassLoc.slotLightColor, slotLight.color);
+      gl.activeTexture(gl.TEXTURE0);
+      let lastGlassMat = null;
+      let lastGlassMap = null;
       for (const { part } of items) {
         const m = part.material;
-        gl.activeTexture(gl.TEXTURE0);
-        gl.bindTexture(gl.TEXTURE_2D, m.baseMap);
-        gl.uniformMatrix4fv(glassModelLoc, false, part.model);
-        gl.uniform4fv(glassProg.at('baseColorFactor'), m.baseColor);
-        gl.uniform1f(glassProg.at('roughnessFactor'), m.roughness);
+        if (m !== lastGlassMat) {
+          if (m.baseMap !== lastGlassMap) {
+            gl.bindTexture(gl.TEXTURE_2D, m.baseMap);
+            lastGlassMap = m.baseMap;
+          }
+          gl.uniform4fv(glassLoc.baseColorFactor, m.baseColor);
+          gl.uniform1f(glassLoc.roughnessFactor, m.roughness);
+          lastGlassMat = m;
+        }
+        gl.uniformMatrix4fv(glassLoc.model, false, part.model);
         drawPart(gl, part);
       }
     }
 
     function drawBubbles() {
-      if (!hasDroplets) return;
+      if (!hasDroplets || !dropletPass.hasBubbles) return;
       gl.enable(gl.BLEND);
       gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
       gl.depthMask(false);
       gl.enable(gl.CULL_FACE);
-      dropletPass.bindPoses(gl, 5);
       const bub = programs.bubble;
       gl.useProgram(bub.program);
-      gl.uniformMatrix4fv(bub.at('view'), false, camera.viewProj);
-      gl.uniform3fv(bub.at('camera'), camera.position);
-      gl.uniform1i(bub.at('poses'), 5);
+      gl.uniformMatrix4fv(bub.loc.view, false, camera.viewProj);
+      gl.uniform3fv(bub.loc.camera, camera.position);
       dropletPass.drawBubbles(gl);
       gl.cullFace(gl.BACK);
       gl.disable(gl.CULL_FACE);
@@ -355,26 +459,23 @@ export function createRenderer(gl, parts, dynamicTerrain = null, dropletPass = n
       gl.depthMask(true);
       gl.enable(gl.CULL_FACE);
       const lensProg = programs.loupeLens;
+      const lensLoc = lensProg.loc;
       gl.useProgram(lensProg.program);
-      gl.uniformMatrix4fv(lensProg.at('view'), false, camera.viewProj);
-      gl.uniform3fv(lensProg.at('camera'), camera.position);
-      gl.uniform3fv(lensProg.at('slotLightPos'), slotLight.position);
-      gl.uniform3fv(lensProg.at('slotLightColor'), slotLight.color);
-      gl.uniform2f(lensProg.at('resolution'), w, h);
-      gl.uniform1i(lensProg.at('sceneMap'), 0);
-      gl.uniform1i(lensProg.at('baseMap'), 1);
+      gl.uniformMatrix4fv(lensLoc.view, false, camera.viewProj);
+      gl.uniform3fv(lensLoc.camera, camera.position);
+      gl.uniform3fv(lensLoc.slotLightPos, slotLight.position);
+      gl.uniform3fv(lensLoc.slotLightColor, slotLight.color);
+      gl.uniform2f(lensLoc.resolution, w, h);
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D, sceneTex);
-      const lensModelLoc = lensProg.at('model');
-      const lensCenterLoc = lensProg.at('lensCenterUv');
       for (const part of visibleLenses) {
         const centerWorld = transformPoint(part.model, part.localCenter);
         const centerUv = projectUv(camera.viewProj, centerWorld);
         gl.activeTexture(gl.TEXTURE1);
         gl.bindTexture(gl.TEXTURE_2D, part.material.baseMap);
-        gl.uniformMatrix4fv(lensModelLoc, false, part.model);
-        gl.uniform2f(lensCenterLoc, centerUv[0], centerUv[1]);
-        gl.uniform1f(lensProg.at('roughnessFactor'), part.material.roughness);
+        gl.uniformMatrix4fv(lensLoc.model, false, part.model);
+        gl.uniform2f(lensLoc.lensCenterUv, centerUv[0], centerUv[1]);
+        gl.uniform1f(lensLoc.roughnessFactor, part.material.roughness);
         drawPart(gl, part);
       }
       drawGlass(afterLens);
@@ -396,9 +497,7 @@ export function createRenderer(gl, parts, dynamicTerrain = null, dropletPass = n
     gl.depthMask(false);
     gl.disable(gl.BLEND);
     gl.disable(gl.CULL_FACE);
-    const presentProg = programs.present;
-    gl.useProgram(presentProg.program);
-    gl.uniform1i(presentProg.at('sourceMap'), 0);
+    gl.useProgram(programs.present.program);
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, sceneTex);
     gl.bindVertexArray(emptyVao);
@@ -408,6 +507,12 @@ export function createRenderer(gl, parts, dynamicTerrain = null, dropletPass = n
     gl.bindVertexArray(null);
   }
 
-  draw.invalidateShadows = () => { shadowDirty = true; };
+  draw.invalidateStaticShadows = () => {
+    staticShadowDirty = true;
+    shadowDirty = true;
+  };
+  draw.invalidateDynamicShadows = () => {
+    shadowDirty = true;
+  };
   return draw;
 }
