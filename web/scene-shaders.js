@@ -90,7 +90,8 @@ export const pbrShadow = {
   vertex: `${HEAD}
 layout(location=0) in vec3 position;
 uniform mat4 lampView;
-void main() { gl_Position = lampView * vec4(position, 1.0); }`,
+uniform mat4 model;
+void main() { gl_Position = lampView * model * vec4(position, 1.0); }`,
   fragment: `${HEAD}void main() {}`,
 };
 
@@ -101,19 +102,24 @@ layout(location=1) in vec3 normal;
 layout(location=2) in vec4 tangent;
 layout(location=3) in vec2 texcoord;
 uniform mat4 view;
+uniform mat4 model;
 out vec3 world;
 out vec3 vNormal;
 out vec4 vTangent;
 out vec2 vUv;
 void main() {
-  world = position;
-  vNormal = normal;
-  vTangent = tangent;
+  vec4 w = model * vec4(position, 1.0);
+  world = w.xyz;
+  mat3 m3 = mat3(model);
+  vNormal = m3 * normal;
+  vTangent = vec4(m3 * tangent.xyz, tangent.w);
   vUv = texcoord;
-  gl_Position = view * vec4(position, 1.0);
+  gl_Position = view * w;
 }`,
   fragment: `${HEAD}${COMMON}${SHADOW}
 uniform vec3 camera;
+uniform vec3 slotLightPos;
+uniform vec3 slotLightColor;
 uniform sampler2D baseMap;
 uniform sampler2D mrMap;
 uniform sampler2D normalMap;
@@ -201,6 +207,14 @@ void main() {
   float bulbVis = mix(1.0, keyVis * cavityAo, smoothstep(5.0, 12.0, dist2));
   total += shadeLight(bulbDir, BULB_COLOR * atten * bulbVis, n, v, albedo, f0, metal, rough, a2, ndv);
 
+  if (dot(slotLightColor, slotLightColor) > 0.001) {
+    vec3 toSlot = slotLightPos - world;
+    float sdist2 = dot(toSlot, toSlot);
+    float satten = 1.0 / (0.12 + 1.35 * sdist2);
+    vec3 sdir = toSlot * inversesqrt(max(sdist2, 1e-4));
+    total += shadeLight(sdir, slotLightColor * satten, n, v, albedo, f0, metal, rough, a2, ndv);
+  }
+
   vec3 r = reflect(-v, n);
   vec3 fEnv = fresnelRough(ndv, f0, rough);
   vec3 kdEnv = (1.0 - fEnv) * (1.0 - metal);
@@ -219,27 +233,36 @@ export const glass = {
   vertex: `${HEAD}
 layout(location=0) in vec3 position;
 layout(location=1) in vec3 normal;
+layout(location=3) in vec2 texcoord;
 uniform mat4 view;
+uniform mat4 model;
 out vec3 world;
 out vec3 vNormal;
+out vec2 vUv;
 void main() {
-  world = position;
-  vNormal = normal;
-  gl_Position = view * vec4(position, 1.0);
+  vec4 w = model * vec4(position, 1.0);
+  world = w.xyz;
+  vNormal = mat3(model) * normal;
+  vUv = texcoord;
+  gl_Position = view * w;
 }`,
   fragment: `${HEAD}${COMMON}
 uniform vec3 camera;
+uniform vec3 slotLightPos;
+uniform vec3 slotLightColor;
+uniform sampler2D baseMap;
 uniform vec4 baseColorFactor;
 uniform float roughnessFactor;
 in vec3 world;
 in vec3 vNormal;
+in vec2 vUv;
 out vec4 color;
 void main() {
   vec3 n = normalize(vNormal);
   if (!gl_FrontFacing) n = -n;
   vec3 v = normalize(camera - world);
   float ndv = clamp(dot(n, v), 0.0, 1.0);
-  float fresnel = 0.04 + 0.96 * pow(1.0 - ndv, 5.0);
+  float fresnel = 0.04 + 0.96 * pow(1.0 - ndv, 4.5);
   vec3 refl = envRadiance(reflect(-v, n), max(roughnessFactor, 0.04));
 
   vec3 hKey = normalize(v + KEY_DIR);
@@ -253,10 +276,19 @@ void main() {
   vec3 hBulb = normalize(v + toBulb * inversesqrt(max(dist2, 1e-4)));
   highlight += BULB_COLOR * (1.0 / (1.0 + 0.08 * dist2)) * pow(max(dot(n, hBulb), 0.0), 140.0) * 0.25;
 
-  float baseAlpha = baseColorFactor.a;
-  vec3 tint = baseColorFactor.rgb * vec3(0.85, 1.02, 0.90) * (0.45 + 0.65 * max(dot(n, KEY_DIR), 0.0));
+  if (dot(slotLightColor, slotLightColor) > 0.001) {
+    vec3 toSlot = slotLightPos - world;
+    float sdist2 = dot(toSlot, toSlot);
+    vec3 hSlot = normalize(v + toSlot * inversesqrt(max(sdist2, 1e-4)));
+    highlight += slotLightColor * (1.0 / (0.2 + 1.2 * sdist2)) * (pow(max(dot(n, hSlot), 0.0), 90.0) * 0.35 + fresnel * 0.16);
+  }
+
+  vec4 sampled = texture(baseMap, vUv) * baseColorFactor;
+  float baseAlpha = sampled.a;
+  vec3 tint = sampled.rgb * vec3(0.85, 1.02, 0.90) * (0.45 + 0.65 * max(dot(n, KEY_DIR), 0.0));
   vec3 litGlass = mix(tint, refl * 0.95, clamp(fresnel * 1.45, 0.0, 0.85)) + highlight * 0.85;
-  float outAlpha = clamp(baseAlpha + fresnel * (1.0 - baseAlpha) * 0.42 + min(length(highlight) * 0.12, 0.38), 0.0, 0.94);
+  float outAlpha = clamp(baseAlpha * 0.45 + fresnel * (1.0 - baseAlpha * 0.45) * 0.48 + min(length(highlight) * 0.14, 0.42), 0.0, 0.92);
+  if (baseAlpha > 0.5) outAlpha = clamp(baseAlpha + fresnel * 0.25, 0.0, 0.94);
   color = vec4(display(litGlass), outAlpha);
 }`,
 };

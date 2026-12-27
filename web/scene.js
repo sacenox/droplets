@@ -1,4 +1,4 @@
-import { createFallbackTextures, loadGlb } from './glb.js';
+import { composeTrs, createFallbackTextures, loadGlb, quatAxisAngle, quatMul } from './glb.js';
 import { createRenderer } from './scene-renderer.js';
 
 const ASSETS = [
@@ -6,6 +6,7 @@ const ASSETS = [
   'models/environment-tank.glb',
   'models/environment-clay.glb',
   'models/lamp.glb',
+  'models/console.glb',
 ];
 
 const HERO_FOCAL = 65.0;
@@ -14,7 +15,9 @@ const HERO_SHIFT_Y = -0.2507;
 const HERO_ASPECT = 16 / 9;
 const HERO_TARGET = [0, 5.79, 0];
 const HERO_EYE = [0, 11.8, 48.95];
-const ORBIT_PIVOT = [-1.5, -0.5, 0];
+const ORBIT_PIVOT = [-1.0, -1.2, 0.8];
+const LIFT_HEIGHT = 0.72;
+const DIGIT_STEP = (Math.PI * 2) / 10;
 
 function sub(a, b) { return [a[0] - b[0], a[1] - b[1], a[2] - b[2]]; }
 function dot(a, b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
@@ -75,7 +78,7 @@ function ortho(left, right, bottom, top, near, far) {
 
 function makeLampView() {
   const dir = norm([-21.5, 16.8, 20.0]);
-  const center = [-2.0, -1.0, 0.0];
+  const center = [-1.5, -1.5, 1.0];
   const eye = [center[0] + dir[0] * 35, center[1] + dir[1] * 35, center[2] + dir[2] * 35];
   return multiplyMat4(ortho(-24, 24, -18, 18, 2, 85), lookAt(eye, center));
 }
@@ -88,15 +91,86 @@ try {
 
   const fallbacks = createFallbackTextures(gl);
   const loaded = await Promise.all(ASSETS.map(url => loadGlb(gl, url, fallbacks)));
-  const draw = createRenderer(gl, loaded.flat());
+  const parts = loaded.flat();
+  const byName = new Map();
+  for (const part of parts) {
+    if (!byName.has(part.name)) byName.set(part.name, []);
+    byName.get(part.name).push(part);
+  }
+  const draw = createRenderer(gl, parts);
   const lampView = makeLampView();
 
-  const state = { yaw: 0, pitch: 0, zoom: 1, panX: 0, panY: 0, custom: false };
+  const consoleState = {
+    selected: 2,
+    minRate: 50,
+    rate: 61,
+    lifts: new Float32Array(8),
+    paused: false,
+    nuked: false,
+  };
+  consoleState.lifts[1] = 1;
+
+  const slotLight = { position: new Float32Array([-3.5, -4.75, 5.65]), color: new Float32Array([0, 0, 0]) };
+
+  function setNode(name, offset, rotLocal) {
+    const list = byName.get(name);
+    if (!list) return;
+    for (const p of list) {
+      const r = rotLocal ? quatMul(p.restRotation, rotLocal) : p.restRotation;
+      const t = offset
+        ? [p.restTranslation[0] + offset[0], p.restTranslation[1] + offset[1], p.restTranslation[2] + offset[2]]
+        : p.restTranslation;
+      p.model = composeTrs(t, r, p.restScale);
+    }
+  }
+
+  function applyConsole(dt) {
+    let moving = false;
+    setNode('CounterMinTens', null, quatAxisAngle(1, 0, 0, Math.floor(consoleState.minRate / 10) * DIGIT_STEP));
+    setNode('CounterMinOnes', null, quatAxisAngle(1, 0, 0, (consoleState.minRate % 10) * DIGIT_STEP));
+    setNode('CounterRateTens', null, quatAxisAngle(1, 0, 0, Math.floor(consoleState.rate / 10) * DIGIT_STEP));
+    setNode('CounterRateOnes', null, quatAxisAngle(1, 0, 0, (consoleState.rate % 10) * DIGIT_STEP));
+    setNode('ButtonPause', consoleState.paused ? [0, -0.08, -0.02] : null, null);
+    setNode('ButtonNuke', consoleState.nuked ? [0, -0.08, -0.02] : null, null);
+
+    let maxGlow = 0;
+    let glowX = -3.5;
+    for (let i = 0; i < 8; i++) {
+      const target = consoleState.selected === i + 1 ? 1 : 0;
+      const cur = consoleState.lifts[i];
+      const next = cur + (target - cur) * Math.min(1, dt * 10);
+      if (Math.abs(next - target) > 0.002) {
+        consoleState.lifts[i] = next;
+        moving = true;
+      } else {
+        consoleState.lifts[i] = target;
+      }
+      const lift = consoleState.lifts[i];
+      const dy = [0, lift * LIFT_HEIGHT, 0];
+      setNode(`Ampoule${i + 1}`, dy, null);
+      setNode(`AmpouleInsert${i + 1}`, dy, null);
+      const bulbs = byName.get(`SlotBulb${i + 1}`);
+      if (bulbs) {
+        const strength = 0.04 + lift * 8.5;
+        for (const b of bulbs) b.material.emissive = [strength, strength * 0.72, strength * 0.34];
+        if (lift > maxGlow) {
+          maxGlow = lift;
+          glowX = bulbs[0].restTranslation[0];
+        }
+      }
+    }
+    slotLight.position.set([glowX, -4.72, 5.65]);
+    slotLight.color.set([maxGlow * 4.5, maxGlow * 2.5, maxGlow * 0.85]);
+    return moving;
+  }
+
+  const cameraState = { yaw: 0, pitch: 0, zoom: 1, panX: 0, panY: 0, custom: false };
   let dragging = null;
   let dirty = true;
+  applyConsole(1);
 
   function resetCamera() {
-    Object.assign(state, { yaw: 0, pitch: 0, zoom: 1, panX: 0, panY: 0, custom: false });
+    Object.assign(cameraState, { yaw: 0, pitch: 0, zoom: 1, panX: 0, panY: 0, custom: false });
     dirty = true;
   }
 
@@ -110,16 +184,16 @@ try {
     const dy = e.clientY - dragging.y;
     dragging.x = e.clientX;
     dragging.y = e.clientY;
-    if (!state.custom) {
-      state.custom = true;
-      state.pitch = 0.122;
+    if (!cameraState.custom) {
+      cameraState.custom = true;
+      cameraState.pitch = 0.122;
     }
     if (dragging.mode === 'orbit') {
-      state.yaw -= dx * 0.006;
-      state.pitch = Math.max(-0.35, Math.min(1.15, state.pitch + dy * 0.006));
+      cameraState.yaw -= dx * 0.006;
+      cameraState.pitch = Math.max(-0.35, Math.min(1.15, cameraState.pitch + dy * 0.006));
     } else {
-      state.panX -= dx * 0.03 * state.zoom;
-      state.panY += dy * 0.03 * state.zoom;
+      cameraState.panX -= dx * 0.03 * cameraState.zoom;
+      cameraState.panY += dy * 0.03 * cameraState.zoom;
     }
     dirty = true;
   });
@@ -128,37 +202,64 @@ try {
   canvas.addEventListener('contextmenu', e => e.preventDefault());
   canvas.addEventListener('wheel', e => {
     e.preventDefault();
-    if (!state.custom) {
-      state.custom = true;
-      state.pitch = 0.122;
+    if (!cameraState.custom) {
+      cameraState.custom = true;
+      cameraState.pitch = 0.122;
     }
-    state.zoom = Math.max(0.25, Math.min(2.2, state.zoom * Math.exp(e.deltaY * 0.0012)));
+    cameraState.zoom = Math.max(0.22, Math.min(2.2, cameraState.zoom * Math.exp(e.deltaY * 0.0012)));
     dirty = true;
   }, { passive: false });
   canvas.addEventListener('dblclick', resetCamera);
-  window.addEventListener('keydown', e => { if (e.key === 'r' || e.key === 'R') resetCamera(); });
+  window.addEventListener('keydown', e => {
+    if (e.key === 'r' || e.key === 'R') resetCamera();
+    else if (e.key >= '1' && e.key <= '8') {
+      const slot = Number(e.key);
+      consoleState.selected = consoleState.selected === slot ? 0 : slot;
+      draw.invalidateShadows();
+      dirty = true;
+    } else if (e.key === '0') {
+      consoleState.selected = 0;
+      draw.invalidateShadows();
+      dirty = true;
+    } else if (e.key === '-' || e.key === '_') {
+      consoleState.rate = Math.max(consoleState.minRate, consoleState.rate - 1);
+      dirty = true;
+    } else if (e.key === '=' || e.key === '+') {
+      consoleState.rate = Math.min(99, consoleState.rate + 1);
+      dirty = true;
+    } else if (e.key === 'p' || e.key === 'P' || e.key === ' ') {
+      consoleState.paused = !consoleState.paused;
+      dirty = true;
+    } else if (e.key === 'n' || e.key === 'N') {
+      consoleState.nuked = !consoleState.nuked;
+      dirty = true;
+    }
+  });
   window.addEventListener('resize', () => { dirty = true; });
 
   function computeCamera(aspect) {
-    if (!state.custom) {
+    if (!cameraState.custom) {
       const proj = perspective(aspect, HERO_SHIFT_Y, 1.0, 220.0);
       const view = lookAt(HERO_EYE, HERO_TARGET);
       return { viewProj: multiplyMat4(proj, view), lampView, position: new Float32Array(HERO_EYE) };
     }
-    const dist = 49.3 * state.zoom;
-    const target = [ORBIT_PIVOT[0] + state.panX, ORBIT_PIVOT[1] + state.panY, ORBIT_PIVOT[2]];
-    const cp = Math.cos(state.pitch);
+    const dist = 49.3 * cameraState.zoom;
+    const target = [ORBIT_PIVOT[0] + cameraState.panX, ORBIT_PIVOT[1] + cameraState.panY, ORBIT_PIVOT[2]];
+    const cp = Math.cos(cameraState.pitch);
     const eye = [
-      target[0] + dist * cp * Math.sin(state.yaw),
-      target[1] + dist * Math.sin(state.pitch),
-      target[2] + dist * cp * Math.cos(state.yaw),
+      target[0] + dist * cp * Math.sin(cameraState.yaw),
+      target[1] + dist * Math.sin(cameraState.pitch),
+      target[2] + dist * cp * Math.cos(cameraState.yaw),
     ];
     const proj = perspective(aspect, 0, 1.0, 220.0);
     const view = lookAt(eye, target);
     return { viewProj: multiplyMat4(proj, view), lampView, position: new Float32Array(eye) };
   }
 
-  function frame() {
+  let last = performance.now();
+  function frame(now) {
+    const dt = Math.min(0.05, Math.max(0.001, (now - last) / 1000));
+    last = now;
     const width = Math.max(1, Math.round(canvas.clientWidth * devicePixelRatio));
     const height = Math.max(1, Math.round(canvas.clientHeight * devicePixelRatio));
     if (canvas.width !== width || canvas.height !== height) {
@@ -166,9 +267,13 @@ try {
       canvas.height = height;
       dirty = true;
     }
+    if (applyConsole(dt)) {
+      draw.invalidateShadows();
+      dirty = true;
+    }
     if (dirty) {
       dirty = false;
-      draw(computeCamera(width / height));
+      draw(computeCamera(width / height), slotLight);
     }
     requestAnimationFrame(frame);
   }
