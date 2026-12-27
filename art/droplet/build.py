@@ -71,7 +71,23 @@ BASH_HEEL = ((0, 34), (4, 22), (6, 36), (8, 54), (10, 52), (13, 42))
 BASH_SQUASH = ((0, 0.02), (2, -0.20), (4, -0.35), (6, -0.40), (8, 0.25), (9, 0.50), (11, 0.10), (13, -0.10))
 BASH_SCOOP = ((0, -4), (4, -9), (6, -9), (8, -10), (9.5, -7), (11.5, 1), (14, -2))
 BASH_SCRAPE = ((0, 0), (4, -4), (7, -7), (9, 9), (11, -9), (13, 5))
-FILM_START = {"climb.right": 32, "climb.left": 64, "float.right": 96, "float.left": 128, BOMB: 160, BLOCK: 192, "build.right": 224, "build.left": 256, "bash.right": 288, "bash.left": 320}
+MINING = {"mine.right": 1, "mine.left": -1}
+MINE_SLOPE = math.radians(45)
+MINE_POCKET_X = 0.18
+MINE_POCKET_Z = 0.35
+MINE_RADIUS = 0.36
+MINE_YAW = math.radians(29)
+MINE_LEAN = 43
+MINE_BELLY = Vector((0.0, 0.0, 0.40))
+MINE_SEAT = -0.165
+MINE_FEET = {"foot.L": (28, 50, 0.050, 0.0), "foot.R": (-27, 18, -0.060, 0.5)}
+MINE_REACH = 0.328
+MINE_KICK = ((0, -0.045), (3, -0.125), (4.5, -0.075), (6, 0.0), (8, 0.0), (11, -0.012), (14, -0.035))
+MINE_FLEX = ((0, 4), (3, 24), (6, 0), (8, 0), (12, 0))
+MINE_DRIVE = ((0, -0.006), (3, -0.050), (6, 0.008))
+MINE_SQUASH = ((0, 0.12), (1.5, -0.12), (3, -0.05), (4.5, -0.28), (6, 0.48))
+MINE_WHIP = ((0, 3), (1.5, -4), (4, 7), (6, -3), (7, -9))
+FILM_START = {"climb.right": 32, "climb.left": 64, "float.right": 96, "float.left": 128, BOMB: 160, BLOCK: 192, "build.right": 224, "build.left": 256, "bash.right": 288, "bash.left": 320, "mine.right": 352, "mine.left": 384}
 TRIANGLES = {"film": 40000, "game": 2600}
 VOXEL = 0.011
 
@@ -517,6 +533,49 @@ def bash_pose(phase):
     return pose, cyclic(BASH_SQUASH, frame)
 
 
+def slope_axes():
+    return Vector((math.cos(MINE_SLOPE), 0, -math.sin(MINE_SLOPE))), Vector((math.sin(MINE_SLOPE), 0, math.cos(MINE_SLOPE)))
+
+
+def mine_pose(phase):
+    frame = phase * CYCLE
+    along, normal = slope_axes()
+    pocket = Vector((MINE_POCKET_X, 0, MINE_POCKET_Z))
+    turn = tilt(Vector((-1, 0, 0)), MINE_LEAN) @ Quaternion((0, 0, 1), MINE_YAW)
+    into = turn.inverted()
+    root = pocket + along * MINE_SEAT - turn @ MINE_BELLY
+    hang = into @ -normal
+    across = into @ Vector((0, -1, 0))
+    sway = math.sin(math.tau * (phase - 0.05))
+
+    def stomp(keys, delay=0.0):
+        return cyclic([(k + beat, v) for beat in (0, CYCLE // 2) for k, v in keys], frame - delay)
+
+    lean = Quaternion((0, 0, 1), math.radians(4 * sway)) @ tilt(hang, 2.5 * sway)
+    joint = Vector((0, 0, 0.2))
+    belly = MINE_BELLY + into @ (along * stomp(MINE_DRIVE))
+    pose = {"root": (turn, root), "body": (lean, belly - joint - lean @ (MINE_BELLY - joint))}
+    for i, (rest, whip) in enumerate(((-5, 0.5), (1, 0.8), (23, 1.2))):
+        delay = 0.5 * i
+        bend = tilt(hang, rest + whip * stomp(MINE_WHIP, delay))
+        side = tilt(across, (2 + 2 * i) * math.sin(math.tau * (phase - 0.12 - 0.04 * i)))
+        pose[f"tip{i + 1}"] = (bend @ side, Vector())
+    for name, (splay, toe, depth, offset) in MINE_FEET.items():
+        side = 1 if name == "foot.L" else -1
+        angle, flare = math.radians(splay), math.radians(toe)
+        beat = frame - offset * CYCLE
+        press = along * math.cos(angle) + normal * math.sin(angle)
+        rise = normal * math.cos(angle) - along * math.sin(angle)
+        point = Vector((0, -1, 0)) * math.cos(flare) + rise * math.sin(flare)
+        facing = Matrix((point.cross(press), -point, -press)).transposed().to_quaternion()
+        facing = facing @ tilt(Vector((0, -1, 0)), -cyclic(MINE_FLEX, beat))
+        middle = Vector((side * FOOT_X * 1.06, -0.040, 0.034))
+        ankle = Vector((side * FOOT_X, 0, ANKLE_Z))
+        planted = pocket + press * (MINE_REACH - middle.z) + Vector((0, depth, 0)) + along * cyclic(MINE_KICK, beat)
+        pose[name] = (into @ facing, into @ (planted + facing @ (ankle - middle) - root) - ankle)
+    return pose, stomp(MINE_SQUASH)
+
+
 def mirrored(pose):
     swap = {"foot.L": "foot.R", "foot.R": "foot.L"}
     return {
@@ -536,7 +595,7 @@ def clip_pose(name, progress):
         return *block_pose(phase), 0.0
     if name in FACING:
         return *walk_pose(phase, FACING[name]), 0.0
-    headings, posing = next(x for x in ((CLIMBING, climb_pose), (FLOATING, float_pose), (BASHING, bash_pose)) if name in x[0])
+    headings, posing = next(x for x in ((CLIMBING, climb_pose), (FLOATING, float_pose), (BASHING, bash_pose), (MINING, mine_pose)) if name in x[0])
     pose, squash = posing(phase)
     return (pose if headings[name] > 0 else mirrored(pose)), squash, 0.0
 
@@ -553,7 +612,7 @@ def play(armature, meshes, name):
 
 
 def animate(armature, meshes, starts):
-    clips = (*FACING, *CLIMBING, *FLOATING, BOMB, BLOCK, *BUILDING, *BASHING)
+    clips = (*FACING, *CLIMBING, *FLOATING, BOMB, BLOCK, *BUILDING, *BASHING, *MINING)
     for name in clips:
         action = bpy.data.actions.new(name)
         action.use_fake_user = True
@@ -809,6 +868,52 @@ def check_bash(armature, meshes):
     play(armature, meshes, "walk.right")
 
 
+def trough_distance(point, heading):
+    along, _ = slope_axes()
+    v = Vector((point.x * heading - MINE_POCKET_X, max(point.y, 0.0), point.z - MINE_POCKET_Z))
+    return (v - along * min(v.dot(along), 0.0)).length
+
+
+def check_mine(armature, meshes):
+    along, _ = slope_axes()
+    for name, heading in MINING.items():
+        play(armature, meshes, name)
+        shapes, reaches, travels = [], [], {"foot.L": [], "foot.R": [], "body": []}
+        clearance, floor = (math.inf, 0), math.inf
+
+        def depth(p):
+            return Vector((p.x * heading - MINE_POCKET_X, p.y, p.z - MINE_POCKET_Z)).dot(along)
+
+        for frame in range(CYCLE + 1):
+            bpy.context.scene.frame_set(frame)
+            points = [p for mesh in meshes for p in posed(mesh)]
+            shapes.append(points)
+            clearance = min(clearance, (MINE_RADIUS - max(trough_distance(p, heading) for p in points), frame))
+            floor = min(floor, min(p.z for p in points))
+            reaches.append(max(depth(p) for p in points))
+            for bone, depths in travels.items():
+                depths.append(depth(armature.matrix_world @ armature.pose.bones[bone].head))
+        seam = max((p - q).length for p, q in zip(shapes[0], shapes[-1]))
+        peak = max(reaches)
+        stroke = {bone: max(depths) - min(depths) for bone, depths in travels.items()}
+        print(
+            f"{name}: loop seam delta {seam:.6f}, tightest trough clearance {clearance[0]:.4f} at frame {clearance[1]}, "
+            f"peak pocket reach {peak:.4f} at frame {reaches.index(peak)}, foot strokes left {stroke['foot.L']:.4f} right {stroke['foot.R']:.4f}, "
+            f"belly travel {stroke['body']:.4f}, lowest point {floor:.4f}"
+        )
+        if seam >= 0.001:
+            raise RuntimeError(f"{name} jumps {seam:.6f} units between frame 0 and frame {CYCLE}. Make mine_pose periodic.")
+        if clearance[0] < 0.008:
+            raise RuntimeError(f"{name} leaves {clearance[0]:.4f} units inside the trough at frame {clearance[1]}. Lower MINE_REACH or MINE_SQUASH.")
+        if peak < MINE_RADIUS - 0.07:
+            raise RuntimeError(f"{name} reaches only {peak:.4f} into the pocket. Raise MINE_REACH.")
+        if min(stroke["foot.L"], stroke["foot.R"]) < 0.07:
+            raise RuntimeError(f"{name} feet stroke only {stroke['foot.L']:.4f} and {stroke['foot.R']:.4f} units. Widen the range of MINE_KICK.")
+        if stroke["body"] < 0.035:
+            raise RuntimeError(f"{name} belly travels only {stroke['body']:.4f} units. Widen the range of MINE_DRIVE.")
+    play(armature, meshes, "walk.right")
+
+
 def main():
     detail, path = sys.argv[sys.argv.index("--") + 1:]
     bpy.ops.wm.read_factory_settings(use_empty=True)
@@ -837,6 +942,7 @@ def main():
     check_block(armature, meshes)
     check_build(armature, meshes)
     check_bash(armature, meshes)
+    check_mine(armature, meshes)
     scene.frame_set(0)
     if path.endswith(".glb"):
         for owner in owners(armature, meshes):
