@@ -33,9 +33,11 @@ function drawPart(gl, part) {
 function glassLayer(part) {
   if (part.material.name === 'Game bubble') return 0;
   if (part.name === 'TankGlass') return 1;
-  if (part.name === 'TankLid') return 2;
-  if (part.name === 'TankGlassFront') return 3;
-  return 4;
+  if (part.name === 'ExitVialGlass' || part.name === 'SpawnerGlass') return 2;
+  if (part.name === 'TankLid') return 3;
+  if (part.name === 'TankGlassFront') return 4;
+  if (part.name === 'LoupeLens') return 5;
+  return 6;
 }
 
 export function createRenderer(gl, parts) {
@@ -150,11 +152,12 @@ export function createRenderer(gl, parts) {
     const glassModelLoc = glassProg.at('model');
 
     const cam = camera.position;
+    const fwd = camera.forward;
     const sorted = transparent.map(part => {
       const c = transformPoint(part.model, part.localCenter);
-      const d2 = (c[0] - cam[0]) ** 2 + (c[1] - cam[1]) ** 2 + (c[2] - cam[2]) ** 2;
-      return { part, d2, layer: glassLayer(part) };
-    }).sort((a, b) => (Math.abs(b.d2 - a.d2) > 0.25 ? b.d2 - a.d2 : a.layer - b.layer));
+      const depth = (c[0] - cam[0]) * fwd[0] + (c[1] - cam[1]) * fwd[1] + (c[2] - cam[2]) * fwd[2];
+      return { part, depth, layer: glassLayer(part) };
+    }).sort((a, b) => (Math.abs(b.depth - a.depth) > 0.12 ? b.depth - a.depth : a.layer - b.layer));
 
     for (const { part } of sorted) {
       const m = part.material;

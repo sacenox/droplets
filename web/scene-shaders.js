@@ -285,10 +285,12 @@ void main() {
 
   vec4 sampled = texture(baseMap, vUv) * baseColorFactor;
   float baseAlpha = sampled.a;
-  vec3 tint = sampled.rgb * vec3(0.85, 1.02, 0.90) * (0.45 + 0.65 * max(dot(n, KEY_DIR), 0.0));
-  vec3 litGlass = mix(tint, refl * 0.95, clamp(fresnel * 1.45, 0.0, 0.85)) + highlight * 0.85;
-  float outAlpha = clamp(baseAlpha * 0.45 + fresnel * (1.0 - baseAlpha * 0.45) * 0.48 + min(length(highlight) * 0.14, 0.42), 0.0, 0.92);
-  if (baseAlpha > 0.5) outAlpha = clamp(baseAlpha + fresnel * 0.25, 0.0, 0.94);
+  float etched = smoothstep(0.22, 0.62, baseAlpha);
+  vec3 glassTint = mix(vec3(0.85, 1.02, 0.90), vec3(1.0), etched);
+  vec3 tint = sampled.rgb * glassTint * (0.45 + 0.65 * max(dot(n, KEY_DIR), 0.0));
+  vec3 litGlass = mix(tint, refl * 0.95, clamp(fresnel * 1.45 * (1.0 - etched * 0.65), 0.0, 0.85)) + highlight * (0.85 - etched * 0.45);
+  float veilAlpha = clamp(baseAlpha * 0.55 + fresnel * (1.0 - baseAlpha * 0.45) * 0.48 + min(length(highlight) * 0.14, 0.42), 0.0, 0.92);
+  float outAlpha = mix(veilAlpha, clamp(baseAlpha + fresnel * 0.22, 0.0, 0.94), etched);
   color = vec4(display(litGlass), outAlpha);
 }`,
 };

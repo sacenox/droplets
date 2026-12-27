@@ -7,6 +7,10 @@ const ASSETS = [
   'models/environment-clay.glb',
   'models/lamp.glb',
   'models/console.glb',
+  'models/props-spawner.glb',
+  'models/props-vial.glb',
+  'models/props-loupe.glb',
+  'models/props-brick.glb',
 ];
 
 const HERO_FOCAL = 65.0;
@@ -18,6 +22,12 @@ const HERO_EYE = [0, 11.8, 48.95];
 const ORBIT_PIVOT = [-1.0, -1.2, 0.8];
 const LIFT_HEIGHT = 0.72;
 const DIGIT_STEP = (Math.PI * 2) / 10;
+const LOUPE_HINGE = [-8.83, -1.85, 3.72];
+const LOUPE_HERO = [-3.8, 1.05, 3.72];
+const LOUPE_REST_ANGLE = Math.atan2(LOUPE_HERO[1] - LOUPE_HINGE[1], LOUPE_HERO[0] - LOUPE_HINGE[0]);
+const STAIR_COUNT = 6;
+const STAIR_START = [0.9, -2.65, 2.15];
+const STAIR_STEP = [0.36, 0.2, 0];
 
 function sub(a, b) { return [a[0] - b[0], a[1] - b[1], a[2] - b[2]]; }
 function dot(a, b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
@@ -91,7 +101,27 @@ try {
 
   const fallbacks = createFallbackTextures(gl);
   const loaded = await Promise.all(ASSETS.map(url => loadGlb(gl, url, fallbacks)));
-  const parts = loaded.flat();
+  const rawParts = loaded.flat();
+  const parts = [];
+  for (const part of rawParts) {
+    if (part.name === 'BuilderBrick') {
+      for (let i = 0; i < STAIR_COUNT; i++) {
+        const pos = [
+          STAIR_START[0] + STAIR_STEP[0] * i,
+          STAIR_START[1] + STAIR_STEP[1] * i,
+          STAIR_START[2] + STAIR_STEP[2] * i,
+        ];
+        parts.push({
+          ...part,
+          name: `BuilderBrick${i + 1}`,
+          restTranslation: pos,
+          model: composeTrs(pos, part.restRotation, part.restScale),
+        });
+      }
+    } else {
+      parts.push(part);
+    }
+  }
   const byName = new Map();
   for (const part of parts) {
     if (!byName.has(part.name)) byName.set(part.name, []);
@@ -110,9 +140,18 @@ try {
   };
   consoleState.lifts[1] = 1;
 
+  const propState = {
+    vialFill: 0.55,
+    loupeTrack: false,
+    loupePos: LOUPE_HERO.slice(),
+    loupeTarget: LOUPE_HERO.slice(),
+    dropPhase: 0,
+    dropping: false,
+  };
+
   const slotLight = { position: new Float32Array([-3.5, -4.75, 5.65]), color: new Float32Array([0, 0, 0]) };
 
-  function setNode(name, offset, rotLocal) {
+  function setNode(name, offset, rotLocal, scaleLocal) {
     const list = byName.get(name);
     if (!list) return;
     for (const p of list) {
@@ -120,8 +159,58 @@ try {
       const t = offset
         ? [p.restTranslation[0] + offset[0], p.restTranslation[1] + offset[1], p.restTranslation[2] + offset[2]]
         : p.restTranslation;
-      p.model = composeTrs(t, r, p.restScale);
+      const s = scaleLocal
+        ? [p.restScale[0] * scaleLocal[0], p.restScale[1] * scaleLocal[1], p.restScale[2] * scaleLocal[2]]
+        : p.restScale;
+      p.model = composeTrs(t, r, s);
     }
+  }
+
+  function applyProps(dt) {
+    let moving = false;
+    setNode('ExitVialFill', null, null, [1, Math.max(0.02, propState.vialFill), 1]);
+
+    const lx = propState.loupePos[0] + (propState.loupeTarget[0] - propState.loupePos[0]) * Math.min(1, dt * 14);
+    const ly = propState.loupePos[1] + (propState.loupeTarget[1] - propState.loupePos[1]) * Math.min(1, dt * 14);
+    if (Math.hypot(lx - propState.loupeTarget[0], ly - propState.loupeTarget[1]) > 0.002) {
+      propState.loupePos[0] = lx;
+      propState.loupePos[1] = ly;
+      moving = true;
+    } else {
+      propState.loupePos[0] = propState.loupeTarget[0];
+      propState.loupePos[1] = propState.loupeTarget[1];
+    }
+    const dx = propState.loupePos[0] - LOUPE_HINGE[0];
+    const dy = propState.loupePos[1] - LOUPE_HINGE[1];
+    const deltaAngle = Math.atan2(dy, dx) - LOUPE_REST_ANGLE;
+    const armRot = quatAxisAngle(0, 0, 1, deltaAngle);
+    const loupeOffset = [propState.loupePos[0] - LOUPE_HERO[0], propState.loupePos[1] - LOUPE_HERO[1], 0];
+    setNode('LoupeRing', loupeOffset, null, null);
+    setNode('LoupeLens', loupeOffset, null, null);
+    setNode('LoupeArmOuter', null, armRot, null);
+    setNode('LoupeArmInner', loupeOffset, armRot, null);
+
+    if (propState.dropping) {
+      propState.dropPhase += dt * 1.45;
+      if (propState.dropPhase >= 1) {
+        propState.dropPhase = 0;
+        propState.dropping = false;
+        setNode('SpawnerDrop', null, null, null);
+      } else {
+        moving = true;
+        const p = propState.dropPhase;
+        if (p < 0.35) {
+          const k = p / 0.35;
+          setNode('SpawnerDrop', null, null, [0.92 + 0.14 * k, 1.0 + 0.38 * k, 0.92 + 0.14 * k]);
+        } else {
+          const f = (p - 0.35) / 0.65;
+          setNode('SpawnerDrop', [0, -0.82 * f * f, 0], null, [1.0 - 0.15 * f, 1.05 - 0.1 * f, 1.0 - 0.15 * f]);
+        }
+      }
+    } else {
+      setNode('SpawnerDrop', null, null, null);
+    }
+    return moving;
   }
 
   function applyConsole(dt) {
@@ -168,9 +257,29 @@ try {
   let dragging = null;
   let dirty = true;
   applyConsole(1);
+  applyProps(1);
 
   function resetCamera() {
     Object.assign(cameraState, { yaw: 0, pitch: 0, zoom: 1, panX: 0, panY: 0, custom: false });
+    propState.loupeTrack = false;
+    propState.loupeTarget = LOUPE_HERO.slice();
+    dirty = true;
+  }
+
+  function aimLoupeFromPointer(clientX, clientY) {
+    const rect = canvas.getBoundingClientRect();
+    const nx = ((clientX - rect.left) / Math.max(1, rect.width)) * 2 - 1;
+    const ny = 1 - ((clientY - rect.top) / Math.max(1, rect.height)) * 2;
+    const wx = nx * 9.6;
+    const wy = ny * 5.2 + 0.5;
+    let dx = wx - LOUPE_HINGE[0];
+    let dy = wy - LOUPE_HINGE[1];
+    const dist = Math.hypot(dx, dy) || 1;
+    const clamped = Math.max(3.8, Math.min(7.2, dist));
+    dx = (dx / dist) * clamped;
+    dy = (dy / dist) * clamped;
+    propState.loupeTarget[0] = Math.max(-6.8, Math.min(6.4, LOUPE_HINGE[0] + dx));
+    propState.loupeTarget[1] = Math.max(-2.1, Math.min(2.6, LOUPE_HINGE[1] + dy));
     dirty = true;
   }
 
@@ -179,6 +288,7 @@ try {
     dragging = { id: e.pointerId, x: e.clientX, y: e.clientY, mode: (e.button === 2 || e.shiftKey) ? 'pan' : 'orbit' };
   });
   canvas.addEventListener('pointermove', e => {
+    if (propState.loupeTrack && !dragging) aimLoupeFromPointer(e.clientX, e.clientY);
     if (!dragging || e.pointerId !== dragging.id) return;
     const dx = e.clientX - dragging.x;
     const dy = e.clientY - dragging.y;
@@ -233,6 +343,22 @@ try {
     } else if (e.key === 'n' || e.key === 'N') {
       consoleState.nuked = !consoleState.nuked;
       dirty = true;
+    } else if (e.key === '[') {
+      propState.vialFill = Math.max(0, propState.vialFill - 0.1);
+      draw.invalidateShadows();
+      dirty = true;
+    } else if (e.key === ']') {
+      propState.vialFill = Math.min(1, propState.vialFill + 0.1);
+      draw.invalidateShadows();
+      dirty = true;
+    } else if (e.key === 'l' || e.key === 'L') {
+      propState.loupeTrack = !propState.loupeTrack;
+      if (!propState.loupeTrack) propState.loupeTarget = LOUPE_HERO.slice();
+      dirty = true;
+    } else if (e.key === 'd' || e.key === 'D') {
+      propState.dropping = true;
+      propState.dropPhase = 0;
+      dirty = true;
     }
   });
   window.addEventListener('resize', () => { dirty = true; });
@@ -241,7 +367,7 @@ try {
     if (!cameraState.custom) {
       const proj = perspective(aspect, HERO_SHIFT_Y, 1.0, 220.0);
       const view = lookAt(HERO_EYE, HERO_TARGET);
-      return { viewProj: multiplyMat4(proj, view), lampView, position: new Float32Array(HERO_EYE) };
+      return { viewProj: multiplyMat4(proj, view), lampView, position: new Float32Array(HERO_EYE), forward: norm(sub(HERO_TARGET, HERO_EYE)) };
     }
     const dist = 49.3 * cameraState.zoom;
     const target = [ORBIT_PIVOT[0] + cameraState.panX, ORBIT_PIVOT[1] + cameraState.panY, ORBIT_PIVOT[2]];
@@ -253,7 +379,7 @@ try {
     ];
     const proj = perspective(aspect, 0, 1.0, 220.0);
     const view = lookAt(eye, target);
-    return { viewProj: multiplyMat4(proj, view), lampView, position: new Float32Array(eye) };
+    return { viewProj: multiplyMat4(proj, view), lampView, position: new Float32Array(eye), forward: norm(sub(target, eye)) };
   }
 
   let last = performance.now();
@@ -267,7 +393,9 @@ try {
       canvas.height = height;
       dirty = true;
     }
-    if (applyConsole(dt)) {
+    const consoleMoved = applyConsole(dt);
+    const propsMoved = applyProps(dt);
+    if (consoleMoved || propsMoved) {
       draw.invalidateShadows();
       dirty = true;
     }
