@@ -33,6 +33,7 @@ pub struct Rig {
     pub bash_left: Clip
     pub mine_right: Clip
     pub mine_left: Clip
+    pub dig: Clip
 }
 
 pub struct Pose { pub joints: [Affine; 7], pub squash: f32, pub swell: f32 }
@@ -154,6 +155,7 @@ pub fn Rig.read(bytes: [u8]) -> Rig fails { ModelError, std.json.Bad } {
         bash_left: read_clip(glb, bytes, doc, "bash.left", joint_of, body)?
         mine_right: read_clip(glb, bytes, doc, "mine.right", joint_of, body)?
         mine_left: read_clip(glb, bytes, doc, "mine.left", joint_of, body)?
+        dig: read_clip(glb, bytes, doc, "dig", joint_of, body)?
     }
 }
 

@@ -211,6 +211,42 @@ test "miners loop cleanly tilted diagonally and dig with both feet" {
     }
 }
 
+test "digger loops cleanly inside the circular shaft with both feet stomping" {
+    provide { std.sys.Host } {
+        let rig = Rig.read(std.sys.Fs.read("../web/models/droplet.glb")?)?
+        let start = rig.pose(rig.dig, 0.0, ZERO)
+        let end = rig.pose(rig.dig, 1.0, ZERO)
+        let seam = end.joints[BODY_JOINT].origin.minus(start.joints[BODY_JOINT].origin)
+        assert std.f32.sqrt(seam.dot(seam)) < 0.002
+        let min_left: f32 = 10.0
+        let max_left: f32 = -10.0
+        let min_right: f32 = 10.0
+        let max_right: f32 = -10.0
+        let min_body: f32 = 10.0
+        let max_body: f32 = -10.0
+        for step in 0..STEPS_PER_CYCLE {
+            let p = rig.pose(rig.dig, step.to_f32() / STEPS_PER_CYCLE.to_f32(), ZERO)
+            assert p.swell == 0.0
+            let left = p.joints[LEFT_FOOT].direction(vec3(0.105, 0.0, 0.0)).plus(p.joints[LEFT_FOOT].origin)
+            let right = p.joints[RIGHT_FOOT].direction(vec3(-0.105, 0.0, 0.0)).plus(p.joints[RIGHT_FOOT].origin)
+            let body = p.joints[BODY_JOINT].direction(vec3(0.0, 0.42, 0.0)).plus(p.joints[BODY_JOINT].origin)
+            let tip = p.joints[TIP_JOINT].direction(vec3(0.0, 1.0, 0.0)).plus(p.joints[TIP_JOINT].origin)
+            assert std.f32.sqrt(left.x * left.x + left.z * left.z) < 0.36
+            assert std.f32.sqrt(right.x * right.x + right.z * right.z) < 0.36
+            assert tip.y > 0.85
+            min_left = std.f32.min(min_left, left.y)
+            max_left = std.f32.max(max_left, left.y)
+            min_right = std.f32.min(min_right, right.y)
+            max_right = std.f32.max(max_right, right.y)
+            min_body = std.f32.min(min_body, body.y)
+            max_body = std.f32.max(max_body, body.y)
+        }
+        assert max_left - min_left > 0.07
+        assert max_right - min_right > 0.07
+        assert max_body - min_body > 0.04
+    }
+}
+
 priv fn tip_lean(rig: Rig, clip: Clip) -> f32 {
     let total: f32 = 0.0
     for step in 0..STEPS_PER_CYCLE {
