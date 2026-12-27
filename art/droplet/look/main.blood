@@ -19,6 +19,7 @@ priv const FALL: u32 = 448
 priv const SPLAT: u32 = 480
 priv const EXIT_RIGHT: u32 = 512
 priv const EXIT_LEFT: u32 = 544
+priv const SPAWN: u32 = 576
 priv const DIG_LIFT: f32 = 0.04
 priv const DIG_RIM_Z: f32 = 0.34
 priv const DIG_SHAFT_RADIUS: f32 = 0.38
@@ -1020,15 +1021,20 @@ priv fn splatter(s: baku.Scene, shot: str, offset: u32) needs { baku.Baku } fail
     s.shot(baku.Shot { frame: 0, name: shot.clone(), camera })?
 }
 
-priv fn turned(s: baku.Scene, name: str, profile: Vec<[f32; 2]>) -> baku.Obj needs { baku.Baku } fails { baku.BaError } {
+priv fn turned(s: baku.Scene, name: str, profile: Vec<[f32; 2]>) -> baku.Obj needs { baku.Baku } fails { baku.BaError } { knurled(s, name, profile, 0.0)? }
+
+priv fn knurled(s: baku.Scene, name: str, profile: Vec<[f32; 2]>, groove: f32) -> baku.Obj needs { baku.Baku } fails { baku.BaError } {
     let around: u32 = 128u32
+    let widest: f32 = 0.0
+    for spot in profile { widest = widest.max(spot[0]) }
     let positions: Vec<f32> = []
     let points: Vec<u32> = []
     for spot in profile {
         for k in 0u32..around {
             let angle = 6.2831853 * k.to_f32() / around.to_f32()
-            positions.push(spot[0] * angle.cos())
-            positions.push(spot[0] * angle.sin())
+            let reach = if k % 2u32 == 1u32 { spot[0].min(widest - groove) } else { spot[0] }
+            positions.push(reach * angle.cos())
+            positions.push(reach * angle.sin())
             positions.push(spot[1])
         }
     }
@@ -1144,6 +1150,99 @@ priv fn leaver(s: baku.Scene, shot: str, offset: u32) needs { baku.Baku } fails 
     s.shot(baku.Shot { frame: 0, name: shot.clone(), camera })?
 }
 
+priv fn spout(s: baku.Scene, name: str, x: f32, z: f32, reach: f32, look: Vial, glow: baku.Mat) needs { baku.Baku } fails { baku.BaError } {
+    let _ = turned(s, "Spout glass $name", [
+        [0.028, 0.003], [0.034, 0.0], [0.05, 0.008], [0.055, 0.025], [0.064, 0.21], [0.075, 0.265], [0.11, 0.3], [0.18, 0.33], [0.27, 0.38], [0.35, 0.45], [0.415, 0.535], [0.455, 0.615], [0.47, 0.69]
+        [0.47, 1.64], [0.488, 1.656], [0.492, 1.68], [0.486, 1.702], [0.47, 1.716], [0.47, 1.73], [0.487, 1.744], [0.49, 1.765], [0.484, 1.783], [0.47, 1.794], [0.47, 1.846], [0.435, 1.846], [0.435, 1.27]
+    ])?.at(x, 0.0, z)?.mat(look.glass)?
+    let _ = turned(s, "Spout blood $name", [
+        [0.0, 0.01], [0.028, 0.012], [0.034, 0.03], [0.042, 0.21], [0.05, 0.265], [0.08, 0.315], [0.15, 0.36], [0.24, 0.413], [0.315, 0.485], [0.37, 0.57], [0.4, 0.65], [0.41, 0.73]
+        [0.41, 1.242], [0.406, 1.25], [0.392, 1.23], [0.36, 1.214], [0.28, 1.204], [0.14, 1.2], [0.0, 1.199]
+    ])?.at(x, 0.0, z)?.mat(look.blood)?
+    let _ = turned(s, "Spout glow $name", [
+        [0.026, 0.02], [0.031, 0.04], [0.039, 0.21], [0.047, 0.268], [0.076, 0.32], [0.146, 0.366], [0.236, 0.42], [0.31, 0.491], [0.364, 0.574], [0.394, 0.653], [0.404, 0.73], [0.404, 1.19]
+    ])?.at(x, 0.0, z)?.mat(glow)?
+    let _ = turned(s, "Spout collar $name", [
+        [0.474, 1.25], [0.605, 1.25], [0.628, 1.265], [0.628, 1.298], [0.605, 1.313], [0.58, 1.32], [0.575, 1.332], [0.575, 1.424], [0.58, 1.436], [0.6, 1.442], [0.618, 1.456], [0.618, 1.486], [0.6, 1.5], [0.474, 1.5], [0.474, 1.25]
+    ])?.at(x, 0.0, z)?.mat(look.brass)?
+    let _ = turned(s, "Spout cap $name", [
+        [0.0, 1.8], [0.405, 1.8], [0.405, 1.848], [0.48, 1.848], [0.48, 1.8], [0.655, 1.8], [0.685, 1.816], [0.685, 1.847], [0.53, 1.847], [0.53, 2.218], [0.755, 2.218], [0.775, 2.236], [0.775, 2.278], [0.757, 2.296], [0.675, 2.302], [0.66, 2.312], [0.645, 2.326], [0.645, 2.4], [0.63, 2.424], [0.6, 2.436]
+        [0.46, 2.444], [0.44, 2.46], [0.25, 2.46], [0.25, 2.518], [0.235, 2.534], [0.15, 2.538], [0.15, 2.56], [0.172, 2.568], [0.145, 2.612], [0.166, 2.62], [0.14, 2.662], [0.112, 2.67], [0.105, 2.72], [0.0, 2.72]
+    ])?.at(x, 0.0, z)?.mat(look.brass)?
+    let wall = reach > 2.0
+    let arm: Vec<baku.Obj> = [
+        turned(s, "Spout socket $name", [[0.125, 0.5], [0.125, 0.61], [0.14, 0.62], [0.14, 0.645], [0.1, 0.65]])?
+        knurled(s, "Spout nut $name", [[0.1, 0.635], [0.165, 0.635], [0.18, 0.65], [0.18, 0.805], [0.165, 0.82], [0.07, 0.82]], 0.012)?
+        turned(s, "Spout rod $name", [[0.115, 0.81], [0.115, 0.85], [0.1, 0.872], [0.094, 0.88], [0.094, reach]])?
+    ]
+    if wall {
+        arm.push(turned(s, "Spout ferrule $name", [[0.094, 2.29], [0.108, 2.298], [0.12, 2.315], [0.12, 2.35], [0.108, 2.367], [0.094, 2.375]])?)
+        arm.push(knurled(s, "Spout grip $name", [[0.07, 2.405], [0.145, 2.405], [0.16, 2.42], [0.16, 2.56], [0.145, 2.575], [0.1, 2.575]], 0.012)?)
+        arm.push(turned(s, "Spout flange $name", [[0.13, 2.57], [0.13, 2.64], [0.15, 2.67], [0.2, 2.692], [0.31, 2.702], [0.325, 2.716], [0.325, 2.748], [0.375, 2.756], [0.39, 2.772], [0.39, 2.884], [0.0, 2.884]])?)
+    }
+    for piece in arm { let _ = piece.rot(0.0, -1.57079633, 0.0)?.at(x, 0.0, z + 1.37)?.mat(look.brass)? }
+}
+
+priv fn ember(s: baku.Scene) -> baku.Mat needs { baku.Baku } fails { baku.BaError } {
+    let g = s.graph("Lamp glow")?
+    let core = g.map_range(0.1, 0.9, 0.34, 0.03, true)?.input("value", g.layer_weight(0.5)?, "facing")?
+    let warm = g.principled()?.vec("base_color", [0.0, 0.0, 0.0])?.float("specular_ior_level", 0.0)?.vec("emission_color", [1.0, 0.45, 0.2])?.input("emission_strength", core, "result")?
+    let mix = g.mix_shader(0.0)?.input("fac", g.geometry()?, "backfacing")?.input("closure1", g.transparent([1.0, 1.0, 1.0])?, "BSDF")?.input("closure2", warm, "BSDF")?
+    let _ = g.output("surface", mix, "closure")?
+    g.mat
+}
+
+priv fn hanger(s: baku.Scene, body: baku.Obj, eyes: baku.Obj, skin: Skin, name: str, frame: u32, x: f32, z: f32) needs { baku.Baku } fails { baku.BaError } {
+    s.frame(SPAWN + frame)?
+    freeze(s, body, "Body $name", x, z, skin.blood)?
+    freeze(s, eyes, "Eyes $name", x, z, skin.eye)?
+    let _ = s.object("Body $name")?.remesh(0.007 * (frame.to_f32() / 7.0).max(0.18).min(1.0))?.smooth_verts(0.5, 20)?.smooth(180.0)?
+}
+
+priv fn spawner(s: baku.Scene, shot: str, offset: u32) needs { baku.Baku } fails { baku.BaError } {
+    let actor = s.import_blend("build/droplet-film.blend")?
+    let body = actor.part("Body")?
+    let eyes = actor.part("Eyes")?
+    let skin = gloss(s, "Spawner", 12.0)?
+    let look = Vial { glass: vial_glass(s)?, blood: vial_blood(s)?, brass: vial_brass(s)? }
+    let glow = ember(s)?
+    let hero = shot == "spawn_hero"
+    let nozzle: f32 = 2.4
+    if hero {
+        hanger(s, body, eyes, skin, "0", offset, 0.0, nozzle)?
+        spout(s, "0", 0.0, nozzle, 2.42, look, glow)?
+    } else {
+        let steps: [u32; 8] = [0u32, 2u32, 4u32, 7u32, 9u32, 11u32, 13u32, 16u32]
+        for i in 0u32..8u32 {
+            let x = (i.to_f32() - 3.5) * 1.5
+            hanger(s, body, eyes, skin, "$i", steps[i.to_u64()], x, nozzle)?
+            spout(s, "$i", x, nozzle, if i == 0u32 { 2.42 } else { 0.93 }, look, glow)?
+        }
+    }
+    body.hide()?
+    eyes.hide()?
+    studio(s)?
+    s.color_config(baku.ColorConfig { view_transform: "AgX", look: "AgX - Medium High Contrast", exposure: 0.1, gamma: 1.0 })?
+    s.render_settings(baku.RenderSettings { glossy_bounces: 12, max_bounces: 24, transmission_bounces: 16 })?
+    let slate = s.material("Slate wall", baku.Pbr { base_color: [0.022, 0.042, 0.072], roughness: 0.9 })?
+    let back: f32 = if hero { 5.0 } else { 9.0 }
+    let _ = s.box("Slate wall", 120.0, 0.3, 60.0)?.at(0.0, back, 0.0)?.mat(slate)?
+    let camera = if hero {
+        let _ = s.light(baku.area(420.0, 1.6).at(-4.6, -4.4, 5.6).look_at(0.0, 0.0, 2.2).temperature(4600.0))?.hide_from_camera()?.ray_visibility(6u32)?
+        let _ = s.light(baku.area(200.0, 1.4).at(3.4, 2.6, 3.4).look_at(0.0, 0.0, 2.2).temperature(7000.0))?.hide_from_camera()?.ray_visibility(4u32)?
+        let _ = s.light(baku.spot(2300.0, 1.3, 1.0).at(-1.0, 0.8, 6.4).look_at(-0.1, 4.85, 2.9).temperature(4300.0))?.hide_from_camera()?.ray_visibility(2u32)?
+        baku.camera(85.0).at(-0.9, -8.7, 4.1).look_at(-0.22, 0.0, 2.48)
+    } else {
+        let _ = s.light(baku.area(9000.0, 9.0).at(-22.0, -20.0, 22.0).look_at(0.0, 0.0, 2.2).temperature(4600.0))?.hide_from_camera()?.ray_visibility(6u32)?
+        for i in 0u32..4u32 {
+            let x = (i.to_f32() - 1.5) * 4.0
+            let _ = s.light(baku.spot(2800.0, 1.3, 1.0).at(x, 4.4, 7.4).look_at(x, 8.85, 2.4).temperature(3400.0))?.hide_from_camera()?.ray_visibility(2u32)?
+        }
+        baku.camera(85.0).at(0.0, -29.6, 7.4).look_at(0.0, 0.0, 2.2)
+    }
+    s.shot(baku.Shot { frame: 0, name: shot.clone(), camera })?
+}
+
 priv fn room(s: baku.Scene) needs { baku.Baku } fails { baku.BaError } {
     let plaster = s.material("Plaster", baku.Pbr { base_color: baku.srgb(0.88, 0.86, 0.82), roughness: 0.9 }.noise(14.0, 0.05))?
     let _ = s.rounded_box("Ledge", 40.0, 3.0, 9.0, 0.06, 5)?.at(0.0, 0.7, -4.5)?.mat(plaster)?
@@ -1166,6 +1265,7 @@ pub fn run(s: baku.Scene) needs { baku.Baku } fails { baku.BaError } {
     if shot == "fall_hero" || shot == "fall_strip" { return faller(s, shot, baku.arg_u32("frame", if shot == "fall_hero" { 4u32 } else { 0u32 }))? }
     if shot == "splat_hero" || shot == "splat_strip" { return splatter(s, shot, baku.arg_u32("frame", 16u32))? }
     if shot == "exit_hero" || shot == "exit_strip" { return leaver(s, shot, baku.arg_u32("frame", 9u32))? }
+    if shot == "spawn_hero" || shot == "spawn_strip" { return spawner(s, shot, baku.arg_u32("frame", 9u32))? }
     let actor = s.import_blend("build/droplet-film.blend")?
     let body = actor.part("Body")?
     let eyes = actor.part("Eyes")?

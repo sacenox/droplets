@@ -138,11 +138,33 @@ EXIT_WHIP = ((0, -5), (2, -11), (3, -14), (4.5, 5), (6, 3), (8, -15), (9, -17), 
 EXIT_TUCK = ((0, 0.0), (3, 0.0), (4, -0.045), (5, -0.035), (7, 0.055), (9, 0.065), (10, 0.035), (11, -0.01), (14, -0.02), (16, 0.0))
 EXIT_TOE = ((0, 0), (3, 0), (4, 46), (6, 30), (8, 8), (10, 22), (11.5, 36), (14, 26), (16, 14))
 EXIT_KICK = ((0, 0.0), (3.5, 0.0), (5, 0.7), (7, 1.0), (9, 1.0), (10.5, 0.15), (13, 0.25), (16, 0.10))
+SPAWN = "spawn"
+SPAWN_SNAP = 9
+SPAWN_CROWN = 0.056
+SPAWN_DROP = -1.86
+SPAWN_SCALE = ((0, 0.18), (3, 0.50), (5, 0.78), (7, 1.0))
+SPAWN_SQUASH = ((0, 0.15), (2, 0.05), (4, -0.25), (6, -0.62), (8, -0.96), (9, -1.04), (10, -0.40), (11, 0.24), (12, 0.12), (13.5, -0.34), (16, -0.54))
+SPAWN_NECK = ((0, 0.0), (3, 0.02), (5, 0.09), (7, 0.17), (9, 0.235), (10, 0.05), (11, -0.02), (12.5, 0.02), (16, 0.03))
+SPAWN_PINCH = ((0, 0.0), (2, 0.15), (6, 0.8), (9, 1.0), (10, 0.35), (11, 0.0))
+SPAWN_REACH = (-0.23, 0.05, 1.0)
+SPAWN_TWIST = (0, 0, 104)
+SPAWN_UNCURL = (3.7, 11.3, 18.9)
+SPAWN_STRAIGHT = ((0, 1.0), (9, 1.0), (11, 0.10), (12.5, 0.35), (16, 0.0))
+SPAWN_WHIP = ((9, 0), (10, -7), (11, 13), (12.2, -10), (13.6, 6), (15, 0))
+SPAWN_SWING = ((0, 0), (4, 0), (6, 2.0), (8, -1.6), (9, -0.8), (11, 0))
+SPAWN_NOD = ((0, 0), (4, 0), (8, 5), (9, 4), (11, 8), (16, 6))
+SPAWN_BUD = ((2.8, 0.0), (5, 0.62), (7, 1.0))
+SPAWN_TUCK = Vector((-0.055, 0.040, 0.20))
+SPAWN_DROOP = 34
+SPAWN_SPLAY = 16
+SPAWN_FLARE = (5, 24)
+SPAWN_KICK = ((4, 0.0), (6, 0.8), (7.4, -1.0), (9, 1.0), (10.5, -0.6), (12, 0.0))
+SPOUT_OUTER = ((0.0, 0.034), (0.008, 0.050), (0.025, 0.055), (0.21, 0.064), (0.265, 0.075), (0.30, 0.11), (0.33, 0.18), (0.38, 0.27), (0.45, 0.35), (0.535, 0.415), (0.615, 0.455), (0.69, 0.47), (1.64, 0.47))
 VIAL_LIP = 2.16
 VIAL_OUTER = ((0.0, 0.56), (1.69, 0.56), (1.80, 0.482), (2.04, 0.482), (2.05, 0.432), (2.13, 0.49), (2.16, 0.49))
 VIAL_INNER = ((0.0, 0.50), (1.62, 0.50), (1.80, 0.38), (2.16, 0.38))
 VIAL_CLAMP = Vector((0.66, 0.21, 0.0))
-FILM_START = {"climb.right": 32, "climb.left": 64, "float.right": 96, "float.left": 128, BOMB: 160, BLOCK: 192, "build.right": 224, "build.left": 256, "bash.right": 288, "bash.left": 320, "mine.right": 352, "mine.left": 384, DIG: 416, FALL: 448, SPLAT: 480, "exit.right": 512, "exit.left": 544}
+FILM_START = {"climb.right": 32, "climb.left": 64, "float.right": 96, "float.left": 128, BOMB: 160, BLOCK: 192, "build.right": 224, "build.left": 256, "bash.right": 288, "bash.left": 320, "mine.right": 352, "mine.left": 384, DIG: 416, FALL: 448, SPLAT: 480, "exit.right": 512, "exit.left": 544, SPAWN: 576}
 TRIANGLES = {"film": 40000, "game": 2600}
 VOXEL = 0.011
 
@@ -758,6 +780,56 @@ def exit_pose(progress):
     return pose, squash
 
 
+def crown_of(pose, squash):
+    point = squash_point(Vector((0, curl_at(BODY_TOP), BODY_TOP)), 0.20 * squash)
+    joints = [(f"tip{i + 1}", Vector((0, curl_at(z), z))) for i, z in enumerate(TIP_JOINTS)]
+    for name, joint in (*reversed(joints), ("body", Vector((0, 0, 0.2)))):
+        turn, offset = pose[name]
+        point = joint + offset + turn @ (point - joint)
+    return point
+
+
+def cling_pose(frame):
+    front = Vector((0, -1, 0))
+    right = Vector((1, 0, 0))
+    squash = eased(SPAWN_SQUASH, frame)
+    neck, straight, pinch = eased(SPAWN_NECK, frame), eased(SPAWN_STRAIGHT, frame), eased(SPAWN_PINCH, frame)
+    swing, nod = eased(SPAWN_SWING, frame), eased(SPAWN_NOD, frame)
+    pose = {"body": (tilt(front, nod), Vector())}
+    before = tilt(front, nod * straight)
+    for i, (uncurl, twist, reach, whip) in enumerate(zip(SPAWN_UNCURL, SPAWN_TWIST, SPAWN_REACH, (0.4, 0.8, 1.4))):
+        after = Quaternion((0, 0, 1), math.radians(twist * pinch)) @ tilt(front, uncurl * straight)
+        side = tilt(right, whip * eased(SPAWN_WHIP, frame - 0.3 * i))
+        pose[f"tip{i + 1}"] = tip_turn(i, squash, side @ before.inverted() @ after, Vector((0, 0, neck * reach)))
+        before = after
+    bud, kick = eased(SPAWN_BUD, frame), eased(SPAWN_KICK, frame)
+    for name, side in (("foot.L", 1), ("foot.R", -1)):
+        stroke = side * kick
+        flare = SPAWN_FLARE[0] + SPAWN_FLARE[1] * (1 + stroke) / 2
+        turn = tilt(right, -side * flare * bud) @ Quaternion((0, 0, 1), math.radians(side * SPAWN_SPLAY * bud)) @ tilt(front, (SPAWN_DROOP - 20 * stroke) * bud)
+        dangle = FLOAT_HIP - turn @ FLOAT_HIP + Vector((0, -0.030 * stroke, -0.036 + 0.020 * stroke))
+        tuck = Vector((side * SPAWN_TUCK.x, SPAWN_TUCK.y, SPAWN_TUCK.z))
+        pose[name] = (turn, tuck.lerp(dangle, bud))
+    turn = tilt(right, swing)
+    pose["root"] = (turn, Vector((0, 0, SPAWN_CROWN)) - eased(SPAWN_SCALE, frame) * (turn @ crown_of(pose, squash)))
+    return pose, squash
+
+
+def spawn_pose(progress):
+    frame = progress * CYCLE
+    pose, squash = cling_pose(frame)
+    if frame <= SPAWN_SNAP:
+        return pose, squash
+    drop = (frame - SPAWN_SNAP) / (CYCLE - SPAWN_SNAP)
+    blend = smoothstep(11, CYCLE, frame)
+    falling, falling_squash = fall_pose(progress % 1)
+    held = cling_pose(SPAWN_SNAP)[0]["root"][1]
+    pose["root"] = (pose["root"][0], held)
+    pose = {name: (turn.slerp(falling[name][0], blend), offset.lerp(falling[name][1], blend)) for name, (turn, offset) in pose.items()}
+    pose["root"][1].z = held.z + (SPAWN_DROP + falling["root"][1].z - held.z) * (0.2 * drop + 0.8 * drop ** 2)
+    return pose, squash + (falling_squash - squash) * blend
+
+
 def mirrored(pose):
     swap = {"foot.L": "foot.R", "foot.R": "foot.L"}
     return {
@@ -777,6 +849,8 @@ def clip_pose(name, progress):
     if name in EXITING:
         pose, squash = exit_pose(progress)
         return (pose if EXITING[name] > 0 else mirrored(pose)), squash, 0.0
+    if name == SPAWN:
+        return *spawn_pose(progress), 0.0
     phase = progress % 1
     if name == FALL:
         return *fall_pose(phase), 0.0
@@ -796,14 +870,17 @@ def owners(armature, meshes):
 
 
 def play(armature, meshes, name):
+    for bone in armature.pose.bones:
+        bone.scale = (1, 1, 1)
     for owner in owners(armature, meshes):
         action = bpy.data.actions[name]
+        owner.animation_data.use_nla = False
         owner.animation_data.action = action
         owner.animation_data.action_slot = next(x for x in action.slots if x.target_id_type == owner.id_type and x.name_display == owner.name)
 
 
 def animate(armature, meshes, starts):
-    clips = (*FACING, *CLIMBING, *FLOATING, BOMB, BLOCK, *BUILDING, *BASHING, *MINING, DIG, FALL, SPLAT, *EXITING)
+    clips = (*FACING, *CLIMBING, *FLOATING, BOMB, BLOCK, *BUILDING, *BASHING, *MINING, DIG, FALL, SPLAT, *EXITING, SPAWN)
     for name in clips:
         action = bpy.data.actions.new(name)
         action.use_fake_user = True
@@ -819,6 +896,10 @@ def animate(armature, meshes, starts):
                 bone.location = rest.inverted() @ offset
                 bone.keyframe_insert("rotation_quaternion", frame=frame)
                 bone.keyframe_insert("location", frame=frame)
+            if name == SPAWN:
+                root = armature.pose.bones["root"]
+                root.scale = [eased(SPAWN_SCALE, frame)] * 3
+                root.keyframe_insert("scale", frame=frame)
             for mesh in meshes:
                 for shape, value in (("Squash", squash), ("Swell", swell)):
                     key = mesh.data.shape_keys.key_blocks[shape]
@@ -1297,6 +1378,99 @@ def check_exit(armature, meshes):
     play(armature, meshes, "walk.right")
 
 
+def check_spawn(armature, meshes):
+    body, eyes = meshes
+    play(armature, meshes, SPAWN)
+    root = armature.pose.bones["root"]
+    rest = width_of([v.co for v in body.data.vertices])
+    tops, heights, widths, roots, scales, squashes, swells, overhangs, contacts = [], [], [], [], [], [], [], [], []
+    for frame in range(CYCLE + 1):
+        bpy.context.scene.frame_set(frame)
+        points = posed(body)
+        tops.append(max(p.z for p in points))
+        heights.append(tops[-1] - min(p.z for p in points))
+        widths.append(width_of(points) / rest)
+        roots.append((armature.matrix_world @ root.head).z)
+        scales.append(tuple(root.matrix.to_scale()))
+        squashes.append(body.data.shape_keys.key_blocks["Squash"].value)
+        swells.append(swell_of(meshes))
+        overhangs.append(max((math.hypot(p.x, p.y) - radius_at(SPOUT_OUTER, p.z) for p in points + posed(eyes) if p.z > 0.02), default=-math.inf))
+        if frame >= 7:
+            contacts.append(eye_contact(body, eyes))
+    skew = max(max(s) - min(s) for s in scales)
+    recoil = max(squashes[10:14]) - min(squashes[7:10])
+    proud, sunk = min(c[0] for c in contacts), max(c[1] for c in contacts)
+    print(
+        f"spawn: bead {widths[0]:.3f}x wide at frame 0, crown {min(tops[:10]):.4f} to {max(tops[:10]):.4f} through frame {SPAWN_SNAP}, "
+        f"spout clearance {-max(overhangs):.4f}, stretched height {min(heights[7:10]):.4f} to {max(heights[7:10]):.4f}, "
+        f"scale {scales[0][0]:.3f} to {scales[-1][0]:.3f}, peak swell {max(swells):.4f}"
+    )
+    print(
+        f"spawn: crown {tops[10]:.4f} at frame 10 and {tops[11]:.4f} at frame 11, Squash {min(squashes[7:10]):.2f} to {max(squashes[10:14]):.2f} recoils {recoil:.2f}, "
+        f"frame {CYCLE} root {roots[-1]:.4f}, crown {tops[-1]:.4f}, Squash {squashes[-1]:.3f}, eye beads stand {proud:.4f} proud, bead backs sit {-sunk:.4f} under the skin"
+    )
+    if max(swells) > 0.0:
+        raise RuntimeError(f"spawn swells to {max(swells):.4f}. Return 0.0 swell for {SPAWN} in clip_pose.")
+    if skew > 0.0001:
+        raise RuntimeError(f"spawn root scale skews by {skew:.5f}. Key one uniform SPAWN_SCALE value on all axes.")
+    if widths[0] > 0.32:
+        raise RuntimeError(f"spawn bead spans {widths[0]:.3f}x rest width at frame 0. Lower the first SPAWN_SCALE key.")
+    if min(tops[:SPAWN_SNAP + 1]) < -0.02 or max(tops[:SPAWN_SNAP + 1]) > 0.06:
+        raise RuntimeError(f"spawn crown spans {min(tops[:10]):.4f} to {max(tops[:10]):.4f} while clinging. Move SPAWN_CROWN into the spout.")
+    if max(overhangs) > 0.0:
+        raise RuntimeError(f"spawn cuts {max(overhangs):.4f} units through the spout at frame {overhangs.index(max(overhangs))}. Lower SPAWN_CROWN or raise SPAWN_STRAIGHT.")
+    if min(s[0] for s in scales[7:]) < 0.99:
+        raise RuntimeError(f"spawn scale drops to {min(s[0] for s in scales[7:]):.3f} after frame 7. End SPAWN_SCALE at 1.0 on frame 7.")
+    if min(heights[7:10]) < 1.18:
+        raise RuntimeError(f"spawn stretches only {min(heights[7:10]):.4f} units tall. Lower SPAWN_SQUASH or raise SPAWN_NECK.")
+    if tops[11] >= -0.05:
+        raise RuntimeError(f"spawn crown sits at {tops[11]:.4f} on frame 11. Snap SPAWN_NECK and SPAWN_SQUASH faster.")
+    if recoil < 0.50:
+        raise RuntimeError(f"spawn recoils only {recoil:.3f} Squash. Raise the SPAWN_SQUASH keys after frame {SPAWN_SNAP}.")
+    if any(b >= a for a, b in zip(roots, roots[1:])):
+        raise RuntimeError(f"spawn root climbs: {[round(z, 3) for z in roots]}. Lower the root on every frame.")
+    if abs(scales[-1][0] - 1.0) > 0.0001 or roots[-1] > -1.65 or tops[-1] > -0.45 or squashes[-1] > -0.45:
+        raise RuntimeError(f"spawn ends at root {roots[-1]:.4f}, crown {tops[-1]:.4f}, Squash {squashes[-1]:.3f}. Lower SPAWN_DROP.")
+    if proud < 0.008:
+        raise RuntimeError(f"spawn eye stands only {proud:.4f} units proud of the belly. Reduce the tip1 bend in cling_pose.")
+    if sunk > 0.002:
+        raise RuntimeError(f"spawn eye floats {sunk:.4f} units off the belly. Reduce the tip1 bend in cling_pose.")
+    play(armature, meshes, "walk.right")
+
+
+def drop_rest_scale(path):
+    with open(path, "rb") as file:
+        data = file.read()
+    size = struct.unpack_from("<I", data, 12)[0]
+    gltf, binary = json.loads(data[20:20 + size]), data[28 + size:]
+    for clip in gltf["animations"]:
+        clip["channels"] = [x for x in clip["channels"] if x["target"]["path"] != "scale" or (clip["name"], gltf["nodes"][x["target"]["node"]]["name"]) == (SPAWN, "root")]
+        clip["samplers"] = [clip["samplers"][x["sampler"]] for x in clip["channels"]]
+        for i, channel in enumerate(clip["channels"]):
+            channel["sampler"] = i
+    shapes = [part for mesh in gltf["meshes"] for x in mesh["primitives"] for part in (x["attributes"], *x["targets"])]
+    uses = [(part, key) for part in shapes for key in part]
+    uses += [(x, "indices") for mesh in gltf["meshes"] for x in mesh["primitives"]]
+    uses += [(skin, "inverseBindMatrices") for skin in gltf["skins"]]
+    uses += [(x, key) for clip in gltf["animations"] for x in clip["samplers"] for key in ("input", "output")]
+    kept = sorted({part[key] for part, key in uses})
+    for part, key in uses:
+        part[key] = kept.index(part[key])
+    accessors, views, packed = [], [], b""
+    for i, accessor in enumerate(gltf["accessors"][n] for n in kept):
+        view = gltf["bufferViews"][accessor["bufferView"]]
+        start = view.get("byteOffset", 0)
+        views.append({**view, "byteOffset": len(packed)})
+        accessors.append({**accessor, "bufferView": i})
+        packed += binary[start:start + view["byteLength"]]
+        packed += bytes(-len(packed) % 4)
+    gltf.update(accessors=accessors, bufferViews=views, buffers=[{"byteLength": len(packed)}])
+    text = json.dumps(gltf, separators=(",", ":")).encode()
+    text += b" " * (-len(text) % 4)
+    with open(path, "wb") as file:
+        file.write(struct.pack("<4sIII4s", b"glTF", 2, 28 + len(text) + len(packed), len(text), b"JSON") + text + struct.pack("<I4s", len(packed), b"BIN\0") + packed)
+
+
 def check_export(path, meshes):
     with open(path, "rb") as file:
         data = file.read()
@@ -1305,23 +1479,42 @@ def check_export(path, meshes):
     names = sorted(mesh["name"] for mesh in gltf["meshes"])
     if names != sorted(mesh.data.name for mesh in meshes):
         raise RuntimeError(f"{path} holds meshes {names}. Export only Body and Eyes.")
-    clip = next(x for x in gltf["animations"] if x["name"] == SPLAT)
-    tracks = [clip["samplers"][x["sampler"]] for x in clip["channels"] if x["target"]["path"] == "weights"]
-    if len(tracks) != len(meshes):
-        raise RuntimeError(f"{path} holds {len(tracks)} splat weight tracks for {len(meshes)} meshes. Key Squash on both meshes.")
-    for track in tracks:
-        accessor = gltf["accessors"][track["output"]]
+    clips = {clip["name"]: clip for clip in gltf["animations"]}
+    missing = {*FILM_START, *FACING} ^ {*clips}
+    if missing:
+        raise RuntimeError(f"{path} mismatches clips {sorted(missing)}. Export one NLA track per clip in animate.")
+
+    def floats(index, width):
+        accessor = gltf["accessors"][index]
         view = gltf["bufferViews"][accessor["bufferView"]]
         offset = 28 + size + view.get("byteOffset", 0) + accessor.get("byteOffset", 0)
-        weights = struct.unpack_from(f"<{accessor['count']}f", data, offset)
-        squash, swell = weights[0::2], weights[1::2]
-        authored = [eased(SPLAT_SQUASH, frame) for frame in range(CYCLE + 1)]
-        drift = max(abs(a - b) for a, b in zip(squash, authored, strict=True))
-        print(f"export: splat Squash {min(squash):.3f} to {max(squash):.3f}, drift from authored keys {drift:.6f}, peak swell {max(map(abs, swell)):.4f}")
-        if drift > 0.001:
-            raise RuntimeError(f"{path} drifts {drift:.4f} from SPLAT_SQUASH. Widen the Squash slider range in bind.")
-        if any(swell):
-            raise RuntimeError(f"{path} exports nonzero splat Swell. Return 0.0 swell for {SPLAT} in clip_pose.")
+        return struct.unpack_from(f"<{accessor['count'] * width}f", data, offset)
+
+    def outputs(name, target):
+        return [(gltf["nodes"][x["target"]["node"]]["name"], clips[name]["samplers"][x["sampler"]]["output"]) for x in clips[name]["channels"] if x["target"]["path"] == target]
+
+    for name in (SPLAT, SPAWN):
+        tracks = outputs(name, "weights")
+        if len(tracks) != len(meshes):
+            raise RuntimeError(f"{path} holds {len(tracks)} {name} weight tracks for {len(meshes)} meshes. Key Squash on both meshes.")
+        authored = [clip_pose(name, frame / CYCLE)[1] for frame in range(CYCLE + 1)]
+        for _, output in tracks:
+            weights = floats(output, 1)
+            squash, swell = weights[0::2], weights[1::2]
+            drift = max(abs(a - b) for a, b in zip(squash, authored, strict=True))
+            print(f"export: {name} Squash {min(squash):.3f} to {max(squash):.3f}, drift from authored keys {drift:.6f}, peak swell {max(map(abs, swell)):.4f}")
+            if drift > 0.001:
+                raise RuntimeError(f"{path} drifts {drift:.4f} from the authored {name} Squash. Widen the Squash slider range in bind.")
+            if any(swell):
+                raise RuntimeError(f"{path} exports nonzero {name} Swell. Return 0.0 swell for {name} in clip_pose.")
+    scaled = {name: [bone for bone, _ in outputs(name, "scale")] for name in clips}
+    if any(bones for name, bones in scaled.items() if name != SPAWN) or scaled[SPAWN] != ["root"]:
+        raise RuntimeError(f"{path} scales {({name: bones for name, bones in scaled.items() if bones})}. Key scale only on the {SPAWN} root.")
+    scale = floats(outputs(SPAWN, "scale")[0][1], 3)
+    drift = max(abs(scale[3 * frame + axis] - eased(SPAWN_SCALE, frame)) for frame in range(CYCLE + 1) for axis in range(3))
+    print(f"export: {len(clips)} clips, spawn root scale {min(scale):.3f} to {max(scale):.3f}, drift from authored keys {drift:.6f}")
+    if len(scale) != 3 * (CYCLE + 1) or drift > 0.001:
+        raise RuntimeError(f"{path} drifts {drift:.4f} from SPAWN_SCALE over {len(scale) // 3} keys. Key every frame of the root scale.")
 
 
 def main():
@@ -1357,6 +1550,9 @@ def main():
     check_fall(armature, meshes)
     check_splat(armature, meshes)
     check_exit(armature, meshes)
+    check_spawn(armature, meshes)
+    for owner in owners(armature, meshes):
+        owner.animation_data.use_nla = True
     scene.frame_set(0)
     if path.endswith(".glb"):
         for owner in owners(armature, meshes):
@@ -1365,6 +1561,7 @@ def main():
             filepath=path, export_animation_mode="NLA_TRACKS", export_try_sparse_sk=False,
             export_morph_normal=False, export_force_sampling=True, export_optimize_animation_size=False,
         )
+        drop_rest_scale(path)
         check_export(path, meshes)
     else:
         bpy.ops.wm.save_as_mainfile(filepath=path)
