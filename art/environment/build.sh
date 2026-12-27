@@ -22,7 +22,7 @@ export_models() {
     baku --session "$session" asset.export --path web/models/environment-table.glb --objects '["Table"]'
     baku --session "$session" asset.export --path web/models/environment-tank.glb --objects "[$tank]"
     baku --session "$session" asset.export --path web/models/environment-clay.glb --objects '["Clay"]'
-    baku --session "$session" asset.export --path web/models/environment.glb --objects "[\"Table\",$tank,\"Clay\"]"
+    baku --session "$session" asset.export --path build/environment.glb --objects "[\"Table\",$tank,\"Clay\"]"
     baku --session "$session" session.shutdown
     chmod 644 web/models/environment*.glb
 }
@@ -35,7 +35,7 @@ look() {
 }
 look_game() {
     for shot in hero angle clay-close; do
-        baku run art/environment/look/ --no-qa -- shot="$shot" spp="${SPP:-256}" from=web/models/environment.glb master=false out="build/env-game-$shot.png"
+        baku run art/environment/look/ --no-qa -- shot="$shot" spp="${SPP:-256}" from=build/environment.glb master=false out="build/env-game-$shot.png"
     done
 }
 
