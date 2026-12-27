@@ -64,6 +64,9 @@ export async function loadEngine(count) {
     bubble: mesh(STAGE_VERTICES * STAGE_FLOATS, STAGE_INDICES, (...room) => blood.droplets_bubble(...room)),
     burst: mesh(STAGE_VERTICES * BURST_FLOATS, STAGE_INDICES, (...room) => blood.droplets_burst(...room)),
     brick: mesh(STAGE_VERTICES * STAGE_FLOATS, STAGE_INDICES, (...room) => blood.droplets_brick(...room)),
+    vialCollar: mesh(STAGE_VERTICES * STAGE_FLOATS, STAGE_INDICES, (...room) => blood.droplets_vial_collar(...room)),
+    vialFill: mesh(STAGE_VERTICES * STAGE_FLOATS, STAGE_INDICES, (...room) => blood.droplets_vial_fill(...room)),
+    vialGlass: mesh(STAGE_VERTICES * STAGE_FLOATS, STAGE_INDICES, (...room) => blood.droplets_vial_glass(...room)),
     advance: () => blood.droplets_advance(game),
     frame(aspect, view, ahead) {
       const rows = blood.droplets_frame(game, aspect, view.x, view.y, view.z, view.yaw, view.pitch, view.height, ahead, frame, frameFloats);

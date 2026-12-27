@@ -5,7 +5,7 @@ import { createRenderer } from './renderer.js';
 const LONGEST_FRAME_SECONDS = 0.1;
 const MOST_DROPLETS = 100;
 const options = new URLSearchParams(location.search);
-const count = Math.min(Math.max(Math.trunc(Number(options.get('count') ?? 30)), 1), MOST_DROPLETS);
+const count = Math.min(Math.max(Math.trunc(Number(options.get('count') ?? 36)), 1), MOST_DROPLETS);
 const canvas = document.getElementById('view');
 
 try {

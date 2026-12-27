@@ -103,7 +103,11 @@ void main() {
   mat4x3 skinMatrix = skin();
   vec3 p = shaped(m);
   world = skinMatrix * vec4(p, 1.0);
-  facing = mat3(skinMatrix) * normal;
+  float free = smoothstep(0.10, 0.26, position.y);
+  float sx = max(1.0 + 0.124 * m.x * free * (1.0 - smoothstep(0.55, 0.95, position.y)), 0.35);
+  float sy = max(1.0 - 0.14 * m.x * free, 0.45);
+  vec3 bentNormal = normalize(vec3(normal.x / sx, normal.y / sy, normal.z / sx));
+  facing = mat3(skinMatrix) * bentNormal;
   localPos = position;
   float leg = 1.0 - smoothstep(0.10, 0.22, p.y);
   girth = mix(length(p.xz), 0.07, leg);
@@ -168,9 +172,10 @@ vec3 bumpNormal(vec3 pos, vec3 n, float h, float strength) {
 }
 void main() {
   vec3 n = normalize(facing);
+  if (!gl_FrontFacing) n = -n;
   vec3 v = normalize(camera - world);
   float straight = clamp(dot(n, v), 0.0, 1.0);
-  float fresnel = 0.024 + 0.976 * pow(1.0 - straight, 5.0);
+  float fresnel = 0.024 + 0.56 * pow(1.0 - straight, 5.0);
   float light = lit(world, n);
   vec3 shine = room(reflect(-v, n)) * mix(0.55, 1.0, light);
   if (isEye > 0.5) {
@@ -218,7 +223,7 @@ void main() {
   float glow = clamp(heat, 0.0, 1.0);
   float pulse = max(heat - 0.96, 0.0) * 3.0;
   vec3 through = refract(-v, n, 1.0 / 1.36);
-  float depth = 0.045 + 2.0 * girth * straight;
+  float depth = 0.16 + 2.0 * girth * straight;
   vec3 absorb = vec3(mix(5.2, 2.05, glow), mix(30.0, 28.0, glow), mix(25.0, 24.0, glow));
   float floorGlow = smoothstep(0.25, -0.75, through.y);
   vec3 behind = PLASTER * mix(vec3(0.55, 0.58, 0.62), LAMP_COLOR * 0.42, 0.35 + 0.65 * floorGlow);
@@ -245,8 +250,31 @@ out vec3 facing;
 out float heat;
 void main() {
   vec4 m = texelFetch(poses, ivec2(0, gl_InstanceID), 0);
-  if (m.y >= 0.0) {
+  if (m.y >= 0.0 && m.y < 2.0) {
     gl_Position = vec4(0.0, 0.0, 2.0, 1.0);
+    return;
+  }
+  vec3 origin = joint(0.0) * vec4(0.0, 0.0, 0.0, 1.0);
+  if (m.y >= 2.0) {
+    float t = m.y - 2.0;
+    float fade = 1.0 - smoothstep(0.84, 0.99, t);
+    if (fade <= 0.001) {
+      gl_Position = vec4(0.0, 0.0, 2.0, 1.0);
+      return;
+    }
+    vec3 flatVel = vec3(velocity.x * 0.78, max(velocity.y * 0.24, 0.34), velocity.z * 0.42);
+    float flight = min(t * 2.8, 0.65);
+    vec3 outDir = normalize(vec3(velocity.x, 0.0, velocity.z * 0.7));
+    vec3 pos = origin + vec3(0.0, 0.05, 0.0) + outDir * 0.34 + flatVel * flight + vec3(0.0, -4.6 * flight * flight, 0.0);
+    float scale = radius * 0.68 * fade;
+    float floorY = origin.y + scale * 0.35;
+    float hit = step(pos.y, floorY);
+    pos.y = max(pos.y, floorY);
+    vec3 stretch = mix(vec3(1.0), vec3(1.38, 0.40, 1.38), hit);
+    world = pos + position * stretch * scale;
+    facing = normalize(normal / stretch);
+    heat = 0.0;
+    gl_Position = view * vec4(world, 1.0);
     return;
   }
   float t = -m.y;
@@ -254,7 +282,6 @@ void main() {
     gl_Position = vec4(0.0, 0.0, 2.0, 1.0);
     return;
   }
-  vec3 origin = joint(0.0) * vec4(0.0, 0.0, 0.0, 1.0);
   float scale = radius * (1.0 - smoothstep(0.56, 0.92, t));
   vec3 start = normalize(velocity) * 0.26;
   vec3 pos = origin + vec3(0.0, 0.52, 0.0) + start + velocity * t + vec3(0.0, -5.2 * t * t, 0.0);
@@ -275,9 +302,10 @@ in float heat;
 out vec4 color;
 void main() {
   vec3 n = normalize(facing);
+  if (!gl_FrontFacing) n = -n;
   vec3 v = normalize(camera - world);
   float straight = clamp(dot(n, v), 0.0, 1.0);
-  float fresnel = 0.024 + 0.976 * pow(1.0 - straight, 5.0);
+  float fresnel = 0.024 + 0.56 * pow(1.0 - straight, 5.0);
   vec3 shine = room(reflect(-v, n));
   float sun = clamp(dot(n, lamp) * 0.5 + 0.5, 0.0, 1.0);
   vec3 core = vec3(0.32, 0.002, 0.006) * (0.45 + 0.85 * sun) + vec3(0.76, 0.003, 0.009) * heat * (0.25 + 0.75 * pow(straight, 1.3));
@@ -295,7 +323,7 @@ out vec3 facing;
 void main() {
   vec4 meta = texelFetch(poses, ivec2(0, gl_InstanceID), 0);
   float radius = meta.y;
-  if (radius <= 0.0) {
+  if (radius <= 0.0 || radius > 1.5) {
     gl_Position = vec4(0.0, 0.0, 2.0, 1.0);
     return;
   }
@@ -426,5 +454,108 @@ void main() {
     ember += vec3(1.0, 0.045, 0.038) * strength * (0.58 * side / (0.28 + d2 * 1.45));
   }
   color = vec4(display(plaster * (LAMP_COLOR * 0.38 * sun + sky + ember)), 1.0);
+}`,
+};
+
+export const vialCollar = {
+  vertex: `${HEAD}
+layout(location=0) in vec3 position;
+layout(location=1) in vec3 normal;
+uniform mat4 view;
+out vec3 world;
+out vec3 facing;
+void main() { world = position; facing = normal; gl_Position = view * vec4(position, 1.0); }`,
+  fragment: `${HEAD}${ROOM}${SHADOW}
+uniform vec3 camera;
+in vec3 world;
+in vec3 facing;
+out vec4 color;
+void main() {
+  vec3 n = normalize(facing);
+  if (!gl_FrontFacing) n = -n;
+  vec3 v = normalize(camera - world);
+  float straight = clamp(dot(n, v), 0.0, 1.0);
+  float light = lit(world, n);
+  vec3 brass = vec3(0.62, 0.45, 0.21);
+  vec3 patina = vec3(0.24, 0.17, 0.08);
+  float ring = 0.5 + 0.5 * sin(world.y * 140.0);
+  vec3 albedo = mix(patina, brass, 0.68 + 0.18 * ring);
+  vec3 refl = room(reflect(-v, n)) * mix(0.45, 1.0, light);
+  vec3 h = normalize(lamp + v);
+  float spec = pow(max(dot(n, h), 0.0), 42.0) * light;
+  float diff = max(dot(n, lamp), 0.0) * light;
+  vec3 fresnel = mix(albedo, vec3(0.95, 0.84, 0.56), pow(1.0 - straight, 4.0));
+  vec3 litCol = albedo * (LAMP_COLOR * 0.14 * diff + 0.10) + refl * fresnel * 0.52 + LAMP_COLOR * albedo * spec * 1.1;
+  color = vec4(display(litCol), 1.0);
+}`,
+};
+
+export const vialFill = {
+  vertex: `${HEAD}
+layout(location=0) in vec3 position;
+layout(location=1) in vec3 normal;
+uniform mat4 view;
+out vec3 world;
+out vec3 facing;
+void main() { world = position; facing = normal; gl_Position = view * vec4(position, 1.0); }`,
+  fragment: `${HEAD}${ROOM}
+uniform vec3 camera;
+in vec3 world;
+in vec3 facing;
+out vec4 color;
+void main() {
+  vec3 n = normalize(facing);
+  if (!gl_FrontFacing) n = -n;
+  vec3 v = normalize(camera - world);
+  float straight = clamp(dot(n, v), 0.0, 1.0);
+  float fresnel = 0.03 + 0.97 * pow(1.0 - straight, 4.0);
+  vec3 shine = room(reflect(-v, n));
+  float meniscus = smoothstep(0.55, 0.95, n.y);
+  float sun = clamp(dot(n, lamp) * 0.5 + 0.5, 0.0, 1.0);
+  vec3 red = mix(vec3(0.11, 0.0004, 0.0012), vec3(0.32, 0.0014, 0.0032), 0.25 + 0.55 * sun + 0.20 * meniscus);
+  float rim = pow(1.0 - straight, 2.2);
+  float alpha = gl_FrontFacing ? mix(0.72, 0.91, rim) : 0.34;
+  vec3 outCol = display(red * (1.0 - fresnel * 0.65) + shine * fresnel * (0.42 + 0.58 * meniscus));
+  color = vec4(outCol * alpha, alpha);
+}`,
+};
+
+export const vialGlass = {
+  vertex: `${HEAD}
+layout(location=0) in vec3 position;
+layout(location=1) in vec3 normal;
+uniform mat4 view;
+out vec3 world;
+out vec3 facing;
+void main() { world = position; facing = normal; gl_Position = view * vec4(position, 1.0); }`,
+  fragment: `${HEAD}${ROOM}
+uniform vec3 camera;
+in vec3 world;
+in vec3 facing;
+out vec4 color;
+void main() {
+  vec3 n = normalize(facing);
+  if (!gl_FrontFacing) n = -n;
+  vec3 v = normalize(camera - world);
+  float straight = clamp(dot(n, v), 0.0, 1.0);
+  float fresnel = pow(1.0 - straight, 2.8);
+  float edge = pow(1.0 - straight, 5.0);
+  vec3 refl = room(reflect(-v, n));
+  vec3 reflSrgb = display(refl);
+  float windowHit = smoothstep(0.55, 1.8, dot(refl, vec3(0.3, 0.5, 0.2)));
+  float spec = pow(max(dot(reflect(-lamp, n), v), 0.0), 96.0);
+  float fillSpec = pow(max(dot(reflect(-normalize(vec3(0.68, -0.35, 0.64)), n), v), 0.0), 36.0);
+  if (!gl_FrontFacing) {
+    float alpha = 0.025 + 0.18 * fresnel;
+    vec3 rimCol = mix(vec3(0.45, 0.44, 0.41), reflSrgb, 0.55);
+    vec3 glint = vec3(0.98, 0.96, 0.93) * (0.24 * fillSpec + 0.16 * spec + 0.10 * windowHit);
+    color = vec4(rimCol * alpha + glint, alpha);
+    return;
+  }
+  float alpha = clamp(0.03 + 0.36 * fresnel + 0.28 * edge + 0.15 * windowHit, 0.0, 0.86);
+  vec3 contour = mix(vec3(0.30, 0.30, 0.28), vec3(0.92, 0.90, 0.86), smoothstep(-0.2, 0.75, dot(n, lamp)));
+  vec3 coat = mix(contour, reflSrgb, 0.50 + 0.45 * windowHit);
+  vec3 highlight = vec3(1.0, 0.98, 0.94) * (0.68 * spec + 0.26 * windowHit + 0.18 * fillSpec);
+  color = vec4(coat * alpha + highlight, alpha);
 }`,
 };

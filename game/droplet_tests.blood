@@ -1,38 +1,50 @@
 namespace droplets
 
 test "a full cycle returns to the same pose" {
-    let d = Droplet.spread(0, 30)
+    let d = Droplet.spread(0, 36)
     let start = d.step
     for _ in 0..STEPS_PER_CYCLE { d.advance() }
     assert d.step == start
-    let f = Droplet.spread(climber_count(30), 30)
+    let f = Droplet.spread(climber_count(36), 36)
     let float_start = f.step
     for _ in 0..FLOAT_STEPS_PER_CYCLE { f.advance() }
     assert f.step == float_start
-    let b = Droplet.spread(climber_count(30) + floater_count(30), 30)
+    let b = Droplet.spread(climber_count(36) + floater_count(36), 36)
     let bomb_start = b.step
     for _ in 0..BOMB_STEPS_PER_CYCLE { b.advance() }
     assert b.step == bomb_start
-    let k = Droplet.spread(climber_count(30) + floater_count(30) + bomber_count(30), 30)
+    let k = Droplet.spread(climber_count(36) + floater_count(36) + bomber_count(36), 36)
     let block_start = k.step
     for _ in 0..BLOCK_STEPS_PER_CYCLE { k.advance() }
     assert k.step == block_start
-    let u = Droplet.spread(climber_count(30) + floater_count(30) + bomber_count(30) + blocker_count(30), 30)
+    let u = Droplet.spread(climber_count(36) + floater_count(36) + bomber_count(36) + blocker_count(36), 36)
     let build_start = u.step
     for _ in 0..BUILD_STEPS_PER_CYCLE { u.advance() }
     assert u.step == build_start
-    let s = Droplet.spread(climber_count(30) + floater_count(30) + bomber_count(30) + blocker_count(30) + builder_count(30), 30)
+    let s = Droplet.spread(climber_count(36) + floater_count(36) + bomber_count(36) + blocker_count(36) + builder_count(36), 36)
     let bash_start = s.step
     for _ in 0..BASH_STEPS_PER_CYCLE { s.advance() }
     assert s.step == bash_start
-    let m = Droplet.spread(climber_count(30) + floater_count(30) + bomber_count(30) + blocker_count(30) + builder_count(30) + basher_count(30), 30)
+    let m = Droplet.spread(climber_count(36) + floater_count(36) + bomber_count(36) + blocker_count(36) + builder_count(36) + basher_count(36), 36)
     let mine_start = m.step
     for _ in 0..MINE_STEPS_PER_CYCLE { m.advance() }
     assert m.step == mine_start
-    let g = Droplet.spread(climber_count(30) + floater_count(30) + bomber_count(30) + blocker_count(30) + builder_count(30) + basher_count(30) + miner_count(30), 30)
+    let g = Droplet.spread(climber_count(36) + floater_count(36) + bomber_count(36) + blocker_count(36) + builder_count(36) + basher_count(36) + miner_count(36), 36)
     let dig_start = g.step
     for _ in 0..DIG_STEPS_PER_CYCLE { g.advance() }
     assert g.step == dig_start
+    let fa = Droplet.spread(climber_count(36) + floater_count(36) + bomber_count(36) + blocker_count(36) + builder_count(36) + basher_count(36) + miner_count(36) + digger_count(36), 36)
+    let fall_start = fa.step
+    for _ in 0..FALL_STEPS_PER_CYCLE { fa.advance() }
+    assert fa.step == fall_start
+    let sp = Droplet.spread(climber_count(36) + floater_count(36) + bomber_count(36) + blocker_count(36) + builder_count(36) + basher_count(36) + miner_count(36) + digger_count(36) + faller_count(36), 36)
+    let splat_start = sp.step
+    for _ in 0..SPLAT_STEPS_PER_CYCLE { sp.advance() }
+    assert sp.step == splat_start
+    let ex = Droplet.spread(climber_count(36) + floater_count(36) + bomber_count(36) + blocker_count(36) + builder_count(36) + basher_count(36) + miner_count(36) + digger_count(36) + faller_count(36) + splatter_count(36), 36)
+    let exit_start = ex.step
+    for _ in 0..EXIT_STEPS_PER_CYCLE { ex.advance() }
+    assert ex.step == exit_start
 }
 
 test "walkers wrap at both ends of the lane" {
@@ -99,15 +111,35 @@ test "builders climb brick by brick, emit laid bricks, and wrap cleanly" {
     }
 }
 
-test "spread places climbers, floaters, bombers, blockers, builders, bashers, miners, diggers, and walkers for default count" {
-    assert climber_count(30) == 6
-    assert floater_count(30) == 6
-    assert bomber_count(30) == 2
-    assert blocker_count(30) == 4
-    assert builder_count(30) == 2
-    assert basher_count(30) == 2
-    assert miner_count(30) == 2
-    assert digger_count(30) == 2
+test "fallers plummet rapidly and wrap back to the top" {
+    let f = Droplet { action: Action.Fall { x: FALL_X[0], y: FALL_LOW }, heading: Heading.Right, step: 0 }
+    f.advance()
+    assert f.action is Action.Fall { x: fx, y: next_y } && fx == FALL_X[0] && next_y == FALL_HIGH - FALL_MILLI_PER_STEP
+    assert f.bubble() == 0.0
+}
+
+test "splatters fall, emit splash beads on impact, hold flat, and restart" {
+    let s = Droplet { action: Action.Splat { x: SPLAT_X[0], floor: SPLAT_FLOOR }, heading: Heading.Right, step: 0 }
+    assert s.splash(0.0) == 0.0
+    assert s.place(0.0).y > SPLAT_FLOOR.to_f32() / 1000.0 + 1.5
+    for _ in 0..(SPLAT_FALL_STEPS + SPLAT_SPLASH_DELAY) { s.advance() }
+    assert s.place(0.0).y == SPLAT_FLOOR.to_f32() / 1000.0
+    assert s.splash(0.0) > 0.0
+    assert s.burst(0.0) == 0.0
+}
+
+test "spread places all 12 showcase behaviors for default count" {
+    assert climber_count(36) == 6
+    assert floater_count(36) == 6
+    assert bomber_count(36) == 2
+    assert blocker_count(36) == 4
+    assert builder_count(36) == 2
+    assert basher_count(36) == 2
+    assert miner_count(36) == 2
+    assert digger_count(36) == 2
+    assert faller_count(36) == 2
+    assert splatter_count(36) == 2
+    assert exiter_count(36) == 2
     let climbers: i32 = 0
     let floaters: i32 = 0
     let bombers: i32 = 0
@@ -116,9 +148,12 @@ test "spread places climbers, floaters, bombers, blockers, builders, bashers, mi
     let bashers: i32 = 0
     let miners: i32 = 0
     let diggers: i32 = 0
+    let fallers: i32 = 0
+    let splatters: i32 = 0
+    let exiters: i32 = 0
     let walkers: i32 = 0
-    for i in 0..30 {
-        let d = Droplet.spread(i.to_i32(), 30)
+    for i in 0..36 {
+        let d = Droplet.spread(i.to_i32(), 36)
         match d.action {
             Action.Climb { wall, y } => {
                 assert y >= CLIMB_LOW && y < CLIMB_HIGH
@@ -175,6 +210,27 @@ test "spread places climbers, floaters, bombers, blockers, builders, bashers, mi
                 assert d.crust() == 0.0
                 diggers += 1
             }
+            Action.Fall { x, y } => {
+                assert y >= FALL_LOW && y <= FALL_HIGH
+                assert x == FALL_X[0] || x == FALL_X[1]
+                assert d.bubble() == 0.0
+                assert d.crust() == 0.0
+                fallers += 1
+            }
+            Action.Splat { x, floor } => {
+                assert floor == SPLAT_FLOOR
+                assert x == SPLAT_X[0] || x == SPLAT_X[1]
+                assert d.bubble() == 0.0
+                assert d.crust() == 0.0
+                splatters += 1
+            }
+            Action.Exit { x, floor } => {
+                assert floor == EXIT_FLOOR
+                assert x == EXIT_X
+                assert d.bubble() == 0.0
+                assert d.crust() == 0.0
+                exiters += 1
+            }
             Action.Walk { x, .. } => {
                 assert x >= WALK_LEFT_END && x <= WALK_RIGHT_END
                 assert d.bubble() == 0.0
@@ -191,5 +247,8 @@ test "spread places climbers, floaters, bombers, blockers, builders, bashers, mi
     assert bashers == 2
     assert miners == 2
     assert diggers == 2
+    assert fallers == 2
+    assert splatters == 2
+    assert exiters == 2
     assert walkers == 4
 }

@@ -52,6 +52,21 @@ pub fn brick_mesh(mut vertices: [f32], mut indices: [u32]) -> u32 {
     write_brick(mut vertices, mut indices).indices.to_u32()
 }
 
+@export("droplets_vial_collar")
+pub fn vial_collar_mesh(mut vertices: [f32], mut indices: [u32]) -> u32 {
+    write_vial_collar(mut vertices, mut indices).indices.to_u32()
+}
+
+@export("droplets_vial_fill")
+pub fn vial_fill_mesh(mut vertices: [f32], mut indices: [u32]) -> u32 {
+    write_vial_fill(mut vertices, mut indices).indices.to_u32()
+}
+
+@export("droplets_vial_glass")
+pub fn vial_glass_mesh(mut vertices: [f32], mut indices: [u32]) -> u32 {
+    write_vial_glass(mut vertices, mut indices).indices.to_u32()
+}
+
 @export("droplets_bricks")
 pub fn bricks(game: Game, ahead: f32, mut out: [f32]) -> u32 {
     write_bricks(game, ahead, mut out)

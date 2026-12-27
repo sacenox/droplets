@@ -247,6 +247,74 @@ test "digger loops cleanly inside the circular shaft with both feet stomping" {
     }
 }
 
+test "fall loops cleanly stretched tall with flailing feet" {
+    provide { std.sys.Host } {
+        let rig = Rig.read(std.sys.Fs.read("../web/models/droplet.glb")?)?
+        let start = rig.pose(rig.fall, 0.0, ZERO)
+        let end = rig.pose(rig.fall, 1.0, ZERO)
+        let seam = end.joints[BODY_JOINT].origin.minus(start.joints[BODY_JOINT].origin)
+        assert std.f32.sqrt(seam.dot(seam)) < 0.002
+        let min_left: f32 = 10.0
+        let max_left: f32 = -10.0
+        let min_right: f32 = 10.0
+        let max_right: f32 = -10.0
+        for step in 0..STEPS_PER_CYCLE {
+            let p = rig.pose(rig.fall, step.to_f32() / STEPS_PER_CYCLE.to_f32(), ZERO)
+            assert p.swell == 0.0
+            assert p.squash < -0.40
+            let left = p.joints[LEFT_FOOT].direction(vec3(0.105, 0.0, 0.0)).plus(p.joints[LEFT_FOOT].origin)
+            let right = p.joints[RIGHT_FOOT].direction(vec3(-0.105, 0.0, 0.0)).plus(p.joints[RIGHT_FOOT].origin)
+            min_left = std.f32.min(min_left, left.z)
+            max_left = std.f32.max(max_left, left.z)
+            min_right = std.f32.min(min_right, right.z)
+            max_right = std.f32.max(max_right, right.z)
+        }
+        assert max_left - min_left > 0.12
+        assert max_right - min_right > 0.12
+    }
+}
+
+test "splat compresses into a wide flat pancake with zero swell" {
+    provide { std.sys.Host } {
+        let rig = Rig.read(std.sys.Fs.read("../web/models/droplet.glb")?)?
+        let start = rig.pose(rig.splat, 0.0, ZERO)
+        let flat = rig.pose(rig.splat, 1.0, ZERO)
+        assert start.swell == 0.0
+        assert flat.swell == 0.0
+        assert start.squash < -0.45
+        assert flat.squash > 2.5
+        let start_left = start.joints[LEFT_FOOT].direction(vec3(0.105, 0.0, 0.0)).plus(start.joints[LEFT_FOOT].origin)
+        let flat_left = flat.joints[LEFT_FOOT].direction(vec3(0.105, 0.0, 0.0)).plus(flat.joints[LEFT_FOOT].origin)
+        assert flat_left.x - start_left.x > 0.15
+    }
+}
+
+priv fn check_exit_clip(rig: Rig, clip: Clip, heading: f32) {
+    let start = rig.pose(clip, 0.0, ZERO)
+    let end = rig.pose(clip, 1.0, ZERO)
+    let start_body = start.joints[BODY_JOINT].direction(vec3(0.0, 0.42, 0.0)).plus(start.joints[BODY_JOINT].origin)
+    let end_body = end.joints[BODY_JOINT].direction(vec3(0.0, 0.42, 0.0)).plus(end.joints[BODY_JOINT].origin)
+    assert start_body.x * heading < -0.80
+    assert std.f32.abs(end_body.x) < 0.10
+    assert end_body.y > 0.55 && end_body.y < 1.20
+    let peak_y: f32 = 0.0
+    for step in 0..=STEPS_PER_CYCLE {
+        let p = rig.pose(clip, step.to_f32() / STEPS_PER_CYCLE.to_f32(), ZERO)
+        assert p.swell == 0.0
+        let root_y = p.joints[ROOT_JOINT].origin.y
+        peak_y = std.f32.max(peak_y, root_y)
+    }
+    assert peak_y > 2.16
+}
+
+test "exits leap cleanly over the glass vial rim from both sides" {
+    provide { std.sys.Host } {
+        let rig = Rig.read(std.sys.Fs.read("../web/models/droplet.glb")?)?
+        check_exit_clip(rig, rig.exit_right, 1.0)
+        check_exit_clip(rig, rig.exit_left, -1.0)
+    }
+}
+
 priv fn tip_lean(rig: Rig, clip: Clip) -> f32 {
     let total: f32 = 0.0
     for step in 0..STEPS_PER_CYCLE {
