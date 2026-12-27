@@ -31,6 +31,7 @@ function drawPart(gl, part) {
 }
 
 function glassLayer(part) {
+  if (part.name.startsWith('DrawerGlass')) return 0;
   if (part.material.name === 'Game bubble') return 0;
   if (part.name === 'TankGlass') return 1;
   if (part.name === 'ExitVialGlass' || part.name === 'SpawnerGlass') return 2;
@@ -51,7 +52,7 @@ function projectUv(viewProj, point) {
 export function createRenderer(gl, parts) {
   const programs = Object.fromEntries(['backdrop', 'pbrShadow', 'pbr', 'glass', 'loupeLens', 'present'].map(name => [name, buildProgram(gl, name)]));
   const opaque = parts.filter(p => p.material.alphaMode !== 'BLEND');
-  const shadowCasters = opaque.filter(p => p.name !== 'LampBulb' && !p.name.startsWith('SlotBulb'));
+  const shadowCasters = opaque.filter(p => p.name !== 'LampBulb' && p.name !== 'CabinetSconceBulb' && !p.name.startsWith('SlotBulb') && !p.name.startsWith('DrawerBulb'));
   const loupeLenses = parts.filter(p => p.name === 'LoupeLens');
   const transparent = parts.filter(p => p.material.alphaMode === 'BLEND' && p.name !== 'LoupeLens');
   const emptyVao = gl.createVertexArray();
@@ -141,6 +142,7 @@ export function createRenderer(gl, parts) {
     gl.uniformMatrix4fv(prog.at('lampView'), false, lampView);
     const modelLoc = prog.at('model');
     for (const part of shadowCasters) {
+      if (part.hidden) continue;
       gl.uniformMatrix4fv(modelLoc, false, part.model);
       drawPart(gl, part);
     }
@@ -148,7 +150,8 @@ export function createRenderer(gl, parts) {
     shadowDirty = false;
   }
 
-  function draw(camera, slotLight) {
+  function draw(camera, lighting) {
+    const { slotLight, drawerLights, cabinetFocus } = lighting;
     const w = gl.canvas.width;
     const h = gl.canvas.height;
     ensureTargets(w, h);
@@ -175,6 +178,12 @@ export function createRenderer(gl, parts) {
     gl.uniform3fv(pbrProg.at('camera'), camera.position);
     gl.uniform3fv(pbrProg.at('slotLightPos'), slotLight.position);
     gl.uniform3fv(pbrProg.at('slotLightColor'), slotLight.color);
+    gl.uniform1f(pbrProg.at('cabinetFocus'), cabinetFocus);
+    gl.uniform1i(pbrProg.at('drawerLightCount'), drawerLights.count);
+    if (drawerLights.count > 0) {
+      gl.uniform3fv(pbrProg.at('drawerLightPos[0]'), drawerLights.positions);
+      gl.uniform3fv(pbrProg.at('drawerLightColor[0]'), drawerLights.colors);
+    }
     gl.uniform1i(pbrProg.at('baseMap'), 0);
     gl.uniform1i(pbrProg.at('mrMap'), 1);
     gl.uniform1i(pbrProg.at('normalMap'), 2);
@@ -185,6 +194,7 @@ export function createRenderer(gl, parts) {
     const pbrModelLoc = pbrProg.at('model');
 
     for (const part of opaque) {
+      if (part.hidden) continue;
       const m = part.material;
       if (m.doubleSided) gl.disable(gl.CULL_FACE);
       else gl.enable(gl.CULL_FACE);
@@ -221,7 +231,7 @@ export function createRenderer(gl, parts) {
 
     const cam = camera.position;
     const fwd = camera.forward;
-    const sorted = transparent.map(part => {
+    const sorted = transparent.filter(part => !part.hidden).map(part => {
       const c = transformPoint(part.model, part.localCenter);
       const depth = (c[0] - cam[0]) * fwd[0] + (c[1] - cam[1]) * fwd[1] + (c[2] - cam[2]) * fwd[2];
       return { part, depth, layer: glassLayer(part) };
@@ -237,7 +247,8 @@ export function createRenderer(gl, parts) {
       drawPart(gl, part);
     }
 
-    if (loupeLenses.length > 0) {
+    const visibleLenses = loupeLenses.filter(part => !part.hidden);
+    if (visibleLenses.length > 0) {
       gl.bindFramebuffer(gl.READ_FRAMEBUFFER, msaaFbo);
       gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, sceneFbo);
       gl.blitFramebuffer(0, 0, w, h, 0, 0, w, h, gl.COLOR_BUFFER_BIT, gl.NEAREST);
@@ -259,7 +270,7 @@ export function createRenderer(gl, parts) {
       gl.bindTexture(gl.TEXTURE_2D, sceneTex);
       const lensModelLoc = lensProg.at('model');
       const lensCenterLoc = lensProg.at('lensCenterUv');
-      for (const part of loupeLenses) {
+      for (const part of visibleLenses) {
         const centerWorld = transformPoint(part.model, part.localCenter);
         const centerUv = projectUv(camera.viewProj, centerWorld);
         gl.activeTexture(gl.TEXTURE1);

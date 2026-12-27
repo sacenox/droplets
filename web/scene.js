@@ -11,6 +11,7 @@ const ASSETS = [
   'models/props-vial.glb',
   'models/props-loupe.glb',
   'models/props-brick.glb',
+  'models/cabinet.glb',
 ];
 
 const HERO_FOCAL = 65.0;
@@ -20,6 +21,20 @@ const HERO_ASPECT = 16 / 9;
 const HERO_TARGET = [0, 5.79, 0];
 const HERO_EYE = [0, 11.8, 48.95];
 const ORBIT_PIVOT = [-1.0, -1.2, 0.8];
+const CABINET_FOCAL = 62.0;
+const CABINET_EYE = [8.6, -0.42, 21.0];
+const CABINET_TARGET = [8.6, -0.42, -14.6];
+const CABINET_ORBIT_PIVOT = [8.6, -0.42, -15.5];
+const CABINET_FRONT_Z = -14.6;
+const CABINET_DRAWER_SLIDE = 2.8;
+const CABINET_COMPLETED_INIT = [2, 4, 5, 7, 12];
+const CABINET_COLS = 4;
+const CABINET_ROWS = 3;
+const CABINET_X0 = 1.11;
+const CABINET_X1 = 16.09;
+const CABINET_Y0 = -4.86;
+const CABINET_Y1 = 3.06;
+const DRAWER_NODES = ['DrawerBody', 'DrawerGlass', 'DrawerVialFill', 'DrawerBulb', 'DrawerPlaster'];
 const LIFT_HEIGHT = 0.72;
 const DIGIT_STEP = (Math.PI * 2) / 10;
 const LOUPE_HINGE = [-8.83, -1.85, 3.72];
@@ -127,8 +142,8 @@ function lookAt(eye, target) {
   ]);
 }
 
-function perspective(aspect, shiftY, near, far) {
-  const baseX = HERO_FOCAL / (HERO_SENSOR * 0.5);
+function perspective(aspect, shiftY, near, far, focal = HERO_FOCAL) {
+  const baseX = focal / (HERO_SENSOR * 0.5);
   let sx = baseX;
   let sy = baseX * aspect;
   if (aspect > HERO_ASPECT) {
@@ -157,11 +172,14 @@ function ortho(left, right, bottom, top, near, far) {
   return m;
 }
 
-function makeLampView() {
+function makeLampView(center, halfW, halfH, far) {
   const dir = norm([-21.5, 16.8, 20.0]);
-  const center = [-1.5, -1.5, 1.0];
   const eye = [center[0] + dir[0] * 35, center[1] + dir[1] * 35, center[2] + dir[2] * 35];
-  return multiplyMat4(ortho(-24, 24, -18, 18, 2, 85), lookAt(eye, center));
+  return multiplyMat4(ortho(-halfW, halfW, -halfH, halfH, 2, far), lookAt(eye, center));
+}
+
+function isCabinetPart(name) {
+  return name.startsWith('Cabinet') || name.startsWith('Drawer');
 }
 
 const canvas = document.getElementById('view');
@@ -199,7 +217,9 @@ try {
     byName.get(part.name).push(part);
   }
   const draw = createRenderer(gl, parts);
-  const lampView = makeLampView();
+  const heroLampView = makeLampView([-1.5, -1.5, -3.5], 28, 20, 95);
+  const cabinetLampView = makeLampView([8.6, -0.9, -15.5], 14, 11, 70);
+  const foregroundParts = parts.filter(part => !isCabinetPart(part.name));
 
   const consoleState = {
     selected: 2,
@@ -221,7 +241,22 @@ try {
     dropping: false,
   };
 
+  const initialCabinet = new URLSearchParams(window.location.search).get('view') === 'cabinet';
+  const cabinetState = {
+    active: initialCabinet,
+    completed: new Set(CABINET_COMPLETED_INIT),
+    openDrawer: 10,
+    slides: new Float32Array(12),
+    glows: new Float32Array(12),
+  };
+  if (initialCabinet) cabinetState.slides[cabinetState.openDrawer - 1] = 1;
+
   const slotLight = { position: new Float32Array([-3.5, -4.75, 5.65]), color: new Float32Array([0, 0, 0]) };
+  const drawerLights = {
+    count: 0,
+    positions: new Float32Array(12 * 3),
+    colors: new Float32Array(12 * 3),
+  };
 
   function setNode(name, offset, rotLocal, scaleLocal) {
     const list = byName.get(name);
@@ -344,11 +379,74 @@ try {
     return moving;
   }
 
+  function applyCabinet(dt) {
+    let moving = false;
+    const focus = cabinetState.active;
+    for (const part of foregroundParts) part.hidden = focus;
+    const sconceBulbs = byName.get('CabinetSconceBulb');
+    if (sconceBulbs) {
+      const s = focus ? 3.8 : 0.01;
+      for (const b of sconceBulbs) b.material.emissive = [s, s * 0.72, s * 0.36];
+    }
+
+    let lightCount = 0;
+    for (let i = 0; i < 12; i++) {
+      const n = i + 1;
+      const done = cabinetState.completed.has(n);
+      const isOpen = focus && cabinetState.openDrawer === n;
+      const slideTarget = isOpen ? 1 : 0;
+      const nextSlide = cabinetState.slides[i] + (slideTarget - cabinetState.slides[i]) * Math.min(1, dt * 10);
+      if (Math.abs(nextSlide - slideTarget) > 0.002) {
+        cabinetState.slides[i] = nextSlide;
+        moving = true;
+      } else {
+        cabinetState.slides[i] = slideTarget;
+      }
+      const dz = cabinetState.slides[i] * CABINET_DRAWER_SLIDE;
+      const offset = dz > 0.0005 ? [0, 0, dz] : null;
+      for (const prefix of DRAWER_NODES) setNode(`${prefix}${n}`, offset, null, null);
+
+      const fills = byName.get(`DrawerVialFill${n}`);
+      if (fills) {
+        for (const f of fills) f.hidden = !done;
+      }
+
+      const glowTarget = focus && (done || isOpen) ? (isOpen ? 1.15 : 0.9) : 0;
+      const nextGlow = cabinetState.glows[i] + (glowTarget - cabinetState.glows[i]) * Math.min(1, dt * 8);
+      if (Math.abs(nextGlow - glowTarget) > 0.002) {
+        cabinetState.glows[i] = nextGlow;
+        moving = true;
+      } else {
+        cabinetState.glows[i] = glowTarget;
+      }
+      const g = cabinetState.glows[i];
+      const bulbs = byName.get(`DrawerBulb${n}`);
+      if (bulbs) {
+        const strength = 0.004 + g * 8.5;
+        for (const b of bulbs) b.material.emissive = [strength, strength * 0.68, strength * 0.28];
+        if (g > 0.01) {
+          const b0 = bulbs[0];
+          const k = lightCount * 3;
+          drawerLights.positions[k] = b0.restTranslation[0];
+          drawerLights.positions[k + 1] = b0.restTranslation[1] - 0.08;
+          drawerLights.positions[k + 2] = b0.restTranslation[2] + dz;
+          drawerLights.colors[k] = g * 3.8;
+          drawerLights.colors[k + 1] = g * 1.65;
+          drawerLights.colors[k + 2] = g * 0.42;
+          lightCount++;
+        }
+      }
+    }
+    drawerLights.count = lightCount;
+    return moving;
+  }
+
   const cameraState = { yaw: 0, pitch: 0, zoom: 1, panX: 0, panY: 0, custom: false };
   let dragging = null;
   let dirty = true;
   applyConsole(1);
   applyProps(1);
+  applyCabinet(1);
 
   function resetCamera() {
     Object.assign(cameraState, { yaw: 0, pitch: 0, zoom: 1, panX: 0, panY: 0, custom: false });
@@ -357,21 +455,40 @@ try {
     dirty = true;
   }
 
-  function aimLoupeFromPointer(clientX, clientY) {
+  function setCabinetView(active) {
+    if (cabinetState.active === active) return;
+    cabinetState.active = active;
+    Object.assign(cameraState, { yaw: 0, pitch: 0, zoom: 1, panX: 0, panY: 0, custom: false });
+    draw.invalidateShadows();
+    dirty = true;
+  }
+
+  function pointerRay(clientX, clientY) {
     const rect = canvas.getBoundingClientRect();
-    if (rect.width < 1 || rect.height < 1) return;
+    if (rect.width < 1 || rect.height < 1) return null;
     const nx = ((clientX - rect.left) / rect.width) * 2 - 1;
     const ny = 1 - ((clientY - rect.top) / rect.height) * 2;
     const camera = computeCamera(rect.width / rect.height);
     const inv = invertMat4(camera.viewProj);
-    if (!inv) return;
-    const p0 = unprojectPoint(inv, nx, ny, -1);
-    const p1 = unprojectPoint(inv, nx, ny, 1);
+    if (!inv) return null;
+    return [unprojectPoint(inv, nx, ny, -1), unprojectPoint(inv, nx, ny, 1)];
+  }
+
+  function hitPlaneZ(ray, planeZ) {
+    const [p0, p1] = ray;
     const dz = p1[2] - p0[2];
-    if (Math.abs(dz) < 1e-6) return;
-    const t = (LOUPE_HERO[2] - p0[2]) / dz;
-    const wx = p0[0] + (p1[0] - p0[0]) * t;
-    const wy = p0[1] + (p1[1] - p0[1]) * t;
+    if (Math.abs(dz) < 1e-6) return null;
+    const t = (planeZ - p0[2]) / dz;
+    return [p0[0] + (p1[0] - p0[0]) * t, p0[1] + (p1[1] - p0[1]) * t];
+  }
+
+  function aimLoupeFromPointer(clientX, clientY) {
+    if (cabinetState.active) return;
+    const ray = pointerRay(clientX, clientY);
+    if (!ray) return;
+    const hit = hitPlaneZ(ray, LOUPE_HERO[2]);
+    if (!hit) return;
+    const [wx, wy] = hit;
     if (Math.abs(wx) <= TANK_HIT_X && Math.abs(wy) <= TANK_HIT_Y) {
       propState.loupeTarget[0] = Math.max(LOUPE_MIN_X, Math.min(LOUPE_MAX_X, wx));
       propState.loupeTarget[1] = Math.max(LOUPE_MIN_Y, Math.min(LOUPE_MAX_Y, wy));
@@ -379,20 +496,51 @@ try {
     }
   }
 
+  function handleSceneClick(clientX, clientY, shiftKey) {
+    const ray = pointerRay(clientX, clientY);
+    if (!ray) return;
+    if (cabinetState.active) {
+      const hit = hitPlaneZ(ray, CABINET_FRONT_Z);
+      if (!hit) return;
+      const [wx, wy] = hit;
+      if (wx < CABINET_X0 || wx > CABINET_X1 || wy < CABINET_Y0 || wy > CABINET_Y1) return;
+      const col = Math.min(CABINET_COLS - 1, Math.floor(((wx - CABINET_X0) / (CABINET_X1 - CABINET_X0)) * CABINET_COLS));
+      const row = Math.min(CABINET_ROWS - 1, Math.floor(((CABINET_Y1 - wy) / (CABINET_Y1 - CABINET_Y0)) * CABINET_ROWS));
+      const drawer = row * CABINET_COLS + col + 1;
+      if (shiftKey) {
+        if (cabinetState.completed.has(drawer)) cabinetState.completed.delete(drawer);
+        else cabinetState.completed.add(drawer);
+      } else {
+        cabinetState.openDrawer = cabinetState.openDrawer === drawer ? 0 : drawer;
+      }
+      draw.invalidateShadows();
+      dirty = true;
+      return;
+    }
+    const tankHit = hitPlaneZ(ray, LOUPE_HERO[2]);
+    if (tankHit && Math.abs(tankHit[0]) <= 9.2 && tankHit[1] >= -5.6 && tankHit[1] <= 3.9) return;
+    const cabHit = hitPlaneZ(ray, CABINET_FRONT_Z);
+    if (cabHit && cabHit[0] >= 0.35 && cabHit[0] <= 16.85 && cabHit[1] >= -5.45 && cabHit[1] <= 4.1) {
+      setCabinetView(true);
+    }
+  }
+
   canvas.addEventListener('pointerdown', e => {
     canvas.setPointerCapture(e.pointerId);
-    dragging = { id: e.pointerId, x: e.clientX, y: e.clientY, mode: (e.button === 2 || e.shiftKey) ? 'pan' : 'orbit' };
+    dragging = { id: e.pointerId, startX: e.clientX, startY: e.clientY, x: e.clientX, y: e.clientY, moved: false, mode: (e.button === 2 || e.shiftKey) ? 'pan' : 'orbit' };
   });
   canvas.addEventListener('pointermove', e => {
     if (!propState.loupeLocked && !dragging) aimLoupeFromPointer(e.clientX, e.clientY);
     if (!dragging || e.pointerId !== dragging.id) return;
     const dx = e.clientX - dragging.x;
     const dy = e.clientY - dragging.y;
+    if (!dragging.moved && Math.hypot(e.clientX - dragging.startX, e.clientY - dragging.startY) < 5) return;
+    dragging.moved = true;
     dragging.x = e.clientX;
     dragging.y = e.clientY;
     if (!cameraState.custom) {
       cameraState.custom = true;
-      cameraState.pitch = 0.122;
+      cameraState.pitch = cabinetState.active ? 0 : 0.122;
     }
     if (dragging.mode === 'orbit') {
       cameraState.yaw -= dx * 0.006;
@@ -409,14 +557,19 @@ try {
       dirty = true;
     }
   });
-  canvas.addEventListener('pointerup', e => { if (dragging?.id === e.pointerId) dragging = null; });
+  canvas.addEventListener('pointerup', e => {
+    if (dragging?.id !== e.pointerId) return;
+    const wasClick = !dragging.moved && e.button === 0;
+    dragging = null;
+    if (wasClick) handleSceneClick(e.clientX, e.clientY, e.shiftKey);
+  });
   canvas.addEventListener('pointercancel', e => { if (dragging?.id === e.pointerId) dragging = null; });
   canvas.addEventListener('contextmenu', e => e.preventDefault());
   canvas.addEventListener('wheel', e => {
     e.preventDefault();
     if (!cameraState.custom) {
       cameraState.custom = true;
-      cameraState.pitch = 0.122;
+      cameraState.pitch = cabinetState.active ? 0 : 0.122;
     }
     cameraState.zoom = Math.max(0.22, Math.min(2.2, cameraState.zoom * Math.exp(e.deltaY * 0.0012)));
     dirty = true;
@@ -424,7 +577,14 @@ try {
   canvas.addEventListener('dblclick', resetCamera);
   window.addEventListener('keydown', e => {
     if (e.key === 'r' || e.key === 'R') resetCamera();
-    else if (e.key >= '1' && e.key <= '8') {
+    else if (e.key === 'c' || e.key === 'C') setCabinetView(!cabinetState.active);
+    else if (e.key === 'Escape' && cabinetState.active) setCabinetView(false);
+    else if ((e.key === 'v' || e.key === 'V') && cabinetState.active && cabinetState.openDrawer > 0) {
+      const n = cabinetState.openDrawer;
+      if (cabinetState.completed.has(n)) cabinetState.completed.delete(n);
+      else cabinetState.completed.add(n);
+      dirty = true;
+    } else if (e.key >= '1' && e.key <= '8') {
       const slot = Number(e.key);
       consoleState.selected = consoleState.selected === slot ? 0 : slot;
       draw.invalidateShadows();
@@ -465,20 +625,28 @@ try {
   window.addEventListener('resize', () => { dirty = true; });
 
   function computeCamera(aspect) {
+    const lampView = cabinetState.active ? cabinetLampView : heroLampView;
     if (!cameraState.custom) {
-      const proj = perspective(aspect, HERO_SHIFT_Y, 1.0, 220.0);
+      if (cabinetState.active) {
+        const proj = perspective(aspect, 0, 1.0, 220.0, CABINET_FOCAL);
+        const view = lookAt(CABINET_EYE, CABINET_TARGET);
+        return { viewProj: multiplyMat4(proj, view), lampView, position: new Float32Array(CABINET_EYE), forward: norm(sub(CABINET_TARGET, CABINET_EYE)) };
+      }
+      const proj = perspective(aspect, HERO_SHIFT_Y, 1.0, 220.0, HERO_FOCAL);
       const view = lookAt(HERO_EYE, HERO_TARGET);
       return { viewProj: multiplyMat4(proj, view), lampView, position: new Float32Array(HERO_EYE), forward: norm(sub(HERO_TARGET, HERO_EYE)) };
     }
-    const dist = 49.3 * cameraState.zoom;
-    const target = [ORBIT_PIVOT[0] + cameraState.panX, ORBIT_PIVOT[1] + cameraState.panY, ORBIT_PIVOT[2]];
+    const baseDist = cabinetState.active ? 36.5 : 49.3;
+    const pivot = cabinetState.active ? CABINET_ORBIT_PIVOT : ORBIT_PIVOT;
+    const dist = baseDist * cameraState.zoom;
+    const target = [pivot[0] + cameraState.panX, pivot[1] + cameraState.panY, pivot[2]];
     const cp = Math.cos(cameraState.pitch);
     const eye = [
       target[0] + dist * cp * Math.sin(cameraState.yaw),
       target[1] + dist * Math.sin(cameraState.pitch),
       target[2] + dist * cp * Math.cos(cameraState.yaw),
     ];
-    const proj = perspective(aspect, 0, 1.0, 220.0);
+    const proj = perspective(aspect, 0, 1.0, 220.0, cabinetState.active ? CABINET_FOCAL : HERO_FOCAL);
     const view = lookAt(eye, target);
     return { viewProj: multiplyMat4(proj, view), lampView, position: new Float32Array(eye), forward: norm(sub(target, eye)) };
   }
@@ -496,13 +664,18 @@ try {
     }
     const consoleMoved = applyConsole(dt);
     const propsMoved = applyProps(dt);
-    if (consoleMoved || propsMoved) {
+    const cabinetMoved = applyCabinet(dt);
+    if (consoleMoved || propsMoved || cabinetMoved) {
       draw.invalidateShadows();
       dirty = true;
     }
     if (dirty) {
       dirty = false;
-      draw(computeCamera(width / height), slotLight);
+      draw(computeCamera(width / height), {
+        slotLight,
+        drawerLights,
+        cabinetFocus: cabinetState.active ? 1 : 0,
+      });
     }
     requestAnimationFrame(frame);
   }
