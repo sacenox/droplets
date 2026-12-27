@@ -73,8 +73,17 @@ priv fn slab(mut vertices: [f32], mut indices: [u32], start: MeshSize, low: Vec3
 }
 
 pub fn write_stage(mut vertices: [f32], mut indices: [u32]) -> MeshSize {
-    let none = MeshSize { vertices: 0, indices: 0 }
-    let wall = slab(mut vertices, mut indices, none, vec3(-20.0, -12.0, -1.8), vec3(20.0, 12.0, -1.4))
-    let ledge = slab(mut vertices, mut indices, wall, vec3(-12.0, 1.0, -1.5), vec3(12.0, 2.0, 1.5))
-    slab(mut vertices, mut indices, ledge, vec3(-12.0, -7.0, -1.5), vec3(12.0, -2.0, 1.5))
+    let size = MeshSize { vertices: 0, indices: 0 }
+    size = slab(mut vertices, mut indices, size, vec3(-20.0, -12.0, -1.8), vec3(20.0, 12.0, -1.4))
+    size = slab(mut vertices, mut indices, size, vec3(-12.0, -7.5, -1.5), vec3(12.0, WALK_LEFT_FLOOR.to_f32() / 1000.0, 1.4))
+    size = slab(mut vertices, mut indices, size, vec3(-12.0, -1.2, -1.5), vec3(12.0, WALK_RIGHT_FLOOR.to_f32() / 1000.0, 1.4))
+    let climb_base = CLIMB_BASE.to_f32() / 1000.0
+    let climb_top = CLIMB_TOP.to_f32() / 1000.0
+    let half = PILLAR_HALF.to_f32() / 1000.0
+    size = slab(mut vertices, mut indices, size, vec3(-12.0, 1.4, -1.5), vec3(12.0, climb_base, 1.4))
+    for i in 0..4 {
+        let cx = PILLAR_X[i].to_f32() / 1000.0
+        size = slab(mut vertices, mut indices, size, vec3(cx - half, climb_base, -1.4), vec3(cx + half, climb_top, 1.04))
+    }
+    size
 }

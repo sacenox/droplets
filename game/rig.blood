@@ -17,7 +17,13 @@ pub struct Key { pub turn: Quat, pub offset: Vec3 }
 pub struct Clip { pub keys: [Key; 119], pub squash: [f32; 17] }
 
 @repr(C)
-pub struct Rig { pub joints: [Joint; 7], pub right: Clip, pub left: Clip }
+pub struct Rig {
+    pub joints: [Joint; 7]
+    pub walk_right: Clip
+    pub walk_left: Clip
+    pub climb_right: Clip
+    pub climb_left: Clip
+}
 
 pub struct Pose { pub joints: [Affine; 7], pub squash: f32 }
 
@@ -119,8 +125,10 @@ pub fn Rig.read(bytes: [u8]) -> Rig fails { ModelError, std.json.Bad } {
     let body = mesh_node(doc, "Body")?
     Rig {
         joints
-        right: read_clip(glb, bytes, doc, "walk.right", joint_of, body)?
-        left: read_clip(glb, bytes, doc, "walk.left", joint_of, body)?
+        walk_right: read_clip(glb, bytes, doc, "walk.right", joint_of, body)?
+        walk_left: read_clip(glb, bytes, doc, "walk.left", joint_of, body)?
+        climb_right: read_clip(glb, bytes, doc, "climb.right", joint_of, body)?
+        climb_left: read_clip(glb, bytes, doc, "climb.left", joint_of, body)?
     }
 }
 

@@ -1,18 +1,36 @@
 namespace droplets
 
+priv const BODY_JOINT: u64 = 1
+priv const TIP_JOINT: u64 = 4
 priv const LEFT_FOOT: u64 = 5
+priv const RIGHT_FOOT: u64 = 6
 
-priv fn slide(rig: Rig, clip: Clip, heading: i32) -> f32 {
-    let w = Walker { heading, ..NOBODY }
+priv fn walk_slide(rig: Rig, heading: Heading) -> f32 {
+    let d = Droplet { action: Action.Walk { x: 0, floor: 0 }, heading, step: 0 }
     let first = ZERO
     let worst: f32 = 0.0
     for step in 0..STEPS_PER_CYCLE / 2 {
-        let foot = rig.pose(clip, w.phase(0.0), w.place(0.0)).joints[LEFT_FOOT]
+        let foot = d.pose(rig, 0.0).joints[LEFT_FOOT]
         let sole = foot.direction(vec3(0.105, 0.0, 0.0)).plus(foot.origin)
         if step == 0 { first = sole }
         let moved = sole.minus(first)
         worst = std.f32.max(worst, std.f32.sqrt(moved.dot(moved)))
-        w.advance()
+        d.advance()
+    }
+    worst
+}
+
+priv fn climb_slide(rig: Rig, heading: Heading, joint: u64, side: f32, start_step: i32) -> f32 {
+    let d = Droplet { action: Action.Climb { wall: 0, y: CLIMB_LOW }, heading, step: start_step }
+    let first = ZERO
+    let worst: f32 = 0.0
+    for i in 0..STEPS_PER_CYCLE / 2 {
+        let foot = d.pose(rig, 0.0).joints[joint]
+        let sole = foot.direction(vec3(side * 0.111, 0.0, 0.040)).plus(foot.origin)
+        if i == 0 { first = sole }
+        let moved = sole.minus(first)
+        worst = std.f32.max(worst, std.f32.sqrt(moved.dot(moved)))
+        d.advance()
     }
     worst
 }
@@ -21,15 +39,38 @@ test "planted feet stay put in both walks" {
     provide { std.sys.Host } {
         let model = std.sys.Fs.read("../web/models/droplet.glb")?
         let rig = Rig.read(model)?
-        assert slide(rig, rig.right, 1) < 0.005
-        assert slide(rig, rig.left, -1) < 0.005
+        assert walk_slide(rig, Heading.Right) < 0.005
+        assert walk_slide(rig, Heading.Left) < 0.005
+    }
+}
+
+test "planted feet stay put in both climbs" {
+    provide { std.sys.Host } {
+        let rig = Rig.read(std.sys.Fs.read("../web/models/droplet.glb")?)?
+        assert climb_slide(rig, Heading.Right, LEFT_FOOT, 1.0, 0) < 0.005
+        assert climb_slide(rig, Heading.Right, RIGHT_FOOT, -1.0, STEPS_PER_CYCLE / 2) < 0.005
+        assert climb_slide(rig, Heading.Left, RIGHT_FOOT, -1.0, 0) < 0.005
+        assert climb_slide(rig, Heading.Left, LEFT_FOOT, 1.0, STEPS_PER_CYCLE / 2) < 0.005
+    }
+}
+
+test "climbers stay on the air side of the wall" {
+    provide { std.sys.Host } {
+        let rig = Rig.read(std.sys.Fs.read("../web/models/droplet.glb")?)?
+        for step in 0..STEPS_PER_CYCLE {
+            let phase = step.to_f32() / STEPS_PER_CYCLE.to_f32()
+            let right_body = rig.pose(rig.climb_right, phase, ZERO).joints[BODY_JOINT]
+            let left_body = rig.pose(rig.climb_left, phase, ZERO).joints[BODY_JOINT]
+            assert right_body.direction(vec3(0.0, 0.4, 0.0)).plus(right_body.origin).x < -0.15
+            assert left_body.direction(vec3(0.0, 0.4, 0.0)).plus(left_body.origin).x > 0.15
+        }
     }
 }
 
 priv fn tip_lean(rig: Rig, clip: Clip) -> f32 {
     let total: f32 = 0.0
     for step in 0..STEPS_PER_CYCLE {
-        let tip = rig.pose(clip, step.to_f32() / STEPS_PER_CYCLE.to_f32(), ZERO).joints[4]
+        let tip = rig.pose(clip, step.to_f32() / STEPS_PER_CYCLE.to_f32(), ZERO).joints[TIP_JOINT]
         total += tip.direction(vec3(0.0, 1.0, 0.0)).plus(tip.origin).x
     }
     total / STEPS_PER_CYCLE.to_f32()
@@ -38,8 +79,8 @@ priv fn tip_lean(rig: Rig, clip: Clip) -> f32 {
 test "the tip trails behind the walk" {
     provide { std.sys.Host } {
         let rig = Rig.read(std.sys.Fs.read("../web/models/droplet.glb")?)?
-        assert tip_lean(rig, rig.right) < -0.05
-        assert tip_lean(rig, rig.left) > 0.05
+        assert tip_lean(rig, rig.walk_right) < -0.05
+        assert tip_lean(rig, rig.walk_left) > 0.05
     }
 }
 

@@ -12,7 +12,7 @@ pub fn game_bytes() -> u32 { std.mem.size_of<Game>().to_u32() }
 
 @export("droplets_start")
 pub fn start(mut game: Game, model: [u8], count: u32, mut problem: [u8]) -> u32 {
-    let most = std.num.min(count.to_u64(), MOST_WALKERS)
+    let most = std.num.min(count.to_u64(), MOST_DROPLETS)
     try {
         game = Game.new(model, most)?
         0u32

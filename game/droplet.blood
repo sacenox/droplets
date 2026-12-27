@@ -1,0 +1,115 @@
+namespace droplets
+
+pub const STEPS_PER_SECOND: i32 = 60
+pub const STEPS_PER_CYCLE: i32 = 40
+pub const WALK_MILLI_PER_STEP: i32 = 13
+pub const CLIMB_MILLI_PER_STEP: i32 = 9
+pub const LANE_MILLI: i32 = 9000
+pub const WALK_RIGHT_FLOOR: i32 = -500
+pub const WALK_LEFT_FLOOR: i32 = -3400
+pub const CLIMB_BASE: i32 = 2000
+pub const CLIMB_TOP: i32 = 5800
+pub const CLIMB_LOW: i32 = 2400
+pub const CLIMB_HIGH: i32 = 4920
+pub const PILLAR_HALF: i32 = 400
+pub const PILLAR_X: [i32; 4] = [-6000, -2000, 2000, 6000]
+pub const MOST_DROPLETS: u64 = 100
+priv const MOST_CLIMBERS: i32 = 16
+
+@repr(C, u8)
+@derive(Copy)
+pub enum Heading { Right, Left }
+
+@repr(C, u8)
+@derive(Copy)
+pub enum Action {
+    Walk { x: i32, floor: i32 }
+    Climb { wall: i32, y: i32 }
+}
+
+@repr(C)
+@derive(Copy)
+pub struct Droplet { pub action: Action, pub heading: Heading, pub step: i32 }
+
+pub const NOBODY: Droplet = Droplet {
+    action: Action.Walk { x: 0, floor: WALK_RIGHT_FLOOR }
+    heading: Heading.Right
+    step: 0
+}
+
+pub fn Heading.sign(h: Heading) -> i32 {
+    match h {
+        Heading.Right => 1
+        Heading.Left => -1
+    }
+}
+
+pub fn climber_count(count: i32) -> i32 {
+    if count < 4 { 0 } else { std.num.min((count + 2) / 3, MOST_CLIMBERS) }
+}
+
+pub fn Droplet.spread(index: i32, count: i32) -> Droplet {
+    let climbers = climber_count(count)
+    let step = (index * 23) % STEPS_PER_CYCLE
+    if index < climbers {
+        let face = index % 8
+        let pillar = PILLAR_X[face.to_u64() / 2]
+        let heading = if face % 2 == 0 { Heading.Right } else { Heading.Left }
+        let wall = pillar - heading.sign() * PILLAR_HALF
+        let per_face = (climbers + 7 - face) / 8
+        let slot = index / 8
+        let span = CLIMB_HIGH - CLIMB_LOW
+        let stagger = ((face * 315) % span)
+        let y = CLIMB_LOW + (stagger + slot * span / per_face) % span
+        return Droplet { action: Action.Climb { wall, y }, heading, step }
+    }
+    let walk_index = index - climbers
+    let walkers = count - climbers
+    let row = walk_index % 2
+    let per_row = (walkers + 1 - row) / 2
+    let heading = if row == 0 { Heading.Right } else { Heading.Left }
+    let floor = if row == 0 { WALK_RIGHT_FLOOR } else { WALK_LEFT_FLOOR }
+    let x = -LANE_MILLI + (walk_index / 2) * (2 * LANE_MILLI) / per_row
+    Droplet { action: Action.Walk { x, floor }, heading, step }
+}
+
+pub fn Droplet.advance(mut d: Droplet) {
+    d.step = (d.step + 1) % STEPS_PER_CYCLE
+    d.action = match d.action {
+        Action.Walk { x, floor } => {
+            let next = x + d.heading.sign() * WALK_MILLI_PER_STEP
+            let wrapped = if next > LANE_MILLI { next - 2 * LANE_MILLI } else if next < -LANE_MILLI { next + 2 * LANE_MILLI } else { next }
+            Action.Walk { x: wrapped, floor }
+        }
+        Action.Climb { wall, y } => {
+            let next = y + CLIMB_MILLI_PER_STEP
+            let wrapped = if next > CLIMB_HIGH { next - (CLIMB_HIGH - CLIMB_LOW) } else { next }
+            Action.Climb { wall, y: wrapped }
+        }
+    }
+}
+
+pub fn Droplet.place(d: Droplet, ahead: f32) -> Vec3 {
+    match d.action {
+        Action.Walk { x, floor } => vec3((x.to_f32() + (d.heading.sign() * WALK_MILLI_PER_STEP).to_f32() * ahead) / 1000.0, floor.to_f32() / 1000.0, 0.8)
+        Action.Climb { wall, y } => vec3(wall.to_f32() / 1000.0, (y.to_f32() + CLIMB_MILLI_PER_STEP.to_f32() * ahead) / 1000.0, 0.8)
+    }
+}
+
+pub fn Droplet.phase(d: Droplet, ahead: f32) -> f32 {
+    std.f32.min((d.step.to_f32() + ahead) / STEPS_PER_CYCLE.to_f32(), 1.0)
+}
+
+pub fn Droplet.pose(d: Droplet, rig: Rig, ahead: f32) -> Pose {
+    let clip = match d.action {
+        Action.Walk { .. } => match d.heading {
+            Heading.Right => rig.walk_right
+            Heading.Left => rig.walk_left
+        }
+        Action.Climb { .. } => match d.heading {
+            Heading.Right => rig.climb_right
+            Heading.Left => rig.climb_left
+        }
+    }
+    rig.pose(clip, d.phase(ahead), d.place(ahead))
+}

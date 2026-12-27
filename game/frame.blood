@@ -51,8 +51,7 @@ pub fn write_frame(game: Game, aspect: f32, height: f32, ahead: f32, mut frame: 
         frame[35 + i * 4] = 0.0
     }
     for i in 0..game.count {
-        let w = game.walkers[i]
-        let pose = if w.heading > 0 { game.rig.pose(game.rig.right, w.phase(ahead), w.place(ahead)) } else { game.rig.pose(game.rig.left, w.phase(ahead), w.place(ahead)) }
+        let pose = game.droplets[i].pose(game.rig, ahead)
         let row = HEADER_FLOATS + i * ROW_FLOATS
         frame[row] = pose.squash
         for j in 0..JOINTS {

@@ -1,0 +1,41 @@
+namespace droplets
+
+test "a full cycle returns to the same pose" {
+    let d = Droplet.spread(4, 22)
+    let start = d.step
+    for _ in 0..STEPS_PER_CYCLE { d.advance() }
+    assert d.step == start
+}
+
+test "walkers wrap at both ends of the lane" {
+    let right = Droplet { action: Action.Walk { x: LANE_MILLI, floor: WALK_RIGHT_FLOOR }, heading: Heading.Right, step: 0 }
+    right.advance()
+    assert right.action is Action.Walk { x: x_right, .. } && x_right == -LANE_MILLI + WALK_MILLI_PER_STEP
+    let left = Droplet { action: Action.Walk { x: -LANE_MILLI, floor: WALK_LEFT_FLOOR }, heading: Heading.Left, step: 0 }
+    left.advance()
+    assert left.action is Action.Walk { x: x_left, .. } && x_left == LANE_MILLI - WALK_MILLI_PER_STEP
+}
+
+test "climbers climb upward and wrap at the top of the pillar" {
+    let c = Droplet { action: Action.Climb { wall: -2400, y: CLIMB_HIGH }, heading: Heading.Right, step: 0 }
+    c.advance()
+    assert c.action is Action.Climb { wall: -2400, y: next_y } && next_y == CLIMB_LOW + CLIMB_MILLI_PER_STEP
+}
+
+test "spread places climbers on all eight pillar faces for default count" {
+    assert climber_count(22) == 8
+    let climbers: i32 = 0
+    let walkers: i32 = 0
+    for i in 0..22 {
+        match Droplet.spread(i.to_i32(), 22).action {
+            Action.Climb { wall, y } => {
+                assert y >= CLIMB_LOW && y < CLIMB_HIGH
+                assert wall != 0
+                climbers += 1
+            }
+            Action.Walk { .. } => walkers += 1
+        }
+    }
+    assert climbers == 8
+    assert walkers == 14
+}
