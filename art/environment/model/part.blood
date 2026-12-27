@@ -1,0 +1,113 @@
+use baku;
+
+pub struct Part {
+    pub xyz: Vec<f32>, pub tris: Vec<u32>, pub uv: Vec<f32>, pub grain: Vec<f32>
+    pub width: f32, pub height: f32, pub x: f32, pub y: f32, pub row: f32
+}
+
+pub struct Grid {
+    pub points: Vec<f32>, pub along: Vec<f32>, pub across: Vec<f32>
+    pub scale: f32, pub grain_u: f32, pub grain_v: f32
+}
+
+pub fn part(width: f32, height: f32) -> Part {
+    Part { xyz: [], tris: [], uv: [], grain: [], width, height, x: 0.05, y: 0.05, row: 0.0 }
+}
+
+pub fn dist(ax: f32, ay: f32, bx: f32, by: f32) -> f32 {
+    let dx = bx - ax
+    let dy = by - ay
+    (dx * dx + dy * dy).sqrt()
+}
+
+pub fn chart(mut p: Part, w: f32, h: f32) -> [f32; 2] {
+    if p.x + w + 0.05 > p.width {
+        p.x = 0.05
+        p.y = p.y + p.row + 0.08
+        p.row = 0.0
+    }
+    let at: [f32; 2] = [p.x, p.y]
+    p.x = p.x + w + 0.08
+    if h > p.row { p.row = h }
+    at
+}
+
+priv fn corner(mut p: Part, index: u32, u: f32, v: f32, gu: f32, gv: f32) {
+    p.tris.push(index)
+    p.uv.push(u / p.width)
+    p.uv.push(v / p.height)
+    p.grain.push(gu)
+    p.grain.push(gv)
+}
+
+pub fn grid(mut p: Part, g: Grid) {
+    let cols = g.along.len()
+    let rows = g.across.len()
+    let base = (p.xyz.len() / 3u64).to_u32()
+    for value in g.points { p.xyz.push(value) }
+    let at = chart(mut p, g.along[cols - 1u64] * g.scale, g.across[rows - 1u64] * g.scale)
+    for r in 0u64..(rows - 1u64) {
+        for c in 0u64..(cols - 1u64) {
+            let rs: [u64; 6] = [r, r, r + 1u64, r, r + 1u64, r + 1u64]
+            let cs: [u64; 6] = [c, c + 1u64, c + 1u64, c, c + 1u64, c]
+            for k in 0u64..6u64 {
+                let u = g.along[cs[k]]
+                let v = g.across[rs[k]]
+                corner(mut p, base + (rs[k] * cols + cs[k]).to_u32(), at[0] + u * g.scale, at[1] + v * g.scale, g.grain_u + u, g.grain_v + v)
+            }
+        }
+    }
+}
+
+pub fn strip(mut p: Part, a: Vec<f32>, b: Vec<f32>, scale: f32, grain_u: f32, grain_v: f32) {
+    let count = a.len() / 3u64
+    let points: Vec<f32> = []
+    let across: Vec<f32> = []
+    let total: f32 = 0.0
+    for i in 0u64..count {
+        if i > 0u64 {
+            let j = i * 3u64
+            let dy = dist(a[j + 1u64], a[j + 2u64], a[j - 2u64], a[j - 1u64])
+            total = total + dist(a[j], 0.0, a[j - 3u64], dy)
+        }
+        across.push(total)
+        for k in 0u64..3u64 { points.push(a[i * 3u64 + k]) }
+        for k in 0u64..3u64 { points.push(b[i * 3u64 + k]) }
+    }
+    let length = dist(a[0], a[1], b[0], b[1]) + dist(a[2], 0.0, b[2], 0.0)
+    grid(mut p, Grid { points, along: [0.0, length], across, scale, grain_u, grain_v })
+}
+
+pub fn fan(mut p: Part, hub: [f32; 3], rim: Vec<f32>, flat: Vec<f32>, scale: f32) {
+    let base = (p.xyz.len() / 3u64).to_u32()
+    for value in hub { p.xyz.push(value) }
+    for value in rim { p.xyz.push(value) }
+    let lo_x: f32 = 1000.0
+    let lo_y: f32 = 1000.0
+    let hi_x: f32 = -1000.0
+    let hi_y: f32 = -1000.0
+    let count = rim.len() / 3u64
+    for i in 0u64..(count + 1u64) {
+        let u = flat[i * 2u64]
+        let v = flat[i * 2u64 + 1u64]
+        if u < lo_x { lo_x = u }
+        if v < lo_y { lo_y = v }
+        if u > hi_x { hi_x = u }
+        if v > hi_y { hi_y = v }
+    }
+    let at = chart(mut p, (hi_x - lo_x) * scale, (hi_y - lo_y) * scale)
+    for i in 0u64..count {
+        let ring: [u64; 3] = [0u64, i + 1u64, (i + 1u64) % count + 1u64]
+        for k in ring {
+            let u = flat[k * 2u64] - lo_x
+            let v = flat[k * 2u64 + 1u64] - lo_y
+            corner(mut p, base + k.to_u32(), at[0] + u * scale, at[1] + v * scale, u, v)
+        }
+    }
+}
+
+pub fn finish(s: baku.Scene, p: Part, name: str, angle: f32) -> baku.Obj needs { baku.Baku } fails { baku.BaError } {
+    let o = s.mesh(name, p.xyz, p.tris)?.uv_named("UVMap", p.uv)?.uv_named("Grain", p.grain)?
+    let _ = o.uv_set_active_render("UVMap")?
+    o.smooth(angle)?
+}

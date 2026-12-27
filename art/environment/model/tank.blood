@@ -1,0 +1,169 @@
+use baku;
+
+priv const RIM: [f32; 24] = [
+    1.0, 0.0, 0.866, 0.5, 0.5, 0.866, 0.0, 1.0, -0.5, 0.866, -0.866, 0.5
+    -1.0, 0.0, -0.866, -0.5, -0.5, -0.866, 0.0, -1.0, 0.5, -0.866, 0.866, -0.5
+]
+priv const BRASS_X: f32 = 9.05
+priv const BRASS_D: f32 = 3.55
+priv const POST: f32 = 0.45
+
+priv struct Loop { pub half_x: f32, pub half_d: f32, pub squeeze: f32 = 1.0, pub front: f32 = 0.0, pub scale: f32 = 1.0, pub grain: f32 = 0.0 }
+
+priv fn reach(l: Loop, sign: f32, o: f32) -> f32 {
+    if sign > 0.0 && l.front > 0.0 { l.front } else { sign * (l.half_d + o * l.squeeze) }
+}
+
+priv fn edge(mut p: Part, profile: Vec<f32>, l: Loop, side: u32) {
+    let ends: [f32; 16] = [-1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, -1.0, 1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, 1.0]
+    let a: Vec<f32> = []
+    let b: Vec<f32> = []
+    let k = side.to_u64() * 4u64
+    for i in 0u64..(profile.len() / 2u64) {
+        let o = profile[i * 2u64]
+        let h = profile[i * 2u64 + 1u64]
+        for value in [ends[k] * (l.half_x + o), -reach(l, ends[k + 1u64], o), h] { a.push(value) }
+        for value in [ends[k + 2u64] * (l.half_x + o), -reach(l, ends[k + 3u64], o), h] { b.push(value) }
+    }
+    strip(mut p, a, b, l.scale, l.grain + side.to_f32() * 37.0, l.grain + side.to_f32() * 9.0)
+}
+
+pub fn plinth(s: baku.Scene) -> baku.Obj needs { baku.Baku } fails { baku.BaError } {
+    let p = part(20.0, 15.0)
+    let molding = Loop { half_x: 9.65, half_d: 4.05, squeeze: 0.8889, grain: 4.0 }
+    let skirt: Vec<f32> = [
+        0.0, -5.6, 0.0, -5.27, -0.012, -5.245, -0.035, -5.235, -0.06, -5.225, -0.085, -5.195, -0.095, -5.15
+        -0.1, -5.12, -0.1, -4.46, -0.09, -4.44, -0.04, -4.43, -0.02, -4.415, -0.005, -4.37, 0.0, -4.32, -0.008, -4.27, -0.03, -4.23
+        -0.07, -4.205, -0.12, -4.195, -0.13, -4.18, -0.13, -4.13, -0.145, -4.05, -0.185, -3.98, -0.245, -3.935, -0.31, -3.915
+        -0.33, -3.905, -0.335, -3.88, -0.335, -3.8, -0.345, -3.765, -0.38, -3.75, -0.45, -3.75
+    ]
+    let deck = Loop { scale: 0.05, ..molding }
+    for side in 0u32..4u32 { edge(mut p, skirt, molding, side) }
+    for side in 0u32..4u32 { edge(mut p, [-0.45, -3.75, -4.55, -3.75], deck, side) }
+    finish(s, p, "TankPlinth", 40.0)?
+}
+
+priv fn pin(mut p: Part, at: [f32; 3], u: [f32; 3], v: [f32; 3], n: [f32; 3]) {
+    let radii: [f32; 4] = [0.082, 0.079, 0.064, 0.036]
+    let rises: [f32; 4] = [-0.004, 0.005, 0.014, 0.019]
+    let points: Vec<f32> = []
+    let along: Vec<f32> = []
+    for r in 0u64..4u64 {
+        for c in 0u64..13u64 {
+            let x = RIM[(c % 12u64) * 2u64] * radii[r]
+            let y = RIM[(c % 12u64) * 2u64 + 1u64] * radii[r]
+            for k in 0u64..3u64 { points.push(at[k] + u[k] * x + v[k] * y + n[k] * rises[r]) }
+            if r == 0u64 { along.push(c.to_f32() * 0.043) }
+        }
+    }
+    grid(mut p, Grid { points, along, across: [0.0, 0.015, 0.035, 0.065], scale: 0.8, grain_u: 0.0, grain_v: 0.0 })
+    let rim: Vec<f32> = []
+    let flat: Vec<f32> = [0.0, 0.0]
+    for c in 0u64..12u64 {
+        let x = RIM[c * 2u64] * 0.036
+        let y = RIM[c * 2u64 + 1u64] * 0.036
+        for k in 0u64..3u64 { rim.push(at[k] + u[k] * x + v[k] * y + n[k] * 0.019) }
+        flat.push(x)
+        flat.push(y)
+    }
+    let hub: [f32; 3] = [at[0] + n[0] * 0.021, at[1] + n[1] * 0.021, at[2] + n[2] * 0.021]
+    fan(mut p, hub, rim, flat, 1.0)
+}
+
+priv fn post(mut p: Part, sx: f32, sd: f32) {
+    let ring: [f32; 24] = [
+        0.0, 0.022, 0.0, 0.34, 0.03, 0.352, 0.03, POST, POST, POST, POST, 0.03, 0.352, 0.03, 0.34, 0.0, 0.022, 0.0
+        0.012, 0.003, 0.003, 0.012, 0.0, 0.022
+    ]
+    let levels: [f32; 3] = [-3.75, 3.8, 3.82]
+    let insets: [f32; 3] = [0.0, 0.0, 0.02]
+    let forward = sx * sd > 0.0
+    let rim: Vec<f32> = []
+    let flat: Vec<f32> = [0.225, 0.225]
+    for level in 0u64..2u64 {
+        let a: Vec<f32> = []
+        let b: Vec<f32> = []
+        for i in 0u64..12u64 {
+            let k = if forward { i } else { 11u64 - i }
+            let u = ring[k * 2u64] - 0.225
+            let v = ring[k * 2u64 + 1u64] - 0.225
+            for step in 0u64..2u64 {
+                let shrink = 1.0 - insets[level + step] / 0.225
+                let x = sx * (BRASS_X - 0.225 - u * shrink)
+                let d = sd * (BRASS_D - 0.225 - v * shrink)
+                if step == 0u64 {
+                    for value in [x, -d, levels[level]] { a.push(value) }
+                } else {
+                    for value in [x, -d, levels[level + 1u64]] { b.push(value) }
+                }
+                if level + step == 2u64 && i < 11u64 {
+                    for value in [x, -d, levels[2]] { rim.push(value) }
+                    flat.push(0.225 + u * shrink)
+                    flat.push(0.225 + v * shrink)
+                }
+            }
+        }
+        strip(mut p, b, a, 1.0, 0.0, 0.0)
+    }
+    flat.push(flat[2])
+    flat.push(flat[3])
+    fan(mut p, [sx * (BRASS_X - 0.225), -sd * (BRASS_D - 0.225), levels[2]], rim, flat, 1.0)
+}
+
+pub fn brass(s: baku.Scene) -> baku.Obj needs { baku.Baku } fails { baku.BaError } {
+    let p = part(26.4, 13.2)
+    let lower: Vec<f32> = [-0.02, -3.75, -0.02, -3.505, -0.03, -3.485, -0.05, -3.478, -0.13, -3.478, -0.145, -3.47, -0.15, -3.45, -0.45, -3.45, -0.45, -3.75]
+    let frame = Loop { half_x: BRASS_X, half_d: BRASS_D }
+    for side in 0u32..4u32 { edge(mut p, lower, frame, side) }
+    let upper: Vec<f32> = [-0.02, 3.45, -0.02, 3.785, -0.027, 3.803, -0.045, 3.81, -0.43, 3.81, -0.445, 3.803, -0.45, 3.785, -0.45, 3.45, -0.02, 3.45]
+    for side in 1u32..4u32 { edge(mut p, upper, Loop { front: BRASS_D - POST + 0.02, ..frame }, side) }
+    for sx in [-1.0f32, 1.0] {
+        for sd in [-1.0f32, 1.0] {
+            post(mut p, sx, sd)
+            let x: f32 = sx * (BRASS_X - 0.18)
+            let y: f32 = -sd * (BRASS_D - 0.18)
+            for h in [-3.05f32, 3.12] {
+                pin(mut p, [x, -sd * BRASS_D, h], [sd, 0.0, 0.0], [0.0, 0.0, 1.0], [0.0, -sd, 0.0])
+                pin(mut p, [sx * BRASS_X, y, h], [0.0, sx, 0.0], [0.0, 0.0, 1.0], [sx, 0.0, 0.0])
+            }
+            pin(mut p, [sx * (BRASS_X - 0.225), -sd * (BRASS_D - 0.225), 3.82], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0])
+        }
+    }
+    finish(s, p, "TankBrass", 40.0)?
+}
+
+priv fn pane(s: baku.Scene, name: str, x: f32, d: f32, h: f32, at: [f32; 3]) -> baku.Obj needs { baku.Baku } fails { baku.BaError } {
+    s.box(name, x, d, h)?.at(at[0], -at[1], at[2])?.flat()?
+}
+
+pub fn glass(s: baku.Scene) -> baku.Obj needs { baku.Baku } fails { baku.BaError } {
+    let back = pane(s, "TankGlass", 17.6, 0.07, 6.9, [0.0, -3.32, 0.0])?
+    let left = pane(s, "PaneLeft", 0.07, 6.4, 6.9, [-8.82, 0.0, 0.0])?
+    let right = pane(s, "PaneRight", 0.07, 6.4, 6.9, [8.82, 0.0, 0.0])?
+    back.join([left, right])?
+}
+
+pub fn glass_front(s: baku.Scene) -> baku.Obj needs { baku.Baku } fails { baku.BaError } {
+    pane(s, "TankGlassFront", 17.3, 0.07, 6.89, [0.0, 3.32, 0.0])?
+}
+
+pub fn lid(s: baku.Scene) -> baku.Obj needs { baku.Baku } fails { baku.BaError } {
+    let half: f32 = 8.595
+    let xyz: Vec<f32> = []
+    let tris: Vec<u32> = []
+    let insets: [f32; 6] = [0.05, 0.015, 0.0, 0.0, 0.02, 0.07]
+    let levels: [f32; 6] = [3.45, 3.462, 3.49, 3.755, 3.8, 3.82]
+    for r in 0u64..6u64 {
+        let i = insets[r]
+        for value in [-half + i, -3.395 + i, levels[r], half - i, -3.395 + i, levels[r], half - i, 3.095 - i, levels[r], -half + i, 3.095 - i, levels[r]] { xyz.push(value) }
+    }
+    for r in 0u32..5u32 {
+        for c in 0u32..4u32 {
+            let a = r * 4u32 + c
+            let b = r * 4u32 + (c + 1u32) % 4u32
+            for value in [a, b, b + 4u32, a, b + 4u32, a + 4u32] { tris.push(value) }
+        }
+    }
+    for value in [0u32, 2u32, 1u32, 0u32, 3u32, 2u32, 20u32, 21u32, 22u32, 20u32, 22u32, 23u32] { tris.push(value) }
+    s.mesh("TankLid", xyz, tris)?.flat()?
+}

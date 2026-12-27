@@ -1,0 +1,71 @@
+use baku;
+
+priv struct Atlas { pub key: str, pub width: u32, pub height: u32, pub high: str }
+
+priv fn maps(s: baku.Scene, o: baku.Obj, master: baku.Mat, a: Atlas) needs { baku.Baku } fails { baku.BaError } {
+    let key = a.key
+    for pass in 0u32..3u32 {
+        let map = if pass == 0u32 { "normal" } else if pass == 1u32 { "roughness" } else { "albedo" }
+        let kind = if pass == 0u32 { baku.BakeType.Normal } else if pass == 1u32 { baku.BakeType.Roughness } else { baku.BakeType.Diffuse }
+        if pass == 2u32 { let _ = master.graph().bsdf().float("metallic", 0.0)?.float("specular_ior_level", 0.0)? }
+        let spp = if pass == 0u32 { 8u32 } else if pass == 1u32 { 4u32 } else { 16u32 }
+        let depth = if pass == 2u32 { baku.BakeFormat.Png16 } else { baku.BakeFormat.Png8 }
+        let opts = baku.BakeOptions {
+            kind: kind, pass_filter: [.Color], uv_layer: "UVMap", width: a.width, height: a.height, samples: spp, device: "GPU"
+            margin: 12, format: depth, path: "build/maps/$key-$map.png", cage_extrusion: 0.15, max_ray_distance: 0.35
+        }
+        if a.high == "" { let _ = s.bake_object(o, opts)? } else { let _ = s.bake_selected_to_active(o, [s.object(a.high)?], opts)? }
+    }
+}
+
+priv fn baked(s: baku.Scene, key: str) -> baku.Mat needs { baku.Baku } fails { baku.BaError } {
+    s.material("Game $key", baku.Pbr { base_color: [1.0, 1.0, 1.0], roughness: 1.0, metallic: 1.0 })?
+        .albedo_map("build/maps/$key-albedo.jpg")?
+        .normal_map("build/maps/$key-normal.jpg", 1.0)?
+        .roughness_map("build/maps/$key-roughness-half.png")?
+}
+
+priv fn dielectric(s: baku.Scene, key: str) -> baku.Mat needs { baku.Baku } fails { baku.BaError } {
+    baked(s, key.clone())?.metallic_map("build/maps/$key-metallic.png")?
+}
+
+priv fn lid_piece(s: baku.Scene, name: str, positions: Vec<f32>, points: Vec<u32>, rows: [f32; 6], mat: baku.Mat) -> baku.Obj needs { baku.Baku } fails { baku.BaError } {
+    let kept: Vec<u32> = []
+    for i in 0u64..points.len() {
+        if rows[i / 24u64] > 0.5 { kept.push(points[i]) }
+    }
+    s.mesh(name, positions, kept)?.flat()?.mat(mat)?
+}
+
+priv fn dress(s: baku.Scene) needs { baku.Baku } fails { baku.BaError } {
+    let _ = s.object("ClayHigh")?.delete()?
+    let _ = s.object("Clay")?.mat(dielectric(s, "clay")?)?
+    let _ = s.object("Table")?.mat(dielectric(s, "table")?)?.uv_remove("Grain")?
+    let _ = s.object("TankPlinth")?.mat(dielectric(s, "plinth")?)?.uv_remove("Grain")?
+    let _ = s.object("TankBrass")?.mat(baked(s, "brass")?)?.uv_remove("Grain")?
+    let pane = s.material("Game pane", baku.Pbr { base_color: [0.03, 0.05, 0.045], roughness: 0.04 })?.set_alpha(0.05)?
+    let _ = s.object("TankGlass")?.mat(pane)?
+    let _ = s.object("TankGlassFront")?.mat(pane)?
+    let face = s.material("Game lid face", baku.Pbr { base_color: [0.1, 0.2, 0.17], roughness: 0.04 })?.set_alpha(0.08)?
+    let edge = s.material("Game lid edge", baku.Pbr { base_color: [0.012, 0.075, 0.058], roughness: 0.08 })?.set_alpha(0.86)?
+    let bevel = s.material("Game lid bevel", baku.Pbr { base_color: [0.14, 0.33, 0.27], roughness: 0.08 })?.set_alpha(0.7)?
+    let source = s.object("TankLid")?
+    let mesh = source.read_evaluated_mesh()?
+    let points: Vec<u32> = []
+    for corner in mesh.triangles { points.push(mesh.corner_points[corner.to_u64()]) }
+    let _ = source.delete()?
+    let faces = lid_piece(s, "TankLid", mesh.positions, points, [0.0, 0.0, 0.0, 0.0, 0.0, 1.0], face)?
+    let edges = lid_piece(s, "LidEdge", mesh.positions, points, [0.0, 0.0, 1.0, 0.0, 0.0, 0.0], edge)?
+    let bevels = lid_piece(s, "LidBevel", mesh.positions, points, [1.0, 1.0, 0.0, 1.0, 1.0, 0.0], bevel)?
+    let _ = faces.join([edges, bevels])?
+}
+
+pub fn run(s: baku.Scene) needs { baku.Baku } fails { baku.BaError } {
+    let _ = s.import_asset("build/environment-parts.blend")?
+    let only = baku.arg_str("only", "")
+    if only == "clay" { maps(s, s.object("Clay")?, s.find_material("Bone plaster")?, Atlas { key: "clay", width: 4096, height: 4096, high: "ClayHigh" })? }
+    if only == "table" { maps(s, s.object("Table")?, s.find_material("Dark walnut")?, Atlas { key: "table", width: 4096, height: 2816, high: "" })? }
+    if only == "plinth" { maps(s, s.object("TankPlinth")?, s.find_material("Dark mahogany")?, Atlas { key: "plinth", width: 2048, height: 1536, high: "" })? }
+    if only == "brass" { maps(s, s.object("TankBrass")?, s.find_material("Aged brass")?, Atlas { key: "brass", width: 3072, height: 1536, high: "" })? }
+    if only == "" { dress(s)? }
+}

@@ -1,0 +1,18 @@
+use baku;
+
+pub fn run(s: baku.Scene) needs { baku.Baku } fails { baku.BaError } {
+    let clay = s.import_blend("build/clay.blend")?
+    let high = clay.part("ClayHigh")?
+    let low = clay.part("Clay")?
+    let chalk = plaster(s)?
+    let pane = clear_pane(s)?
+    let _ = high.mat(chalk)?
+    let _ = low.mat(chalk)?
+    let _ = table(s)?.mat(wood(s, "Dark walnut", [0.02, 0.0115, 0.0072], [0.175, 0.105, 0.064], 0.68)?)?
+    let _ = plinth(s)?.mat(wood(s, "Dark mahogany", [0.014, 0.0062, 0.004], [0.09, 0.04, 0.023], 0.5)?)?
+    let _ = brass(s)?.mat(aged_brass(s)?)?
+    let _ = glass(s)?.mat(pane)?
+    let _ = glass_front(s)?.mat(pane)?
+    let _ = lid(s)?.mat(bottle_glass(s)?)?
+    s.save_blend_ex("build/environment-parts.blend", baku.SaveBlendOptions { relative_remap: true, autopack: true })?
+}
