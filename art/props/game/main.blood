@@ -139,7 +139,7 @@ pub fn run(s: baku.Scene) needs { baku.Baku } fails { baku.BaError } {
     let _ = s.import_asset("build/props-parts.blend")?
     let spawner: Vec<str> = ["SpawnerBody", "SpawnerTube", "SpawnerBlood", "SpawnerDrop"]
     let vial: Vec<str> = ["ExitVialCollar", "ExitVialFill"]
-    let loupe: Vec<str> = ["LoupeMount", "LoupeArmOuter", "LoupeArmInner", "LoupeRing"]
+    let loupe: Vec<str> = ["LoupeMount", "LoupeArmOuter", "LoupeArmInner", "LoupeRing", "LoupeArmStage1", "LoupeArmStage2", "LoupeArmStage3", "LoupeArmStage4", "LoupeArmStage5"]
     if only == "spawner" { maps(s, spread(s, spawner)?, Atlas { key: "spawner", width: 3072, height: 1523 })? }
     if only == "vial" { maps(s, spread(s, vial)?, Atlas { key: "vial", width: 1536, height: 1034 })? }
     if only == "loupe" { maps(s, spread(s, loupe)?, Atlas { key: "loupe", width: 3072, height: 1732 })? }

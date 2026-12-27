@@ -25,15 +25,32 @@ priv fn mount(mut p: Part) {
 
 priv fn along() -> [f32; 3] { unit(add(LENS, HINGE, -1.0)) }
 
+priv struct Stage { pub tube: f32, pub collar: f32, pub bore: f32 }
+
+priv const STAGES: [Stage; 5] = [
+    Stage { tube: 0.122, collar: 0.129, bore: 0.1205 }
+    Stage { tube: 0.112, collar: 0.119, bore: 0.1105 }
+    Stage { tube: 0.103, collar: 0.109, bore: 0.1015 }
+    Stage { tube: 0.094, collar: 0.1, bore: 0.0932 }
+    Stage { tube: 0.086, collar: 0.092, bore: 0.0795 }
+]
+
 priv fn outer(mut p: Part) {
-    lathe(mut p, facing(), [[0.0, -0.082], [0.142, -0.082], [0.156, -0.07], [0.156, 0.07], [0.142, 0.082], [0.0, 0.082]], Lathe { segments: 28 })
     let f = frame([0.0, 0.0, 0.0], along(), TOWARD)
     lathe(mut p, f, [
-        [0.07, 0.12], [0.07, 0.212], [0.115, 0.22], [0.138, 0.234], [0.145, 0.252], [0.138, 0.27], [0.118, 0.284], [0.112, 0.3], [0.122, 0.318], [0.13, 0.34]
-        [0.115, 2.17], [0.128, 2.178], [0.136, 2.194], [0.128, 2.21], [0.115, 2.218], [0.115, 2.236], [0.132, 2.244], [0.14, 2.262], [0.14, 2.29]
+        [0.0, 0.0], [0.05, 0.0], [0.058, 0.006], [0.066, 0.006], [0.074, 0.0], [0.118, 0.0], [0.127, 0.004], [0.131, 0.014], [0.131, 0.212]
+        [0.148, 0.22], [0.158, 0.234], [0.162, 0.252], [0.158, 0.27], [0.146, 0.284], [0.134, 0.3], [0.138, 0.318], [0.145, 0.34]
+        [0.136, 2.17], [0.147, 2.178], [0.155, 2.194], [0.147, 2.21], [0.136, 2.218], [0.136, 2.236], [0.147, 2.244], [0.153, 2.262], [0.153, 2.29]
     ], Lathe { segments: 28 })
-    lathe(mut p, f, [[0.12, 2.28], [0.15, 2.28], [0.163, 2.294], [0.163, 2.5], [0.15, 2.514], [0.12, 2.516]], Lathe { segments: 44, knurl: 0.013 })
-    lathe(mut p, f, [[0.138, 2.505], [0.138, 2.55], [0.126, 2.562], [0.126, 2.6], [0.118, 2.64], [0.108, 2.65], [0.089, 2.65], [0.089, 2.3]], Lathe { segments: 28 })
+    lathe(mut p, f, [[0.14, 2.28], [0.16, 2.28], [0.172, 2.294], [0.172, 2.5], [0.16, 2.514], [0.136, 2.516]], Lathe { segments: 44, knurl: 0.013 })
+    lathe(mut p, f, [[0.142, 2.505], [0.142, 2.55], [0.138, 2.562], [0.138, 2.6], [0.135, 2.64], [0.132, 2.65], [0.1305, 2.65], [0.1305, 2.3]], Lathe { segments: 28 })
+}
+
+priv fn stage(mut p: Part, t: Stage) {
+    let lip = t.collar - 0.003
+    lathe(mut p, frame([0.0, 0.0, 0.0], along(), TOWARD), [
+        [t.tube, 0.05], [t.tube, 2.38], [t.collar, 2.384], [t.collar, 2.41], [lip, 2.414], [lip, 2.428], [t.collar, 2.432], [t.collar, 2.54], [lip, 2.55], [t.bore, 2.55], [t.bore, 2.3]
+    ], Lathe { segments: 28 })
 }
 
 priv fn inner(mut p: Part) {
@@ -41,7 +58,7 @@ priv fn inner(mut p: Part) {
     lathe(mut p, f, [
         [0.118, 1.455], [0.134, 1.478], [0.138, 1.51], [0.13, 1.536], [0.108, 1.556], [0.1, 1.585], [0.106, 1.612], [0.142, 1.622], [0.154, 1.642], [0.154, 1.662]
         [0.142, 1.682], [0.112, 1.692], [0.112, 1.71], [0.15, 1.722], [0.176, 1.752], [0.183, 1.79], [0.176, 1.828], [0.15, 1.858], [0.112, 1.87], [0.112, 1.888]
-        [0.136, 1.898], [0.145, 1.916], [0.136, 1.934], [0.11, 1.944], [0.1, 1.975], [0.1, 2.03], [0.085, 2.05], [0.085, 5.235], [0.07, 5.25], [0.0, 5.25]
+        [0.136, 1.898], [0.145, 1.916], [0.136, 1.934], [0.11, 1.944], [0.1, 1.975], [0.1, 2.03], [0.078, 2.05], [0.078, 4.635], [0.063, 4.65], [0.0, 4.65]
     ], Lathe { segments: 28 })
 }
 
@@ -69,12 +86,17 @@ pub fn loupe(s: baku.Scene) needs { baku.Baku } fails { baku.BaError } {
     inner(mut p)
     begin(mut p)
     rim(mut p)
+    for t in STAGES {
+        begin(mut p)
+        stage(mut p, t)
+    }
     pack(mut p)
     let brass = s.find_material("Loupe brass")?
     let _ = finish(s, p, Piece { index: 0, name: "LoupeMount", pivot: HINGE })?.mat(brass)?
     let _ = finish(s, p, Piece { index: 1, name: "LoupeArmOuter", pivot: HINGE })?.mat(brass)?
     let _ = finish(s, p, Piece { index: 2, name: "LoupeArmInner", pivot: LENS })?.mat(brass)?
     let _ = finish(s, p, Piece { index: 3, name: "LoupeRing", pivot: LENS })?.mat(brass)?
+    for i in 1u64..6u64 { let _ = finish(s, p, Piece { index: 3u64 + i, name: "LoupeArmStage$i", pivot: HINGE })?.mat(brass)? }
     let g = part(5.5, 2.8)
     begin(mut g)
     dish(mut g, facing(), bulge(), 60, 1.0)

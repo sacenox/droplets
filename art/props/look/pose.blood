@@ -1,0 +1,24 @@
+use baku;
+
+pub const HINGE: [f32; 3] = [-8.83, -3.72, -1.85]
+pub const LENS: [f32; 3] = [-3.8, -3.72, 1.05]
+priv const ROOM: [f32; 6] = [2.45, 2.35, 2.35, 2.35, 2.35, 1.244]
+priv const SHORTEST: f32 = 4.75
+
+pub fn reach(s: baku.Scene, x: f32, z: f32) needs { baku.Baku } fails { baku.BaError } {
+    let rest: [f32; 2] = [LENS[0] - HINGE[0], LENS[2] - HINGE[2]]
+    let to: [f32; 2] = [x - HINGE[0], z - HINGE[2]]
+    let length = (to[0] * to[0] + to[1] * to[1]).sqrt()
+    let grow = length - (rest[0] * rest[0] + rest[1] * rest[1]).sqrt()
+    let turn = rest[1].atan2(rest[0]) - to[1].atan2(to[0])
+    let total: f32 = 0.0
+    for r in ROOM { total = total + r }
+    let slide = (length - SHORTEST).min(0.0)
+    let names: Vec<str> = ["LoupeArmOuter", "LoupeArmStage1", "LoupeArmStage2", "LoupeArmStage3", "LoupeArmStage4", "LoupeArmStage5"]
+    for i in 0u64..names.len() {
+        if i > 0u64 { slide = slide + grow.max(0.0) * ROOM[i - 1u64] / total }
+        let _ = s.object(names[i].clone())?.move_by(to[0] / length * slide, 0.0, to[1] / length * slide)?.rotate_by(0.0, turn, 0.0)?
+    }
+    let _ = s.object("LoupeArmInner")?.at(x, LENS[1], z)?.rotate_by(0.0, turn, 0.0)?
+    for name in ["LoupeRing", "LoupeLens"] { let _ = s.object(name)?.at(x, LENS[1], z)? }
+}

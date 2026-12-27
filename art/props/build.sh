@@ -46,7 +46,7 @@ export_models() {
     baku run art/props/game/ --session "$session" --no-qa -- only=local
     write spawner '"SpawnerBody","SpawnerGlass","SpawnerTube","SpawnerBlood","SpawnerDrop"'
     write vial '"ExitVialGlass","ExitVialCollar","ExitVialFill"'
-    write loupe '"LoupeMount","LoupeArmOuter","LoupeArmInner","LoupeRing","LoupeLens"'
+    write loupe '"LoupeMount","LoupeArmOuter","LoupeArmInner","LoupeArmStage1","LoupeArmStage2","LoupeArmStage3","LoupeArmStage4","LoupeArmStage5","LoupeRing","LoupeLens"'
     write brick '"BuilderBrick"'
     baku --session "$session" session.shutdown
 }
@@ -73,6 +73,8 @@ case "${1:-all}" in
         pair "shot props-hero shot=hero save=true" "shot props-game-hero shot=hero game=true"
         pair "shot props-spawner-close shot=spawner-close" "shot props-vial-brick-close shot=vial-brick-close"
         pair "shot props-loupe-close shot=loupe-close" "shot props-game-loupe-close shot=loupe-close game=true"
+        pair "shot props-loupe-reach shot=loupe-reach x=8.2 z=2.8" "shot props-game-loupe-reach shot=loupe-reach game=true x=8.2 z=2.8"
+        pair "shot props-loupe-stages shot=loupe-stages x=8.2 z=2.8" "shot props-game-loupe-stages shot=loupe-stages game=true x=8.2 z=2.8"
         pair "shot props-game-spawner-close shot=spawner-close game=true" "shot props-game-vial-brick-close shot=vial-brick-close game=true"
         ;;
     pair) shift; pair "$@" ;;
