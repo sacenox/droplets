@@ -1,4 +1,6 @@
+import json
 import math
+import struct
 import sys
 
 import bpy
@@ -102,7 +104,45 @@ DIG_TWIST = ((0, -5), (2, -11), (4, 9), (5, 13), (6.5, 9))
 DIG_ROLL = ((0, -1), (2, -5), (4, 6), (5, 7), (6.5, 3))
 DIG_WHIP = ((0, 2), (2, 5), (4, -7), (5, -5), (6.5, 6))
 DIG_NOD = ((0, 0), (2, -4), (4, 7), (5, 3), (6.5, -3))
-FILM_START = {"climb.right": 32, "climb.left": 64, "float.right": 96, "float.left": 128, BOMB: 160, BLOCK: 192, "build.right": 224, "build.left": 256, "bash.right": 288, "bash.left": 320, "mine.right": 352, "mine.left": 384, DIG: 416}
+FALL = "fall"
+FALL_SQUASH = 0.57
+FALL_PITCH = 6
+FALL_STRETCH = 0.018
+FALL_STANCE = 0.135
+FALL_SPLAY = 24
+FALL_KICK = Vector((0.030, 0.080, 0.050))
+FALL_WIDTH = 0.96
+SPLAT = "splat"
+SPLAT_ROOT = ((0, 0.15), (1, 0.075), (2, 0.0))
+SPLAT_SQUASH = ((0, -0.60), (1, -0.62), (2, -0.35), (3, 1.35), (4, 2.55), (5, 3.02), (6, 3.12), (7, 2.40), (8, 2.36), (9, 3.00), (10, 3.06), (11, 2.74), (12, 2.80), (13, 2.98), (14, 2.98), (16, 2.95))
+SPLAT_SINK = ((0, 0.0), (2, -0.01), (3, -0.065), (4, -0.112), (5, -0.130), (6, -0.132), (7, -0.106), (8, -0.104), (9, -0.129), (10, -0.131), (11, -0.120), (12, -0.122), (14, -0.130))
+SPLAT_FLOP = ((0, 0.0), (2, 0.0), (3, 0.16), (4, 0.62), (5, 1.0), (6, 1.10), (7.5, 0.84), (9, 1.05), (11, 0.94), (13, 1.01), (15, 1.0))
+SPLAT_ROLL = ((0, 0), (3, 0), (5, 2), (7, -5), (8.5, 4), (10, -2.5), (11.5, 1.2), (13, 0))
+SPLAT_SPREAD = ((0, 0.0), (2, 0.05), (3, 0.42), (4, 0.80), (5, 1.0))
+SPLAT_TOE = ((0, 38), (1, 26), (2, 0))
+SPLAT_STANCE = 0.33
+SPLAT_SLUMP = ((1, 0.0, -0.012), (15, 0.030, -0.026), (46, 0.045, -0.024))
+SPLAT_SPLAY = 58
+SPLAT_HEIGHT = 0.48
+SPLAT_WIDTH = 1.30
+EXITING = {"exit.right": 1, "exit.left": -1}
+EXIT_CENTER = Vector((0.0, 0.0, 0.42))
+EXIT_X = ((0, -1.02), (5, -1.02), (6, -1.01), (7, -0.93), (8, -0.63), (9, -0.29), (10, -0.05), (11, 0.0))
+EXIT_Z = ((0, 0.0), (3, 0.0), (4, 0.62), (5, 1.30), (6, 1.86), (7, 2.20), (8, 2.35), (9, 2.38), (10, 2.25), (11, 1.80), (12, 1.32), (13, 0.92), (14, 0.62), (15, 0.43), (16, 0.355))
+EXIT_YAW = ((0, 30), (6, 30), (12, 8), (16, 4))
+EXIT_LEAN = ((0, 0), (3, 0), (4, 3), (6, 1), (8, 11), (9, 10), (10.5, 0))
+EXIT_NOD = ((0, 3), (2, 12), (3, 9), (4, 0))
+EXIT_SINK = ((0, -0.004), (2, -0.034), (3, -0.024), (4, 0.0))
+EXIT_SQUASH = ((0, 0.10), (2, 0.48), (2.6, 0.42), (4, -0.38), (6, -0.35), (8, -0.12), (9, -0.15), (10.5, -0.50), (13, -0.52), (14.5, -0.30), (16, -0.12))
+EXIT_WHIP = ((0, -5), (2, -11), (3, -14), (4.5, 5), (6, 3), (8, -15), (9, -17), (10.5, -4), (12, 2), (13.5, -3), (15, 5), (16, 4))
+EXIT_TUCK = ((0, 0.0), (3, 0.0), (4, -0.045), (5, -0.035), (7, 0.055), (9, 0.065), (10, 0.035), (11, -0.01), (14, -0.02), (16, 0.0))
+EXIT_TOE = ((0, 0), (3, 0), (4, 46), (6, 30), (8, 8), (10, 22), (11.5, 36), (14, 26), (16, 14))
+EXIT_KICK = ((0, 0.0), (3.5, 0.0), (5, 0.7), (7, 1.0), (9, 1.0), (10.5, 0.15), (13, 0.25), (16, 0.10))
+VIAL_LIP = 2.16
+VIAL_OUTER = ((0.0, 0.56), (1.69, 0.56), (1.80, 0.482), (2.04, 0.482), (2.05, 0.432), (2.13, 0.49), (2.16, 0.49))
+VIAL_INNER = ((0.0, 0.50), (1.62, 0.50), (1.80, 0.38), (2.16, 0.38))
+VIAL_CLAMP = Vector((0.66, 0.21, 0.0))
+FILM_START = {"climb.right": 32, "climb.left": 64, "float.right": 96, "float.left": 128, BOMB: 160, BLOCK: 192, "build.right": 224, "build.left": 256, "bash.right": 288, "bash.left": 320, "mine.right": 352, "mine.left": 384, DIG: 416, FALL: 448, SPLAT: 480, "exit.right": 512, "exit.left": 544}
 TRIANGLES = {"film": 40000, "game": 2600}
 VOXEL = 0.011
 
@@ -291,7 +331,7 @@ def bind(obj, armature, weights_at, swell_at):
                 groups[name].add([v.index], weight, "REPLACE")
     obj.shape_key_add(name="Basis")
     key = obj.shape_key_add(name="Squash")
-    key.slider_min = -1
+    key.slider_min, key.slider_max = -1.5, 3.5
     for v, point in zip(obj.data.vertices, key.data):
         point.co = squash_point(v.co, 0.20)
     key = obj.shape_key_add(name="Swell")
@@ -626,6 +666,98 @@ def dig_pose(phase):
     return pose, stomp(DIG_SQUASH)
 
 
+def eased(keys, frame):
+    frame = min(max(frame, keys[0][0]), keys[-1][0])
+    i = min(max(n for n, (k, _) in enumerate(keys) if k <= frame), len(keys) - 2)
+    slopes = [(b - a) / (end - start) for (start, a), (end, b) in zip(keys, keys[1:])]
+
+    def tangent(n):
+        if n in (0, len(keys) - 1) or slopes[n - 1] * slopes[n] <= 0:
+            return 0.0
+        return 2 * slopes[n - 1] * slopes[n] / (slopes[n - 1] + slopes[n])
+
+    (start, a), (end, b) = keys[i:i + 2]
+    span = end - start
+    t = (frame - start) / span
+    leave, arrive = tangent(i) * span, tangent(i + 1) * span
+    return a + leave * t + (3 * (b - a) - 2 * leave - arrive) * t ** 2 + (2 * (a - b) + leave + arrive) * t ** 3
+
+
+def tip_turn(index, squash, turn, shift=Vector()):
+    joint = Vector((0, curl_at(TIP_JOINTS[index]), TIP_JOINTS[index]))
+    pivot = squash_point(joint, 0.20 * squash) - joint
+    return turn, pivot - turn @ pivot + shift
+
+
+def fall_pose(phase):
+    beat = math.tau * phase
+    front = Vector((0, -1, 0))
+    right = Vector((1, 0, 0))
+
+    def wave(rate, delay=0.0):
+        return math.sin(rate * beat - delay)
+
+    squash = -FALL_SQUASH - 0.06 * wave(2, 0.6)
+    pose = {
+        "root": (Quaternion((0, 0, 1), math.radians(5 * wave(1, 0.4))), Vector((0.012 * wave(1), 0, 0.010 * wave(2, 1.1)))),
+        "body": (
+            tilt(right, 5 * wave(1, 0.3) + 2 * wave(3, 0.9)) @ tilt(front, FALL_PITCH + 2 * wave(2, 0.5)),
+            Vector((0, 0, 0.008 * wave(2, 2.0))),
+        ),
+    }
+    for i, (lean, whip) in enumerate(((2, 3.0), (4, 6.5), (6, 12.0))):
+        side = tilt(right, whip * wave(3, 1.0 + 0.8 * i) - 0.8 * lean * wave(1, 0.9))
+        pose[f"tip{i + 1}"] = tip_turn(i, squash, side @ tilt(front, -lean + 0.45 * whip * wave(2, 1.4 + 0.7 * i)), Vector((0, 0, FALL_STRETCH)))
+    for name, side, delay in (("foot.L", 1, 0.0), ("foot.R", -1, math.pi)):
+        stroke, lift = wave(2, delay), wave(2, delay - math.pi / 2)
+        turn = Quaternion((0, 0, 1), math.radians(side * FALL_SPLAY)) @ tilt(front, 20 - 14 * lift)
+        reach = Vector((side * (FALL_STANCE - FOOT_X + FALL_KICK.x * lift), -0.012 - FALL_KICK.y * stroke, 0.026 + FALL_KICK.z * lift))
+        pose[name] = (turn, reach)
+    return pose, squash
+
+
+def splat_pose(progress):
+    frame = progress * CYCLE
+    front = Vector((0, -1, 0))
+    right = Vector((1, 0, 0))
+    squash = eased(SPLAT_SQUASH, frame)
+    spread = eased(SPLAT_SPREAD, frame)
+    pose = {
+        "root": (Quaternion(), Vector((0, 0, eased(SPLAT_ROOT, frame)))),
+        "body": (tilt(right, eased(SPLAT_ROLL, frame)) @ tilt(front, 5 * (1 - spread)), Vector((0, 0, eased(SPLAT_SINK, frame)))),
+    }
+    side = Vector((0.96, -0.28, 0)).normalized()
+    for i, (bend, slide, sink) in enumerate(SPLAT_SLUMP):
+        flop = eased(SPLAT_FLOP, frame - 0.3 * i)
+        pose[f"tip{i + 1}"] = tip_turn(i, squash, tilt(side, bend * flop), (side * slide + Vector((0, 0, sink))) * flop)
+    for name, side in (("foot.L", 1), ("foot.R", -1)):
+        turn = Quaternion((0, 0, 1), math.radians(side * SPLAT_SPLAY * spread))
+        pose[name] = (turn @ tilt(front, eased(SPLAT_TOE, frame)), Vector((side * (SPLAT_STANCE - FOOT_X) * spread, -0.05 * spread, 0)))
+    return pose, squash
+
+
+def exit_pose(progress):
+    frame = progress * CYCLE
+    right = Vector((1, 0, 0))
+    front = Vector((0, -1, 0))
+    yaw = Quaternion((0, 0, 1), math.radians(eased(EXIT_YAW, frame)))
+    travel = yaw.inverted() @ right
+    turn = tilt(right, eased(EXIT_LEAN, frame)) @ yaw
+    squash = eased(EXIT_SQUASH, frame)
+    stand = Vector((eased(EXIT_X, frame), 0, eased(EXIT_Z, frame)))
+    pose = {
+        "root": (turn, stand + EXIT_CENTER - turn @ EXIT_CENTER),
+        "body": (tilt(travel, eased(EXIT_NOD, frame)), Vector((0, 0, eased(EXIT_SINK, frame)))),
+    }
+    for i, whip in enumerate((0.5, 1.0, 1.5)):
+        pose[f"tip{i + 1}"] = tip_turn(i, squash, tilt(travel, whip * eased(EXIT_WHIP, frame - 0.5 * i)))
+    kick = eased(EXIT_KICK, frame) * math.sin(math.tau * (frame - 3.5) / 5)
+    for name, side in (("foot.L", 1), ("foot.R", -1)):
+        swing = side * kick
+        pose[name] = (tilt(front, eased(EXIT_TOE, frame) - 16 * swing), Vector((0, -0.045 * swing, eased(EXIT_TUCK, frame) + 0.022 * swing)))
+    return pose, squash
+
+
 def mirrored(pose):
     swap = {"foot.L": "foot.R", "foot.R": "foot.L"}
     return {
@@ -640,7 +772,14 @@ def clip_pose(name, progress):
     if name in BUILDING:
         pose, squash = build_pose(progress)
         return (pose if BUILDING[name] > 0 else mirrored(pose)), squash, 0.0
+    if name == SPLAT:
+        return *splat_pose(progress), 0.0
+    if name in EXITING:
+        pose, squash = exit_pose(progress)
+        return (pose if EXITING[name] > 0 else mirrored(pose)), squash, 0.0
     phase = progress % 1
+    if name == FALL:
+        return *fall_pose(phase), 0.0
     if name == BLOCK:
         return *block_pose(phase), 0.0
     if name == DIG:
@@ -664,7 +803,7 @@ def play(armature, meshes, name):
 
 
 def animate(armature, meshes, starts):
-    clips = (*FACING, *CLIMBING, *FLOATING, BOMB, BLOCK, *BUILDING, *BASHING, *MINING, DIG)
+    clips = (*FACING, *CLIMBING, *FLOATING, BOMB, BLOCK, *BUILDING, *BASHING, *MINING, DIG, FALL, SPLAT, *EXITING)
     for name in clips:
         action = bpy.data.actions.new(name)
         action.use_fake_user = True
@@ -1008,6 +1147,183 @@ def check_dig(armature, meshes):
     play(armature, meshes, "walk.right")
 
 
+def travel_of(points):
+    return Vector([max(p[axis] for p in points) - min(p[axis] for p in points) for axis in range(3)]).length
+
+
+def width_of(points):
+    return max(p.x for p in points) - min(p.x for p in points)
+
+
+def swell_of(meshes):
+    return max(abs(mesh.data.shape_keys.key_blocks["Swell"].value) for mesh in meshes)
+
+
+def check_fall(armature, meshes):
+    body, eyes = meshes
+    play(armature, meshes, FALL)
+    belly = [v.index for v in body.data.vertices if 0.30 < v.co.z < 0.60]
+    rest = width_of([body.data.vertices[i].co for i in belly])
+    shapes, tops, widths, tails, swells = [], [], [], [], []
+    ankles = {"foot.L": [], "foot.R": []}
+    for frame in range(CYCLE + 1):
+        bpy.context.scene.frame_set(frame)
+        points = posed(body)
+        shapes.append(points + posed(eyes))
+        tops.append(max(p.z for p in points))
+        widths.append(width_of([points[i] for i in belly]) / rest)
+        tails.append(armature.matrix_world @ armature.pose.bones["tip3"].tail)
+        swells.append(swell_of(meshes))
+        for bone, reached in ankles.items():
+            reached.append(armature.matrix_world @ armature.pose.bones[bone].head)
+    seam = max((p - q).length for p, q in zip(shapes[0], shapes[-1]))
+    kicks = {bone: travel_of(reached) for bone, reached in ankles.items()}
+    flutter, tail = travel_of(tails), min(p.z for p in tails)
+    print(
+        f"fall: loop seam delta {seam:.6f}, peak height {max(tops):.4f}, belly width {min(widths):.3f}x to {max(widths):.3f}x, "
+        f"foot travel left {kicks['foot.L']:.4f} right {kicks['foot.R']:.4f}, tip travel {flutter:.4f}, lowest tip tail {tail:.4f}, peak swell {max(swells):.4f}"
+    )
+    if max(swells) > 0.0:
+        raise RuntimeError(f"fall swells to {max(swells):.4f}. Return 0.0 swell for {FALL} in clip_pose.")
+    if seam >= 0.001:
+        raise RuntimeError(f"fall jumps {seam:.6f} units between frame 0 and frame {CYCLE}. Make fall_pose periodic.")
+    if max(tops) <= 1.08:
+        raise RuntimeError(f"fall peaks at only {max(tops):.4f} units tall. Raise FALL_SQUASH or FALL_STRETCH.")
+    if max(widths) >= FALL_WIDTH:
+        raise RuntimeError(f"fall belly spans {max(widths):.3f}x rest width. Raise FALL_SQUASH to get under {FALL_WIDTH}x.")
+    if min(kicks.values()) <= 0.12:
+        raise RuntimeError(f"fall feet travel only {min(kicks.values()):.4f} units. Widen FALL_KICK.")
+    if flutter <= 0.08:
+        raise RuntimeError(f"fall tip travels only {flutter:.4f} units. Raise the whip in fall_pose.")
+    if tail <= 0.95:
+        raise RuntimeError(f"fall tip tail drops to {tail:.4f}. Raise FALL_STRETCH or lower the whip in fall_pose.")
+    play(armature, meshes, "walk.right")
+
+
+def check_splat(armature, meshes):
+    body, eyes = meshes
+    play(armature, meshes, SPLAT)
+    rest = width_of([v.co for v in body.data.vertices])
+    tops, widths, lowest, contacts, swells, squashes = [], [], [], [], [], []
+    for frame in range(CYCLE + 1):
+        bpy.context.scene.frame_set(frame)
+        points = posed(body)
+        tops.append(max(p.z for p in points))
+        widths.append(width_of(points) / rest)
+        lowest.append(min(p.z for p in points + posed(eyes)))
+        contacts.append(eye_contact(body, eyes))
+        swells.append(swell_of(meshes))
+        squashes.append(body.data.shape_keys.key_blocks["Squash"].value)
+    settled, floor = max(tops[12:]), lowest[3:]
+    proud, sunk = min(c[0] for c in contacts[12:]), max(c[1] for c in contacts[12:])
+    print(
+        f"splat: height {tops[0]:.4f} at frame 0 to {settled:.4f} settled, peak width {max(widths):.3f}x, settled width {widths[-1]:.3f}x, "
+        f"lowest point {min(floor):.4f} to {max(floor):.4f} from frame 3, Squash {min(squashes):.2f} to {max(squashes):.2f}, peak swell {max(swells):.4f}"
+    )
+    print(f"splat: settled eye beads stand {proud:.4f} proud of the belly, bead backs sit {-sunk:.4f} under the skin")
+    if max(swells) > 0.0:
+        raise RuntimeError(f"splat swells to {max(swells):.4f}. Return 0.0 swell for {SPLAT} in clip_pose.")
+    if tops[0] <= 0.95:
+        raise RuntimeError(f"splat arrives only {tops[0]:.4f} units tall. Lower the first SPLAT_SQUASH key.")
+    if settled >= SPLAT_HEIGHT:
+        raise RuntimeError(f"splat settles {settled:.4f} units tall. Raise SPLAT_SQUASH or SPLAT_FLOP to get under {SPLAT_HEIGHT}.")
+    if any(b <= a for a, b in zip(squashes[2:6], squashes[3:7])):
+        raise RuntimeError(f"splat crunch reverses between frames 2 and 6: {squashes[2:7]}. Raise SPLAT_SQUASH on every frame.")
+    if max(widths) < SPLAT_WIDTH:
+        raise RuntimeError(f"splat spreads to only {max(widths):.3f}x rest width. Raise SPLAT_SQUASH or SPLAT_STANCE to reach {SPLAT_WIDTH}x.")
+    if min(floor) < -0.015 or max(floor) > 0.020:
+        raise RuntimeError(f"splat's lowest point spans {min(floor):.4f} to {max(floor):.4f} from frame 3. Rest SPLAT_SINK on z = 0.")
+    if proud < 0.008:
+        raise RuntimeError(f"splat eye stands only {proud:.4f} units proud of the belly. Reduce the tip1 bend in splat_pose.")
+    if sunk > 0.002:
+        raise RuntimeError(f"splat eye floats {sunk:.4f} units off the belly. Reduce the tip1 bend in splat_pose.")
+    play(armature, meshes, "walk.right")
+
+
+def radius_at(profile, z):
+    i = next((n for n in range(len(profile) - 1) if z <= profile[n + 1][0]), len(profile) - 2)
+    (low, a), (high, b) = profile[i:i + 2]
+    return a + (b - a) * (z - low) / (high - low)
+
+
+def vial_gap(p, heading):
+    r = math.hypot(p.x, p.y)
+    if p.z > VIAL_LIP:
+        return p.z - VIAL_LIP if 0.38 <= r <= 0.56 else math.inf
+    outside = r - radius_at(VIAL_OUTER, max(p.z, 0.0))
+    if -p.x * heading > 0 and abs(p.y) < VIAL_CLAMP.y and 1.81 <= p.z <= 2.03 and outside > 0:
+        outside = -p.x * heading - VIAL_CLAMP.x
+    return max(outside, radius_at(VIAL_INNER, max(p.z, 0.0)) - r)
+
+
+def check_exit(armature, meshes):
+    body = meshes[0]
+    soles = [v.index for v in body.data.vertices if v.co.z < 0.004]
+    for name, heading in EXITING.items():
+        play(armature, meshes, name)
+        stand, nearest, neck, swells = [], -math.inf, 0.0, []
+        tightest = (math.inf, 0)
+        for step in range(4 * CYCLE + 1):
+            frame, part = divmod(step, 4)
+            bpy.context.scene.frame_set(frame, subframe=part / 4)
+            skin = posed(body)
+            points = skin + posed(meshes[1])
+            swells.append(swell_of(meshes))
+            tightest = min(tightest, (min(vial_gap(p, heading) for p in points), step / 4))
+            if step <= 8:
+                stand += [skin[i].z for i in soles]
+                nearest = max(nearest, max(p.x * heading for p in points if p.z < VIAL_LIP))
+            if frame >= 11:
+                neck = max(neck, max((math.hypot(p.x, p.y) for p in points if 1.80 <= p.z <= VIAL_LIP), default=0.0))
+        reach = max(math.hypot(p.x, p.y) for p in points)
+        low, high = min(p.z for p in points), max(p.z for p in points)
+        print(
+            f"{name}: soles {min(stand):.4f} to {max(stand):.4f} through frame 2, nearest approach {nearest:.4f}, "
+            f"tightest vial gap {tightest[0]:.4f} at frame {tightest[1]:.2f}, widest in neck {neck:.4f}, "
+            f"settles within radius {reach:.4f} from {low:.4f} to {high:.4f}, peak swell {max(swells):.4f}"
+        )
+        if max(swells) > 0.0:
+            raise RuntimeError(f"{name} swells to {max(swells):.4f}. Return 0.0 swell for EXITING in clip_pose.")
+        if min(stand) < -0.012 or max(stand) > 0.015:
+            raise RuntimeError(f"{name} soles span {min(stand):.4f} to {max(stand):.4f} before the leap. Hold EXIT_Z at 0 through frame 3.")
+        if nearest >= -0.57:
+            raise RuntimeError(f"{name} stands {nearest:.4f} from the vial axis. Move the first EXIT_X keys away from the glass.")
+        if tightest[0] <= 0.0:
+            raise RuntimeError(f"{name} cuts {-tightest[0]:.4f} units into the vial at frame {tightest[1]:.2f}. Raise EXIT_Z or delay EXIT_X there.")
+        if neck >= 0.37:
+            raise RuntimeError(f"{name} spans radius {neck:.4f} inside the neck. Lower EXIT_SQUASH or EXIT_WHIP from frame 11.")
+        if reach >= 0.49 or low < 0.15 or high > 1.55:
+            raise RuntimeError(f"{name} settles within radius {reach:.4f} from {low:.4f} to {high:.4f}. Center the last EXIT_X and EXIT_Z keys in the vial.")
+    play(armature, meshes, "walk.right")
+
+
+def check_export(path, meshes):
+    with open(path, "rb") as file:
+        data = file.read()
+    size = struct.unpack_from("<I", data, 12)[0]
+    gltf = json.loads(data[20:20 + size])
+    names = sorted(mesh["name"] for mesh in gltf["meshes"])
+    if names != sorted(mesh.data.name for mesh in meshes):
+        raise RuntimeError(f"{path} holds meshes {names}. Export only Body and Eyes.")
+    clip = next(x for x in gltf["animations"] if x["name"] == SPLAT)
+    tracks = [clip["samplers"][x["sampler"]] for x in clip["channels"] if x["target"]["path"] == "weights"]
+    if len(tracks) != len(meshes):
+        raise RuntimeError(f"{path} holds {len(tracks)} splat weight tracks for {len(meshes)} meshes. Key Squash on both meshes.")
+    for track in tracks:
+        accessor = gltf["accessors"][track["output"]]
+        view = gltf["bufferViews"][accessor["bufferView"]]
+        offset = 28 + size + view.get("byteOffset", 0) + accessor.get("byteOffset", 0)
+        weights = struct.unpack_from(f"<{accessor['count']}f", data, offset)
+        squash, swell = weights[0::2], weights[1::2]
+        authored = [eased(SPLAT_SQUASH, frame) for frame in range(CYCLE + 1)]
+        drift = max(abs(a - b) for a, b in zip(squash, authored, strict=True))
+        print(f"export: splat Squash {min(squash):.3f} to {max(squash):.3f}, drift from authored keys {drift:.6f}, peak swell {max(map(abs, swell)):.4f}")
+        if drift > 0.001:
+            raise RuntimeError(f"{path} drifts {drift:.4f} from SPLAT_SQUASH. Widen the Squash slider range in bind.")
+        if any(swell):
+            raise RuntimeError(f"{path} exports nonzero splat Swell. Return 0.0 swell for {SPLAT} in clip_pose.")
+
+
 def main():
     detail, path = sys.argv[sys.argv.index("--") + 1:]
     bpy.ops.wm.read_factory_settings(use_empty=True)
@@ -1038,6 +1354,9 @@ def main():
     check_bash(armature, meshes)
     check_mine(armature, meshes)
     check_dig(armature, meshes)
+    check_fall(armature, meshes)
+    check_splat(armature, meshes)
+    check_exit(armature, meshes)
     scene.frame_set(0)
     if path.endswith(".glb"):
         for owner in owners(armature, meshes):
@@ -1046,6 +1365,7 @@ def main():
             filepath=path, export_animation_mode="NLA_TRACKS", export_try_sparse_sk=False,
             export_morph_normal=False, export_force_sampling=True, export_optimize_animation_size=False,
         )
+        check_export(path, meshes)
     else:
         bpy.ops.wm.save_as_mainfile(filepath=path)
 

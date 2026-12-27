@@ -15,6 +15,10 @@ priv const BASH_LEFT: u32 = 320
 priv const MINE_RIGHT: u32 = 352
 priv const MINE_LEFT: u32 = 384
 priv const DIG: u32 = 416
+priv const FALL: u32 = 448
+priv const SPLAT: u32 = 480
+priv const EXIT_RIGHT: u32 = 512
+priv const EXIT_LEFT: u32 = 544
 priv const DIG_LIFT: f32 = 0.04
 priv const DIG_RIM_Z: f32 = 0.34
 priv const DIG_SHAFT_RADIUS: f32 = 0.38
@@ -923,6 +927,223 @@ priv fn digger(s: baku.Scene, shot: str, offset: u32) needs { baku.Baku } fails 
     s.shot(baku.Shot { frame: 0, name: shot.clone(), camera })?
 }
 
+priv fn gloss(s: baku.Scene, name: str, density: f32) -> Skin needs { baku.Baku } fails { baku.BaError } {
+    let blood = s.material("$name blood", baku.Pbr {
+        base_color: [0.62, 0.003, 0.012], roughness: 0.035, ior: 1.36, transmission: 0.88, sss: 0.0
+        coat: 0.15, coat_roughness: 0.02
+        volume_absorption_color: [0.72, 0.0, 0.05], volume_absorption_density: density
+    })?
+    let eye = s.material("$name eye", baku.Pbr { base_color: [0.002, 0.0015, 0.002], roughness: 0.05, specular: 0.12 })?
+    Skin { blood, eye }
+}
+
+priv fn stage(s: baku.Scene, body: baku.Obj, eyes: baku.Obj, skin: Skin, name: str, frame: u32, x: f32, z: f32) needs { baku.Baku } fails { baku.BaError } {
+    s.frame(frame)?
+    freeze(s, body, "Body $name", x, z, skin.blood)?
+    freeze(s, eyes, "Eyes $name", x, z, skin.eye)?
+    let _ = s.object("Body $name")?.remesh(0.007)?.smooth_verts(0.5, 32)?.smooth(180.0)?
+}
+
+priv fn faller(s: baku.Scene, shot: str, offset: u32) needs { baku.Baku } fails { baku.BaError } {
+    let actor = s.import_blend("build/droplet-film.blend")?
+    let body = actor.part("Body")?
+    let eyes = actor.part("Eyes")?
+    let skin = gloss(s, "Faller", 9.0)?
+    let hero = shot == "fall_hero"
+    if hero {
+        stage(s, body, eyes, skin, "0", FALL + offset, 0.0, 0.72)?
+    } else {
+        for i in 0u32..8u32 {
+            stage(s, body, eyes, skin, "$i", FALL + (i * 2u32 + offset) % CYCLE, (i.to_f32() - 3.5) * 1.12, 1.72 - i.to_f32() * 0.215)?
+        }
+    }
+    body.hide()?
+    eyes.hide()?
+    studio(s)?
+    s.color_config(baku.ColorConfig { view_transform: "AgX", look: "AgX - Medium High Contrast", exposure: if hero { 0.0 } else { 0.25 }, gamma: 1.0 })?
+    let camera = if hero {
+        let _ = s.light(baku.area(620.0, 2.6).at(-4.2, -3.2, 4.8).look_at(0.0, 0.0, 1.2).temperature(5600.0))?.hide_from_camera()?.ray_visibility(4u32)?
+        baku.camera(85.0).at(0.0, -5.4, 2.9).look_at(0.1, 0.0, 1.06)
+    } else {
+        let _ = s.light(baku.area(26000.0, 14.0).at(-29.0, -22.0, 28.0).look_at(0.0, 0.0, 1.2).temperature(5600.0))?.hide_from_camera()?.ray_visibility(4u32)?
+        baku.camera(85.0).at(0.0, -23.6, 7.9).look_at(0.0, 0.0, 1.46)
+    }
+    s.shot(baku.Shot { frame: 0, name: shot.clone(), camera })?
+}
+
+priv fn splash(s: baku.Scene, name: str, x: f32, flight: f32, count: u32, seed: f32, mat: baku.Mat) needs { baku.Baku } fails { baku.BaError } {
+    for i in 0u32..count {
+        let roll = i.to_f32() + seed
+        let angle = 6.2831853 * (i.to_f32() + 0.8 * lattice(roll, 1.0, 0.0)) / count.to_f32()
+        let bulk = lattice(roll, 3.0, 0.0) * lattice(roll, 3.0, 0.0)
+        let size = 0.011 + 0.034 * bulk
+        let throw = 0.06 + 0.36 * lattice(roll, 2.0, 0.0) * (1.0 - 0.5 * bulk)
+        let c = angle.cos()
+        let reach = 0.44 + 0.06 * c * c + size + throw * flight
+        let arc = (0.5 + lattice(roll, 4.0, 0.0)) * flight * (1.0 - flight)
+        let landed = flight > 0.99
+        let flat: f32 = if landed { 0.62 } else { 1.0 }
+        let _ = s.sphere("Splash $name $i", size, 48)?.smooth(180.0)?.scale(if landed { 1.25 } else { 1.0 }, 1.0, flat)?.rot(0.0, 0.0, angle)?.at(x + reach * c, reach * angle.sin(), size * (if landed { 0.4 } else { 1.0 }) + arc)?.mat(mat)?
+    }
+}
+
+priv fn splatter(s: baku.Scene, shot: str, offset: u32) needs { baku.Baku } fails { baku.BaError } {
+    let actor = s.import_blend("build/droplet-film.blend")?
+    let body = actor.part("Body")?
+    let eyes = actor.part("Eyes")?
+    let skin = gloss(s, "Splatter", 11.0)?
+    let bead = gloss(s, "Splash", 34.0)?.blood
+    let hero = shot == "splat_hero"
+    if hero {
+        stage(s, body, eyes, skin, "0", SPLAT + offset, 0.0, 0.0)?
+        splash(s, "0", 0.0, 1.0, 30u32, 7.0, bead)?
+    } else {
+        let steps: [u32; 8] = [0u32, 2u32, 3u32, 4u32, 6u32, 8u32, 11u32, 16u32]
+        for i in 0u32..8u32 {
+            let frame = steps[i.to_u64()]
+            let x = (i.to_f32() - 3.5) * 1.32
+            stage(s, body, eyes, skin, "$i", SPLAT + frame, x, if i == 0u32 { 0.3 } else { 0.0 })?
+            if frame > 2u32 { splash(s, "$i", x, ((frame.to_f32() - 2.0) / 4.0).min(1.0), 18u32, 7.0, bead)? }
+        }
+    }
+    body.hide()?
+    eyes.hide()?
+    studio(s)?
+    s.color_config(baku.ColorConfig { view_transform: "AgX", look: "AgX - Medium High Contrast", exposure: if hero { 0.0 } else { 0.25 }, gamma: 1.0 })?
+    let camera = if hero {
+        let _ = s.light(baku.area(620.0, 2.6).at(-4.2, -3.2, 4.6).look_at(0.0, 0.0, 0.2).temperature(5600.0))?.hide_from_camera()?.ray_visibility(4u32)?
+        baku.camera(85.0).at(0.0, -3.75, 1.9).look_at(0.0, 0.0, 0.12)
+    } else {
+        let _ = s.light(baku.area(26000.0, 14.0).at(-29.0, -22.0, 28.0).look_at(0.0, 0.0, 0.5).temperature(5600.0))?.hide_from_camera()?.ray_visibility(4u32)?
+        baku.camera(85.0).at(0.0, -24.4, 8.4).look_at(0.0, 0.0, 0.52)
+    }
+    s.shot(baku.Shot { frame: 0, name: shot.clone(), camera })?
+}
+
+priv fn turned(s: baku.Scene, name: str, profile: Vec<[f32; 2]>) -> baku.Obj needs { baku.Baku } fails { baku.BaError } {
+    let around: u32 = 128u32
+    let positions: Vec<f32> = []
+    let points: Vec<u32> = []
+    for spot in profile {
+        for k in 0u32..around {
+            let angle = 6.2831853 * k.to_f32() / around.to_f32()
+            positions.push(spot[0] * angle.cos())
+            positions.push(spot[0] * angle.sin())
+            positions.push(spot[1])
+        }
+    }
+    for i in 0u32..(profile.len().to_u32() - 1u32) {
+        for k in 0u32..around {
+            let a = i * around + k
+            let b = i * around + (k + 1u32) % around
+            for corner in [a, b, b + around, a, b + around, a + around] { points.push(corner) }
+        }
+    }
+    s.mesh(name, positions, points)?.merge_by_distance(0.00002)?.smooth(50.0)?
+}
+
+priv fn vial_glass(s: baku.Scene) -> baku.Mat needs { baku.Baku } fails { baku.BaError } {
+    let g = s.graph("Exit vial glass")?
+    let shine = g.principled()?.vec("base_color", [1.0, 1.0, 1.0])?.float("metallic", 1.0)?.float("roughness", 0.03)?
+    let half = g.map_range(0.03, 0.7, 0.018, 0.95, true)?.input("value", g.fresnel(1.5)?, "fac")?
+    let unseen = g.math("MAXIMUM")?.input("Value", g.light_path()?, "is_shadow_ray")?.input("Value_001", g.geometry()?, "backfacing")?
+    let seen = g.math("SUBTRACT")?.float("Value", 1.0)?.input("Value_001", unseen, "value")?
+    let fac = g.math("MULTIPLY")?.input("Value", half, "result")?.input("Value_001", seen, "value")?
+    let wall = g.color_ramp([
+        baku.RampStop { pos: 0.35, color: [0.96, 0.98, 0.97, 1.0] }
+        baku.RampStop { pos: 0.72, color: [0.74, 0.8, 0.76, 1.0] }
+        baku.RampStop { pos: 0.92, color: [0.3, 0.36, 0.33, 1.0] }
+    ])?.input("fac", g.layer_weight(0.5)?, "facing")?
+    let clear = g.transparent([1.0, 1.0, 1.0])?.input("color", wall, "color")?
+    let mix = g.mix_shader(0.1)?.input("fac", fac, "value")?.input("closure1", clear, "BSDF")?.input("closure2", shine, "BSDF")?
+    let _ = g.output("surface", mix, "closure")?
+    g.mat
+}
+
+priv fn vial_blood(s: baku.Scene) -> baku.Mat needs { baku.Baku } fails { baku.BaError } {
+    let g = s.graph("Exit vial blood")?
+    let shine = g.principled()?.vec("base_color", [1.0, 1.0, 1.0])?.float("metallic", 1.0)?.float("roughness", 0.03)?
+    let unseen = g.math("MAXIMUM")?.input("Value", g.light_path()?, "is_shadow_ray")?.input("Value_001", g.geometry()?, "backfacing")?
+    let seen = g.math("SUBTRACT")?.float("Value", 1.0)?.input("Value_001", unseen, "value")?
+    let fac = g.math("MULTIPLY")?.input("Value", g.fresnel(1.2)?, "fac")?.input("Value_001", seen, "value")?
+    let mix = g.mix_shader(0.1)?.input("fac", fac, "value")?.input("closure1", g.transparent([0.86, 0.03, 0.05])?, "BSDF")?.input("closure2", shine, "BSDF")?
+    let _ = g.output("surface", mix, "closure")?
+    let drink = g.node("volume_absorption")?.vec("color", [0.5, 0.0, 0.03])?.float("density", 1.7)?
+    let _ = g.output("volume", drink, "volume")?
+    g.mat
+}
+
+priv fn vial_brass(s: baku.Scene) -> baku.Mat needs { baku.Baku } fails { baku.BaError } {
+    let g = s.graph("Exit vial brass")?
+    let at = g.geometry()?
+    let cloud = g.noise(2.2, 7.0, 0.66)?.input("vector", at, "position")?
+    let tone = g.color_ramp([
+        baku.RampStop { pos: 0.3, color: [0.16, 0.112, 0.052, 1.0] }
+        baku.RampStop { pos: 0.7, color: [0.42, 0.305, 0.145, 1.0] }
+    ])?.input("fac", cloud, "fac")?
+    let rough = g.map_range(0.3, 0.7, 0.46, 0.26, true)?.input("value", cloud, "fac")?
+    let bump = g.bump(0.2, 0.02)?.input("height", g.noise(9.0, 6.0, 0.66)?.input("vector", at, "position")?, "fac")?
+    let _ = g.bsdf().float("metallic", 1.0)?.input("base_color", tone, "color")?.input("roughness", rough, "result")?.input("normal", bump, "normal")?
+    g.mat
+}
+
+priv struct Vial { pub glass: baku.Mat, pub blood: baku.Mat, pub brass: baku.Mat }
+
+priv fn vial(s: baku.Scene, name: str, x: f32, look: Vial) needs { baku.Baku } fails { baku.BaError } {
+    let _ = turned(s, "Vial glass $name", [
+        [0.0, 0.014], [0.41, 0.014], [0.46, 0.0], [0.515, 0.005], [0.548, 0.03], [0.56, 0.075], [0.56, 1.58], [0.554, 1.635], [0.533, 1.69], [0.497, 1.737]
+        [0.455, 1.768], [0.43, 1.786], [0.42, 1.804], [0.42, 2.05], [0.432, 2.075], [0.468, 2.09], [0.487, 2.108], [0.49, 2.13], [0.48, 2.15], [0.455, 2.16]
+        [0.42, 2.154], [0.394, 2.132], [0.382, 2.09], [0.38, 1.85]
+    ])?.at(x, 0.0, 0.0)?.mat(look.glass)?
+    let _ = turned(s, "Vial blood $name", [
+        [0.0, 0.09], [0.462, 0.09], [0.479, 0.098], [0.485, 0.118], [0.485, 1.41], [0.481, 1.42], [0.466, 1.402], [0.43, 1.388], [0.34, 1.38], [0.18, 1.38], [0.0, 1.38]
+    ])?.at(x, 0.0, 0.0)?.mat(look.blood)?
+    let _ = turned(s, "Vial collar $name", [
+        [0.423, 1.81], [0.468, 1.81], [0.482, 1.822], [0.482, 1.846], [0.466, 1.86], [0.466, 1.98], [0.482, 1.994], [0.482, 2.018], [0.468, 2.03], [0.423, 2.03], [0.423, 1.81]
+    ])?.at(x, 0.0, 0.0)?.mat(look.brass)?
+    for side in [-1.0f32, 1.0] {
+        let _ = s.rounded_box("Vial ear $name $side", 0.15, 0.052, 0.19, 0.008, 3)?.at(x + 0.505, side * 0.048, 1.92)?.mat(look.brass)?
+        let _ = turned(s, "Vial lug $name $side", [[0.0, -0.026], [0.087, -0.026], [0.095, -0.018], [0.095, 0.018], [0.087, 0.026], [0.0, 0.026]])?.rot(1.57079633, 0.0, 0.0)?.at(x + 0.565, side * 0.048, 1.92)?.mat(look.brass)?
+    }
+    let _ = turned(s, "Vial bolt $name", [
+        [0.0, -0.13], [0.03, -0.126], [0.055, -0.112], [0.066, -0.092], [0.066, -0.07], [0.03, -0.07], [0.03, 0.088], [0.078, 0.092], [0.088, 0.1], [0.088, 0.168], [0.078, 0.178], [0.03, 0.18], [0.022, 0.21], [0.0, 0.21]
+    ])?.rot(1.57079633, 0.0, 0.0)?.at(x + 0.565, 0.0, 1.92)?.mat(look.brass)?
+}
+
+priv fn leaver(s: baku.Scene, shot: str, offset: u32) needs { baku.Baku } fails { baku.BaError } {
+    let actor = s.import_blend("build/droplet-film.blend")?
+    let body = actor.part("Body")?
+    let eyes = actor.part("Eyes")?
+    let skin = gloss(s, "Leaver", 9.0)?
+    let look = Vial { glass: vial_glass(s)?, blood: vial_blood(s)?, brass: vial_brass(s)? }
+    let hero = shot == "exit_hero"
+    if hero {
+        stage(s, body, eyes, skin, "0", EXIT_RIGHT + offset, 0.0, 0.0)?
+        vial(s, "0", 0.0, look)?
+    } else {
+        let steps: [u32; 8] = [2u32, 6u32, 9u32, 13u32, 16u32, 11u32, 7u32, 3u32]
+        let spots: [f32; 8] = [-5.62, -3.36, -1.96, -0.65, 0.65, 1.96, 3.36, 5.62]
+        for i in 0u32..8u32 {
+            let x = spots[i.to_u64()]
+            stage(s, body, eyes, skin, "$i", (if i < 4u32 { EXIT_RIGHT } else { EXIT_LEFT }) + steps[i.to_u64()], x, 0.0)?
+            vial(s, "$i", x, look)?
+        }
+    }
+    body.hide()?
+    eyes.hide()?
+    studio(s)?
+    s.color_config(baku.ColorConfig { view_transform: "AgX", look: "AgX - Medium High Contrast", exposure: if hero { 0.0 } else { 0.25 }, gamma: 1.0 })?
+    s.render_settings(baku.RenderSettings { glossy_bounces: 12, max_bounces: 24, transmission_bounces: 16 })?
+    let camera = if hero {
+        let _ = s.light(baku.area(900.0, 2.8).at(-5.2, -4.2, 6.4).look_at(-0.2, 0.0, 1.8).temperature(5600.0))?.hide_from_camera()?.ray_visibility(4u32)?
+        baku.camera(85.0).at(-0.6, -9.0, 4.6).look_at(-0.12, 0.0, 1.66)
+    } else {
+        let _ = s.light(baku.area(26000.0, 14.0).at(-29.0, -22.0, 28.0).look_at(0.0, 0.0, 1.5).temperature(5600.0))?.hide_from_camera()?.ray_visibility(4u32)?
+        baku.camera(85.0).at(0.0, -33.4, 9.9).look_at(0.0, 0.0, 1.62)
+    }
+    s.shot(baku.Shot { frame: 0, name: shot.clone(), camera })?
+}
+
 priv fn room(s: baku.Scene) needs { baku.Baku } fails { baku.BaError } {
     let plaster = s.material("Plaster", baku.Pbr { base_color: baku.srgb(0.88, 0.86, 0.82), roughness: 0.9 }.noise(14.0, 0.05))?
     let _ = s.rounded_box("Ledge", 40.0, 3.0, 9.0, 0.06, 5)?.at(0.0, 0.7, -4.5)?.mat(plaster)?
@@ -942,6 +1163,9 @@ pub fn run(s: baku.Scene) needs { baku.Baku } fails { baku.BaError } {
     if shot == "bash_hero" || shot == "bash_strip" { return basher(s, shot, baku.arg_u32("frame", if shot == "bash_hero" { 8u32 } else { 0u32 }))? }
     if shot == "mine_hero" || shot == "mine_strip" { return miner(s, shot, baku.arg_u32("frame", if shot == "mine_hero" { 8u32 } else { 0u32 }))? }
     if shot == "dig_hero" || shot == "dig_strip" { return digger(s, shot, baku.arg_u32("frame", if shot == "dig_hero" { 8u32 } else { 0u32 }))? }
+    if shot == "fall_hero" || shot == "fall_strip" { return faller(s, shot, baku.arg_u32("frame", if shot == "fall_hero" { 4u32 } else { 0u32 }))? }
+    if shot == "splat_hero" || shot == "splat_strip" { return splatter(s, shot, baku.arg_u32("frame", 16u32))? }
+    if shot == "exit_hero" || shot == "exit_strip" { return leaver(s, shot, baku.arg_u32("frame", 9u32))? }
     let actor = s.import_blend("build/droplet-film.blend")?
     let body = actor.part("Body")?
     let eyes = actor.part("Eyes")?
