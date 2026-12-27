@@ -87,7 +87,22 @@ MINE_FLEX = ((0, 4), (3, 24), (6, 0), (8, 0), (12, 0))
 MINE_DRIVE = ((0, -0.006), (3, -0.050), (6, 0.008))
 MINE_SQUASH = ((0, 0.12), (1.5, -0.12), (3, -0.05), (4.5, -0.28), (6, 0.48))
 MINE_WHIP = ((0, 3), (1.5, -4), (4, 7), (6, -3), (7, -9))
-FILM_START = {"climb.right": 32, "climb.left": 64, "float.right": 96, "float.left": 128, BOMB: 160, BLOCK: 192, "build.right": 224, "build.left": 256, "bash.right": 288, "bash.left": 320, "mine.right": 352, "mine.left": 384}
+DIG = "dig"
+DIG_SHAFT_RADIUS = 0.38
+DIG_RIM_Z = 0.34
+DIG_STANCE = 0.115
+DIG_SPLAY = 8
+DIG_COCK = 0.082
+DIG_TOE = 22
+DIG_SCRAPE = 0.025
+DIG_BELLY = Vector((0.0, 0.0, 0.42))
+DIG_PLUNGE = ((0, 0.022), (2, 0.062), (4, -0.004), (5, -0.008), (6.5, 0.014))
+DIG_SQUASH = ((0, -0.02), (2, -0.23), (4, 0.30), (5, 0.36), (6.5, 0.06))
+DIG_TWIST = ((0, -5), (2, -11), (4, 9), (5, 13), (6.5, 9))
+DIG_ROLL = ((0, -1), (2, -5), (4, 6), (5, 7), (6.5, 3))
+DIG_WHIP = ((0, 2), (2, 5), (4, -7), (5, -5), (6.5, 6))
+DIG_NOD = ((0, 0), (2, -4), (4, 7), (5, 3), (6.5, -3))
+FILM_START = {"climb.right": 32, "climb.left": 64, "float.right": 96, "float.left": 128, BOMB: 160, BLOCK: 192, "build.right": 224, "build.left": 256, "bash.right": 288, "bash.left": 320, "mine.right": 352, "mine.left": 384, DIG: 416}
 TRIANGLES = {"film": 40000, "game": 2600}
 VOXEL = 0.011
 
@@ -576,6 +591,41 @@ def mine_pose(phase):
     return pose, stomp(MINE_SQUASH)
 
 
+def dig_foot(frame):
+    beat = (frame + 6) % CYCLE - 6
+    lift = smoothstep(-2, 2, beat) * (1 - smoothstep(2, 4, beat))
+    drag = smoothstep(3, 8, beat) if beat > 2 else 1 - smoothstep(-2, 2, beat)
+    return lift, drag
+
+
+def dig_pose(phase):
+    frame = phase * CYCLE
+    front = Vector((0, -1, 0))
+    right = Vector((1, 0, 0))
+
+    def stomp(keys, delay=0.0):
+        return cyclic([(k + beat, v) for beat in (0, CYCLE // 2) for k, v in keys], frame - delay)
+
+    def churn(keys, delay=0.0):
+        return cyclic([(k + beat, v * side) for beat, side in ((0, 1), (CYCLE // 2, -1)) for k, v in keys], frame - delay)
+
+    roll = churn(DIG_ROLL)
+    turn = Quaternion((0, 0, 1), math.radians(churn(DIG_TWIST))) @ tilt(right, roll) @ tilt(front, -4)
+    joint = Vector((0, 0, 0.2))
+    belly = DIG_BELLY + Vector((0.0016 * roll, 0, stomp(DIG_PLUNGE)))
+    pose = {"root": (Quaternion(), Vector()), "body": (turn, belly - joint - turn @ (DIG_BELLY - joint))}
+    for i, (lean, whip) in enumerate(((4, 0.4), (12, 0.8), (24, 1.3))):
+        delay = 0.5 * (i + 1)
+        side = tilt(right, whip * churn(DIG_WHIP, delay) - lean)
+        pose[f"tip{i + 1}"] = (side @ tilt(front, whip * stomp(DIG_NOD, delay)), Vector())
+    for name, side, offset in (("foot.L", 1, 0), ("foot.R", -1, CYCLE // 2)):
+        lift, drag = dig_foot(frame - offset)
+        splay = Quaternion((0, 0, 1), math.radians(side * DIG_SPLAY))
+        reach = Vector((side * (DIG_STANCE - FOOT_X), DIG_SCRAPE * (2 * drag - 1), DIG_COCK * lift))
+        pose[name] = (splay @ tilt(front, DIG_TOE * lift), reach)
+    return pose, stomp(DIG_SQUASH)
+
+
 def mirrored(pose):
     swap = {"foot.L": "foot.R", "foot.R": "foot.L"}
     return {
@@ -593,6 +643,8 @@ def clip_pose(name, progress):
     phase = progress % 1
     if name == BLOCK:
         return *block_pose(phase), 0.0
+    if name == DIG:
+        return *dig_pose(phase), 0.0
     if name in FACING:
         return *walk_pose(phase, FACING[name]), 0.0
     headings, posing = next(x for x in ((CLIMBING, climb_pose), (FLOATING, float_pose), (BASHING, bash_pose), (MINING, mine_pose)) if name in x[0])
@@ -612,7 +664,7 @@ def play(armature, meshes, name):
 
 
 def animate(armature, meshes, starts):
-    clips = (*FACING, *CLIMBING, *FLOATING, BOMB, BLOCK, *BUILDING, *BASHING, *MINING)
+    clips = (*FACING, *CLIMBING, *FLOATING, BOMB, BLOCK, *BUILDING, *BASHING, *MINING, DIG)
     for name in clips:
         action = bpy.data.actions.new(name)
         action.use_fake_user = True
@@ -914,6 +966,48 @@ def check_mine(armature, meshes):
     play(armature, meshes, "walk.right")
 
 
+def check_dig(armature, meshes):
+    body, eyes = meshes
+    play(armature, meshes, DIG)
+    shapes, tips, eye_low = [], [], []
+    heights = {"foot.L": [], "foot.R": [], "body": []}
+    floor, clearance = (math.inf, 0), (math.inf, 0)
+    for frame in range(CYCLE + 1):
+        bpy.context.scene.frame_set(frame)
+        beads = posed(eyes)
+        points = posed(body) + beads
+        shapes.append(points)
+        floor = min(floor, (min(p.z for p in points), frame))
+        clearance = min(clearance, (DIG_SHAFT_RADIUS - max(math.hypot(p.x, p.y) for p in points if p.z < DIG_RIM_Z + 0.02), frame))
+        eye_low.append(min(p.z for p in beads))
+        tips.append(armature.matrix_world @ armature.pose.bones["tip3"].tail)
+        for bone, reached in heights.items():
+            reached.append((armature.matrix_world @ armature.pose.bones[bone].head).z)
+    seam = max((p - q).length for p, q in zip(shapes[0], shapes[-1]))
+    stroke = {bone: max(reached) - min(reached) for bone, reached in heights.items()}
+    whip = Vector([max(p[axis] for p in tips) - min(p[axis] for p in tips) for axis in range(3)]).length
+    print(
+        f"dig: loop seam delta {seam:.6f}, lowest point {floor[0]:.4f} at frame {floor[1]}, tightest shaft clearance {clearance[0]:.4f} at frame {clearance[1]}, "
+        f"lowest eye {min(eye_low):.4f} at frame {eye_low.index(min(eye_low))}, foot strokes left {stroke['foot.L']:.4f} right {stroke['foot.R']:.4f}, "
+        f"body travel {stroke['body']:.4f}, tip travel {whip:.4f}"
+    )
+    if seam >= 0.001:
+        raise RuntimeError(f"dig jumps {seam:.6f} units between frame 0 and frame {CYCLE}. Make dig_pose periodic.")
+    if floor[0] < -0.012 or floor[0] > 0.015:
+        raise RuntimeError(f"dig reaches down to {floor[0]:.4f} at frame {floor[1]}. Stomp dig_foot onto z = 0.")
+    if clearance[0] < 0.008:
+        raise RuntimeError(f"dig leaves {clearance[0]:.4f} units inside the shaft at frame {clearance[1]}. Lower DIG_ROLL or DIG_SQUASH.")
+    if min(eye_low) < DIG_RIM_Z + 0.005:
+        raise RuntimeError(f"dig eyes sink to {min(eye_low):.4f} at frame {eye_low.index(min(eye_low))}. Raise DIG_PLUNGE above the rim at {DIG_RIM_Z}.")
+    if min(stroke["foot.L"], stroke["foot.R"]) < 0.07:
+        raise RuntimeError(f"dig feet stroke only {stroke['foot.L']:.4f} and {stroke['foot.R']:.4f} units. Raise DIG_COCK.")
+    if stroke["body"] < 0.04:
+        raise RuntimeError(f"dig body plunges only {stroke['body']:.4f} units. Widen the range of DIG_PLUNGE.")
+    if whip < 0.06:
+        raise RuntimeError(f"dig tip travels only {whip:.4f} units. Widen the range of DIG_WHIP.")
+    play(armature, meshes, "walk.right")
+
+
 def main():
     detail, path = sys.argv[sys.argv.index("--") + 1:]
     bpy.ops.wm.read_factory_settings(use_empty=True)
@@ -943,6 +1037,7 @@ def main():
     check_build(armature, meshes)
     check_bash(armature, meshes)
     check_mine(armature, meshes)
+    check_dig(armature, meshes)
     scene.frame_set(0)
     if path.endswith(".glb"):
         for owner in owners(armature, meshes):

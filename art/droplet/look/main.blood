@@ -14,6 +14,10 @@ priv const BASH_RIGHT: u32 = 288
 priv const BASH_LEFT: u32 = 320
 priv const MINE_RIGHT: u32 = 352
 priv const MINE_LEFT: u32 = 384
+priv const DIG: u32 = 416
+priv const DIG_LIFT: f32 = 0.04
+priv const DIG_RIM_Z: f32 = 0.34
+priv const DIG_SHAFT_RADIUS: f32 = 0.38
 priv const SLOPE: f32 = 0.70710678
 priv const POCKET_X: f32 = 0.18
 priv const POCKET_Z: f32 = 0.35
@@ -806,6 +810,119 @@ priv fn miner(s: baku.Scene, shot: str, offset: u32) needs { baku.Baku } fails {
     s.shot(baku.Shot { frame: 0, name: shot.clone(), camera })?
 }
 
+priv fn shaft_reach(c: f32, n: f32, depth: f32, seed: f32) -> f32 {
+    let q: [f32; 3] = [c * DIG_SHAFT_RADIUS + seed, n * DIG_SHAFT_RADIUS + 7.0, depth.max(0.0) + seed * 0.37]
+    let gouge = 0.013 * scoop(q, 8.0) + 0.008 * scoop(q, 19.0) + 0.004 * lumps([q[0] * 45.0, q[1] * 45.0, q[2] * 45.0])
+    let lip = (1.0 - depth.max(0.0) / 0.075).max(0.0)
+    let chip = 0.055 * scoop(q, 6.0) * lumps([q[0] * 5.0, q[1] * 5.0, q[2] * 5.0]) + 0.024 * scoop(q, 17.0)
+    DIG_SHAFT_RADIUS + gouge + chip * lip
+}
+
+priv fn shaft(s: baku.Scene, name: str, seed: f32) -> baku.Obj needs { baku.Baku } fails { baku.BaError } {
+    let around: u32 = 288u32
+    let along: u32 = 72u32
+    let positions: Vec<f32> = [0.0, 0.0, DIG_LIFT, 0.0, 0.0, DIG_LIFT + DIG_RIM_Z + 0.06]
+    let points: Vec<u32> = []
+    for i in 0u32..along {
+        let depth = DIG_RIM_Z - (DIG_RIM_Z + 0.06) * i.to_f32() / (along - 1u32).to_f32()
+        for k in 0u32..around {
+            let angle = 6.2831853 * k.to_f32() / around.to_f32()
+            let reach = shaft_reach(angle.cos(), angle.sin(), depth, seed)
+            positions.push(reach * angle.cos())
+            positions.push(reach * angle.sin())
+            positions.push(DIG_LIFT + DIG_RIM_Z - depth)
+        }
+    }
+    for k in 0u32..around {
+        let next = (k + 1u32) % around
+        let last = 2u32 + (along - 1u32) * around
+        for corner in [0u32, 2u32 + next, 2u32 + k, 1u32, last + k, last + next] { points.push(corner) }
+        for i in 0u32..(along - 1u32) {
+            let a = 2u32 + i * around + k
+            let b = 2u32 + i * around + next
+            for corner in [a, b, b + around, a, b + around, a + around] { points.push(corner) }
+        }
+    }
+    s.mesh("Shaft $name", positions, points)?
+}
+
+priv fn spoil(s: baku.Scene, name: str, x: f32, turn: f32, slab: [f32; 3], count: u32, seed: f32, mat: baku.Mat) needs { baku.Baku } fails { baku.BaError } {
+    let heap: Vec<[f32; 4]> = []
+    let strays: Vec<[f32; 4]> = []
+    for i in 0u32..(count * 12u32) {
+        let roll = i.to_f32() + seed
+        let angle = 6.2831853 * lattice(roll, 1.0, 0.0)
+        let c = angle.cos()
+        let n = angle.sin()
+        let bulk = lattice(roll, 3.0, 0.0) * lattice(roll, 3.0, 0.0)
+        let size = 0.009 + 0.034 * bulk
+        let stray = lattice(roll, 2.0, 0.0)
+        let reach = shaft_reach(c, n, 0.0, seed) + size * 1.3 + 0.004 + 0.17 * stray * stray
+        let px = reach * c
+        let py = reach * n
+        let level = px.abs() < slab[0] * 0.5 - 0.045 - size && py.abs() < slab[1] * 0.5 - 0.045 - size
+        if heap.len() < count.to_u64() && level && lumps([c * 1.9 + seed, n * 1.9 + 5.0, 3.0]) > 0.42 {
+            heap.push([px, py, size, roll])
+        }
+        let fx = (lattice(roll, 11.0, 0.0) - 0.5) * (slab[0] + 0.5)
+        let fy = (lattice(roll, 12.0, 0.0) - 0.5) * (slab[1] + 0.5)
+        let gap = (fx.abs() - slab[0] * 0.5).max(fy.abs() - slab[1] * 0.5) - size * 1.3
+        if strays.len() < (count / 3u32).to_u64() && gap > 0.0 && gap < 0.2 * stray + 0.02 {
+            strays.push([fx, fy, size * 0.8, roll])
+        }
+    }
+    pebbles(s, "$name rim", x, 1.0, turn, heap, mat)?
+    let _ = s.object("Crumbs $name rim")?.at(x, 0.0, DIG_LIFT + DIG_RIM_Z - 0.002)?
+    pebbles(s, "$name floor", x, 1.0, turn, strays, mat)?
+}
+
+priv fn burrower(s: baku.Scene, body: baku.Obj, eyes: baku.Obj, skin: Skin, name: str, frame: u32, x: f32, turn: f32, width: [f32; 2], count: u32, seed: f32, mat: baku.Mat) needs { baku.Baku } fails { baku.BaError } {
+    let slab: [f32; 3] = [width[0], width[1], DIG_LIFT + DIG_RIM_Z]
+    s.frame(DIG + frame % CYCLE)?
+    freeze(s, body, "Body $name", x, DIG_LIFT, skin.blood)?
+    freeze(s, eyes, "Eyes $name", x, DIG_LIFT, skin.eye)?
+    let _ = s.object("Body $name")?.remesh(0.007)?.smooth_verts(0.5, 60)?.smooth(180.0)?
+    block(s, "Slab $name", slab, [x, 0.0, slab[2] * 0.5], CAST, mat)?
+    let cutter = shaft(s, name, seed)?.at(x, 0.0, 0.0)?.rot(0.0, 0.0, turn)?
+    let _ = s.object("Slab $name")?.rot(0.0, 0.0, turn)?.boolean("difference", cutter)?.apply_modifiers()?.smooth(40.0)?
+    cutter.delete()?
+    spoil(s, name, x, turn, slab, count, seed, mat)?
+}
+
+priv fn digger(s: baku.Scene, shot: str, offset: u32) needs { baku.Baku } fails { baku.BaError } {
+    let actor = s.import_blend("build/droplet-film.blend")?
+    let body = actor.part("Body")?
+    let eyes = actor.part("Eyes")?
+    let bead = s.material("Digger eye", baku.Pbr { base_color: [0.002, 0.0015, 0.002], roughness: 0.05, specular: 0.12 })?
+    let blood = s.material("Digger blood", baku.Pbr {
+        base_color: [0.62, 0.003, 0.012], roughness: 0.035, ior: 1.36, transmission: 0.88, sss: 0.0
+        coat: 0.15, coat_roughness: 0.02
+        volume_absorption_color: [0.72, 0.0, 0.05], volume_absorption_density: 11.0
+    })?
+    let skin = Skin { blood, eye: bead }
+    let plaster = chalk(s, BRICK.round)?
+    let hero = shot == "dig_hero"
+    if hero {
+        burrower(s, body, eyes, skin, "0", offset, 0.0, -0.5, [1.26, 1.18], 64u32, 5.0, plaster)?
+    } else {
+        for i in 0u32..8u32 {
+            burrower(s, body, eyes, skin, "$i", i * 2u32 + offset, (i.to_f32() - 3.5) * 1.2, 0.0, [1.08, 1.08], 34u32, 5.0 + i.to_f32() * 43.0, plaster)?
+        }
+    }
+    body.hide()?
+    eyes.hide()?
+    studio(s)?
+    s.color_config(baku.ColorConfig { view_transform: "AgX", look: "AgX - Medium High Contrast", exposure: if hero { 0.0 } else { 0.25 }, gamma: 1.0 })?
+    let camera = if hero {
+        let _ = s.light(baku.area(620.0, 2.6).at(-4.2, -3.2, 4.6).look_at(0.0, 0.0, 0.5).temperature(5600.0))?.hide_from_camera()?.ray_visibility(4u32)?
+        baku.camera(85.0).at(0.0, -4.7, 2.5).look_at(0.02, 0.0, 0.46)
+    } else {
+        let _ = s.light(baku.area(26000.0, 14.0).at(-29.0, -22.0, 28.0).look_at(0.0, 0.0, 0.5).temperature(5600.0))?.hide_from_camera()?.ray_visibility(4u32)?
+        baku.camera(85.0).at(0.0, -22.4, 8.4).look_at(0.0, 0.0, 0.46)
+    }
+    s.shot(baku.Shot { frame: 0, name: shot.clone(), camera })?
+}
+
 priv fn room(s: baku.Scene) needs { baku.Baku } fails { baku.BaError } {
     let plaster = s.material("Plaster", baku.Pbr { base_color: baku.srgb(0.88, 0.86, 0.82), roughness: 0.9 }.noise(14.0, 0.05))?
     let _ = s.rounded_box("Ledge", 40.0, 3.0, 9.0, 0.06, 5)?.at(0.0, 0.7, -4.5)?.mat(plaster)?
@@ -824,6 +941,7 @@ pub fn run(s: baku.Scene) needs { baku.Baku } fails { baku.BaError } {
     if shot == "build_hero" || shot == "build_strip" { return builder(s, shot, baku.arg_u32("frame", if shot == "build_hero" { 10u32 } else { 0u32 }))? }
     if shot == "bash_hero" || shot == "bash_strip" { return basher(s, shot, baku.arg_u32("frame", if shot == "bash_hero" { 8u32 } else { 0u32 }))? }
     if shot == "mine_hero" || shot == "mine_strip" { return miner(s, shot, baku.arg_u32("frame", if shot == "mine_hero" { 8u32 } else { 0u32 }))? }
+    if shot == "dig_hero" || shot == "dig_strip" { return digger(s, shot, baku.arg_u32("frame", if shot == "dig_hero" { 8u32 } else { 0u32 }))? }
     let actor = s.import_blend("build/droplet-film.blend")?
     let body = actor.part("Body")?
     let eyes = actor.part("Eyes")?
