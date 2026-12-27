@@ -1,0 +1,58 @@
+use baku;
+
+priv const CORD: f32 = 0.075
+
+pub fn pedestal(s: baku.Scene) -> baku.Obj needs { baku.Baku } fails { baku.BaError } {
+    let p = part(13.2, 4.2)
+    let f = frame(FOOT, UP, [1.0, 0.0, 0.0])
+    let foot = turned([
+        [1.96, 0.0, 0.0], [2.05, 0.03, 0.03], [2.05, 0.17, 0.06], [1.95, 0.2, 0.0], [1.93, 0.25, 0.0], [1.97, 0.3, 0.0], [1.97, 0.46, 0.13]
+        [1.78, 0.56, 0.05], [1.62, 0.57, 0.0], [1.61, 0.63, 0.0], [1.57, 0.66, 0.0], [1.5, 0.66, 0.0]
+    ])
+    let bell = turned([
+        [1.5, 0.66, 0.0], [1.47, 0.7, 0.0], [1.1, 0.79, 0.4], [0.56, 0.95, 0.42], [0.42, 1.5, 0.0], [0.5, 1.52, 0.0], [0.5, 1.62, 0.04]
+        [0.4, 1.65, 0.0], [0.37, 1.76, 0.0], [0.0, 1.78, 0.0]
+    ])
+    lathe(mut p, f, foot, Lathe { segments: 64 })
+    lathe(mut p, f, bell, Lathe { segments: 48 })
+    lathe(mut p, f, [[0.0, 0.0], [1.96, 0.0]], Lathe { segments: 64, scale: 0.12 })
+    let rear = unit([-0.35, 0.94, 0.0])
+    let port = add(add(FOOT, rear, 1.85), UP, 0.37)
+    let bush = turned([[0.19, 0.0, 0.0], [0.19, 0.19, 0.03], [0.13, 0.21, 0.02], [0.125, 0.36, 0.03], [0.07, 0.37, 0.0]])
+    lathe(mut p, frame(port, rear, UP), bush, Lathe { segments: 16 })
+    let c = beside(p)
+    let rest: f32 = FOOT[2] + CORD
+    let exit = add(port, rear, 0.2)
+    let path: Vec<[f32; 3]> = [
+        port, exit, add(add(port, rear, 0.62), UP, -0.07), add([port[0], port[1], rest], rear, 1.3), [-15.5, 7.6, rest], [-16.8, 9.3, rest]
+        [-18.0, 11.0, rest], [-18.7, 12.6, rest], [-18.9, 13.94, rest], [-18.9, 14.6, rest]
+    ]
+    let rings: Vec<Vec<[f32; 3]>> = []
+    let line: Vec<[f32; 3]> = []
+    for i in 1u64..(path.len() - 2u64) {
+        for k in 0u64..3u64 {
+            let t = k.to_f32() / 3.0
+            let q = add([0.0, 0.0, 0.0], path[i - 1u64], -0.5 * t + t * t - 0.5 * t * t * t)
+            q = add(q, path[i], 1.0 - 2.5 * t * t + 1.5 * t * t * t)
+            q = add(q, path[i + 1u64], 0.5 * t + 2.0 * t * t - 1.5 * t * t * t)
+            q = add(q, path[i + 2u64], -0.5 * t * t + 0.5 * t * t * t)
+            line.push([q[0], q[1], q[2].max(rest)])
+        }
+    }
+    line.push(path[path.len() - 2u64])
+    for i in 0u64..line.len() {
+        let next = if i + 1u64 < line.len() { i + 1u64 } else { i }
+        let last = if i == 0u64 { 0u64 } else { i - 1u64 }
+        let around = frame(line[i], toward(line[last], line[next]), UP)
+        let ring: Vec<[f32; 3]> = []
+        for k in 0u32..8u32 {
+            let angle = k.to_f32() * TURN / 8.0
+            ring.push(place(around, CORD * angle.cos(), CORD * angle.sin(), 0.0))
+        }
+        rings.push(ring)
+    }
+    rings.push([line[line.len() - 1u64]])
+    skin(mut c, rings, 1.0, true)
+    let cord = finish(s, c, "Cord")?.mat(braid(s)?)?
+    finish(s, p, "LampBase")?.mat(aged_brass(s)?)?.join([cord])?
+}

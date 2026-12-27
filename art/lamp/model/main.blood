@@ -1,0 +1,9 @@
+use baku;
+
+pub fn run(s: baku.Scene) needs { baku.Baku } fails { baku.BaError } {
+    let _ = pedestal(s)?
+    let _ = arm(s)?
+    let _ = shade(s)?
+    let _ = bulb(s)?
+    s.save_blend_ex("build/lamp-parts.blend", baku.SaveBlendOptions { relative_remap: true, autopack: true })?
+}

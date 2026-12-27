@@ -1,0 +1,73 @@
+use baku;
+
+priv struct Joint { pub at: [f32; 3], pub pin: [f32; 3], pub fork: [f32; 3], pub tongue: [f32; 3] }
+
+priv fn joint(mut p: Part, j: Joint) {
+    let f = frame(j.at, j.pin, j.fork)
+    let t = frame(j.at, j.pin, j.tongue)
+    plate(mut p, f, 0.34, 0.2, 0.5, 0.095, 0.21)
+    plate(mut p, f, 0.34, 0.2, 0.5, -0.21, -0.095)
+    plate(mut p, t, 0.3, 0.15, 0.52, -0.085, 0.085)
+    let knob = turned([
+        [0.12, 0.33, 0.0], [0.235, 0.34, 0.0], [0.26, 0.365, 0.0], [0.26, 0.53, 0.0], [0.235, 0.555, 0.0], [0.17, 0.56, 0.0]
+    ])
+    lathe(mut p, f, knob, Lathe { segments: 48, knurl: 0.018 })
+    let washer = turned([[0.25, 0.2, 0.0], [0.25, 0.24, 0.0], [0.13, 0.25, 0.0], [0.13, 0.34, 0.0]])
+    lathe(mut p, f, washer, Lathe { segments: 20 })
+    let face = turned([[0.175, 0.56, 0.0], [0.155, 0.53, 0.0], [0.08, 0.53, 0.0], [0.065, 0.575, 0.0], [0.0, 0.59, 0.0]])
+    lathe(mut p, f, face, Lathe { segments: 20 })
+    let back = Frame { o: f.o, x: f.x, y: add([0.0, 0.0, 0.0], f.y, -1.0), z: add([0.0, 0.0, 0.0], f.z, -1.0) }
+    let nut = turned([[0.23, 0.2, 0.0], [0.23, 0.24, 0.0], [0.17, 0.25, 0.0], [0.165, 0.31, 0.05], [0.09, 0.355, 0.05], [0.0, 0.365, 0.0]])
+    lathe(mut p, back, nut, Lathe { segments: 16 })
+}
+
+priv fn ferrule(mut p: Part, at: [f32; 3], axis: [f32; 3], start: f32, wide: f32) {
+    let points = turned([
+        [0.0, start, 0.0], [wide, start, 0.035], [wide, start + 0.15, 0.03], [wide - 0.07, start + 0.18, 0.0], [wide - 0.07, start + 0.29, 0.0]
+        [wide - 0.03, start + 0.31, 0.0], [wide - 0.03, start + 0.38, 0.0], [0.195, start + 0.42, 0.0], [0.19, start + 0.62, 0.02], [0.14, start + 0.63, 0.0]
+    ])
+    lathe(mut p, frame(at, axis, [0.31, 0.95, 0.05]), points, Lathe { segments: 18 })
+}
+
+priv fn tube(mut p: Part, a: [f32; 3], b: [f32; 3], radius: f32) {
+    let axis = toward(a, b)
+    lathe(mut p, frame(add(a, axis, 0.9), axis, [0.31, 0.95, 0.05]), [[radius, 0.0], [radius, span(a, b) - 1.8]], Lathe { segments: 16, lay: true })
+}
+
+pub fn arm(s: baku.Scene) -> baku.Obj needs { baku.Baku } fails { baku.BaError } {
+    let p = part(10.6, 9.1)
+    let lower = toward(HINGE, ELBOW)
+    let upper = toward(ELBOW, SWIVEL)
+    let down: [f32; 3] = [0.0, 0.0, -1.0]
+    let below = toward(ELBOW, HINGE)
+    let behind = toward(SWIVEL, ELBOW)
+    let bend = cross(upper, lower)
+    let head = crown()
+    let grip = place(head, 0.0, 0.0, 0.5)
+    let facing: [f32; 3] = [0.2, -0.95, 0.1]
+    let pin = unit(add(facing, upper, -dot(facing, upper)))
+    let link = toward(SWIVEL, grip)
+    let reach = span(SWIVEL, grip)
+    joint(mut p, Joint { at: HINGE, pin: cross(UP, lower), fork: down, tongue: lower })
+    joint(mut p, Joint { at: ELBOW, pin: bend, fork: below, tongue: upper })
+    joint(mut p, Joint { at: SWIVEL, pin, fork: behind, tongue: link })
+    let stem = turned([
+        [0.0, 0.44, 0.0], [0.31, 0.44, 0.035], [0.31, 0.56, 0.03], [0.22, 0.6, 0.0], [0.21, 0.64, 0.0], [0.29, 0.66, 0.0], [0.29, 0.7, 0.0]
+    ])
+    lathe(mut p, frame(HINGE, down, [1.0, 0.0, 0.0]), stem, Lathe {})
+    ferrule(mut p, HINGE, lower, 0.42, 0.25)
+    ferrule(mut p, ELBOW, below, 0.44, 0.31)
+    ferrule(mut p, ELBOW, upper, 0.42, 0.25)
+    ferrule(mut p, SWIVEL, behind, 0.44, 0.31)
+    tube(mut p, HINGE, ELBOW, 0.165)
+    tube(mut p, ELBOW, SWIVEL, 0.155)
+    let boss = turned([[0.0, 0.4, 0.0], [0.22, 0.4, 0.03], [0.22, 0.52, 0.03], [0.17, 0.55, 0.0], [0.17, reach - 0.15, 0.0]])
+    lathe(mut p, frame(SWIVEL, link, UP), boss, Lathe { segments: 20 })
+    let collar = turned([
+        [0.0, -0.3, 0.0], [0.24, -0.3, 0.0], [0.25, -0.43, 0.0], [0.31, -0.43, 0.0], [0.31, 0.0, 0.0], [0.5, 0.0, 0.0], [0.5, 0.08, 0.03]
+        [0.43, 0.11, 0.0], [0.43, 0.2, 0.03], [0.37, 0.23, 0.0], [0.37, 0.72, 0.0], [0.43, 0.74, 0.0], [0.43, 0.84, 0.03]
+        [0.36, 0.87, 0.0], [0.32, 1.02, 0.1], [0.12, 1.08, 0.0], [0.12, 1.17, 0.05], [0.0, 1.19, 0.0]
+    ])
+    lathe(mut p, head, collar, Lathe { segments: 24 })
+    finish(s, p, "LampArm")?.mat(s.find_material("Aged brass")?)?
+}

@@ -1,0 +1,41 @@
+use baku;
+
+priv const SEGMENTS: u32 = 60
+
+priv fn dome(inset: f32, k: u32) -> [f32; 2] {
+    let t = k.to_f32() / 10.0
+    let angle = 0.06 + t * 1.44
+    [0.66 + (1.04 - inset) * angle.sin() + 0.05 * t * t * t * t * t, -1.42 + (1.2 - inset) * angle.cos()]
+}
+
+pub fn shade(s: baku.Scene) -> baku.Obj needs { baku.Baku } fails { baku.BaError } {
+    let p = part(11.6, 5.2)
+    let shell: Vec<[f32; 2]> = [dome(0.035, 10u32)]
+    for k in 0u32..7u32 {
+        let angle = -2.75 + k.to_f32() * 0.75
+        shell.push([1.765 + 0.06 * angle.cos(), -1.46 + 0.06 * angle.sin()])
+    }
+    for k in 0u32..11u32 { shell.push(dome(0.0, 10u32 - k)) }
+    for point in turned([
+        [0.7, -0.2, 0.0], [0.69, -0.13, 0.02], [0.58, -0.11, 0.0], [0.57, -0.02, 0.02], [0.3, 0.005, 0.0]
+    ]) { shell.push(point) }
+    lathe(mut p, crown(), shell, Lathe { segments: SEGMENTS })
+    let i = beside(p)
+    let inner = turned([[0.29, -0.06, 0.0], [0.5, -0.06, 0.0], [0.53, -0.19, 0.0], [0.66, -0.25, 0.0]])
+    for k in 0u32..11u32 { inner.push(dome(0.035, k)) }
+    lathe(mut i, crown(), inner, Lathe { segments: SEGMENTS })
+    let lining = finish(s, i, "Lining")?.mat(gilt_enamel(s)?)?
+    finish(s, p, "LampShade")?.mat(s.find_material("Aged brass")?)?.join([lining])?
+}
+
+pub fn bulb(s: baku.Scene) -> baku.Obj needs { baku.Baku } fails { baku.BaError } {
+    let p = part(3.2, 2.2)
+    let pear: Vec<[f32; 2]> = [[0.0, -1.38]]
+    for k in 1u32..11u32 {
+        let angle = k.to_f32() * 0.22
+        pear.push([0.48 * angle.sin(), -0.9 - 0.48 * angle.cos()])
+    }
+    for point in [[0.29f32, -0.5], [0.235, -0.42], [0.215, -0.35], [0.21, -0.29]] { pear.push(point) }
+    lathe(mut p, crown(), pear, Lathe { segments: 44 })
+    finish(s, p, "LampBulb")?.mat(tungsten(s)?)?
+}

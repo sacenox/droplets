@@ -1,0 +1,56 @@
+use baku;
+
+priv struct Atlas { pub part: str, pub key: str, pub width: u32, pub height: u32 }
+
+priv fn bake(s: baku.Scene, a: Atlas, kind: baku.BakeType, map: str, samples: u32, format: baku.BakeFormat) needs { baku.Baku } fails { baku.BaError } {
+    let key = a.key
+    let _ = s.bake_object(s.object(a.part)?, baku.BakeOptions {
+        kind: kind, pass_filter: [.Color], uv_layer: "UVMap", width: a.width, height: a.height, samples: samples, device: "GPU"
+        margin: 12, format: format, path: "build/maps/lamp-$key-$map.png"
+    })?
+}
+
+priv fn maps(s: baku.Scene, a: Atlas) needs { baku.Baku } fails { baku.BaError } {
+    bake(s, a, baku.BakeType.Normal, "normal", 8u32, baku.BakeFormat.Png8)?
+    let finishes: [str; 3] = ["Aged brass", "Gilt enamel", "Braided cord"]
+    for name in finishes { let _ = s.find_material(name)?.graph().bsdf().float("metallic", 1.0)? }
+    bake(s, a, baku.BakeType.Roughness, "roughness", 4u32, baku.BakeFormat.Png8)?
+    for name in finishes {
+        let metal: f32 = if name == "Aged brass" { 1.0 } else { 0.0 }
+        let _ = s.find_material(name)?.graph().bsdf().float("roughness", metal)?
+    }
+    bake(s, a, baku.BakeType.Roughness, "metallic", 4u32, baku.BakeFormat.Png8)?
+    for name in finishes { let _ = s.find_material(name)?.graph().bsdf().float("metallic", 0.0)?.float("specular_ior_level", 0.0)? }
+    bake(s, a, baku.BakeType.Diffuse, "albedo", 16u32, baku.BakeFormat.Png16)?
+}
+
+priv fn dress(s: baku.Scene, part: str, key: str) needs { baku.Baku } fails { baku.BaError } {
+    let mat = s.material("Game lamp $key", baku.Pbr { base_color: [1.0, 1.0, 1.0], roughness: 1.0, metallic: 1.0 })?
+        .albedo_map("build/maps/lamp-$key-albedo.jpg")?
+        .normal_map("build/maps/lamp-$key-normal.jpg", 1.0)?
+        .roughness_map("build/maps/lamp-$key-roughness-half.png")?
+        .metallic_map("build/maps/lamp-$key-metallic-half.png")?
+    let o = s.object(part)?
+    let _ = o.clear_materials()?
+    let _ = o.mat(mat)?
+}
+
+pub fn run(s: baku.Scene) needs { baku.Baku } fails { baku.BaError } {
+    let _ = s.import_asset("build/lamp-parts.blend")?
+    let only = baku.arg_str("only", "")
+    if only == "base" { maps(s, Atlas { part: "LampBase", key: "base", width: 3072, height: 976 })? }
+    if only == "arm" { maps(s, Atlas { part: "LampArm", key: "arm", width: 2560, height: 2200 })? }
+    if only == "shade" { maps(s, Atlas { part: "LampShade", key: "shade", width: 3072, height: 1376 })? }
+    if only == "bulb" {
+        let _ = s.find_material("Tungsten bulb")?.graph().bsdf().float("emission_strength", 1.0)?
+        bake(s, Atlas { part: "LampBulb", key: "bulb", width: 256, height: 176 }, baku.BakeType.Emit, "emission", 8u32, baku.BakeFormat.Png16)?
+    }
+    if only == "" {
+        dress(s, "LampBase", "base")?
+        dress(s, "LampArm", "arm")?
+        dress(s, "LampShade", "shade")?
+        let glow = s.material("Game lamp bulb", baku.pbr(0.8, 0.66, 0.46, 0.0, 0.12).emit(1.0, 1.0, 1.0, 8.0))?
+        let _ = glow.map_image(4, s.image_load("build/maps/lamp-bulb-emission.jpg", baku.ColorSpace {})?, 8.0)?
+        let _ = s.object("LampBulb")?.mat(glow)?
+    }
+}

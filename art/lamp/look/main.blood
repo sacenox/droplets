@@ -1,0 +1,80 @@
+use baku;
+
+priv fn room(s: baku.Scene) needs { baku.Baku } fails { baku.BaError } {
+    let g = s.graph("Slate wall")?
+    let mottle = g.noise(0.09, 6.0, 0.62)?.input("vector", g.tex_coord()?, "object")?
+    let ramp = g.color_ramp([
+        baku.RampStop { pos: 0.3, color: [0.032, 0.058, 0.082, 1.0] }
+        baku.RampStop { pos: 0.72, color: [0.052, 0.09, 0.124, 1.0] }
+    ])?.input("fac", mottle, "fac")?
+    let _ = g.bsdf().input("base_color", ramp, "color")?.float("roughness", 0.95)?
+    let _ = s.box("StudioWall", 160.0, 0.4, 90.0)?.at(0.0, 19.0, 10.0)?.mat(g.mat)?
+    s.sky(0.034, 0.03, 0.026)?
+    let _ = s.light(baku.area(11600.0, 5.0).at(-22.0, -20.0, 17.0).look_at(-0.5, 0.0, 0.2).temperature(3200.0))?.hide_from_camera()?
+    let _ = s.light(baku.area(1900.0, 6.0).at(14.0, -34.0, 3.0).look_at(1.0, 0.0, -0.5).temperature(3900.0))?.ray_visibility(50u32)?
+    let _ = s.light(baku.area(900.0, 5.0).at(-19.0, 9.0, 13.0).look_at(-12.0, 19.0, 6.0).temperature(4600.0))?.ray_visibility(50u32)?
+    let _ = s.light(baku.area(900.0, 8.0).at(15.0, 12.0, 15.0).look_at(2.0, 0.0, 5.0).temperature(4600.0))?.ray_visibility(50u32)?
+}
+
+priv fn table(s: baku.Scene) -> baku.Mat needs { baku.Baku } fails { baku.BaError } {
+    let g = s.graph("Proxy wood")?
+    let lay = g.mapping([0.0, 0.0, 0.0], [0.0, 0.0, 0.0], [0.3, 1.8, 1.8])?.input("vector", g.tex_coord()?, "object")?
+    let figure = g.noise(1.6, 7.0, 0.62)?.input("vector", lay, "vector")?
+    let ramp = g.color_ramp([
+        baku.RampStop { pos: 0.35, color: [0.02, 0.0115, 0.0072, 1.0] }
+        baku.RampStop { pos: 0.7, color: [0.11, 0.062, 0.036, 1.0] }
+    ])?.input("fac", figure, "fac")?
+    let _ = g.bsdf().input("base_color", ramp, "color")?.float("roughness", 0.62)?
+    let _ = s.box("ProxyTable", 52.0, 30.0, 1.6)?.at(0.0, -1.0, -6.4)?.mat(g.mat)?
+    g.mat
+}
+
+priv fn tank(s: baku.Scene, wood: baku.Mat) needs { baku.Baku } fails { baku.BaError } {
+    let brass = s.material("Proxy brass", baku.pbr(0.16, 0.118, 0.062, 1.0, 0.5))?
+    let chalk = s.material("Proxy plaster", baku.pbr(0.74, 0.69, 0.61, 0.0, 0.92))?
+    let _ = s.box("ProxyPlinth", 19.3, 8.1, 1.85)?.at(0.0, 0.0, -4.675)?.bevel(0.08, 2)?.mat(wood)?
+    let _ = s.box("ProxyClay", 17.4, 6.2, 6.6)?.at(0.0, 0.0, -0.1)?.mat(chalk)?
+    for z in [-3.6f32, 3.63] {
+        let _ = s.box("ProxyFront $z", 17.2, 0.45, 0.36)?.at(0.0, -3.325, z)?.mat(brass)?
+        let _ = s.box("ProxyBack $z", 17.2, 0.45, 0.36)?.at(0.0, 3.325, z)?.mat(brass)?
+        for x in [-8.825f32, 8.825] { let _ = s.box("ProxySide $x $z", 0.45, 6.2, 0.36)?.at(x, 0.0, z)?.mat(brass)? }
+    }
+    for x in [-8.825f32, 8.825] {
+        for y in [-3.325f32, 3.325] { let _ = s.box("ProxyPost $x $y", 0.45, 0.45, 7.57)?.at(x, y, 0.035)?.mat(brass)? }
+    }
+}
+
+priv fn view(name: str) -> baku.Camera {
+    if name == "hero" {
+        baku.camera(65.0).at(0.0, -48.95, 11.8).look_at(0.0, 0.0, 5.79).dof(47.3, 2.8)
+    } else if name == "shade-close" {
+        baku.camera(85.0).at(-6.6, -15.6, 6.9).look_at(-10.75, 0.3, 5.6).dof(15.6, 5.6)
+    } else if name == "joint-close" {
+        baku.camera(85.0).at(-8.5, -10.0, 0.6).look_at(-13.7, 3.4, -3.7).dof(14.5, 8.0)
+    } else if name == "top" {
+        baku.camera(70.0).at(-22.0, -8.0, 14.0).look_at(-12.4, 1.2, 5.4).dof(16.0, 8.0)
+    } else {
+        baku.camera(66.0).at(-3.5, -26.0, 5.4).look_at(-12.9, 1.6, 0.75).dof(29.0, 8.0)
+    }
+}
+
+pub fn run(s: baku.Scene) needs { baku.Baku } fails { baku.BaError } {
+    let shot = baku.arg_str("shot", "hero")
+    let _ = s.import_asset(baku.arg_str("from", "build/lamp-parts.blend"))?
+    room(s)?
+    let wood = table(s)?
+    let _ = s.light(baku.point(baku.arg_f32("lamp", 50.0), 0.08).at(-10.42, 0.18, 5.15).temperature(3000.0))?.hide_from_camera()?
+    let film = baku.Film { width: 1280, height: 720, samples: baku.arg_u32("spp", 64u32), device: "GPU", shutter: 0.0, denoise: true }
+    if shot == "hero" { tank(s, wood)? }
+    if shot == "three-quarter" || shot == "joint-close" || shot == "top" {
+        film.width = 960u32
+        film.height = 1200u32
+    }
+    let exposure: f32 = if shot == "three-quarter" { 0.7 } else { 0.0 }
+    s.color_config(baku.ColorConfig { view_transform: "AgX", look: "AgX - Medium High Contrast", exposure: baku.arg_f32("exposure", exposure), gamma: 1.0, curves: .Some(baku.CurveMapping { white_level: [1.32, 0.935, 0.535] }) })?
+    s.render_settings(baku.RenderSettings { glossy_bounces: 12, max_bounces: 24, transmission_bounces: 16 })?
+    s.shot(baku.Shot { frame: 0, name: shot.clone(), camera: view(shot.clone()) })?
+    if shot == "hero" { s.camera_ex(baku.CameraEx { shift_y: -0.2507 })? }
+    s.render(film, baku.arg_str("out", "build/lamp-$shot.png"), 0u32)?
+    if baku.arg_bool("save", false) { s.save_blend_ex("build/lamp.blend", baku.SaveBlendOptions { relative_remap: true, autopack: true })? }
+}
