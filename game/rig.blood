@@ -1,0 +1,143 @@
+namespace droplets
+
+pub const JOINTS: u64 = 7
+pub const KEYS: u64 = 17
+pub const CLIP_SECONDS: f32 = 0.6666667
+priv const NO_PARENT: u64 = 99
+
+@repr(C)
+@derive(Copy)
+pub struct Joint { pub parent: u64, pub unbind: Affine }
+
+@repr(C)
+@derive(Copy)
+pub struct Key { pub turn: Quat, pub offset: Vec3 }
+
+@repr(C)
+pub struct Clip { pub keys: [Key; 119], pub squash: [f32; 17] }
+
+@repr(C)
+pub struct Rig { pub joints: [Joint; 7], pub right: Clip, pub left: Clip }
+
+pub struct Pose { pub joints: [Affine; 7], pub squash: f32 }
+
+priv const STILL: Key = Key { turn: NO_TURN, offset: ZERO }
+priv const IDENTITY: Affine = Affine {
+    x: Vec3 { x: 1.0, y: 0.0, z: 0.0 }, y: Vec3 { x: 0.0, y: 1.0, z: 0.0 }, z: Vec3 { x: 0.0, y: 0.0, z: 1.0 }, origin: ZERO
+}
+
+@derive(Copy)
+priv struct Moment { pub before: u64, pub after: u64, pub blend: f32 }
+
+priv fn moment(times: Accessor, bytes: [u8], time: f32) -> Moment {
+    let last = times.count - 1
+    if time <= times.real(bytes, 0, 0) { return Moment { before: 0, after: 0, blend: 0.0 } }
+    for i in 0..last {
+        let end = times.real(bytes, i + 1, 0)
+        if time <= end {
+            let start = times.real(bytes, i, 0)
+            return Moment { before: i, after: i + 1, blend: (time - start) / (end - start) }
+        }
+    }
+    Moment { before: last, after: last, blend: 0.0 }
+}
+
+priv fn read_clip(glb: Glb, bytes: [u8], doc: std.json.Cursor, name: str, joint_of: [u64], body: u64) -> Clip fails { ModelError, std.json.Bad } {
+    let clip = Clip { keys: [STILL; 119], squash: [0.0; 17] }
+    let tracks: u64 = 0
+    let animations = doc.field("animations")?
+    while animations.next_elem()? is .Some(animation) {
+        if animation.field("name")?.as_str()? != name { continue }
+        let channels = animation.field("channels")?
+        while channels.next_elem()? is .Some(channel) {
+            let sampler = animation.field("samplers")?.index(channel.field("sampler")?.as_u64()?)?
+            let times = glb.accessor(doc, sampler.field("input")?.as_u64()?)?
+            let values = glb.accessor(doc, sampler.field("output")?.as_u64()?)?
+            let node = channel.field("target")?.field("node")?.as_u64()?
+            let path = channel.field("target")?.field("path")?.as_str()?
+            let joint = joint_of[node]
+            for k in 0..KEYS {
+                let m = moment(times, bytes, CLIP_SECONDS * k.to_f32() / (KEYS - 1).to_f32())
+                if path == "weights" && node == body {
+                    let from = values.real(bytes, m.before, 0)
+                    clip.squash[k] = from + (values.real(bytes, m.after, 0) - from) * m.blend
+                } else if path == "rotation" && joint < JOINTS {
+                    clip.keys[k * JOINTS + joint].turn = values.quat(bytes, m.before).mix(values.quat(bytes, m.after), m.blend)
+                } else if path == "translation" && joint < JOINTS {
+                    clip.keys[k * JOINTS + joint].offset = values.vec3(bytes, m.before).mix(values.vec3(bytes, m.after), m.blend)
+                }
+            }
+            tracks += 1
+        }
+    }
+    if tracks < JOINTS * 2 + 1 {
+        fail ModelError { message: "The droplet model holds $tracks tracks for clip $name, too few to move every joint. Run scripts/droplet.sh." }
+    }
+    clip
+}
+
+priv fn mesh_node(doc: std.json.Cursor, name: str) -> u64 fails { ModelError, std.json.Bad } {
+    let nodes = doc.field("nodes")?
+    let i: u64 = 0
+    while nodes.next_elem()? is .Some(node) {
+        if node.str_or("name", "")? == name { return i }
+        i += 1
+    }
+    fail ModelError { message: "The droplet model has no node named $name. Run scripts/droplet.sh." }
+}
+
+pub fn Rig.read(bytes: [u8]) -> Rig fails { ModelError, std.json.Bad } {
+    let glb = Glb.open(bytes)?
+    let doc = std.json.Cursor.new(bytes[glb.json_start..glb.json_end])
+    let skin = doc.field("skins")?.index(0)?
+    let unbind = glb.accessor(doc, skin.field("inverseBindMatrices")?.as_u64()?)?
+    if unbind.count != JOINTS {
+        let found = unbind.count
+        fail ModelError { message: "The droplet model has $found joints; rig.blood expects $JOINTS." }
+    }
+    let joint_of: Vec<u64> = Vec.filled(64, NO_PARENT)
+    for j in 0..JOINTS { joint_of[skin.field("joints")?.index(j)?.as_u64()?] = j }
+    let joints: [Joint; 7] = [Joint { parent: NO_PARENT, unbind: IDENTITY }; 7]
+    for j in 0..JOINTS {
+        joints[j].unbind = Affine {
+            x: vec3(unbind.real(bytes, j, 0), unbind.real(bytes, j, 1), unbind.real(bytes, j, 2))
+            y: vec3(unbind.real(bytes, j, 4), unbind.real(bytes, j, 5), unbind.real(bytes, j, 6))
+            z: vec3(unbind.real(bytes, j, 8), unbind.real(bytes, j, 9), unbind.real(bytes, j, 10))
+            origin: vec3(unbind.real(bytes, j, 12), unbind.real(bytes, j, 13), unbind.real(bytes, j, 14))
+        }
+        let node = doc.field("nodes")?.index(skin.field("joints")?.index(j)?.as_u64()?)?
+        if node.opt_field("children")? is .Some(found) {
+            let children = found
+            while children.next_elem()? is .Some(child) {
+                let c = joint_of[child.as_u64()?]
+                if c >= JOINTS { continue }
+                if c < j { fail ModelError { message: "The droplet model lists joint $c before its parent $j." } }
+                joints[c].parent = j
+            }
+        }
+    }
+    let body = mesh_node(doc, "Body")?
+    Rig {
+        joints
+        right: read_clip(glb, bytes, doc, "walk.right", joint_of, body)?
+        left: read_clip(glb, bytes, doc, "walk.left", joint_of, body)?
+    }
+}
+
+pub fn Rig.pose(rig: Rig, clip: Clip, phase: f32, place: Vec3) -> Pose {
+    let at = phase * (KEYS - 1).to_f32()
+    let before = std.num.min(std.f32.floor(at).to_u64(), KEYS - 2)
+    let blend = at - before.to_f32()
+    let world: [Affine; 7] = [IDENTITY; 7]
+    let skin: [Affine; 7] = [IDENTITY; 7]
+    for j in 0..JOINTS {
+        let a = clip.keys[before * JOINTS + j]
+        let b = clip.keys[(before + 1) * JOINTS + j]
+        let own = Affine.placed(a.turn.mix(b.turn, blend), a.offset.mix(b.offset, blend))
+        let parent = rig.joints[j].parent
+        world[j] = if parent == NO_PARENT { Affine { origin: own.origin.plus(place), ..own } } else { world[parent].after(own) }
+        skin[j] = world[j].after(rig.joints[j].unbind)
+    }
+    let from = clip.squash[before]
+    Pose { joints: skin, squash: from + (clip.squash[before + 1] - from) * blend }
+}

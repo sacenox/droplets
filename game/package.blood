@@ -1,0 +1,8 @@
+Package {
+    name: "droplets"
+    src: "."
+    entry: "droplets"
+    caps: []
+    test_caps: [.Fs]
+    ffi: Ffi { symbols: ["droplets_*"] }
+}

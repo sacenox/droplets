@@ -1,0 +1,47 @@
+namespace droplets
+
+priv fn report(message: str, mut problem: [u8]) -> u32 {
+    let bytes = std.bytes.of_str(message)
+    let length = std.num.min(bytes.len(), problem.len)
+    for i in 0..length { problem[i] = bytes[i] }
+    length.to_u32()
+}
+
+@export("droplets_game_bytes")
+pub fn game_bytes() -> u32 { std.mem.size_of<Game>().to_u32() }
+
+@export("droplets_start")
+pub fn start(mut game: Game, model: [u8], count: u32, mut problem: [u8]) -> u32 {
+    let most = std.num.min(count.to_u64(), MOST_WALKERS)
+    try {
+        game = Game.new(model, most)?
+        0u32
+    } catch {
+        ModelError { message } => report(message, mut problem)
+        std.json.Bad { .. } => report("The droplet model holds broken JSON. Run scripts/droplet.sh.", mut problem)
+    }
+}
+
+@export("droplets_model")
+pub fn model_mesh(model: [u8], mut vertices: [f32], mut indices: [u32], mut problem: [u8]) -> i32 {
+    try {
+        write_model(model, mut vertices, mut indices)?.indices.to_i32()
+    } catch {
+        ModelError { message } => -report(message, mut problem).to_i32()
+        std.json.Bad { .. } => -report("The droplet model holds broken JSON. Run scripts/droplet.sh.", mut problem).to_i32()
+    }
+}
+
+@export("droplets_stage")
+pub fn stage_mesh(mut vertices: [f32], mut indices: [u32]) -> u32 {
+    write_stage(mut vertices, mut indices).indices.to_u32()
+}
+
+@export("droplets_advance")
+pub fn advance(mut game: Game) { game.advance() }
+
+@export("droplets_frame")
+pub fn frame(game: Game, aspect: f32, height: f32, ahead: f32, mut out: [f32]) -> u32 {
+    write_frame(game, aspect, height, ahead, mut out)
+    game.count.to_u32()
+}

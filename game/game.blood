@@ -1,0 +1,14 @@
+namespace droplets
+
+@repr(C)
+pub struct Game { pub rig: Rig, pub walkers: [Walker; 100], pub count: u64 }
+
+pub fn Game.new(model: [u8], count: u64) -> Game fails { ModelError, std.json.Bad } {
+    let walkers: [Walker; 100] = [NOBODY; 100]
+    for i in 0..count { walkers[i] = Walker.spread(i.to_i32(), count.to_i32()) }
+    Game { rig: Rig.read(model)?, walkers, count }
+}
+
+pub fn Game.advance(mut game: Game) {
+    for i in 0..game.count { game.walkers[i].advance() }
+}

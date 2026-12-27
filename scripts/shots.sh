@@ -1,0 +1,23 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/.."
+mkdir -p build
+tab() {
+  timeout 20 agent-browser --session droplets --args --use-angle=vulkan,--enable-features=Vulkan,--ignore-gpu-blocklist,--enable-gpu "$@"
+}
+shot() {
+  tab set viewport "$3" "$4" >/dev/null
+  tab open "http://127.0.0.1:4188/$2" >/dev/null
+  sleep 1
+  tab screenshot "build/web-$1.png" >/dev/null
+  tab errors
+  echo "$1 $(tab eval 'document.getElementById("problem").textContent || "no problem"')"
+}
+trap 'tab close >/dev/null' EXIT
+shot game "" 1280 720
+shot close "?height=6&count=22" 1280 720
+shot phone "" 844 390
+tab set viewport 1280 720 >/dev/null
+tab open "http://127.0.0.1:4188/?count=100" >/dev/null
+sleep 1
+echo "100 droplets, frames per second: $(tab eval 'new Promise(done => { let frames = 0; const start = performance.now(); const count = () => { frames++; performance.now() - start < 3000 ? requestAnimationFrame(count) : done((frames / 3).toFixed(1)); }; count(); })')"

@@ -1,0 +1,60 @@
+use baku;
+
+priv const CYCLE: u32 = 16
+
+priv struct Skin { pub blood: baku.Mat, pub eye: baku.Mat }
+
+priv fn skins(s: baku.Scene) -> Skin needs { baku.Baku } fails { baku.BaError } {
+    let blood = s.material("Droplet blood", baku.Pbr {
+        base_color: [0.62, 0.003, 0.012], roughness: 0.035, ior: 1.36, transmission: 0.88, sss: 0.06
+        coat: 0.6, coat_roughness: 0.02
+        volume_absorption_color: [0.72, 0.0, 0.05], volume_absorption_density: 9.0
+    })?
+    let eye = s.material("Droplet eye", baku.Pbr { base_color: [0.004, 0.003, 0.004], roughness: 0.06, coat: 1.0 })?
+    Skin { blood, eye }
+}
+
+priv fn freeze(s: baku.Scene, source: baku.Obj, name: str, x: f32, y: f32, mat: baku.Mat) needs { baku.Baku } fails { baku.BaError } {
+    let m = source.read_evaluated_mesh()?
+    let points: Vec<u32> = []
+    for corner in m.triangles { points.push(m.corner_points[corner.to_u64()]) }
+    let _ = s.mesh(name, m.positions, points)?.smooth(180.0)?.at(x, y, 0.0)?.mat(mat)?
+}
+
+priv fn room(s: baku.Scene) needs { baku.Baku } fails { baku.BaError } {
+    let plaster = s.material("Plaster", baku.Pbr { base_color: baku.srgb(0.88, 0.86, 0.82), roughness: 0.9 }.noise(14.0, 0.05))?
+    let _ = s.rounded_box("Ledge", 40.0, 3.0, 9.0, 0.06, 5)?.at(0.0, 0.7, -4.5)?.mat(plaster)?
+    let _ = s.box("Wall", 40.0, 0.3, 12.0)?.at(0.0, 2.3, 3.0)?.mat(plaster)?
+    s.sky(0.035, 0.045, 0.065)?
+    let _ = s.light(baku.area(800.0, 1.6).at(-5.0, -4.5, 6.0).look_at(0.0, 0.0, 0.4).temperature(4600.0))?.hide_from_camera()?
+    let _ = s.light(baku.area(160.0, 3.0).at(5.0, -5.0, 3.0).look_at(0.0, 0.0, 0.4).temperature(7500.0))?.hide_from_camera()?
+}
+
+pub fn run(s: baku.Scene) needs { baku.Baku } fails { baku.BaError } {
+    let shot = baku.arg_str("shot", "strip")
+    let actor = s.import_blend("build/droplet-film.blend")?
+    let body = actor.part("Body")?
+    let eyes = actor.part("Eyes")?
+    let skin = skins(s)?
+    let count = if shot == "crowd" { 11u32 } else if shot == "hero" { 1u32 } else { 8u32 }
+    let gap: f32 = if shot == "crowd" { 1.45 } else { 1.0 }
+    let offset = baku.arg_u32("frame", 0u32)
+    for i in 0..count {
+        let frame = if shot == "crowd" { (i * 7u32 + offset) % CYCLE } else { (i * 2u32 + offset) % CYCLE }
+        s.frame(frame)?
+        let x = (i.to_f32() - (count.to_f32() - 1.0) * 0.5) * gap
+        freeze(s, body, "Body $i", x, 0.0, skin.blood)?
+        freeze(s, eyes, "Eyes $i", x, 0.0, skin.eye)?
+    }
+    body.hide()?
+    eyes.hide()?
+    room(s)?
+    let camera = if shot == "crowd" {
+        baku.camera(85.0).at(0.0, -52.0, 5.6).look_at(0.0, 0.0, 1.2)
+    } else if shot == "hero" {
+        baku.camera(85.0).at(0.0, -4.6, 0.95).look_at(0.0, 0.0, 0.5)
+    } else {
+        baku.camera(85.0).at(0.0, -20.5, 2.2).look_at(0.0, 0.0, 0.5)
+    }
+    s.shot(baku.Shot { frame: 0, name: shot, camera })?
+}

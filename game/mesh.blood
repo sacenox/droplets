@@ -1,0 +1,80 @@
+namespace droplets
+
+pub const MODEL_FLOATS: u64 = 18
+pub const STAGE_FLOATS: u64 = 6
+
+@derive(Copy)
+pub struct MeshSize { pub vertices: u64, pub indices: u64 }
+
+priv fn put(mut out: [f32], at: u64, v: Vec3) {
+    out[at] = v.x
+    out[at + 1] = v.y
+    out[at + 2] = v.z
+}
+
+pub fn write_model(bytes: [u8], mut vertices: [f32], mut indices: [u32]) -> MeshSize fails { ModelError, std.json.Bad } {
+    let glb = Glb.open(bytes)?
+    let doc = std.json.Cursor.new(bytes[glb.json_start..glb.json_end])
+    let size = MeshSize { vertices: 0, indices: 0 }
+    for part in 0..2 {
+        let primitive = doc.field("meshes")?.index(part)?.field("primitives")?.index(0)?
+        let attributes = primitive.field("attributes")?
+        let position = glb.accessor(doc, attributes.field("POSITION")?.as_u64()?)?
+        let normal = glb.accessor(doc, attributes.field("NORMAL")?.as_u64()?)?
+        let joint = glb.accessor(doc, attributes.field("JOINTS_0")?.as_u64()?)?
+        let weight = glb.accessor(doc, attributes.field("WEIGHTS_0")?.as_u64()?)?
+        let squash = glb.accessor(doc, primitive.field("targets")?.index(0)?.field("POSITION")?.as_u64()?)?
+        let index = glb.accessor(doc, primitive.field("indices")?.as_u64()?)?
+        let material = doc.field("materials")?.index(primitive.field("material")?.as_u64()?)?.field("name")?.as_str()?
+        let is_eye: f32 = if material == "Eye" { 1.0 } else { 0.0 }
+        if (size.vertices + position.count) * MODEL_FLOATS > vertices.len || size.indices + index.count > indices.len {
+            fail ModelError { message: "The droplet model needs more room than web/main.js reserves. Raise MODEL_VERTICES or MODEL_INDICES." }
+        }
+        for i in 0..position.count {
+            let at = (size.vertices + i) * MODEL_FLOATS
+            put(mut vertices, at, position.vec3(bytes, i))
+            put(mut vertices, at + 3, normal.vec3(bytes, i))
+            put(mut vertices, at + 6, squash.vec3(bytes, i))
+            for k in 0..4 {
+                vertices[at + 9 + k] = joint.whole(bytes, i, k).to_f32()
+                vertices[at + 13 + k] = weight.real(bytes, i, k)
+            }
+            vertices[at + 17] = is_eye
+        }
+        for i in 0..index.count { indices[size.indices + i] = index.whole(bytes, i, 0) + size.vertices.to_u32() }
+        size = MeshSize { vertices: size.vertices + position.count, indices: size.indices + index.count }
+    }
+    size
+}
+
+priv fn slab(mut vertices: [f32], mut indices: [u32], start: MeshSize, low: Vec3, high: Vec3) -> MeshSize {
+    let size = start
+    let half = high.minus(low).times(0.5)
+    let center = low.plus(half)
+    for face in 0..6 {
+        let sign: f32 = if face % 2 == 0 { 1.0 } else { -1.0 }
+        let axis = face / 2
+        let n = vec3(if axis == 0 { sign } else { 0.0 }, if axis == 1 { sign } else { 0.0 }, if axis == 2 { sign } else { 0.0 })
+        let u = vec3(n.y, n.z, n.x)
+        let v = n.cross(u)
+        for corner in 0..4 {
+            let a: f32 = if corner == 1 || corner == 2 { 1.0 } else { -1.0 }
+            let b: f32 = if corner >= 2 { 1.0 } else { -1.0 }
+            let d = n.plus(u.times(a)).plus(v.times(b))
+            let at = (size.vertices + corner) * STAGE_FLOATS
+            put(mut vertices, at, center.plus(vec3(d.x * half.x, d.y * half.y, d.z * half.z)))
+            put(mut vertices, at + 3, n)
+        }
+        let order: [u64; 6] = [0, 1, 2, 0, 2, 3]
+        for k in 0..6 { indices[size.indices + k] = (size.vertices + order[k]).to_u32() }
+        size = MeshSize { vertices: size.vertices + 4, indices: size.indices + 6 }
+    }
+    size
+}
+
+pub fn write_stage(mut vertices: [f32], mut indices: [u32]) -> MeshSize {
+    let none = MeshSize { vertices: 0, indices: 0 }
+    let wall = slab(mut vertices, mut indices, none, vec3(-20.0, -12.0, -1.8), vec3(20.0, 12.0, -1.4))
+    let ledge = slab(mut vertices, mut indices, wall, vec3(-12.0, 1.0, -1.5), vec3(12.0, 2.0, 1.5))
+    slab(mut vertices, mut indices, ledge, vec3(-12.0, -7.0, -1.5), vec3(12.0, -2.0, 1.5))
+}

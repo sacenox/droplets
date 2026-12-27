@@ -1,0 +1,17 @@
+namespace droplets
+
+test "a full cycle returns to the same pose" {
+    let w = Walker.spread(4, 20)
+    let start = w.step
+    for _ in 0..STEPS_PER_CYCLE { w.advance() }
+    assert w.step == start
+}
+
+test "walkers wrap at both ends of the lane" {
+    let right = Walker { x: LANE_MILLI, ..NOBODY }
+    right.advance()
+    assert right.x == -LANE_MILLI + MILLI_PER_STEP
+    let left = Walker { x: -LANE_MILLI, heading: -1, ..NOBODY }
+    left.advance()
+    assert left.x == LANE_MILLI - MILLI_PER_STEP
+}

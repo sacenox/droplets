@@ -1,0 +1,39 @@
+namespace droplets
+
+pub const STEPS_PER_SECOND: i32 = 60
+pub const STEPS_PER_CYCLE: i32 = 40
+pub const MILLI_PER_STEP: i32 = 13
+pub const LANE_MILLI: i32 = 9000
+pub const MOST_WALKERS: u64 = 100
+
+@repr(C)
+@derive(Copy)
+pub struct Walker { pub x: i32, pub floor: i32, pub heading: i32, pub step: i32 }
+
+pub const NOBODY: Walker = Walker { x: 0, floor: 0, heading: 1, step: 0 }
+
+pub fn Walker.spread(index: i32, count: i32) -> Walker {
+    let row = index % 2
+    let per_row = (count + 1) / 2
+    Walker {
+        x: -LANE_MILLI + (index / 2) * (2 * LANE_MILLI) / per_row
+        floor: if row == 0 { 2000 } else { -2000 }
+        heading: if row == 0 { 1 } else { -1 }
+        step: (index * 23) % STEPS_PER_CYCLE
+    }
+}
+
+pub fn Walker.advance(mut w: Walker) {
+    w.x += w.heading * MILLI_PER_STEP
+    w.step = (w.step + 1) % STEPS_PER_CYCLE
+    if w.x > LANE_MILLI { w.x -= 2 * LANE_MILLI }
+    if w.x < -LANE_MILLI { w.x += 2 * LANE_MILLI }
+}
+
+pub fn Walker.place(w: Walker, ahead: f32) -> Vec3 {
+    vec3((w.x.to_f32() + (w.heading * MILLI_PER_STEP).to_f32() * ahead) / 1000.0, w.floor.to_f32() / 1000.0, 0.8)
+}
+
+pub fn Walker.phase(w: Walker, ahead: f32) -> f32 {
+    std.f32.min((w.step.to_f32() + ahead) / STEPS_PER_CYCLE.to_f32(), 1.0)
+}

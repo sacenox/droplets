@@ -1,0 +1,77 @@
+namespace droplets
+
+pub struct ModelError { pub message: str }
+
+priv const FLOAT: u64 = 5126
+priv const U8: u64 = 5121
+priv const U16: u64 = 5123
+priv const U32: u64 = 5125
+
+@derive(Copy)
+pub struct Glb { pub json_start: u64, pub json_end: u64, pub data_start: u64 }
+
+@derive(Copy)
+pub struct Accessor { pub start: u64, pub stride: u64, pub kind: u64, pub count: u64 }
+
+pub fn read_u32(bytes: [u8], at: u64) -> u32 {
+    bytes[at].to_u32() | (bytes[at + 1].to_u32() << 8) | (bytes[at + 2].to_u32() << 16) | (bytes[at + 3].to_u32() << 24)
+}
+
+pub fn Glb.open(bytes: [u8]) -> Glb fails { ModelError } {
+    if bytes.len < 28 || read_u32(bytes, 0) != 0x46546c67 {
+        fail ModelError { message: "The droplet model does not start with a GLB header. Run scripts/droplet.sh." }
+    }
+    let json_end = 20u64 + read_u32(bytes, 12).to_u64()
+    Glb { json_start: 20, json_end, data_start: json_end + 8 }
+}
+
+priv fn width(kind: u64) -> u64 fails { ModelError } {
+    if kind == U8 { return 1 }
+    if kind == U16 { return 2 }
+    if kind == FLOAT || kind == U32 { return 4 }
+    fail ModelError { message: "The droplet model uses number type $kind, which glb.blood does not read." }
+}
+
+priv fn parts(shape: str) -> u64 fails { ModelError } {
+    if shape == "SCALAR" { return 1 }
+    if shape == "VEC2" { return 2 }
+    if shape == "VEC3" { return 3 }
+    if shape == "VEC4" { return 4 }
+    if shape == "MAT4" { return 16 }
+    fail ModelError { message: "The droplet model uses shape $shape, which glb.blood does not read." }
+}
+
+pub fn Glb.accessor(glb: Glb, doc: std.json.Cursor, index: u64) -> Accessor fails { ModelError, std.json.Bad } {
+    let a = doc.field("accessors")?.index(index)?
+    let view = doc.field("bufferViews")?.index(a.field("bufferView")?.as_u64()?)?
+    let kind = a.field("componentType")?.as_u64()?
+    let packed = width(kind)? * parts(a.field("type")?.as_str()?)?
+    Accessor {
+        start: glb.data_start + view.u64_or("byteOffset", 0)? + a.u64_or("byteOffset", 0)?
+        stride: view.u64_or("byteStride", packed)?
+        kind
+        count: a.field("count")?.as_u64()?
+    }
+}
+
+pub fn Accessor.whole(a: Accessor, bytes: [u8], item: u64, part: u64) -> u32 {
+    let row = a.start + item * a.stride
+    if a.kind == U8 { return bytes[row + part].to_u32() }
+    if a.kind == U16 {
+        let at = row + part * 2
+        return bytes[at].to_u32() | (bytes[at + 1].to_u32() << 8)
+    }
+    read_u32(bytes, row + part * 4)
+}
+
+pub fn Accessor.real(a: Accessor, bytes: [u8], item: u64, part: u64) -> f32 {
+    std.f32.from_bits(read_u32(bytes, a.start + item * a.stride + part * 4))
+}
+
+pub fn Accessor.vec3(a: Accessor, bytes: [u8], item: u64) -> Vec3 {
+    vec3(a.real(bytes, item, 0), a.real(bytes, item, 1), a.real(bytes, item, 2))
+}
+
+pub fn Accessor.quat(a: Accessor, bytes: [u8], item: u64) -> Quat {
+    Quat { x: a.real(bytes, item, 0), y: a.real(bytes, item, 1), z: a.real(bytes, item, 2), w: a.real(bytes, item, 3) }
+}
