@@ -32,13 +32,13 @@ function drawPart(gl, part) {
 
 function glassLayer(part) {
   if (part.name.startsWith('DrawerGlass')) return 0;
-  if (part.material.name === 'Game bubble') return 0;
   if (part.name === 'TankGlass') return 1;
   if (part.name === 'ExitVialGlass' || part.name === 'SpawnerGlass') return 2;
   if (part.name === 'TankLid') return 3;
   if (part.name === 'TankGlassFront') return 4;
   if (part.name === 'LoupeLens') return 5;
-  return 6;
+  if (part.material.name === 'Game bubble') return 6;
+  return 7;
 }
 
 function projectUv(viewProj, point) {
@@ -216,18 +216,31 @@ export function createRenderer(gl, parts) {
       drawPart(gl, part);
     }
 
-    gl.enable(gl.BLEND);
-    gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
-    gl.depthMask(false);
-    gl.disable(gl.CULL_FACE);
     const glassProg = programs.glass;
-    gl.useProgram(glassProg.program);
-    gl.uniformMatrix4fv(glassProg.at('view'), false, camera.viewProj);
-    gl.uniform3fv(glassProg.at('camera'), camera.position);
-    gl.uniform3fv(glassProg.at('slotLightPos'), slotLight.position);
-    gl.uniform3fv(glassProg.at('slotLightColor'), slotLight.color);
-    gl.uniform1i(glassProg.at('baseMap'), 0);
     const glassModelLoc = glassProg.at('model');
+
+    function drawGlass(items) {
+      if (items.length === 0) return;
+      gl.enable(gl.BLEND);
+      gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+      gl.depthMask(false);
+      gl.disable(gl.CULL_FACE);
+      gl.useProgram(glassProg.program);
+      gl.uniformMatrix4fv(glassProg.at('view'), false, camera.viewProj);
+      gl.uniform3fv(glassProg.at('camera'), camera.position);
+      gl.uniform3fv(glassProg.at('slotLightPos'), slotLight.position);
+      gl.uniform3fv(glassProg.at('slotLightColor'), slotLight.color);
+      gl.uniform1i(glassProg.at('baseMap'), 0);
+      for (const { part } of items) {
+        const m = part.material;
+        gl.activeTexture(gl.TEXTURE0);
+        gl.bindTexture(gl.TEXTURE_2D, m.baseMap);
+        gl.uniformMatrix4fv(glassModelLoc, false, part.model);
+        gl.uniform4fv(glassProg.at('baseColorFactor'), m.baseColor);
+        gl.uniform1f(glassProg.at('roughnessFactor'), m.roughness);
+        drawPart(gl, part);
+      }
+    }
 
     const cam = camera.position;
     const fwd = camera.forward;
@@ -237,18 +250,17 @@ export function createRenderer(gl, parts) {
       return { part, depth, layer: glassLayer(part) };
     }).sort((a, b) => (Math.abs(b.depth - a.depth) > 0.12 ? b.depth - a.depth : a.layer - b.layer));
 
-    for (const { part } of sorted) {
-      const m = part.material;
-      gl.activeTexture(gl.TEXTURE0);
-      gl.bindTexture(gl.TEXTURE_2D, m.baseMap);
-      gl.uniformMatrix4fv(glassModelLoc, false, part.model);
-      gl.uniform4fv(glassProg.at('baseColorFactor'), m.baseColor);
-      gl.uniform1f(glassProg.at('roughnessFactor'), m.roughness);
-      drawPart(gl, part);
-    }
-
     const visibleLenses = loupeLenses.filter(part => !part.hidden);
     if (visibleLenses.length > 0) {
+      const frontHemisphere = fwd[2] < 0;
+      const beforeLens = [];
+      const afterLens = [];
+      for (const item of sorted) {
+        if (item.part.name.startsWith('Ampoule') === frontHemisphere) afterLens.push(item);
+        else beforeLens.push(item);
+      }
+      drawGlass(beforeLens);
+
       gl.bindFramebuffer(gl.READ_FRAMEBUFFER, msaaFbo);
       gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, sceneFbo);
       gl.blitFramebuffer(0, 0, w, h, 0, 0, w, h, gl.COLOR_BUFFER_BIT, gl.NEAREST);
@@ -280,6 +292,9 @@ export function createRenderer(gl, parts) {
         gl.uniform1f(lensProg.at('roughnessFactor'), part.material.roughness);
         drawPart(gl, part);
       }
+      drawGlass(afterLens);
+    } else {
+      drawGlass(sorted);
     }
 
     gl.bindFramebuffer(gl.READ_FRAMEBUFFER, msaaFbo);

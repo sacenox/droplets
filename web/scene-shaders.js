@@ -6,6 +6,7 @@ precision highp sampler2DShadow;
 const COMMON = `
 const float PI = 3.14159265359;
 const vec3 KEY_DIR = normalize(vec3(-21.5, 16.8, 20.0));
+const vec3 CABINET_KEY_DIR = normalize(vec3(-4.2, 10.5, 9.5));
 const vec3 KEY_COLOR = vec3(1.0, 0.78, 0.50) * 2.95;
 const vec3 FILL_DIR = normalize(vec3(13.0, 3.5, 34.0));
 const vec3 FILL_COLOR = vec3(0.96, 0.84, 0.70) * 0.36;
@@ -14,6 +15,8 @@ const vec3 RIM_R_DIR = normalize(vec3(15.0, 15.0, -12.0));
 const vec3 RIM_COLOR = vec3(0.68, 0.80, 0.96) * 0.44;
 const vec3 BULB_POS = vec3(-10.42, 5.15, -0.18);
 const vec3 BULB_COLOR = vec3(1.0, 0.68, 0.32) * 7.2;
+const vec3 SCONCE_POS = vec3(3.7, 4.45, -13.15);
+const vec3 SCONCE_COLOR = vec3(1.0, 0.74, 0.38) * 14.5;
 
 vec3 envRadiance(vec3 d, float rough) {
   vec3 floorBounce = vec3(0.085, 0.058, 0.036);
@@ -43,8 +46,8 @@ vec3 display(vec3 c) {
 const SHADOW = `
 uniform sampler2DShadow shadows;
 uniform mat4 lampView;
-float lit(vec3 world, vec3 n) {
-  float slope = 1.0 - max(dot(n, KEY_DIR), 0.0);
+float lit(vec3 world, vec3 n, vec3 lightDir) {
+  float slope = 1.0 - max(dot(n, lightDir), 0.0);
   vec3 p = (lampView * vec4(world + n * (0.025 + 0.045 * slope), 1.0)).xyz * 0.5 + 0.5;
   if (p.x <= 0.0 || p.x >= 1.0 || p.y <= 0.0 || p.y >= 1.0 || p.z >= 1.0) return 1.0;
   float sum = 0.0;
@@ -194,17 +197,18 @@ void main() {
   float a2 = rough * rough * rough * rough;
   vec3 f0 = mix(vec3(0.04), albedo, metal);
 
-  float keyVis = lit(world, n);
+  vec3 keyDir = normalize(mix(KEY_DIR, CABINET_KEY_DIR, cabinetFocus));
+  float keyVis = lit(world, n, keyDir);
   float inTank = step(abs(world.x), 8.6) * step(-3.6, world.y) * step(world.y, 3.45) * step(abs(world.z), 3.25);
   float cavityAo = mix(1.0, smoothstep(-2.9, 1.4, world.z) * 0.85 + 0.15, inTank);
   float backWall = smoothstep(-9.0, -13.5, world.z);
-  float keyAtten = mix(mix(1.0, 0.28, backWall), 0.72, cabinetFocus);
-  float shadeAo = mix(0.42, 1.0, keyVis) * cavityAo * mix(mix(1.0, 0.62, backWall), 0.92, cabinetFocus);
+  float keyAtten = mix(mix(1.0, 0.28, backWall), 0.36, cabinetFocus);
+  float shadeAo = mix(mix(0.42, 0.64, cabinetFocus), 1.0, keyVis) * cavityAo * mix(mix(1.0, 0.62, backWall), 1.0, cabinetFocus);
 
-  vec3 total = shadeLight(KEY_DIR, KEY_COLOR * keyVis * keyAtten, n, v, albedo, f0, metal, rough, a2, ndv);
-  total += shadeLight(FILL_DIR, FILL_COLOR * mix(0.45, 1.0, cavityAo) * mix(mix(1.0, 0.45, backWall), 1.35, cabinetFocus), n, v, albedo, f0, metal, rough, a2, ndv);
-  total += shadeLight(RIM_L_DIR, RIM_COLOR * cavityAo * mix(1.0, 0.5, cabinetFocus), n, v, albedo, f0, metal, rough, a2, ndv);
-  total += shadeLight(RIM_R_DIR, RIM_COLOR * 0.85 * cavityAo * mix(1.0, 0.5, cabinetFocus), n, v, albedo, f0, metal, rough, a2, ndv);
+  vec3 total = shadeLight(keyDir, KEY_COLOR * keyVis * keyAtten, n, v, albedo, f0, metal, rough, a2, ndv);
+  total += shadeLight(FILL_DIR, FILL_COLOR * mix(0.45, 1.0, cavityAo) * mix(mix(1.0, 0.45, backWall), 1.65, cabinetFocus), n, v, albedo, f0, metal, rough, a2, ndv);
+  total += shadeLight(RIM_L_DIR, RIM_COLOR * cavityAo * mix(1.0, 0.45, cabinetFocus), n, v, albedo, f0, metal, rough, a2, ndv);
+  total += shadeLight(RIM_R_DIR, RIM_COLOR * 0.85 * cavityAo * mix(1.0, 0.45, cabinetFocus), n, v, albedo, f0, metal, rough, a2, ndv);
 
   vec3 toBulb = BULB_POS - world;
   float dist2 = dot(toBulb, toBulb);
@@ -212,6 +216,15 @@ void main() {
   float atten = 1.0 / (1.0 + 0.34 * dist2);
   float bulbVis = mix(1.0, keyVis * cavityAo, smoothstep(5.0, 12.0, dist2)) * (1.0 - cabinetFocus);
   total += shadeLight(bulbDir, BULB_COLOR * atten * bulbVis, n, v, albedo, f0, metal, rough, a2, ndv);
+
+  if (cabinetFocus > 0.5) {
+    vec3 toSconce = SCONCE_POS - world;
+    float scDist2 = dot(toSconce, toSconce);
+    vec3 scDir = toSconce * inversesqrt(max(scDist2, 1e-4));
+    float scCone = smoothstep(-0.08, 0.28, scDir.y);
+    float scAtten = scCone / (5.0 + 0.20 * scDist2);
+    total += shadeLight(scDir, SCONCE_COLOR * scAtten * mix(0.28, 1.0, keyVis) * cabinetFocus, n, v, albedo, f0, metal, rough, a2, ndv);
+  }
 
   if (dot(slotLightColor, slotLightColor) > 0.001) {
     vec3 toSlot = slotLightPos - world;
@@ -227,7 +240,7 @@ void main() {
     float ax = abs(d.x);
     float dy = drawerLightPos[i].y - world.y;
     float az = abs(d.z);
-    if (ax > 1.82 || dy < -0.35 || dy > 2.35 || az > 2.6) continue;
+    if (ax > 1.82 || dy < -0.45 || dy > 2.35 || az > 2.6) continue;
     float d2 = dot(d, d);
     float fade = smoothstep(1.82, 1.48, ax) * smoothstep(2.35, 1.92, dy) * smoothstep(2.6, 2.1, az);
     float datten = fade / (0.28 + 0.95 * d2);
@@ -235,13 +248,16 @@ void main() {
     total += shadeLight(ddir, drawerLightColor[i] * datten, n, v, albedo, f0, metal, rough, a2, ndv);
     float wrap = max(dot(n, ddir) * 0.5 + 0.5, 0.0);
     total += (1.0 - metal) * albedo * drawerLightColor[i] * datten * wrap * 0.28;
+    total += metal * f0 * drawerLightColor[i] * datten * 0.24;
   }
 
   vec3 r = reflect(-v, n);
   vec3 fEnv = fresnelRough(ndv, f0, rough);
   vec3 kdEnv = (1.0 - fEnv) * (1.0 - metal);
-  vec3 irr = mix(vec3(0.075, 0.058, 0.044), vec3(0.095, 0.115, 0.145), n.y * 0.5 + 0.5);
-  irr += KEY_COLOR * 0.06 * max(dot(n, KEY_DIR) * 0.5 + 0.5, 0.0);
+  vec3 floorIrr = mix(vec3(0.075, 0.058, 0.044), vec3(0.115, 0.105, 0.092), cabinetFocus);
+  vec3 skyIrr = mix(vec3(0.095, 0.115, 0.145), vec3(0.135, 0.135, 0.140), cabinetFocus);
+  vec3 irr = mix(floorIrr, skyIrr, n.y * 0.5 + 0.5);
+  irr += KEY_COLOR * 0.06 * max(dot(n, keyDir) * 0.5 + 0.5, 0.0);
   irr *= shadeAo;
   vec3 specEnv = envRadiance(r, rough) * fEnv * (1.0 - rough * 0.48) * mix(0.55, 1.0, cavityAo);
   total += kdEnv * albedo * irr + specEnv;
@@ -272,10 +288,6 @@ void main() {
 uniform vec3 camera;
 uniform vec3 slotLightPos;
 uniform vec3 slotLightColor;
-uniform float cabinetFocus;
-uniform int drawerLightCount;
-uniform vec3 drawerLightPos[12];
-uniform vec3 drawerLightColor[12];
 uniform sampler2D baseMap;
 uniform vec4 baseColorFactor;
 uniform float roughnessFactor;

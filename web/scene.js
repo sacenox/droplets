@@ -35,6 +35,13 @@ const CABINET_X1 = 16.09;
 const CABINET_Y0 = -4.86;
 const CABINET_Y1 = 3.06;
 const DRAWER_NODES = ['DrawerBody', 'DrawerGlass', 'DrawerVialFill', 'DrawerBulb', 'DrawerPlaster'];
+const CONSOLE_BUTTONS = ['ButtonPause', 'ButtonNuke', 'ButtonCabinet', 'ButtonFastForward', 'ButtonRestart', 'ButtonAudio'];
+const CONSOLE_PICKABLES = [
+  'Ampoule1', 'Ampoule2', 'Ampoule3', 'Ampoule4', 'Ampoule5', 'Ampoule6', 'Ampoule7', 'Ampoule8',
+  'KnobRateDown', 'KnobRateUp',
+  ...CONSOLE_BUTTONS,
+];
+const BUTTON_PRESS = [0, -0.078, -0.019];
 const LIFT_HEIGHT = 0.72;
 const DIGIT_STEP = (Math.PI * 2) / 10;
 const LOUPE_HINGE = [-8.83, -1.85, 3.72];
@@ -172,8 +179,8 @@ function ortho(left, right, bottom, top, near, far) {
   return m;
 }
 
-function makeLampView(center, halfW, halfH, far) {
-  const dir = norm([-21.5, 16.8, 20.0]);
+function makeLampView(center, halfW, halfH, far, lightDir = [-21.5, 16.8, 20.0]) {
+  const dir = norm(lightDir);
   const eye = [center[0] + dir[0] * 35, center[1] + dir[1] * 35, center[2] + dir[2] * 35];
   return multiplyMat4(ortho(-halfW, halfW, -halfH, halfH, 2, far), lookAt(eye, center));
 }
@@ -218,7 +225,7 @@ try {
   }
   const draw = createRenderer(gl, parts);
   const heroLampView = makeLampView([-1.5, -1.5, -3.5], 28, 20, 95);
-  const cabinetLampView = makeLampView([8.6, -0.9, -15.5], 14, 11, 70);
+  const cabinetLampView = makeLampView([8.6, -0.9, -15.5], 14, 11, 70, [-4.2, 10.5, 9.5]);
   const foregroundParts = parts.filter(part => !isCabinetPart(part.name));
 
   const consoleState = {
@@ -228,6 +235,21 @@ try {
     lifts: new Float32Array(8),
     paused: false,
     nuked: false,
+    fastForward: false,
+    muted: false,
+    restartPulse: 0,
+    knobDownAngle: 0,
+    knobDownTarget: 0,
+    knobUpAngle: 0,
+    knobUpTarget: 0,
+    presses: {
+      ButtonPause: 0,
+      ButtonNuke: 0,
+      ButtonCabinet: 0,
+      ButtonFastForward: 0,
+      ButtonRestart: 0,
+      ButtonAudio: 0,
+    },
   };
   consoleState.lifts[1] = 1;
 
@@ -345,8 +367,47 @@ try {
     setNode('CounterMinOnes', null, quatAxisAngle(1, 0, 0, (consoleState.minRate % 10) * DIGIT_STEP));
     setNode('CounterRateTens', null, quatAxisAngle(1, 0, 0, Math.floor(consoleState.rate / 10) * DIGIT_STEP));
     setNode('CounterRateOnes', null, quatAxisAngle(1, 0, 0, (consoleState.rate % 10) * DIGIT_STEP));
-    setNode('ButtonPause', consoleState.paused ? [0, -0.08, -0.02] : null, null);
-    setNode('ButtonNuke', consoleState.nuked ? [0, -0.08, -0.02] : null, null);
+
+    for (const [name, angleKey, targetKey] of [
+      ['KnobRateDown', 'knobDownAngle', 'knobDownTarget'],
+      ['KnobRateUp', 'knobUpAngle', 'knobUpTarget'],
+    ]) {
+      const next = consoleState[angleKey] + (consoleState[targetKey] - consoleState[angleKey]) * Math.min(1, dt * 16);
+      if (Math.abs(next - consoleState[targetKey]) > 0.002) {
+        consoleState[angleKey] = next;
+        moving = true;
+      } else {
+        consoleState[angleKey] = consoleState[targetKey];
+      }
+      setNode(name, null, quatAxisAngle(0, 1, 0, consoleState[angleKey]));
+    }
+
+    if (consoleState.restartPulse > 0) {
+      consoleState.restartPulse = Math.max(0, consoleState.restartPulse - dt);
+      moving = true;
+    }
+
+    const buttonTargets = {
+      ButtonPause: consoleState.paused ? 1 : 0,
+      ButtonNuke: consoleState.nuked ? 1 : 0,
+      ButtonCabinet: cabinetState.active ? 1 : 0,
+      ButtonFastForward: consoleState.fastForward ? 1 : 0,
+      ButtonRestart: consoleState.restartPulse > 0 ? 1 : 0,
+      ButtonAudio: consoleState.muted ? 1 : 0,
+    };
+    for (const name of CONSOLE_BUTTONS) {
+      const target = buttonTargets[name];
+      const cur = consoleState.presses[name];
+      const next = cur + (target - cur) * Math.min(1, dt * 18);
+      if (Math.abs(next - target) > 0.002) {
+        consoleState.presses[name] = next;
+        moving = true;
+      } else {
+        consoleState.presses[name] = target;
+      }
+      const p = consoleState.presses[name];
+      setNode(name, p > 0.001 ? [BUTTON_PRESS[0] * p, BUTTON_PRESS[1] * p, BUTTON_PRESS[2] * p] : null, null);
+    }
 
     let maxGlow = 0;
     let glowX = -3.5;
@@ -428,7 +489,7 @@ try {
           const b0 = bulbs[0];
           const k = lightCount * 3;
           drawerLights.positions[k] = b0.restTranslation[0];
-          drawerLights.positions[k + 1] = b0.restTranslation[1] - 0.08;
+          drawerLights.positions[k + 1] = b0.restTranslation[1] - 0.19;
           drawerLights.positions[k + 2] = b0.restTranslation[2] + dz;
           drawerLights.colors[k] = g * 3.8;
           drawerLights.colors[k + 1] = g * 1.65;
@@ -496,6 +557,71 @@ try {
     }
   }
 
+  function stepRate(delta) {
+    const next = Math.max(consoleState.minRate, Math.min(99, consoleState.rate + delta));
+    if (next !== consoleState.rate) consoleState.rate = next;
+    if (delta < 0) consoleState.knobDownTarget -= 0.55;
+    else consoleState.knobUpTarget += 0.55;
+    dirty = true;
+  }
+
+  function resetConsolePreview() {
+    consoleState.selected = 2;
+    consoleState.rate = 61;
+    consoleState.paused = false;
+    consoleState.nuked = false;
+    consoleState.fastForward = false;
+    consoleState.muted = false;
+    consoleState.restartPulse = 0.18;
+    propState.vialFill = 0.55;
+    draw.invalidateShadows();
+    dirty = true;
+  }
+
+  function hitLocalBox(ray, part) {
+    const inv = invertMat4(part.model);
+    if (!inv) return null;
+    const p0 = unprojectPoint(inv, ray[0][0], ray[0][1], ray[0][2]);
+    const p1 = unprojectPoint(inv, ray[1][0], ray[1][1], ray[1][2]);
+    const dir = sub(p1, p0);
+    let tMin = 0;
+    let tMax = 1;
+    for (let i = 0; i < 3; i++) {
+      const lo = part.localMin[i];
+      const hi = part.localMax[i];
+      if (Math.abs(dir[i]) < 1e-8) {
+        if (p0[i] < lo || p0[i] > hi) return null;
+      } else {
+        const invD = 1 / dir[i];
+        let t0 = (lo - p0[i]) * invD;
+        let t1 = (hi - p0[i]) * invD;
+        if (t0 > t1) [t0, t1] = [t1, t0];
+        tMin = Math.max(tMin, t0);
+        tMax = Math.min(tMax, t1);
+        if (tMin > tMax) return null;
+      }
+    }
+    return tMin;
+  }
+
+  function pickConsole(ray) {
+    let bestName = null;
+    let bestT = Infinity;
+    for (const name of CONSOLE_PICKABLES) {
+      const list = byName.get(name);
+      if (!list) continue;
+      for (const part of list) {
+        if (part.hidden) continue;
+        const t = hitLocalBox(ray, part);
+        if (t !== null && t < bestT) {
+          bestT = t;
+          bestName = name;
+        }
+      }
+    }
+    return bestName;
+  }
+
   function handleSceneClick(clientX, clientY, shiftKey) {
     const ray = pointerRay(clientX, clientY);
     if (!ray) return;
@@ -515,6 +641,36 @@ try {
       }
       draw.invalidateShadows();
       dirty = true;
+      return;
+    }
+    const picked = pickConsole(ray);
+    if (picked) {
+      if (picked.startsWith('Ampoule')) {
+        const slot = Number(picked.slice(7));
+        consoleState.selected = consoleState.selected === slot ? 0 : slot;
+        draw.invalidateShadows();
+        dirty = true;
+      } else if (picked === 'KnobRateDown') {
+        stepRate(-1);
+      } else if (picked === 'KnobRateUp') {
+        stepRate(1);
+      } else if (picked === 'ButtonPause') {
+        consoleState.paused = !consoleState.paused;
+        dirty = true;
+      } else if (picked === 'ButtonNuke') {
+        consoleState.nuked = !consoleState.nuked;
+        dirty = true;
+      } else if (picked === 'ButtonCabinet') {
+        setCabinetView(true);
+      } else if (picked === 'ButtonFastForward') {
+        consoleState.fastForward = !consoleState.fastForward;
+        dirty = true;
+      } else if (picked === 'ButtonRestart') {
+        resetConsolePreview();
+      } else if (picked === 'ButtonAudio') {
+        consoleState.muted = !consoleState.muted;
+        dirty = true;
+      }
       return;
     }
     const tankHit = hitPlaneZ(ray, LOUPE_HERO[2]);
@@ -594,17 +750,23 @@ try {
       draw.invalidateShadows();
       dirty = true;
     } else if (e.key === '-' || e.key === '_') {
-      consoleState.rate = Math.max(consoleState.minRate, consoleState.rate - 1);
-      dirty = true;
+      stepRate(-1);
     } else if (e.key === '=' || e.key === '+') {
-      consoleState.rate = Math.min(99, consoleState.rate + 1);
-      dirty = true;
+      stepRate(1);
     } else if (e.key === 'p' || e.key === 'P' || e.key === ' ') {
       consoleState.paused = !consoleState.paused;
       dirty = true;
     } else if (e.key === 'n' || e.key === 'N') {
       consoleState.nuked = !consoleState.nuked;
       dirty = true;
+    } else if (e.key === 'f' || e.key === 'F') {
+      consoleState.fastForward = !consoleState.fastForward;
+      dirty = true;
+    } else if (e.key === 'm' || e.key === 'M') {
+      consoleState.muted = !consoleState.muted;
+      dirty = true;
+    } else if (e.key === 'Backspace') {
+      resetConsolePreview();
     } else if (e.key === '[') {
       propState.vialFill = Math.max(0, propState.vialFill - 0.1);
       draw.invalidateShadows();

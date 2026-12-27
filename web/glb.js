@@ -218,6 +218,8 @@ export async function loadGlb(gl, url, fallbacks) {
         vao,
         count,
         indexType,
+        localMin: min,
+        localMax: max,
         localCenter,
         restTranslation,
         restRotation,
