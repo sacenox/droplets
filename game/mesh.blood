@@ -81,6 +81,180 @@ priv fn slab(mut vertices: [f32], mut indices: [u32], start: MeshSize, low: Vec3
     size
 }
 
+priv fn push_stage(mut vertices: [f32], at: u64, pos: Vec3, normal: Vec3) {
+    put(mut vertices, at * STAGE_FLOATS, pos)
+    put(mut vertices, at * STAGE_FLOATS + 3, normal)
+}
+
+priv fn quad(mut vertices: [f32], mut indices: [u32], start: MeshSize, a: Vec3, b: Vec3, c: Vec3, d: Vec3, n: Vec3) -> MeshSize {
+    push_stage(mut vertices, start.vertices, a, n)
+    push_stage(mut vertices, start.vertices + 1, b, n)
+    push_stage(mut vertices, start.vertices + 2, c, n)
+    push_stage(mut vertices, start.vertices + 3, d, n)
+    let base = start.vertices.to_u32()
+    indices[start.indices] = base
+    indices[start.indices + 1] = base + 1
+    indices[start.indices + 2] = base + 2
+    indices[start.indices + 3] = base
+    indices[start.indices + 4] = base + 2
+    indices[start.indices + 5] = base + 3
+    MeshSize { vertices: start.vertices + 4, indices: start.indices + 6 }
+}
+
+priv fn cutaway_outer_point(index: u64, y0: f32, y1: f32, z0: f32, z1: f32) -> [f32; 2] {
+    if index <= 4 {
+        let t = index.to_f32() / 4.0
+        [y0, z1 - (z1 - z0) * t]
+    } else if index <= 12 {
+        let t = (index - 4).to_f32() / 8.0
+        [y0 + (y1 - y0) * t, z0]
+    } else {
+        let t = (index - 12).to_f32() / 4.0
+        [y1, z0 + (z1 - z0) * t]
+    }
+}
+
+priv fn cutaway_arc_point(index: u64, face_sign: f32, bore_y: f32, bore_z: f32, bore_r: f32, z1: f32, jagged: f32) -> [f32; 4] {
+    let dz = z1 - bore_z
+    let half_h = std.f32.sqrt(bore_r * bore_r - dz * dz)
+    let alpha = std.f32.atan2(dz, half_h)
+    let start_a = PI - alpha
+    let end_a = 2.0 * PI + alpha
+    let t = index.to_f32() / 16.0
+    let a = start_a + (end_a - start_a) * t
+    let uy = std.f32.cos(a)
+    let uz = std.f32.sin(a)
+    if index == 0 {
+        return [bore_y - half_h, z1, uy, uz]
+    }
+    if index == 16 {
+        return [bore_y + half_h, z1, uy, uz]
+    }
+    let fi = index.to_f32()
+    let chip = jagged * (0.015 * std.f32.sin(fi * 3.9 + face_sign) + 0.008 * std.f32.cos(fi * 7.3))
+    let r = bore_r + chip
+    [bore_y + uy * r, std.f32.min(bore_z + uz * r, z1), uy, uz]
+}
+
+priv fn cutaway_end(
+    mut vertices: [f32], mut indices: [u32], start: MeshSize,
+    x_face: f32, x_back: f32, face_sign: f32, y0: f32, y1: f32, z0: f32, z1: f32, bore_y: f32, bore_z: f32, bore_r: f32
+) -> MeshSize {
+    let size = start
+    let segs: u64 = 16
+    let pts: u64 = segs + 1
+    let face_n = vec3(face_sign, 0.0, 0.0)
+    let outer_start = size.vertices
+    for i in 0..pts {
+        let p = cutaway_outer_point(i, y0, y1, z0, z1)
+        push_stage(mut vertices, outer_start + i, vec3(x_face, p[0], p[1]), face_n)
+    }
+    let inner_start = outer_start + pts
+    for i in 0..pts {
+        let p = cutaway_arc_point(i, face_sign, bore_y, bore_z, bore_r, z1, 1.0)
+        push_stage(mut vertices, inner_start + i, vec3(x_face, p[0], p[1]), face_n)
+    }
+    size = MeshSize { vertices: inner_start + pts, indices: size.indices }
+    for i in 0..segs {
+        let oi = (outer_start + i).to_u32()
+        let on = oi + 1
+        let ii = (inner_start + i).to_u32()
+        let inx = ii + 1
+        if face_sign > 0.0 {
+            indices[size.indices] = ii
+            indices[size.indices + 1] = oi
+            indices[size.indices + 2] = on
+            indices[size.indices + 3] = ii
+            indices[size.indices + 4] = on
+            indices[size.indices + 5] = inx
+        } else {
+            indices[size.indices] = ii
+            indices[size.indices + 1] = inx
+            indices[size.indices + 2] = on
+            indices[size.indices + 3] = ii
+            indices[size.indices + 4] = on
+            indices[size.indices + 5] = oi
+        }
+        size = MeshSize { vertices: size.vertices, indices: size.indices + 6 }
+    }
+    let wall_front = size.vertices
+    let wall_back = wall_front + pts
+    for i in 0..pts {
+        let pf = cutaway_arc_point(i, face_sign, bore_y, bore_z, bore_r, z1, 1.0)
+        let pb = cutaway_arc_point(i, face_sign, bore_y, bore_z, bore_r, z1, 0.5)
+        let inward = vec3(0.0, -pf[2], -pf[3])
+        push_stage(mut vertices, wall_front + i, vec3(x_face, pf[0], pf[1]), inward)
+        push_stage(mut vertices, wall_back + i, vec3(x_back, pb[0], pb[1]), inward)
+    }
+    size = MeshSize { vertices: wall_back + pts, indices: size.indices }
+    for i in 0..segs {
+        let fi = (wall_front + i).to_u32()
+        let fnx = fi + 1
+        let bi = (wall_back + i).to_u32()
+        let bnx = bi + 1
+        if face_sign < 0.0 {
+            indices[size.indices] = fi
+            indices[size.indices + 1] = bi
+            indices[size.indices + 2] = bnx
+            indices[size.indices + 3] = fi
+            indices[size.indices + 4] = bnx
+            indices[size.indices + 5] = fnx
+        } else {
+            indices[size.indices] = fi
+            indices[size.indices + 1] = fnx
+            indices[size.indices + 2] = bnx
+            indices[size.indices + 3] = fi
+            indices[size.indices + 4] = bnx
+            indices[size.indices + 5] = bi
+        }
+        size = MeshSize { vertices: size.vertices, indices: size.indices + 6 }
+    }
+    let cap_center = size.vertices
+    push_stage(mut vertices, cap_center, vec3(x_back, bore_y, z1), face_n)
+    let cap_ring = cap_center + 1
+    for i in 0..pts {
+        let pb = cutaway_arc_point(i, face_sign, bore_y, bore_z, bore_r, z1, 0.5)
+        push_stage(mut vertices, cap_ring + i, vec3(x_back, pb[0], pb[1]), face_n)
+    }
+    size = MeshSize { vertices: cap_ring + pts, indices: size.indices }
+    for i in 0..segs {
+        let c = cap_center.to_u32()
+        let ri = (cap_ring + i).to_u32()
+        let rn = ri + 1
+        indices[size.indices] = c
+        if face_sign > 0.0 {
+            indices[size.indices + 1] = ri
+            indices[size.indices + 2] = rn
+        } else {
+            indices[size.indices + 1] = rn
+            indices[size.indices + 2] = ri
+        }
+        size = MeshSize { vertices: size.vertices, indices: size.indices + 3 }
+    }
+    size
+}
+
+priv fn bored_block(
+    mut vertices: [f32], mut indices: [u32], start: MeshSize,
+    x0: f32, x1: f32, y0: f32, y1: f32, z0: f32, z1: f32, bore_y: f32, bore_z: f32, bore_r: f32, depth: f32
+) -> MeshSize {
+    let dz = z1 - bore_z
+    let half_h = std.f32.sqrt(bore_r * bore_r - dz * dz)
+    let y_bot = bore_y - half_h
+    let y_top = bore_y + half_h
+    let x_left = x0 + depth
+    let x_right = x1 - depth
+    let size = start
+    size = quad(mut vertices, mut indices, size, vec3(x0, y1, z1), vec3(x1, y1, z1), vec3(x1, y1, z0), vec3(x0, y1, z0), vec3(0.0, 1.0, 0.0))
+    size = quad(mut vertices, mut indices, size, vec3(x0, y0, z0), vec3(x1, y0, z0), vec3(x1, y0, z1), vec3(x0, y0, z1), vec3(0.0, -1.0, 0.0))
+    size = quad(mut vertices, mut indices, size, vec3(x1, y0, z0), vec3(x0, y0, z0), vec3(x0, y1, z0), vec3(x1, y1, z0), vec3(0.0, 0.0, -1.0))
+    size = quad(mut vertices, mut indices, size, vec3(x0, y_top, z1), vec3(x1, y_top, z1), vec3(x1, y1, z1), vec3(x0, y1, z1), vec3(0.0, 0.0, 1.0))
+    size = quad(mut vertices, mut indices, size, vec3(x0, y0, z1), vec3(x1, y0, z1), vec3(x1, y_bot, z1), vec3(x0, y_bot, z1), vec3(0.0, 0.0, 1.0))
+    size = quad(mut vertices, mut indices, size, vec3(x_left, y_bot, z1), vec3(x_right, y_bot, z1), vec3(x_right, y_top, z1), vec3(x_left, y_top, z1), vec3(0.0, 0.0, 1.0))
+    size = cutaway_end(mut vertices, mut indices, size, x0, x_left, -1.0, y0, y1, z0, z1, bore_y, bore_z, bore_r)
+    cutaway_end(mut vertices, mut indices, size, x1, x_right, 1.0, y0, y1, z0, z1, bore_y, bore_z, bore_r)
+}
+
 pub fn write_stage(mut vertices: [f32], mut indices: [u32]) -> MeshSize {
     let size = MeshSize { vertices: 0, indices: 0 }
     size = slab(mut vertices, mut indices, size, vec3(-24.0, -14.0, -1.8), vec3(24.0, 14.0, -1.4))
@@ -94,6 +268,26 @@ pub fn write_stage(mut vertices: [f32], mut indices: [u32]) -> MeshSize {
     for i in 0..3 {
         let cx = PILLAR_X[i].to_f32() / 1000.0
         size = slab(mut vertices, mut indices, size, vec3(cx - half, climb_base, -1.4), vec3(cx + half, climb_top, 1.04))
+    }
+    let bx0 = BASH_BLOCK_LEFT.to_f32() / 1000.0
+    let bx1 = BASH_BLOCK_RIGHT.to_f32() / 1000.0
+    let by0 = BASH_FLOOR.to_f32() / 1000.0
+    size = bored_block(mut vertices, mut indices, size, bx0, bx1, by0, by0 + 1.24, 0.30, 0.96, by0 + 0.46, 0.80, 0.30, 0.34)
+    let crumbs: [[f32; 4]; 10] = [
+        [bx0 - 0.14, 0.96, 0.055, 0.036]
+        [bx0 - 0.06, 1.08, 0.042, 0.028]
+        [bx0 - 0.24, 0.88, 0.036, 0.024]
+        [bx0 - 0.09, 0.68, 0.048, 0.030]
+        [bx0 - 0.19, 1.04, 0.030, 0.022]
+        [bx1 + 0.13, 0.94, 0.052, 0.034]
+        [bx1 + 0.06, 1.07, 0.040, 0.026]
+        [bx1 + 0.23, 0.86, 0.034, 0.024]
+        [bx1 + 0.10, 0.70, 0.046, 0.030]
+        [bx1 + 0.18, 1.05, 0.028, 0.020]
+    ]
+    for i in 0..10 {
+        let c = crumbs[i]
+        size = slab(mut vertices, mut indices, size, vec3(c[0] - c[2], by0, c[1] - c[2] * 0.8), vec3(c[0] + c[2], by0 + c[3], c[1] + c[2] * 0.8))
     }
     size
 }

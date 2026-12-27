@@ -29,6 +29,8 @@ pub struct Rig {
     pub block: Clip
     pub build_right: Clip
     pub build_left: Clip
+    pub bash_right: Clip
+    pub bash_left: Clip
 }
 
 pub struct Pose { pub joints: [Affine; 7], pub squash: f32, pub swell: f32 }
@@ -146,6 +148,8 @@ pub fn Rig.read(bytes: [u8]) -> Rig fails { ModelError, std.json.Bad } {
         block: read_clip(glb, bytes, doc, "block", joint_of, body)?
         build_right: read_clip(glb, bytes, doc, "build.right", joint_of, body)?
         build_left: read_clip(glb, bytes, doc, "build.left", joint_of, body)?
+        bash_right: read_clip(glb, bytes, doc, "bash.right", joint_of, body)?
+        bash_left: read_clip(glb, bytes, doc, "bash.left", joint_of, body)?
     }
 }
 

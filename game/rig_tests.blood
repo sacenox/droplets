@@ -145,6 +145,36 @@ test "builders advance one exact stair step in both directions" {
     }
 }
 
+priv fn check_bash_clip(rig: Rig, clip: Clip, heading: f32, lead_foot: u64) {
+    let start = rig.pose(clip, 0.0, ZERO)
+    let end = rig.pose(clip, 1.0, ZERO)
+    let seam = end.joints[BODY_JOINT].origin.minus(start.joints[BODY_JOINT].origin)
+    assert std.f32.sqrt(seam.dot(seam)) < 0.002
+    let first_lead = start.joints[lead_foot].origin
+    let max_reach: f32 = -10.0
+    let min_reach: f32 = 10.0
+    for step in 0..STEPS_PER_CYCLE {
+        let p = rig.pose(clip, step.to_f32() / STEPS_PER_CYCLE.to_f32(), ZERO)
+        assert p.swell == 0.0
+        let dl = p.joints[lead_foot].origin.minus(first_lead)
+        assert std.f32.sqrt(dl.dot(dl)) < 0.005
+        let tip = p.joints[TIP_JOINT].direction(vec3(0.0, 1.0, 0.0)).plus(p.joints[TIP_JOINT].origin)
+        let reach = tip.x * heading
+        max_reach = std.f32.max(max_reach, reach)
+        min_reach = std.f32.min(min_reach, reach)
+    }
+    assert max_reach > 0.45
+    assert max_reach - min_reach > 0.10
+}
+
+test "bashers loop cleanly on a planted front foot and thrust into the wall" {
+    provide { std.sys.Host } {
+        let rig = Rig.read(std.sys.Fs.read("../web/models/droplet.glb")?)?
+        check_bash_clip(rig, rig.bash_right, 1.0, LEFT_FOOT)
+        check_bash_clip(rig, rig.bash_left, -1.0, RIGHT_FOOT)
+    }
+}
+
 priv fn tip_lean(rig: Rig, clip: Clip) -> f32 {
     let total: f32 = 0.0
     for step in 0..STEPS_PER_CYCLE {
