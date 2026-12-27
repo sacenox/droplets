@@ -40,7 +40,11 @@ BOMB_STANCE = 0.145
 BOMB_SPLAY = 12
 BOMB_WIDTH = (1.32, 1.65)
 SWELL_WIDTH = 0.43
-FILM_START = {"climb.right": 32, "climb.left": 64, "float.right": 96, "float.left": 128, BOMB: 160}
+BLOCK = "block"
+BLOCK_STANCE = 0.15
+BLOCK_SPLAY = 10
+BLOCK_WIDTH = (0.95, 1.15)
+FILM_START = {"climb.right": 32, "climb.left": 64, "float.right": 96, "float.left": 128, BOMB: 160, BLOCK: 192}
 TRIANGLES = {"film": 40000, "game": 2600}
 VOXEL = 0.011
 
@@ -376,6 +380,29 @@ def bomb_pose(progress):
     return pose, 0.30 * crouch - 0.05 * throb, swell
 
 
+def block_pose(phase):
+    beat = math.tau * phase
+    front = Vector((0, -1, 0))
+    right = Vector((1, 0, 0))
+
+    def brace(delay):
+        swing = math.sin(beat - delay)
+        return swing * (1.5 - 0.5 * swing * swing)
+
+    pose = {
+        "root": (Quaternion(), Vector()),
+        "body": (
+            Quaternion((0, 0, 1), math.radians(4.5 * brace(0.35))) @ tilt(right, 3 * brace(0)) @ tilt(front, 1.5),
+            Vector((0.010 * brace(0), 0, 0)),
+        ),
+    }
+    for i, (lean, drag) in enumerate(((3, 0.5), (8, 0.8), (17, 1.1))):
+        pose[f"tip{i + 1}"] = (tilt(right, -lean - drag * brace(0.35 + 0.1 * i)), Vector())
+    for name, side in (("foot.L", 1), ("foot.R", -1)):
+        pose[name] = (Quaternion((0, 0, 1), math.radians(side * BLOCK_SPLAY)), Vector((side * (BLOCK_STANCE - FOOT_X), 0, 0)))
+    return pose, 0.085 - 0.02 * math.cos(2 * beat)
+
+
 def mirrored(pose):
     swap = {"foot.L": "foot.R", "foot.R": "foot.L"}
     return {
@@ -388,6 +415,8 @@ def clip_pose(name, progress):
     if name == BOMB:
         return bomb_pose(progress)
     phase = progress % 1
+    if name == BLOCK:
+        return *block_pose(phase), 0.0
     if name in FACING:
         return *walk_pose(phase, FACING[name]), 0.0
     headings, posing = (CLIMBING, climb_pose) if name in CLIMBING else (FLOATING, float_pose)
@@ -407,7 +436,7 @@ def play(armature, meshes, name):
 
 
 def animate(armature, meshes, starts):
-    clips = (*FACING, *CLIMBING, *FLOATING, BOMB)
+    clips = (*FACING, *CLIMBING, *FLOATING, BOMB, BLOCK)
     for name in clips:
         action = bpy.data.actions.new(name)
         action.use_fake_user = True
@@ -548,6 +577,33 @@ def check_bomb(armature, meshes):
     play(armature, meshes, "walk.right")
 
 
+def check_block(armature, meshes):
+    body = meshes[0]
+    play(armature, meshes, BLOCK)
+    worst = max(slide(body, side, Vector(), frames=CYCLE)[1] for side in (1, -1))
+    soles = [v.index for v in body.data.vertices if v.co.z < 0.004]
+    rest = [v.co.x for v in body.data.vertices]
+    lowest, widths, shapes = [], [], []
+    for frame in range(CYCLE + 1):
+        bpy.context.scene.frame_set(frame)
+        points = posed(body)
+        lowest.append(min(points[i].z for i in soles))
+        across = [p.x for p in points]
+        widths.append((max(across) - min(across)) / (max(rest) - min(rest)))
+        shapes.append(points + posed(meshes[1]))
+    seam = max((p - q).length for p, q in zip(shapes[0], shapes[-1]))
+    print(f"block: planted feet slide {worst:.4f}, sole height {min(lowest):.4f} to {max(lowest):.4f}, width {min(widths):.3f}x to {max(widths):.3f}x, loop delta {seam:.6f}")
+    if worst > 0.01:
+        raise RuntimeError(f"block planted foot slides {worst:.4f} units. Hold both feet still in block_pose.")
+    if min(lowest) < -0.008 or max(lowest) > 0.012:
+        raise RuntimeError(f"block soles span {min(lowest):.4f} to {max(lowest):.4f}. Plant both feet on z = 0 in block_pose.")
+    if min(widths) < BLOCK_WIDTH[0] or max(widths) > BLOCK_WIDTH[1]:
+        raise RuntimeError(f"block spans {min(widths):.3f}x to {max(widths):.3f}x rest width. Keep Swell at 0 and tune Squash into {BLOCK_WIDTH}.")
+    if seam >= 0.001:
+        raise RuntimeError(f"block jumps {seam:.6f} units between frame 0 and frame {CYCLE}. Make block_pose periodic.")
+    play(armature, meshes, "walk.right")
+
+
 def main():
     detail, path = sys.argv[sys.argv.index("--") + 1:]
     bpy.ops.wm.read_factory_settings(use_empty=True)
@@ -573,6 +629,7 @@ def main():
     check_climb(armature, meshes)
     check_float(armature, meshes)
     check_bomb(armature, meshes)
+    check_block(armature, meshes)
     scene.frame_set(0)
     if path.endswith(".glb"):
         for owner in owners(armature, meshes):

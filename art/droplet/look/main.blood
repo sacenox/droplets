@@ -7,6 +7,9 @@ priv const CLIMB_SPEED: f32 = 0.0225
 priv const FLOAT_RIGHT: u32 = 96
 priv const FLOAT_LEFT: u32 = 128
 priv const BOMB: u32 = 160
+priv const BLOCK: u32 = 192
+priv const PLATES: f32 = 3.1
+priv const PLATE_SEED: f32 = 53.0
 priv const SWAY_X: f32 = 0.035
 priv const SWAY_Z: f32 = 0.018
 priv const BUBBLE_Z: f32 = 0.48
@@ -270,6 +273,183 @@ priv fn bomb(s: baku.Scene, shot: str, offset: u32) needs { baku.Baku } fails { 
     s.shot(baku.Shot { frame: 0, name: shot.clone(), camera })?
 }
 
+priv struct Dense { pub positions: Vec<f32>, pub points: Vec<u32> }
+
+priv struct Crust { pub rest: Vec<f32>, pub crack: Vec<f32>, pub lift: Vec<f32> }
+
+priv fn ramp(a: f32, b: f32, x: f32) -> f32 {
+    let t = ((x - a) / (b - a)).max(0.0).min(1.0)
+    t * t * (3.0 - 2.0 * t)
+}
+
+priv fn drift(p: [f32; 3], scale: f32, shift: f32) -> f32 {
+    lumps([p[0] * scale + shift, p[1] * scale + shift * 1.7 + 11.0, p[2] * scale + shift * 0.6 + 23.0]) - 0.5
+}
+
+priv fn plate_edge(p: [f32; 3]) -> f32 {
+    let q: [f32; 3] = [0.0, 0.0, 0.0]
+    for axis in 0u64..3u64 {
+        let shift = axis.to_f32() * 19.3 + 3.0
+        q[axis] = (p[axis] + 0.15 * drift(p, 5.0, shift) + 0.05 * drift(p, 15.0, shift + 5.0) + 0.017 * drift(p, 47.0, shift + 9.0)) * PLATES + PLATE_SEED
+    }
+    let base: [f32; 3] = [(q[0] - 1.5).floor(), (q[1] - 1.5).floor(), (q[2] - 1.5).floor()]
+    let seeds: Vec<[f32; 3]> = []
+    let nearest: [f32; 3] = [9.0, 9.0, 9.0]
+    let closest: f32 = 99.0
+    for i in 0u32..64u32 {
+        let cell: [f32; 3] = [base[0] + (i % 4u32).to_f32(), base[1] + (i / 4u32 % 4u32).to_f32(), base[2] + (i / 16u32).to_f32()]
+        let r: [f32; 3] = [
+            cell[0] + lattice(cell[0], cell[1], cell[2]) - q[0]
+            cell[1] + lattice(cell[0] + 31.0, cell[1], cell[2]) - q[1]
+            cell[2] + lattice(cell[0], cell[1] + 47.0, cell[2]) - q[2]
+        ]
+        let reach = r[0] * r[0] + r[1] * r[1] + r[2] * r[2]
+        if reach < closest {
+            closest = reach
+            nearest = r
+        }
+        seeds.push(r)
+    }
+    let edge: f32 = 9.0
+    for r in seeds {
+        let d: [f32; 3] = [r[0] - nearest[0], r[1] - nearest[1], r[2] - nearest[2]]
+        let span = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt()
+        if span > 0.0001 {
+            edge = edge.min(0.5 * ((r[0] + nearest[0]) * d[0] + (r[1] + nearest[1]) * d[1] + (r[2] + nearest[2]) * d[2]) / span)
+        }
+    }
+    edge / PLATES
+}
+
+priv fn dense(s: baku.Scene, source: baku.Obj, cuts: u32) -> Dense needs { baku.Baku } fails { baku.BaError } {
+    let coarse = source.read_evaluated_mesh()?
+    let corners: Vec<u32> = []
+    for corner in coarse.triangles { corners.push(coarse.corner_points[corner.to_u64()]) }
+    let fine = s.mesh("Dense", coarse.positions, corners)?.subdivide(cuts, 0.0)?
+    let m = fine.read_evaluated_mesh()?
+    let points: Vec<u32> = []
+    for corner in m.triangles { points.push(m.corner_points[corner.to_u64()]) }
+    let positions: Vec<f32> = []
+    for value in m.positions { positions.push(value) }
+    fine.delete()?
+    Dense { positions, points }
+}
+
+priv fn harden(rest: Dense) -> Crust {
+    let crack: Vec<f32> = []
+    let lift: Vec<f32> = []
+    for i in 0u64..(rest.positions.len() / 3u64) {
+        let p: [f32; 3] = [rest.positions[i * 3u64], rest.positions[i * 3u64 + 1u64], rest.positions[i * 3u64 + 2u64]]
+        let bulk = ramp(0.14, 0.30, p[2]) * ramp(1.02, 0.78, p[2])
+        let socket = ((p[0].abs() - 0.19) * (p[0].abs() - 0.19) + (p[1] + 0.32) * (p[1] + 0.32) + (p[2] - 0.415) * (p[2] - 0.415)).sqrt()
+        let shy = 0.012 * ramp(0.12, 0.06, socket) + 0.012 * ramp(0.16, 0.10, p[2])
+        let width = (0.0040 + 0.016 * drift(p, 4.2, 71.0) + 0.006 * drift(p, 30.0, 83.0)) * (0.45 + 0.55 * bulk) - shy
+        let gap = if width > -0.004 { plate_edge(p) - width } else { 0.05 }
+        let open = ramp(0.0, 0.004, width)
+        let cut = open * ramp(0.003, -0.003, gap) * (0.008 + width * 1.8)
+        let rim = 0.003 * open * ramp(0.03, 0.0, gap)
+        crack.push(gap)
+        lift.push((rim - cut) * (0.3 + 0.7 * bulk) + 0.010 * drift(p, 9.0, 41.0) * bulk + 0.004 * drift(p, 24.0, 57.0))
+    }
+    Crust { rest: rest.positions.clone(), crack, lift }
+}
+
+priv fn sculpt(s: baku.Scene, skin: Dense, crust: Crust, name: str, x: f32, mat: baku.Mat) needs { baku.Baku } fails { baku.BaError } {
+    let normals: Vec<f32> = []
+    for _ in skin.positions { normals.push(0.0) }
+    for t in 0u64..(skin.points.len() / 3u64) {
+        let a = skin.points[t * 3u64].to_u64() * 3u64
+        let b = skin.points[t * 3u64 + 1u64].to_u64() * 3u64
+        let c = skin.points[t * 3u64 + 2u64].to_u64() * 3u64
+        let u: [f32; 3] = [0.0, 0.0, 0.0]
+        let v: [f32; 3] = [0.0, 0.0, 0.0]
+        for axis in 0u64..3u64 {
+            u[axis] = skin.positions[b + axis] - skin.positions[a + axis]
+            v[axis] = skin.positions[c + axis] - skin.positions[a + axis]
+        }
+        let n: [f32; 3] = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]]
+        for axis in 0u64..3u64 {
+            normals[a + axis] = normals[a + axis] + n[axis]
+            normals[b + axis] = normals[b + axis] + n[axis]
+            normals[c + axis] = normals[c + axis] + n[axis]
+        }
+    }
+    let positions: Vec<f32> = []
+    for i in 0u64..crust.lift.len() {
+        let n: [f32; 3] = [normals[i * 3u64], normals[i * 3u64 + 1u64], normals[i * 3u64 + 2u64]]
+        let size = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt().max(0.000000000001)
+        positions.push(skin.positions[i * 3u64] + n[0] / size * crust.lift[i])
+        positions.push(skin.positions[i * 3u64 + 1u64] + n[1] / size * crust.lift[i])
+        positions.push((skin.positions[i * 3u64 + 2u64] + n[2] / size * crust.lift[i]).max(0.0))
+    }
+    let o = s.mesh(name, positions, skin.points)?.smooth(180.0)?.at(x, 0.0, 0.0)?.mat(mat)?
+    let _ = o.attribute("crust", .Point, 3u32, crust.rest)?
+    let _ = o.attribute("crack", .Point, 1u32, crust.crack)?
+}
+
+priv fn scab(s: baku.Scene) -> baku.Mat needs { baku.Baku } fails { baku.BaError } {
+    let g = s.graph("Dried blood crust")?
+    let at = g.attribute("crust")?
+    let cloud = g.noise(4.5, 6.0, 0.62)?.input("vector", at, "vector")?
+    let grain = g.noise(38.0, 8.0, 0.68)?.input("vector", at, "vector")?
+    let dust = g.noise(11.0, 9.0, 0.72)?.input("vector", at, "vector")?
+    let tone = g.color_ramp([
+        baku.RampStop { pos: 0.34, color: [0.013, 0.0068, 0.0068, 1.0] }
+        baku.RampStop { pos: 0.50, color: [0.031, 0.0085, 0.0080, 1.0] }
+        baku.RampStop { pos: 0.68, color: [0.057, 0.0145, 0.0122, 1.0] }
+    ])?.input("fac", cloud, "fac")?
+    let film = g.map_range(0.52, 0.74, 0.0, 0.34, true)?.input("value", dust, "fac")?
+    let dusty = g.mix_color("MIX", 0.0)?.input("a", tone, "color")?.vec("b", [0.105, 0.046, 0.039])?.input("factor", film, "result")?
+    let warp = g.mix_color("LINEAR_LIGHT", 0.055)?.input("a", at, "vector")?.input("b", g.noise(9.0, 7.0, 0.66)?.input("vector", at, "vector")?, "color")?
+    let seam = g.voronoi(5.3, "DISTANCE_TO_EDGE")?.input("vector", warp, "result")?
+    let patch = g.noise(5.5, 3.0, 0.5)?.input("vector", at, "vector")?
+    let reach = g.map_range(0.46, 0.66, 0.0, 0.034, true)?.input("value", patch, "fac")?
+    let height_at = g.node("separate_xyz")?.input("vector", at, "vector")?
+    let shin = g.map_range(0.10, 0.2, 0.0, 1.0, true)?.input("value", height_at, "z")?
+    let spread = g.math("MULTIPLY")?.input("Value", reach, "result")?.input("Value_001", shin, "result")?
+    let gap = g.math("SUBTRACT")?.input("Value", spread, "value")?.input("Value_001", seam, "distance")?
+    let fine = g.map_range(0.0, 0.014, 0.0, 1.0, true)?.input("value", gap, "value")?
+    let deep = g.map_range(-0.002, 0.0025, 1.0, 0.0, true)?.input("value", g.attribute("crack")?, "fac")?
+    let split = g.math("MAXIMUM")?.input("Value", deep, "result")?.input("Value_001", fine, "result")?
+    let colour = g.mix_color("MIX", 0.0)?.input("a", dusty, "result")?.vec("b", [0.0035, 0.0015, 0.0015])?.input("factor", split, "value")?
+    let rough = g.map_range(0.3, 0.7, 0.88, 0.94, true)?.input("value", dust, "fac")?
+    let pitted = g.math("MULTIPLY_ADD")?.input("Value", dust, "fac")?.float("Value_001", 0.9)?.input("Value_002", grain, "fac")?
+    let height = g.math("MULTIPLY_ADD")?.input("Value", fine, "result")?.float("Value_001", -1.4)?.input("Value_002", pitted, "value")?
+    let bump = g.bump(0.75, 0.011)?.input("height", height, "value")?
+    let _ = g.bsdf().input("base_color", colour, "result")?.input("roughness", rough, "result")?.input("normal", bump, "normal")?.float("specular_ior_level", 0.3)?.float("transmission_weight", 0.0)?.float("coat_weight", 0.0)?
+    g.mat
+}
+
+priv fn blocker(s: baku.Scene, shot: str, offset: u32) needs { baku.Baku } fails { baku.BaError } {
+    let actor = s.import_blend("build/droplet-film.blend")?
+    let body = actor.part("Body")?
+    let eyes = actor.part("Eyes")?
+    let eye = s.material("Blocker eye", baku.Pbr { base_color: [0.002, 0.0015, 0.002], roughness: 0.05, specular: 0.12 })?
+    let mat = scab(s)?
+    let hero = shot == "block_hero"
+    let count = if hero { 1u32 } else { 8u32 }
+    let cuts = if hero { 5u32 } else { 3u32 }
+    s.frame(BLOCK)?
+    let crust = harden(dense(s, body, cuts)?)
+    for i in 0u32..count {
+        let x = (i.to_f32() - (count.to_f32() - 1.0) * 0.5) * 1.05
+        s.frame(BLOCK + (i * 2u32 + offset) % CYCLE)?
+        sculpt(s, dense(s, body, cuts)?, crust, "Body $i", x, mat)?
+        freeze(s, eyes, "Eyes $i", x, 0.0, eye)?
+    }
+    body.hide()?
+    eyes.hide()?
+    studio(s)?
+    let camera = if hero {
+        let _ = s.light(baku.area(520.0, 2.4).at(-4.2, -3.2, 4.2).look_at(0.0, 0.0, 0.5).temperature(5600.0))?.hide_from_camera()?
+        baku.camera(85.0).at(0.0, -3.1, 1.32).look_at(0.05, 0.0, 0.5)
+    } else {
+        let _ = s.light(baku.area(17000.0, 10.0).at(-29.0, -22.0, 28.0).look_at(0.0, 0.0, 0.5).temperature(5600.0))?.hide_from_camera()?
+        baku.camera(85.0).at(0.0, -20.6, 5.6).look_at(0.0, 0.0, 0.5)
+    }
+    s.shot(baku.Shot { frame: 0, name: shot.clone(), camera })?
+}
+
 priv fn room(s: baku.Scene) needs { baku.Baku } fails { baku.BaError } {
     let plaster = s.material("Plaster", baku.Pbr { base_color: baku.srgb(0.88, 0.86, 0.82), roughness: 0.9 }.noise(14.0, 0.05))?
     let _ = s.rounded_box("Ledge", 40.0, 3.0, 9.0, 0.06, 5)?.at(0.0, 0.7, -4.5)?.mat(plaster)?
@@ -284,6 +464,7 @@ pub fn run(s: baku.Scene) needs { baku.Baku } fails { baku.BaError } {
     if shot == "climb_hero" || shot == "climb_strip" { return climb(s, shot, baku.arg_u32("frame", if shot == "climb_hero" { 9u32 } else { 0u32 }))? }
     if shot == "float_hero" || shot == "float_strip" { return float(s, shot, baku.arg_u32("frame", 0u32))? }
     if shot == "bomb_hero" || shot == "bomb_strip" { return bomb(s, shot, baku.arg_u32("frame", if shot == "bomb_hero" { 12u32 } else { 0u32 }))? }
+    if shot == "block_hero" || shot == "block_strip" { return blocker(s, shot, baku.arg_u32("frame", 0u32))? }
     let actor = s.import_blend("build/droplet-film.blend")?
     let body = actor.part("Body")?
     let eyes = actor.part("Eyes")?
