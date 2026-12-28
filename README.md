@@ -4,17 +4,6 @@
 
 A browser puzzle game inspired by classic Amiga Lemmings. Guide a crowd of blood droplets through a glass-cased plaster diorama using a 3D aged-brass desk console with no 2D web overlays.
 
-## Status
-
-The repository implements Stages 1 through 4:
-
-- Assembled 3D diorama in WebGL2: plaster tank, antique brass desk lamp, interactive brass console with live readouts, articulated optical loupe cursor, drip-chamber spawner, exit glass vial, three traps (pin bed, spirit burner, brass press), and a 120-drawer wall specimen cabinet with a rolling brass ladder.
-- Full classic droplet rig and animation set in `web/models/droplet.glb`.
-- 60 Hz integer simulation, destructible cutaway plaster terrain with indestructible steel, traps, and scene/camera/console/cabinet/loupe/picking/crumb controllers compiled from Blood to WebAssembly (`game/`).
-- All eight classic skills in canonical order (Climber, Floater, Bomber, Blocker, Builder, Basher, Miner, Digger), 12 playable levels selectable from the 3D specimen cabinet, release-rate control, pause, fast-forward, two-step nuke, restart, win/loss transitions, and camera panning.
-
-Next stages in `AGENTS.md`: Stage 5 (Lemmings mechanics parity against Lemmini), Stage 6 (audio), and Stage 7 (intro film and polish).
-
 ## Run locally
 
 Building `web/droplets.wasm` requires the Blood compiler (`blood`). Serving the app requires Python 3 and a WebGL2-capable browser.
