@@ -29,27 +29,3 @@ Droplets faithfully reproduces classic Amiga Lemmings mechanics inside a photogr
 3. **Stage 3 — Levels 1 & 2 geometry, destruction, and vertical slice:** Replace the static clay sculpt with a 60 Hz integer destructible terrain mask and dynamic 3D cutaway plaster mesh; implement Levels 1 ("Just Dig!") and 2 ("Only Floaters") with drip-chamber spawning, exit vial accounting, droplet picking, Digger and Floater skills, Pause, Nuke, horizontal camera pan.
 4. **Stage 4 — Full classic skill set, level pack, cabinet select, and audio:** Wire all eight classic skills in canonical order, indestructible steel terrain, traps/hazards, 8 to 12 original levels selectable from the 3D specimen cabinet, and tactile miniature sound effects.
 5. **Stage 5 — Intro film and polish:** Baku/Bloodshot animated opening sequence matching `docs/concepts/04-intro-drip.png`, `05-intro-chasm.png`, and `06-intro-title.png`, performance tuning, and blind playtest polish.
-
-## Blood cleanup status (completed)
-
-All runtime interactive systems and non-animation pipeline scripts now live in Blood (`game/`, `tools/`, `art/*/clay/`, `art/*/plaster/`), with `web/*.js` acting strictly as a thin WebGL2/WASM browser shell:
-
-### Runtime systems rebuilt in Blood (`game/`, exported over WASM)
-
-- [x] **Camera controller & unified scene navigation** (`game/camera.blood`, `game/mat4.blood`): hero pan/orbit/zoom, cabinet bay focus/pan/zoom, fluid crane transition between tank and 120-drawer wall, and view/projection/lamp matrices.
-- [x] **Raypicking & input router** (`game/scene.blood`, `game/mat4.blood`): pointer ray unprojection against tank play plane, console controls, and cabinet drawers; keyboard/pointer/wheel event dispatch.
-- [x] **Console state & animations** (`game/console.blood`): selected skill, ampoule lift/glow, release-rate knobs, rolling digit counters, button press states (Pause, Fast-Forward, two-step Nuke, Restart, Cabinet, Audio mute), win/loss auto-advance timers, and formatted strings for OUT / IN / TIME readouts (JS only rasterizes Blood strings into textures).
-- [x] **Loupe arm inverse kinematics** (`game/loupe.blood`): sliding hinge mount, 5-stage telescoping arm transforms, lock/unlock state, and target reticle state.
-- [x] **120-drawer specimen cabinet controller** (`game/cabinet.blood`): layout JSON parsing, drawer slide/bulb/vial fill state, completion/best-save-% tracking, bay lighting, rolling ladder cursor-dodge physics, level titles, studio wall/floor geometry, and packed instance buffer output for WebGL2 instanced draws.
-- [x] **Plaster crumb particles** (`game/crumbs.blood`): simulate falling plaster chunks and emit vertex/index buffers from `Terrain.events` in Blood.
-
-### Art & pipeline tools rebuilt in Blood / Baku
-
-- [x] **GLB pivot & bufferView packer** (`tools/pivots.blood`, `./scripts/tool.sh pivots|pivots-pack`): writes node rest translations/X-rotations from Baku inspection JSON and deduplicates GLB bufferViews.
-- [x] **Cabinet layout generator** (`tools/layout.blood`, `./scripts/tool.sh cabinet-layout`): reads Baku inspection JSON + `cabinet-drawer.glb` to emit `layout.json`.
-- [x] **Procedural plaster & clay sculpts in Baku/Blood** (`art/cabinet/plaster/main.blood`, `art/environment/clay/main.blood`): authors the 12 drawer plaster reliefs and environment clay sculpt directly in Baku/Blood.
-- [x] **GLB texture downscaler** (`tools/textures.blood`, `./scripts/tool.sh optimize-textures`): Blood CLI driving `magick` for power-of-two GLB textures.
-
-## Remaining pre-Stage-4 pause item
-
-- Fix terrain clipping across droplet animations.
