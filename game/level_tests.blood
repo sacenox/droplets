@@ -92,6 +92,18 @@ test "all 12 levels have titles, flush trap floors, and clear exit alcoves" {
         assert !t.is_solid(ex, milli_to_cell_y(spec.exit_y + 180))
         assert !t.is_solid(ex, milli_to_cell_y(spec.exit_y + 2000))
 
+        let sp_x0 = milli_to_cell_x(spec.spawn_x - BODY_RADIUS_MILLI)
+        let sp_x1 = milli_to_cell_x(spec.spawn_x + BODY_RADIUS_MILLI - 1)
+        let sp_y0 = milli_to_cell_y(spec.spawn_y - SPAWN_CLING_FOOT)
+        let sp_y1 = milli_to_cell_y(spec.spawn_y - 1)
+        assert !t.has_solid_box(sp_x0, sp_y0, sp_x1, sp_y1)
+
+        let exit_y0 = milli_to_cell_y(spec.exit_y)
+        let leap_mid_y1 = milli_to_cell_y(spec.exit_y + 2950)
+        let leap_top_y1 = milli_to_cell_y(spec.exit_y + 3350)
+        assert !t.has_solid_box(milli_to_cell_x(spec.exit_x - 1300), exit_y0, milli_to_cell_x(spec.exit_x + 1300), leap_mid_y1)
+        assert !t.has_solid_box(milli_to_cell_x(spec.exit_x - 1050), exit_y0, milli_to_cell_x(spec.exit_x + 1050), leap_top_y1)
+
         for ti in 0u64..spec.trap_count.to_u64() {
             let tr = spec.traps[ti]
             let tx = milli_to_cell_x(tr.x)

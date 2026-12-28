@@ -26,7 +26,7 @@ pub const EXIT_LEAP_STEPS: i32 = 72
 pub const SPAWN_DRIP_STEPS: i32 = 72
 pub const SPAWN_SNAP_STEP: i32 = 41
 pub const SPAWN_HANDOFF_DROP: i32 = 1860
-pub const SPAWN_CLING_FOOT: i32 = 940
+pub const SPAWN_CLING_FOOT: i32 = 922
 pub const WALK_MILLI_PER_STEP: i32 = 13
 pub const CLIMB_MILLI_PER_STEP: i32 = 9
 pub const FLOAT_MILLI_PER_STEP: i32 = 10
@@ -722,10 +722,9 @@ pub fn Droplet.step_terrain(mut d: Droplet, mut t: Terrain) -> StepOutcome {
             d.step += 1
             if d.step >= SPAWN_SNAP_STEP {
                 let foot_y = nozzle_y - spawn_foot_drop_milli(d.step)
-                let cx = milli_to_cell_x(x)
                 let cy = milli_to_cell_y(foot_y)
-                if t.is_solid(cx, cy) {
-                    while cy + 1 < TERRAIN_H.to_i32() && t.is_solid(cx, cy + 1) {
+                if body_hits_floor(t, x, cy) {
+                    while cy + 1 < TERRAIN_H.to_i32() && body_hits_floor(t, x, cy + 1) {
                         cy += 1
                     }
                     d.action = Action.Walk { x, y: cell_top_milli_y(cy) }

@@ -142,15 +142,17 @@ SPAWN = "spawn"
 SPAWN_SNAP = 9
 SPAWN_CROWN = 0.056
 SPAWN_DROP = -1.86
-SPAWN_SCALE = ((0, 0.18), (3, 0.50), (5, 0.78), (7, 1.0))
-SPAWN_SQUASH = ((0, 0.15), (2, 0.05), (4, -0.25), (6, -0.62), (8, -0.96), (9, -1.04), (10, -0.40), (11, 0.24), (12, 0.12), (13.5, -0.34), (16, -0.54))
-SPAWN_NECK = ((0, 0.0), (3, 0.02), (5, 0.09), (7, 0.17), (9, 0.235), (10, 0.05), (11, -0.02), (12.5, 0.02), (16, 0.03))
+SPAWN_FLOOR = -0.92
+SPAWN_HELD = (-0.90, -0.84)
+SPAWN_SCALE = ((0, 0.18), (3, 0.42), (6, 0.62), (9, 0.725), (10, 0.93), (11, 1.0))
+SPAWN_SQUASH = ((0, 0.15), (2, 0.05), (4, -0.25), (6, -0.62), (8, -0.90), (9, -0.96), (10, 0.46), (11, 0.40), (12, 0.14), (13.5, -0.34), (16, -0.54))
+SPAWN_NECK = ((0, 0.0), (3, 0.02), (5, 0.05), (7, 0.075), (9, 0.09), (10, -0.01), (11, -0.03), (12.5, 0.02), (16, 0.03))
 SPAWN_PINCH = ((0, 0.0), (2, 0.15), (6, 0.8), (9, 1.0), (10, 0.35), (11, 0.0))
 SPAWN_REACH = (-0.23, 0.05, 1.0)
 SPAWN_TWIST = (0, 0, 104)
 SPAWN_UNCURL = (3.7, 11.3, 18.9)
-SPAWN_STRAIGHT = ((0, 1.0), (9, 1.0), (11, 0.10), (12.5, 0.35), (16, 0.0))
-SPAWN_WHIP = ((9, 0), (10, -7), (11, 13), (12.2, -10), (13.6, 6), (15, 0))
+SPAWN_STRAIGHT = ((0, 1.0), (9, 1.0), (10, 0.85), (11, 0.10), (12.5, 0.35), (16, 0.0))
+SPAWN_WHIP = ((9, 0), (10, -2), (11, 13), (12.2, -10), (13.6, 6), (15, 0))
 SPAWN_SWING = ((0, 0), (4, 0), (6, 2.0), (8, -1.6), (9, -0.8), (11, 0))
 SPAWN_NOD = ((0, 0), (4, 0), (8, 5), (9, 4), (11, 8), (16, 6))
 SPAWN_BUD = ((2.8, 0.0), (5, 0.62), (7, 1.0))
@@ -1383,18 +1385,20 @@ def check_spawn(armature, meshes):
     play(armature, meshes, SPAWN)
     root = armature.pose.bones["root"]
     rest = width_of([v.co for v in body.data.vertices])
-    tops, heights, widths, roots, scales, squashes, swells, overhangs, contacts = [], [], [], [], [], [], [], [], []
+    tops, lowest, heights, widths, roots, scales, squashes, swells, overhangs, contacts = [], [], [], [], [], [], [], [], [], []
     for frame in range(CYCLE + 1):
         bpy.context.scene.frame_set(frame)
         points = posed(body)
         tops.append(max(p.z for p in points))
-        heights.append(tops[-1] - min(p.z for p in points))
+        beads = posed(eyes)
+        lowest.append(min(p.z for p in points + beads))
         widths.append(width_of(points) / rest)
         roots.append((armature.matrix_world @ root.head).z)
         scales.append(tuple(root.matrix.to_scale()))
+        heights.append((tops[-1] - min(p.z for p in points)) / scales[-1][0])
         squashes.append(body.data.shape_keys.key_blocks["Squash"].value)
         swells.append(swell_of(meshes))
-        overhangs.append(max((math.hypot(p.x, p.y) - radius_at(SPOUT_OUTER, p.z) for p in points + posed(eyes) if p.z > 0.02), default=-math.inf))
+        overhangs.append(max((math.hypot(p.x, p.y) - radius_at(SPOUT_OUTER, p.z) for p in points + beads if p.z > 0.02), default=-math.inf))
         if frame >= 7:
             contacts.append(eye_contact(body, eyes))
     skew = max(max(s) - min(s) for s in scales)
@@ -1402,13 +1406,19 @@ def check_spawn(armature, meshes):
     proud, sunk = min(c[0] for c in contacts), max(c[1] for c in contacts)
     print(
         f"spawn: bead {widths[0]:.3f}x wide at frame 0, crown {min(tops[:10]):.4f} to {max(tops[:10]):.4f} through frame {SPAWN_SNAP}, "
-        f"spout clearance {-max(overhangs):.4f}, stretched height {min(heights[7:10]):.4f} to {max(heights[7:10]):.4f}, "
+        f"spout clearance {-max(overhangs):.4f}, stretched height {min(heights[7:10]):.4f} to {max(heights[7:10]):.4f} at unit scale, "
         f"scale {scales[0][0]:.3f} to {scales[-1][0]:.3f}, peak swell {max(swells):.4f}"
     )
     print(
         f"spawn: crown {tops[10]:.4f} at frame 10 and {tops[11]:.4f} at frame 11, Squash {min(squashes[7:10]):.2f} to {max(squashes[10:14]):.2f} recoils {recoil:.2f}, "
         f"frame {CYCLE} root {roots[-1]:.4f}, crown {tops[-1]:.4f}, Squash {squashes[-1]:.3f}, eye beads stand {proud:.4f} proud, bead backs sit {-sunk:.4f} under the skin"
     )
+    for frame in range(SPAWN_SNAP, SPAWN_SNAP + 3):
+        print(f"spawn: frame {frame} lowest vertex {lowest[frame]:.6f}, root.z {roots[frame]:.6f}, scale {scales[frame][0]:.4f}")
+    if min(lowest[:SPAWN_SNAP + 1]) < SPAWN_FLOOR:
+        raise RuntimeError(f"spawn sinks to {min(lowest[:SPAWN_SNAP + 1]):.4f} while clinging. Lower SPAWN_SCALE or SPAWN_NECK to stay above {SPAWN_FLOOR}.")
+    if not SPAWN_HELD[0] <= roots[SPAWN_SNAP] <= SPAWN_HELD[1]:
+        raise RuntimeError(f"spawn holds root {roots[SPAWN_SNAP]:.4f} at frame {SPAWN_SNAP}. Tune SPAWN_SCALE into {SPAWN_HELD}.")
     if max(swells) > 0.0:
         raise RuntimeError(f"spawn swells to {max(swells):.4f}. Return 0.0 swell for {SPAWN} in clip_pose.")
     if skew > 0.0001:
@@ -1419,10 +1429,10 @@ def check_spawn(armature, meshes):
         raise RuntimeError(f"spawn crown spans {min(tops[:10]):.4f} to {max(tops[:10]):.4f} while clinging. Move SPAWN_CROWN into the spout.")
     if max(overhangs) > 0.0:
         raise RuntimeError(f"spawn cuts {max(overhangs):.4f} units through the spout at frame {overhangs.index(max(overhangs))}. Lower SPAWN_CROWN or raise SPAWN_STRAIGHT.")
-    if min(s[0] for s in scales[7:]) < 0.99:
-        raise RuntimeError(f"spawn scale drops to {min(s[0] for s in scales[7:]):.3f} after frame 7. End SPAWN_SCALE at 1.0 on frame 7.")
+    if min(s[0] for s in scales[SPAWN_SNAP + 2:]) < 0.99:
+        raise RuntimeError(f"spawn scale drops to {min(s[0] for s in scales[SPAWN_SNAP + 2:]):.3f} from frame {SPAWN_SNAP + 2}. End SPAWN_SCALE at 1.0 on frame {SPAWN_SNAP + 2}.")
     if min(heights[7:10]) < 1.18:
-        raise RuntimeError(f"spawn stretches only {min(heights[7:10]):.4f} units tall. Lower SPAWN_SQUASH or raise SPAWN_NECK.")
+        raise RuntimeError(f"spawn stretches only {min(heights[7:10]):.4f} units tall at unit scale. Lower SPAWN_SQUASH or raise SPAWN_NECK.")
     if tops[11] >= -0.05:
         raise RuntimeError(f"spawn crown sits at {tops[11]:.4f} on frame 11. Snap SPAWN_NECK and SPAWN_SQUASH faster.")
     if recoil < 0.50:

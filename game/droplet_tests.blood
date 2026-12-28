@@ -319,10 +319,63 @@ test "droplet landing beside exit vial bounces off wall and exits cleanly" {
     provide { std.sys.Host } {
         let game = load_test_game(LEVEL_JUST_DIG)?
         game.spawning = false
-        game.droplets[0] = walker_at(game.exit_x - 200, game.exit_y, Heading.Right)
-        for _ in 0..500 { let _ = game.advance() }
+        game.droplets[0] = walker_at(game.exit_x + 750, game.exit_y, Heading.Left)
+        for _ in 0..500 {
+            let _ = game.advance()
+            if game.droplets[0].action is Action.Walk { x, .. } {
+                assert x > game.exit_x
+            }
+        }
         assert game.saved == 1
         assert game.lost == 0
+    }
+}
+
+test "walkers never pass through exit vial mesh at floor or mid-vial height" {
+    provide { std.sys.Host } {
+        let game = load_test_game(LEVEL_JUST_DIG)?
+        game.terrain = flat_terrain(20)
+        let floor_y = cell_top_milli_y(20)
+        let mid_cy = 44
+        for cx in milli_to_cell_x(3000)..=milli_to_cell_x(7000) {
+            let _ = game.terrain.set_cell(cx, mid_cy, Cell.Plaster, false)
+        }
+        game.exit_x = 5000
+        game.exit_y = floor_y
+        game.spawning = false
+        game.droplets[0] = walker_at(3800, cell_top_milli_y(mid_cy), Heading.Right)
+        game.droplets[1] = walker_at(4800, floor_y, Heading.Right)
+        let mid_turned = false
+        for _ in 0..120 {
+            let _ = game.advance()
+            if game.droplets[0].action is Action.Walk { x, .. } {
+                assert x <= game.exit_x - EXIT_VIAL_STOP_MILLI
+            }
+            if game.droplets[0].heading == Heading.Left { mid_turned = true }
+            if game.droplets[1].action is Action.Walk { x, .. } {
+                assert x < game.exit_x
+            }
+        }
+        assert mid_turned
+        assert game.droplets[1].heading == Heading.Left
+    }
+}
+
+test "all 12 levels exit cleanly from right side without crossing exit vial" {
+    provide { std.sys.Host } {
+        for lvl in 0u32..LEVEL_COUNT {
+            let game = load_test_game(lvl)?
+            game.spawning = false
+            game.droplets[0] = walker_at(game.exit_x + 750, game.exit_y, Heading.Left)
+            for _ in 0..500 {
+                let _ = game.advance()
+                if game.droplets[0].action is Action.Walk { x, .. } {
+                    assert x > game.exit_x
+                }
+            }
+            assert game.saved == 1
+            assert game.lost == 0
+        }
     }
 }
 

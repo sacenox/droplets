@@ -86,57 +86,57 @@ priv fn add_trap(mut lv: Level, kind: TrapKind, x: i32, y: i32) {
 pub fn level_spec(level: u32) -> Level {
     let id = level % LEVEL_COUNT
     if id == LEVEL_JUST_DIG {
-        return base_level(id, 5400, -1770, 10, 1, 50, LEVEL_TIME_TICKS, [0, 0, 0, 0, 0, 0, 0, 10])
+        return base_level(id, 5550, -1770, 10, 1, 50, LEVEL_TIME_TICKS, [0, 0, 0, 0, 0, 0, 0, 10])
     }
     if id == LEVEL_ONLY_FLOATERS {
         return base_level(id, 5400, -2770, 10, 1, 50, LEVEL_TIME_TICKS, [0, 10, 0, 0, 0, 0, 0, 0])
     }
     if id == LEVEL_TAILOR_MADE {
-        let lv = base_level(id, 5400, -1770, 20, 10, 50, LEVEL_TIME_TICKS, [0, 0, 10, 10, 0, 0, 0, 0])
+        let lv = base_level(id, 5550, -1770, 20, 10, 50, LEVEL_TIME_TICKS, [0, 0, 10, 10, 0, 0, 0, 0])
         add_trap(mut lv, TrapKind.Burner, 2700, 230)
         return lv
     }
     if id == LEVEL_NOW_USE_MINERS {
-        return base_level(id, 5600, -1770, 15, 12, 45, LEVEL_TIME_TICKS, [15, 0, 0, 0, 0, 0, 10, 0])
+        return base_level(id, 5500, -1770, 15, 12, 45, LEVEL_TIME_TICKS, [15, 0, 0, 0, 0, 0, 10, 0])
     }
     if id == LEVEL_USE_BASHERS {
-        return base_level(id, 5650, -870, 20, 15, 50, LEVEL_TIME_TICKS, [0, 0, 0, 0, 0, 10, 0, 0])
+        return base_level(id, 5500, -870, 20, 15, 50, LEVEL_TIME_TICKS, [0, 0, 0, 0, 0, 10, 0, 0])
     }
     if id == LEVEL_STEP_BY_STEP {
-        let lv = base_level(id, 5600, -420, 15, 10, 15, LEVEL_TIME_TICKS, [0, 0, 0, 0, 10, 0, 0, 0])
+        let lv = base_level(id, 5500, -420, 15, 10, 15, LEVEL_TIME_TICKS, [0, 0, 0, 0, 10, 0, 0, 0])
         add_trap(mut lv, TrapKind.Pins, -1950, -2770)
         add_trap(mut lv, TrapKind.Pins, 2600, -2770)
         return lv
     }
     if id == LEVEL_HOLD_THE_LINE {
-        let lv = base_level(id, 5650, -1770, 20, 15, 55, LEVEL_TIME_TICKS, [0, 0, 5, 5, 0, 0, 0, 5])
+        let lv = base_level(id, 5550, -1770, 20, 15, 55, LEVEL_TIME_TICKS, [0, 0, 5, 5, 0, 0, 0, 5])
         add_trap(mut lv, TrapKind.Burner, 2700, 230)
         return lv
     }
     if id == LEVEL_MIND_THE_PRESS {
-        let lv = base_level(id, 5750, -1770, 20, 16, 50, LEVEL_TIME_TICKS, [0, 0, 3, 4, 6, 4, 0, 0])
+        let lv = base_level(id, 5550, -1770, 20, 16, 50, LEVEL_TIME_TICKS, [0, 0, 3, 4, 6, 4, 0, 0])
         add_trap(mut lv, TrapKind.Press, -1400, -1770)
         add_trap(mut lv, TrapKind.Press, 2400, -1770)
         return lv
     }
     if id == LEVEL_IRON_VAULT {
-        let lv = base_level(id, 5700, -2870, 20, 16, 45, LEVEL_TIME_TICKS, [20, 4, 2, 2, 6, 2, 4, 2])
+        let lv = base_level(id, 5500, -2870, 20, 16, 45, LEVEL_TIME_TICKS, [20, 4, 2, 2, 6, 2, 4, 2])
         add_trap(mut lv, TrapKind.Burner, 200, -2970)
         return lv
     }
     if id == LEVEL_THE_CHASM {
-        let lv = base_level(id, 5650, -420, 25, 20, 55, LEVEL_TIME_TICKS, [0, 0, 4, 4, 8, 4, 2, 4])
+        let lv = base_level(id, 5750, -420, 25, 20, 55, LEVEL_TIME_TICKS, [0, 0, 4, 4, 8, 4, 2, 4])
         add_trap(mut lv, TrapKind.Burner, -2400, -2970)
         add_trap(mut lv, TrapKind.Pins, 3250, -2970)
         return lv
     }
     if id == LEVEL_CLOCKWORK {
-        let lv = base_level(id, 5750, -2670, 25, 20, 55, LEVEL_TIME_TICKS, [3, 3, 3, 3, 5, 3, 3, 3])
+        let lv = base_level(id, 5500, -2670, 25, 20, 55, LEVEL_TIME_TICKS, [3, 3, 3, 3, 5, 3, 3, 3])
         add_trap(mut lv, TrapKind.Press, 2000, 630)
         add_trap(mut lv, TrapKind.Pins, 1125, -3170)
         return lv
     }
-    let lv = base_level(LEVEL_THE_SPECIMEN, 5650, -420, 30, 24, 60, 21600, [4, 4, 4, 4, 8, 4, 4, 4])
+    let lv = base_level(LEVEL_THE_SPECIMEN, 5750, -420, 30, 24, 60, 21600, [4, 4, 4, 4, 8, 4, 4, 4])
     add_trap(mut lv, TrapKind.Pins, -2550, -2970)
     add_trap(mut lv, TrapKind.Press, 650, 330)
     add_trap(mut lv, TrapKind.Burner, 3600, -2970)

@@ -337,8 +337,15 @@ test "spawn emerges as a bead, clings to the spout, snaps free, and matches fall
         assert handoff.swell == 0.0
         let bead_scale = std.f32.sqrt(bead.joints[ROOT_JOINT].x.dot(bead.joints[ROOT_JOINT].x))
         let cling_scale = std.f32.sqrt(cling.joints[ROOT_JOINT].x.dot(cling.joints[ROOT_JOINT].x))
+        let recoil_scale = std.f32.sqrt(recoil.joints[ROOT_JOINT].x.dot(recoil.joints[ROOT_JOINT].x))
+        let handoff_scale = std.f32.sqrt(handoff.joints[ROOT_JOINT].x.dot(handoff.joints[ROOT_JOINT].x))
         assert bead_scale < 0.25
-        assert cling_scale > 0.99
+        assert cling_scale > 0.65 && cling_scale < 0.85
+        assert recoil_scale > 0.99
+        assert handoff_scale > 0.99
+        assert cling.joints[ROOT_JOINT].origin.y >= -0.90
+        assert cling.joints[LEFT_FOOT].origin.y >= -0.92
+        assert cling.joints[RIGHT_FOOT].origin.y >= -0.92
         assert cling.squash < -0.80
         assert recoil.squash - cling.squash > 0.50
         let handoff_body = handoff.joints[BODY_JOINT].direction(vec3(0.0, 0.42, 0.0)).plus(handoff.joints[BODY_JOINT].origin)
