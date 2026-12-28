@@ -102,10 +102,12 @@ function compareGlass(a, b) {
   return Math.abs(b.depth - a.depth) > 0.12 ? b.depth - a.depth : a.layer - b.layer;
 }
 
-export function createRenderer(gl, parts, dynamicTerrain = null, dropletPass = null) {
+export function createRenderer(gl, parts, dynamicTerrain = null, dropletPass = null, cabinetPass = null) {
   const programs = {
     backdrop: buildProgram(gl, 'backdrop'),
+    studioRoom: buildProgram(gl, 'studioRoom', ['view', 'lampView', 'camera', 'cabinetFocus'], { shadows: 4 }),
     pbrShadow: buildProgram(gl, 'pbrShadow', ['lampView', 'model']),
+    pbrInstShadow: buildProgram(gl, 'pbrInstShadow', ['lampView']),
     pbr: buildProgram(
       gl,
       'pbr',
@@ -115,6 +117,16 @@ export function createRenderer(gl, parts, dynamicTerrain = null, dropletPass = n
         'baseColorFactor', 'metallicFactor', 'roughnessFactor', 'emissiveFactor', 'normalScale', 'hasNormalMap',
       ],
       { baseMap: 0, mrMap: 1, normalMap: 2, emissiveMap: 3, shadows: 4 },
+    ),
+    pbrInst: buildProgram(
+      gl,
+      'pbrInst',
+      [
+        'view', 'lampView', 'camera', 'slotLightPos', 'slotLightColor', 'cabinetFocus',
+        'drawerLightCount', 'drawerLightPos[0]', 'drawerLightColor[0]', 'labelRect',
+        'baseColorFactor', 'metallicFactor', 'roughnessFactor', 'emissiveFactor', 'normalScale', 'hasNormalMap',
+      ],
+      { baseMap: 0, mrMap: 1, normalMap: 2, emissiveMap: 3, shadows: 4, labelAtlas: 6 },
     ),
     plasterShadow: buildProgram(gl, 'plasterShadow', ['lampView']),
     plaster: buildProgram(
@@ -131,6 +143,12 @@ export function createRenderer(gl, parts, dynamicTerrain = null, dropletPass = n
       gl,
       'glass',
       ['view', 'camera', 'slotLightPos', 'slotLightColor', 'model', 'baseColorFactor', 'roughnessFactor'],
+      { baseMap: 0 },
+    ),
+    glassInst: buildProgram(
+      gl,
+      'glassInst',
+      ['view', 'camera', 'slotLightPos', 'slotLightColor', 'baseColorFactor', 'roughnessFactor'],
       { baseMap: 0 },
     ),
     loupeLens: buildProgram(
@@ -156,8 +174,8 @@ export function createRenderer(gl, parts, dynamicTerrain = null, dropletPass = n
   const shadowCasters = opaque.filter(
     p => p.name !== 'LampBulb' && p.name !== 'CabinetSconceBulb' && !p.name.startsWith('SlotBulb') && !p.name.startsWith('DrawerBulb'),
   );
-  const staticShadowCasters = shadowCasters.filter(p => !p.name.startsWith('Loupe'));
-  const dynamicShadowCasters = shadowCasters.filter(p => p.name.startsWith('Loupe'));
+  const staticShadowCasters = shadowCasters.filter(p => !p.name.startsWith('Loupe') && p.name !== 'CabinetLadder');
+  const dynamicShadowCasters = shadowCasters.filter(p => p.name.startsWith('Loupe') || p.name === 'CabinetLadder');
   const loupeLenses = parts.filter(p => p.name === 'LoupeLens');
   const transparentItems = parts
     .filter(p => p.material.alphaMode === 'BLEND' && p.name !== 'LoupeLens')
@@ -285,6 +303,7 @@ export function createRenderer(gl, parts, dynamicTerrain = null, dropletPass = n
         gl.uniformMatrix4fv(modelLoc, false, part.model);
         drawPart(gl, part);
       }
+      if (cabinetPass) cabinetPass.drawShadows(gl, programs.pbrInstShadow, lampView);
       if (dynamicTerrain && !dynamicTerrain.hidden) {
         const tp = programs.plasterShadow;
         gl.useProgram(tp.program);
@@ -410,6 +429,11 @@ export function createRenderer(gl, parts, dynamicTerrain = null, dropletPass = n
 
     if (!cullEnabled) gl.enable(gl.CULL_FACE);
 
+    if (cabinetPass) {
+      cabinetPass.drawOpaque(gl, programs.pbrInst, camera, slotLight, cabinetFocus);
+      cabinetPass.drawRoom(gl, programs.studioRoom, camera, cabinetFocus);
+    }
+
     if (dynamicTerrain && !dynamicTerrain.hidden) {
       const tp = programs.plaster;
       gl.useProgram(tp.program);
@@ -529,6 +553,7 @@ export function createRenderer(gl, parts, dynamicTerrain = null, dropletPass = n
         else if (item.isTankFront) tankFront.push(item);
         else tankInterior.push(item);
       }
+      if (cabinetPass) cabinetPass.drawGlass(gl, programs.glassInst, camera, slotLight);
       drawGlass(tankInterior);
       drawBubbles();
       drawGlass(tankFront);
@@ -572,6 +597,7 @@ export function createRenderer(gl, parts, dynamicTerrain = null, dropletPass = n
         if (item.isTankFront) tankFront.push(item);
         else tankInterior.push(item);
       }
+      if (cabinetPass) cabinetPass.drawGlass(gl, programs.glassInst, camera, slotLight);
       drawGlass(tankInterior);
       drawBubbles();
       drawGlass(tankFront);

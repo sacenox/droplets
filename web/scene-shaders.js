@@ -15,8 +15,10 @@ const vec3 RIM_R_DIR = normalize(vec3(15.0, 15.0, -12.0));
 const vec3 RIM_COLOR = vec3(0.68, 0.80, 0.96) * 0.44;
 const vec3 BULB_POS = vec3(-10.42, 5.15, -0.18);
 const vec3 BULB_COLOR = vec3(1.0, 0.68, 0.32) * 7.2;
-const vec3 SCONCE_POS = vec3(3.7, 4.45, -13.15);
-const vec3 SCONCE_COLOR = vec3(1.0, 0.74, 0.38) * 14.5;
+const float SCONCE_X[4] = float[4](-14.625, -4.875, 4.875, 14.625);
+const float SCONCE_Y = 13.2;
+const float SCONCE_Z = -51.1;
+const vec3 SCONCE_COLOR = vec3(1.0, 0.74, 0.38) * 15.5;
 
 vec3 envRadiance(vec3 d, float rough) {
   vec3 floorBounce = vec3(0.085, 0.058, 0.036);
@@ -93,60 +95,7 @@ void main() {
 }`,
 };
 
-export const pbrShadow = {
-  vertex: `${HEAD}
-layout(location=0) in vec3 position;
-uniform mat4 lampView;
-uniform mat4 model;
-void main() { gl_Position = lampView * model * vec4(position, 1.0); }`,
-  fragment: `${HEAD}void main() {}`,
-};
-
-export const pbr = {
-  vertex: `${HEAD}
-layout(location=0) in vec3 position;
-layout(location=1) in vec3 normal;
-layout(location=2) in vec4 tangent;
-layout(location=3) in vec2 texcoord;
-uniform mat4 view;
-uniform mat4 model;
-out vec3 world;
-out vec3 vNormal;
-out vec4 vTangent;
-out vec2 vUv;
-void main() {
-  vec4 w = model * vec4(position, 1.0);
-  world = w.xyz;
-  mat3 m3 = mat3(model);
-  vNormal = m3 * normal;
-  vTangent = vec4(m3 * tangent.xyz, tangent.w);
-  vUv = texcoord;
-  gl_Position = view * w;
-}`,
-  fragment: `${HEAD}${COMMON}${SHADOW}
-uniform vec3 camera;
-uniform vec3 slotLightPos;
-uniform vec3 slotLightColor;
-uniform float cabinetFocus;
-uniform int drawerLightCount;
-uniform vec3 drawerLightPos[12];
-uniform vec3 drawerLightColor[12];
-uniform sampler2D baseMap;
-uniform sampler2D mrMap;
-uniform sampler2D normalMap;
-uniform sampler2D emissiveMap;
-uniform vec4 baseColorFactor;
-uniform float metallicFactor;
-uniform float roughnessFactor;
-uniform vec3 emissiveFactor;
-uniform float normalScale;
-uniform float hasNormalMap;
-in vec3 world;
-in vec3 vNormal;
-in vec4 vTangent;
-in vec2 vUv;
-out vec4 color;
-
+const PBR_SHADE_HELPERS = `
 float dGgx(float ndh, float a2) {
   float d = ndh * ndh * (a2 - 1.0) + 1.0;
   return a2 / max(PI * d * d, 1e-6);
@@ -180,7 +129,148 @@ vec3 shadeLight(vec3 l, vec3 radiance, vec3 n, vec3 v, vec3 albedo, vec3 f0, flo
   vec3 kd = (1.0 - f) * (1.0 - metal);
   return (kd * albedo / PI + spec) * radiance * ndl;
 }
+`;
 
+const PBR_SURFACE_LIGHTING = `
+  vec3 keyDir = normalize(mix(KEY_DIR, CABINET_KEY_DIR, cabinetFocus));
+  float keyVis = lit(world, n, keyDir);
+  float inTank = step(abs(world.x), 8.6) * step(-3.6, world.y) * step(world.y, 3.45) * step(abs(world.z), 3.25);
+  float cavityAo = mix(1.0, smoothstep(-2.9, 1.4, world.z) * 0.85 + 0.15, inTank);
+  float backWall = smoothstep(-24.0, -46.0, world.z);
+  float keyAtten = mix(mix(1.0, 0.56, backWall), 0.62, cabinetFocus);
+  float shadeAo = mix(mix(0.42, 0.68, cabinetFocus), 1.0, keyVis) * cavityAo * mix(mix(1.0, 0.78, backWall), 1.0, cabinetFocus);
+
+  vec3 total = shadeLight(keyDir, KEY_COLOR * keyVis * keyAtten, n, v, albedo, f0, metal, rough, a2, ndv);
+  total += shadeLight(FILL_DIR, FILL_COLOR * mix(0.45, 1.0, cavityAo) * mix(mix(1.0, 0.85, backWall), 1.55, cabinetFocus), n, v, albedo, f0, metal, rough, a2, ndv);
+  total += shadeLight(RIM_L_DIR, RIM_COLOR * cavityAo * mix(1.0, 0.5, cabinetFocus), n, v, albedo, f0, metal, rough, a2, ndv);
+  total += shadeLight(RIM_R_DIR, RIM_COLOR * 0.85 * cavityAo * mix(1.0, 0.5, cabinetFocus), n, v, albedo, f0, metal, rough, a2, ndv);
+
+  if (world.z > -24.0) {
+    vec3 toBulb = BULB_POS - world;
+    float dist2 = dot(toBulb, toBulb);
+    vec3 bulbDir = toBulb * inversesqrt(max(dist2, 1e-4));
+    float atten = 1.0 / (1.0 + 0.34 * dist2);
+    float bulbVis = mix(1.0, keyVis * cavityAo, smoothstep(5.0, 12.0, dist2));
+    total += shadeLight(bulbDir, BULB_COLOR * atten * bulbVis, n, v, albedo, f0, metal, rough, a2, ndv);
+  }
+
+  if (world.z < -26.0) {
+    float sconceGain = mix(0.55, 1.05, cabinetFocus);
+    for (int si = 0; si < 4; si++) {
+      vec3 sp = vec3(SCONCE_X[si], SCONCE_Y, SCONCE_Z);
+      vec3 toSconce = sp - world;
+      float scDist2 = dot(toSconce, toSconce);
+      if (scDist2 > 720.0) continue;
+      vec3 scDir = toSconce * inversesqrt(max(scDist2, 1e-4));
+      float scCone = smoothstep(-0.18, 0.32, scDir.y);
+      float scAtten = scCone / (14.0 + 0.16 * scDist2);
+      total += shadeLight(scDir, SCONCE_COLOR * scAtten * sconceGain, n, v, albedo, f0, metal, rough, a2, ndv);
+    }
+  }
+
+  if (dot(slotLightColor, slotLightColor) > 0.001 && world.z > -16.0) {
+    vec3 toSlot = slotLightPos - world;
+    float sdist2 = dot(toSlot, toSlot);
+    float satten = 1.0 / (0.12 + 1.35 * sdist2);
+    vec3 sdir = toSlot * inversesqrt(max(sdist2, 1e-4));
+    total += shadeLight(sdir, slotLightColor * satten, n, v, albedo, f0, metal, rough, a2, ndv);
+  }
+
+  for (int i = 0; i < 4; i++) {
+    if (i >= drawerLightCount) break;
+    vec3 d = drawerLightPos[i] - world;
+    float ax = abs(d.x);
+    float dy = drawerLightPos[i].y - world.y;
+    float az = abs(d.z);
+    if (ax > 2.2 || dy < -0.6 || dy > 2.4 || az > 3.2) continue;
+    float d2 = dot(d, d);
+    float fade = smoothstep(2.2, 1.5, ax) * smoothstep(2.4, 1.85, dy) * smoothstep(3.2, 2.2, az);
+    float datten = fade / (0.24 + 0.85 * d2);
+    vec3 ddir = d * inversesqrt(max(d2, 1e-4));
+    total += shadeLight(ddir, drawerLightColor[i] * datten, n, v, albedo, f0, metal, rough, a2, ndv);
+    float wrap = max(dot(n, ddir) * 0.5 + 0.5, 0.0);
+    total += (1.0 - metal) * albedo * drawerLightColor[i] * datten * wrap * 0.34;
+    total += metal * f0 * drawerLightColor[i] * datten * 0.24;
+  }
+
+  vec3 r = reflect(-v, n);
+  vec3 fEnv = fresnelRough(ndv, f0, rough);
+  vec3 kdEnv = (1.0 - fEnv) * (1.0 - metal);
+  vec3 floorIrr = mix(vec3(0.075, 0.058, 0.044), vec3(0.115, 0.105, 0.092), cabinetFocus);
+  vec3 skyIrr = mix(vec3(0.095, 0.115, 0.145), vec3(0.135, 0.135, 0.140), cabinetFocus);
+  vec3 irr = mix(floorIrr, skyIrr, n.y * 0.5 + 0.5);
+  irr += KEY_COLOR * 0.06 * max(dot(n, keyDir) * 0.5 + 0.5, 0.0);
+  irr *= shadeAo;
+  vec3 specEnv = envRadiance(r, rough) * fEnv * (1.0 - rough * 0.48) * mix(0.55, 1.0, cavityAo);
+  total += kdEnv * albedo * irr + specEnv;
+`;
+
+export const pbrShadow = {
+  vertex: `${HEAD}
+layout(location=0) in vec3 position;
+uniform mat4 lampView;
+uniform mat4 model;
+void main() { gl_Position = lampView * model * vec4(position, 1.0); }`,
+  fragment: `${HEAD}void main() {}`,
+};
+
+export const pbrInstShadow = {
+  vertex: `${HEAD}
+layout(location=0) in vec3 position;
+layout(location=4) in vec4 instPosScale;
+uniform mat4 lampView;
+void main() {
+  vec3 w = vec3(position.x, position.y * instPosScale.w, position.z) + instPosScale.xyz;
+  gl_Position = lampView * vec4(w, 1.0);
+}`,
+  fragment: `${HEAD}void main() {}`,
+};
+
+export const pbr = {
+  vertex: `${HEAD}
+layout(location=0) in vec3 position;
+layout(location=1) in vec3 normal;
+layout(location=2) in vec4 tangent;
+layout(location=3) in vec2 texcoord;
+uniform mat4 view;
+uniform mat4 model;
+out vec3 world;
+out vec3 vNormal;
+out vec4 vTangent;
+out vec2 vUv;
+void main() {
+  vec4 w = model * vec4(position, 1.0);
+  world = w.xyz;
+  mat3 m3 = mat3(model);
+  vNormal = m3 * normal;
+  vTangent = vec4(m3 * tangent.xyz, tangent.w);
+  vUv = texcoord;
+  gl_Position = view * w;
+}`,
+  fragment: `${HEAD}${COMMON}${SHADOW}
+uniform vec3 camera;
+uniform vec3 slotLightPos;
+uniform vec3 slotLightColor;
+uniform float cabinetFocus;
+uniform int drawerLightCount;
+uniform vec3 drawerLightPos[4];
+uniform vec3 drawerLightColor[4];
+uniform sampler2D baseMap;
+uniform sampler2D mrMap;
+uniform sampler2D normalMap;
+uniform sampler2D emissiveMap;
+uniform vec4 baseColorFactor;
+uniform float metallicFactor;
+uniform float roughnessFactor;
+uniform vec3 emissiveFactor;
+uniform float normalScale;
+uniform float hasNormalMap;
+in vec3 world;
+in vec3 vNormal;
+in vec4 vTangent;
+in vec2 vUv;
+out vec4 color;
+${PBR_SHADE_HELPERS}
 void main() {
   vec3 n = normalize(vNormal);
   if (!gl_FrontFacing) n = -n;
@@ -200,75 +290,243 @@ void main() {
   float metal = clamp(mr.b * metallicFactor, 0.0, 1.0);
   float a2 = rough * rough * rough * rough;
   vec3 f0 = mix(vec3(0.04), albedo, metal);
-
-  vec3 keyDir = normalize(mix(KEY_DIR, CABINET_KEY_DIR, cabinetFocus));
-  float keyVis = lit(world, n, keyDir);
-  float inTank = step(abs(world.x), 8.6) * step(-3.6, world.y) * step(world.y, 3.45) * step(abs(world.z), 3.25);
-  float cavityAo = mix(1.0, smoothstep(-2.9, 1.4, world.z) * 0.85 + 0.15, inTank);
-  float backWall = smoothstep(-9.0, -13.5, world.z);
-  float keyAtten = mix(mix(1.0, 0.28, backWall), 0.36, cabinetFocus);
-  float shadeAo = mix(mix(0.42, 0.64, cabinetFocus), 1.0, keyVis) * cavityAo * mix(mix(1.0, 0.62, backWall), 1.0, cabinetFocus);
-
-  vec3 total = shadeLight(keyDir, KEY_COLOR * keyVis * keyAtten, n, v, albedo, f0, metal, rough, a2, ndv);
-  total += shadeLight(FILL_DIR, FILL_COLOR * mix(0.45, 1.0, cavityAo) * mix(mix(1.0, 0.45, backWall), 1.65, cabinetFocus), n, v, albedo, f0, metal, rough, a2, ndv);
-  total += shadeLight(RIM_L_DIR, RIM_COLOR * cavityAo * mix(1.0, 0.45, cabinetFocus), n, v, albedo, f0, metal, rough, a2, ndv);
-  total += shadeLight(RIM_R_DIR, RIM_COLOR * 0.85 * cavityAo * mix(1.0, 0.45, cabinetFocus), n, v, albedo, f0, metal, rough, a2, ndv);
-
-  vec3 toBulb = BULB_POS - world;
-  float dist2 = dot(toBulb, toBulb);
-  vec3 bulbDir = toBulb * inversesqrt(max(dist2, 1e-4));
-  float atten = 1.0 / (1.0 + 0.34 * dist2);
-  float bulbVis = mix(1.0, keyVis * cavityAo, smoothstep(5.0, 12.0, dist2)) * (1.0 - cabinetFocus);
-  total += shadeLight(bulbDir, BULB_COLOR * atten * bulbVis, n, v, albedo, f0, metal, rough, a2, ndv);
-
-  if (cabinetFocus > 0.5) {
-    vec3 toSconce = SCONCE_POS - world;
-    float scDist2 = dot(toSconce, toSconce);
-    vec3 scDir = toSconce * inversesqrt(max(scDist2, 1e-4));
-    float scCone = smoothstep(-0.08, 0.28, scDir.y);
-    float scAtten = scCone / (5.0 + 0.20 * scDist2);
-    total += shadeLight(scDir, SCONCE_COLOR * scAtten * mix(0.28, 1.0, keyVis) * cabinetFocus, n, v, albedo, f0, metal, rough, a2, ndv);
-  }
-
-  if (dot(slotLightColor, slotLightColor) > 0.001) {
-    vec3 toSlot = slotLightPos - world;
-    float sdist2 = dot(toSlot, toSlot);
-    float satten = 1.0 / (0.12 + 1.35 * sdist2);
-    vec3 sdir = toSlot * inversesqrt(max(sdist2, 1e-4));
-    total += shadeLight(sdir, slotLightColor * satten, n, v, albedo, f0, metal, rough, a2, ndv);
-  }
-
-  for (int i = 0; i < 12; i++) {
-    if (i >= drawerLightCount) break;
-    vec3 d = drawerLightPos[i] - world;
-    float ax = abs(d.x);
-    float dy = drawerLightPos[i].y - world.y;
-    float az = abs(d.z);
-    if (ax > 1.82 || dy < -0.45 || dy > 2.35 || az > 2.6) continue;
-    float d2 = dot(d, d);
-    float fade = smoothstep(1.82, 1.48, ax) * smoothstep(2.35, 1.92, dy) * smoothstep(2.6, 2.1, az);
-    float datten = fade / (0.28 + 0.95 * d2);
-    vec3 ddir = d * inversesqrt(max(d2, 1e-4));
-    total += shadeLight(ddir, drawerLightColor[i] * datten, n, v, albedo, f0, metal, rough, a2, ndv);
-    float wrap = max(dot(n, ddir) * 0.5 + 0.5, 0.0);
-    total += (1.0 - metal) * albedo * drawerLightColor[i] * datten * wrap * 0.28;
-    total += metal * f0 * drawerLightColor[i] * datten * 0.24;
-  }
-
-  vec3 r = reflect(-v, n);
-  vec3 fEnv = fresnelRough(ndv, f0, rough);
-  vec3 kdEnv = (1.0 - fEnv) * (1.0 - metal);
-  vec3 floorIrr = mix(vec3(0.075, 0.058, 0.044), vec3(0.115, 0.105, 0.092), cabinetFocus);
-  vec3 skyIrr = mix(vec3(0.095, 0.115, 0.145), vec3(0.135, 0.135, 0.140), cabinetFocus);
-  vec3 irr = mix(floorIrr, skyIrr, n.y * 0.5 + 0.5);
-  irr += KEY_COLOR * 0.06 * max(dot(n, keyDir) * 0.5 + 0.5, 0.0);
-  irr *= shadeAo;
-  vec3 specEnv = envRadiance(r, rough) * fEnv * (1.0 - rough * 0.48) * mix(0.55, 1.0, cavityAo);
-  total += kdEnv * albedo * irr + specEnv;
-
+${PBR_SURFACE_LIGHTING}
   if (dot(emissiveFactor, emissiveFactor) > 0.0) {
     total += texture(emissiveMap, vUv).rgb * emissiveFactor;
   }
+  color = vec4(display(total), 1.0);
+}`,
+};
+
+export const pbrInst = {
+  vertex: `${HEAD}
+layout(location=0) in vec3 position;
+layout(location=1) in vec3 normal;
+layout(location=2) in vec4 tangent;
+layout(location=3) in vec2 texcoord;
+layout(location=4) in vec4 instPosScale;
+layout(location=5) in vec4 instMeta;
+uniform mat4 view;
+out vec3 world;
+out vec3 vNormal;
+out vec4 vTangent;
+out vec2 vUv;
+out vec4 vInstMeta;
+void main() {
+  vec3 w = vec3(position.x, position.y * instPosScale.w, position.z) + instPosScale.xyz;
+  world = w;
+  vNormal = normalize(vec3(normal.x, normal.y / max(instPosScale.w, 0.01), normal.z));
+  vTangent = tangent;
+  vUv = texcoord;
+  vInstMeta = instMeta;
+  gl_Position = view * vec4(w, 1.0);
+}`,
+  fragment: `${HEAD}${COMMON}${SHADOW}
+uniform vec3 camera;
+uniform vec3 slotLightPos;
+uniform vec3 slotLightColor;
+uniform float cabinetFocus;
+uniform int drawerLightCount;
+uniform vec3 drawerLightPos[4];
+uniform vec3 drawerLightColor[4];
+uniform sampler2D baseMap;
+uniform sampler2D mrMap;
+uniform sampler2D normalMap;
+uniform sampler2D emissiveMap;
+uniform sampler2D labelAtlas;
+uniform vec4 labelRect;
+uniform vec4 baseColorFactor;
+uniform float metallicFactor;
+uniform float roughnessFactor;
+uniform vec3 emissiveFactor;
+uniform float normalScale;
+uniform float hasNormalMap;
+in vec3 world;
+in vec3 vNormal;
+in vec4 vTangent;
+in vec2 vUv;
+in vec4 vInstMeta;
+out vec4 color;
+${PBR_SHADE_HELPERS}
+void main() {
+  vec3 n = normalize(vNormal);
+  if (!gl_FrontFacing) n = -n;
+  if (hasNormalMap > 0.5) {
+    vec3 t = normalize(vTangent.xyz - n * dot(n, vTangent.xyz));
+    vec3 b = cross(n, t) * vTangent.w;
+    vec3 mapN = texture(normalMap, vUv).xyz * 2.0 - 1.0;
+    mapN.xy *= normalScale;
+    n = normalize(mat3(t, b, n) * mapN);
+  }
+  vec3 v = normalize(camera - world);
+  float ndv = max(dot(n, v), 0.001);
+
+  vec3 albedo = texture(baseMap, vUv).rgb * baseColorFactor.rgb;
+  if (vInstMeta.x >= 0.0 && vUv.x >= labelRect.x && vUv.x <= labelRect.z && vUv.y >= labelRect.y && vUv.y <= labelRect.w) {
+    vec2 luv = clamp((vUv - labelRect.xy) / (labelRect.zw - labelRect.xy), vec2(0.008), vec2(0.992));
+    float idx = floor(vInstMeta.x + 0.5);
+    float col = mod(idx, 12.0);
+    float row = floor(idx / 12.0);
+    vec4 ink = texture(labelAtlas, (vec2(col, row) + luv) / vec2(12.0, 10.0));
+    albedo = mix(albedo, ink.rgb, ink.a);
+  }
+  vec4 mr = texture(mrMap, vUv);
+  float rough = clamp(mr.g * roughnessFactor, 0.04, 1.0);
+  float metal = clamp(mr.b * metallicFactor, 0.0, 1.0);
+  float a2 = rough * rough * rough * rough;
+  vec3 f0 = mix(vec3(0.04), albedo, metal);
+${PBR_SURFACE_LIGHTING}
+  vec3 em = emissiveFactor * vInstMeta.y;
+  if (dot(em, em) > 0.0) {
+    total += texture(emissiveMap, vUv).rgb * em;
+  }
+  color = vec4(display(total), 1.0);
+}`,
+};
+
+export const glassInst = {
+  vertex: `${HEAD}
+layout(location=0) in vec3 position;
+layout(location=1) in vec3 normal;
+layout(location=3) in vec2 texcoord;
+layout(location=4) in vec4 instPosScale;
+uniform mat4 view;
+out vec3 world;
+out vec3 vNormal;
+out vec2 vUv;
+void main() {
+  vec3 w = position + instPosScale.xyz;
+  world = w;
+  vNormal = normal;
+  vUv = texcoord;
+  gl_Position = view * vec4(w, 1.0);
+}`,
+  fragment: `${HEAD}${COMMON}
+uniform vec3 camera;
+uniform vec3 slotLightPos;
+uniform vec3 slotLightColor;
+uniform sampler2D baseMap;
+uniform vec4 baseColorFactor;
+uniform float roughnessFactor;
+in vec3 world;
+in vec3 vNormal;
+in vec2 vUv;
+out vec4 color;
+void main() {
+  vec3 n = normalize(vNormal);
+  if (!gl_FrontFacing) n = -n;
+  vec3 v = normalize(camera - world);
+  float ndv = clamp(dot(n, v), 0.0, 1.0);
+  float fresnel = 0.04 + 0.96 * pow(1.0 - ndv, 4.5);
+  vec3 refl = envRadiance(reflect(-v, n), max(roughnessFactor, 0.04));
+
+  vec3 hKey = normalize(v + KEY_DIR);
+  vec3 hRim = normalize(v + RIM_R_DIR);
+  float specKey = pow(max(dot(n, hKey), 0.0), mix(260.0, 48.0, roughnessFactor)) * 1.1;
+  float specRim = pow(max(dot(n, hRim), 0.0), mix(180.0, 32.0, roughnessFactor)) * 0.45;
+  vec3 highlight = KEY_COLOR * specKey + RIM_COLOR * specRim;
+
+  for (int si = 0; si < 4; si++) {
+    vec3 toS = vec3(SCONCE_X[si], SCONCE_Y, SCONCE_Z) - world;
+    float d2 = dot(toS, toS);
+    if (d2 > 500.0) continue;
+    vec3 hS = normalize(v + toS * inversesqrt(max(d2, 1e-4)));
+    highlight += SCONCE_COLOR * (1.0 / (16.0 + 0.25 * d2)) * pow(max(dot(n, hS), 0.0), 110.0) * 0.45;
+  }
+
+  vec4 sampled = texture(baseMap, vUv) * baseColorFactor;
+  float baseAlpha = sampled.a;
+  float etched = smoothstep(0.22, 0.62, baseAlpha);
+  vec3 glassTint = mix(vec3(0.85, 1.02, 0.90), vec3(1.0), etched);
+  vec3 tint = sampled.rgb * glassTint * (0.45 + 0.65 * max(dot(n, KEY_DIR), 0.0));
+  vec3 litGlass = mix(tint, refl * 0.95, clamp(fresnel * 1.35 * (1.0 - etched * 0.65), 0.0, 0.82)) + highlight * (0.8 - etched * 0.45);
+  float veilAlpha = clamp(baseAlpha * 0.48 + fresnel * (1.0 - baseAlpha * 0.45) * 0.42 + min(length(highlight) * 0.12, 0.36), 0.0, 0.88);
+  float outAlpha = mix(veilAlpha, clamp(baseAlpha + fresnel * 0.2, 0.0, 0.92), etched);
+  color = vec4(display(litGlass), outAlpha);
+}`,
+};
+
+export const studioRoom = {
+  vertex: `${HEAD}
+layout(location=0) in vec3 position;
+layout(location=1) in vec3 normal;
+layout(location=2) in float surfaceId;
+uniform mat4 view;
+out vec3 world;
+out vec3 vNormal;
+out float vSurface;
+void main() {
+  world = position;
+  vNormal = normal;
+  vSurface = surfaceId;
+  gl_Position = view * vec4(position, 1.0);
+}`,
+  fragment: `${HEAD}${COMMON}${SHADOW}
+uniform vec3 camera;
+uniform float cabinetFocus;
+in vec3 world;
+in vec3 vNormal;
+in float vSurface;
+out vec4 color;
+
+float hash2(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+float noise2(vec2 p) {
+  vec2 i = floor(p), f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(hash2(i), hash2(i + vec2(1, 0)), f.x), mix(hash2(i + vec2(0, 1)), hash2(i + vec2(1, 1)), f.x), f.y);
+}
+float fbmRoom(vec2 p) {
+  mat2 rot = mat2(0.8, -0.6, 0.6, 0.8);
+  float v = 0.0, a = 0.5;
+  for (int i = 0; i < 4; i++) { v += a * noise2(p); p = rot * p * 2.03 + vec2(11.3, 7.1); a *= 0.5; }
+  return v;
+}
+
+void main() {
+  vec3 n = normalize(vNormal);
+  vec3 v = normalize(camera - world);
+  vec3 albedo;
+  float rough;
+  if (vSurface < 0.5) {
+    float m = fbmRoom(world.xy * 0.055 + vec2(3.7, 1.9));
+    float fine = fbmRoom(world.xy * 0.42);
+    albedo = mix(vec3(0.020, 0.040, 0.066), vec3(0.036, 0.068, 0.106), smoothstep(0.22, 0.82, m));
+    albedo *= 0.94 + 0.12 * fine;
+    rough = 0.94;
+  } else {
+    float plankZ = world.z / 2.4;
+    float plankIdx = floor(plankZ);
+    float seam = smoothstep(0.04, 0.0, min(fract(plankZ), 1.0 - fract(plankZ)));
+    float grain = fbmRoom(vec2(world.x * 0.12 + hash2(vec2(plankIdx, 3.1)) * 17.0, world.z * 1.4));
+    albedo = mix(vec3(0.012, 0.007, 0.005), vec3(0.052, 0.030, 0.020), smoothstep(0.28, 0.74, grain));
+    albedo *= 1.0 - seam * 0.55;
+    rough = 0.58;
+  }
+
+  vec3 keyDir = normalize(mix(KEY_DIR, CABINET_KEY_DIR, cabinetFocus));
+  float rawVis = lit(world, n, keyDir);
+  float keyVis = mix(1.0, rawVis, smoothstep(0.35, 0.65, cabinetFocus));
+  float ndl = max(dot(n, keyDir), 0.0);
+  vec3 total = (albedo / PI) * KEY_COLOR * ndl * keyVis * mix(0.28, 0.42, cabinetFocus);
+  total += (albedo / PI) * FILL_COLOR * max(dot(n, FILL_DIR), 0.0) * mix(0.5, 1.0, cabinetFocus);
+
+  float sconceGain = mix(0.65, 1.25, cabinetFocus);
+  for (int si = 0; si < 4; si++) {
+    vec3 sp = vec3(SCONCE_X[si], SCONCE_Y, SCONCE_Z);
+    vec3 toS = sp - world;
+    float d2 = dot(toS, toS);
+    if (d2 > 800.0) continue;
+    vec3 sd = toS * inversesqrt(max(d2, 1e-4));
+    float sNdl = max(dot(n, sd), 0.0);
+    float atten = 1.0 / (10.0 + 0.12 * d2);
+    total += (albedo / PI) * SCONCE_COLOR * sNdl * atten * sconceGain;
+  }
+
+  vec3 amb = mix(vec3(0.06, 0.05, 0.04), vec3(0.11, 0.13, 0.16), n.y * 0.5 + 0.5);
+  total += albedo * amb * mix(0.55, 1.0, keyVis);
+  vec3 hKey = normalize(v + keyDir);
+  float spec = pow(max(dot(n, hKey), 0.0), mix(36.0, 6.0, rough)) * (1.0 - rough) * 0.15;
+  total += KEY_COLOR * spec * keyVis;
   color = vec4(display(total), 1.0);
 }`,
 };

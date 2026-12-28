@@ -1,8 +1,9 @@
+import { CABINET_SHIFT_Z, createCabinet } from './cabinet.js';
 import { loadEngine, OUTCOME_LOST, OUTCOME_PLAYING, OUTCOME_WON, STEP_SECONDS } from './engine.js';
 import { composeTrs, createFallbackTextures, loadGlb, quatAxisAngle, quatMul } from './glb.js';
 import { createRenderer } from './scene-renderer.js';
 
-const ASSETS = [
+const SCENE_ASSETS = [
   'models/environment-table.glb',
   'models/environment-tank.glb',
   'models/lamp.glb',
@@ -10,32 +11,32 @@ const ASSETS = [
   'models/props-spawner.glb',
   'models/props-vial.glb',
   'models/props-loupe.glb',
-  'models/cabinet.glb',
 ];
 
 const LONGEST_FRAME = 0.1;
 const MAX_DPR = 1.5;
-const HERO_FOCAL = 65.0;
 const HERO_SENSOR = 36.0;
-const HERO_SHIFT_Y = -0.2507;
 const HERO_ASPECT = 16 / 9;
-const HERO_TARGET = [0, 5.79, 0];
-const HERO_EYE = [0, 11.8, 48.95];
-const ORBIT_PIVOT = [-1.0, -1.2, 0.8];
-const CABINET_FOCAL = 62.0;
-const CABINET_EYE = [8.6, -0.42, 21.0];
-const CABINET_TARGET = [8.6, -0.42, -14.6];
-const CABINET_ORBIT_PIVOT = [8.6, -0.42, -15.5];
-const CABINET_FRONT_Z = -14.6;
-const CABINET_DRAWER_SLIDE = 2.8;
-const CABINET_COLS = 4;
-const CABINET_ROWS = 3;
-const CABINET_X0 = 1.11;
-const CABINET_X1 = 16.09;
-const CABINET_Y0 = -4.86;
-const CABINET_Y1 = 3.06;
-const DRAWER_NODES = ['DrawerBody', 'DrawerGlass', 'DrawerVialFill', 'DrawerBulb', 'DrawerPlaster'];
-const HERO_OCCLUDED_DRAWERS = new Set([5, 6, 7, 9, 10, 11]);
+
+const HERO_FOCAL = 80.0;
+const HERO_SHIFT_Y = -0.015;
+const HERO_EYE = [0, 5.2, 76.0];
+const HERO_TARGET = [0, 1.9, 0.0];
+const HERO_ZOOM_MIN = 0.52;
+const HERO_ZOOM_MAX = 1.15;
+
+const CABINET_FOCAL = 27.8;
+const CABINET_EYE_Z = -14.8;
+const CABINET_CENTER_Y = 1.9;
+const CABINET_FRONT_Z = -15.4 + CABINET_SHIFT_Z;
+const CABINET_BASE_DIST = CABINET_EYE_Z - CABINET_FRONT_Z;
+const CABINET_ZOOM_MIN = 0.24;
+const CABINET_ZOOM_MAX = 1.0;
+const CABINET_WALL_HALF_W = 20.6;
+const CABINET_WALL_HALF_H = 12.4;
+const TRANSITION_DURATION = 0.92;
+const CRANE_ARC_Y = 8.4;
+
 const CONSOLE_BUTTONS = ['ButtonPause', 'ButtonNuke', 'ButtonCabinet', 'ButtonFastForward', 'ButtonRestart', 'ButtonAudio'];
 const CONSOLE_PICKABLES = [
   'Ampoule1', 'Ampoule2', 'Ampoule3', 'Ampoule4', 'Ampoule5', 'Ampoule6', 'Ampoule7', 'Ampoule8',
@@ -67,12 +68,24 @@ const SPAWN_REST_Y = 1.6;
 const VIAL_REST_X = 5.82;
 const VIAL_REST_Y = -1.76;
 const PAN_LIMIT_X = 5.5;
-const PAN_SPEED_X = 9.0;
+const PAN_SPEED_X = 10.5;
+const CABINET_PAN_SPEED = 18.0;
 const NUKE_ARM_SECONDS = 0.65;
 const WIN_ADVANCE_SECONDS = 2.4;
 const LOSS_RETRY_SECONDS = 2.6;
 const READOUT_W = 256;
 const READOUT_H = 128;
+
+function clamp(v, lo, hi) { return v < lo ? lo : v > hi ? hi : v; }
+function lerp(a, b, t) { return a + (b - a) * t; }
+function smootherstep(t) {
+  const c = clamp(t, 0, 1);
+  return c * c * c * (c * (c * 6 - 15) + 10);
+}
+function damp(cur, target, rate, dt) {
+  const next = cur + (target - cur) * Math.min(1, dt * rate);
+  return Math.abs(next - target) < 0.0005 ? target : next;
+}
 
 function createReadoutDisplay(gl, partsList) {
   if (!partsList || partsList.length === 0) return { set() {} };
@@ -205,7 +218,7 @@ function lookAt(eye, target) {
   ]);
 }
 
-function perspective(aspect, shiftY, near, far, focal = HERO_FOCAL) {
+function perspective(aspect, shiftY, near, far, focal) {
   const baseX = focal / (HERO_SENSOR * 0.5);
   let sx = baseX;
   let sy = baseX * aspect;
@@ -241,8 +254,10 @@ function makeLampView(center, halfW, halfH, far, lightDir = [-21.5, 16.8, 20.0])
   return multiplyMat4(ortho(-halfW, halfW, -halfH, halfH, 2, far), lookAt(eye, center));
 }
 
-function isCabinetPart(name) {
-  return name.startsWith('Cabinet') || name.startsWith('Drawer');
+async function loadJson(url) {
+  const response = await fetch(url);
+  if (!response.ok) throw new Error(`Loading ${url} failed with status ${response.status}.`);
+  return response.json();
 }
 
 const canvas = document.getElementById('view');
@@ -255,21 +270,30 @@ try {
   const rawLevel = Number(params.get('level') ?? 1);
   const initialLevel = Number.isFinite(rawLevel) && rawLevel >= 1 ? Math.floor(rawLevel) - 1 : 0;
   const fallbacks = createFallbackTextures(gl);
-  const [loaded, engine] = await Promise.all([
-    Promise.all(ASSETS.map(url => loadGlb(gl, url, fallbacks))),
+  const [sceneLoaded, cabinetParts, drawerParts, cabinetLayout, engine] = await Promise.all([
+    Promise.all(SCENE_ASSETS.map(url => loadGlb(gl, url, fallbacks))),
+    loadGlb(gl, 'models/cabinet.glb', fallbacks),
+    loadGlb(gl, 'models/cabinet-drawer.glb', fallbacks),
+    loadJson('models/cabinet-layout.json'),
     loadEngine(gl, initialLevel),
   ]);
 
-  const parts = loaded.flat();
+  const cabinet = createCabinet(gl, cabinetLayout, drawerParts, cabinetParts, params.get('completed'));
+  cabinet.setActiveDrawer(engine.level + 1);
+  const openParam = Number(params.get('open') ?? 0);
+  if (Number.isFinite(openParam) && openParam >= 1 && openParam <= 120) {
+    cabinet.setDrawerOpen(Math.floor(openParam));
+  }
+
+  const parts = [...sceneLoaded.flat(), ...cabinetParts];
   const byName = new Map();
   for (const part of parts) {
     if (!byName.has(part.name)) byName.set(part.name, []);
     byName.get(part.name).push(part);
   }
-  const draw = createRenderer(gl, parts, engine.terrain, engine.droplets);
+  const draw = createRenderer(gl, parts, engine.terrain, engine.droplets, cabinet);
   const heroLampView = makeLampView([-1.5, -1.5, -3.5], 28, 20, 95);
-  const cabinetLampView = makeLampView([8.6, -0.9, -15.5], 14, 11, 70, [-4.2, 10.5, 9.5]);
-  const foregroundParts = parts.filter(part => !isCabinetPart(part.name));
+  const cabinetLampView = makeLampView([0.0, 1.5, CABINET_FRONT_Z - 1.5], 25, 16, 95, [-4.2, 10.5, 9.5]);
 
   function defaultSkillSlot() {
     for (let slot = 1; slot <= 8; slot++) {
@@ -338,24 +362,77 @@ try {
   };
 
   const initialCabinet = params.get('view') === 'cabinet';
-  const cabinetState = {
-    active: initialCabinet,
-    completed: new Set(),
-    openDrawer: engine.level + 1,
-    slides: new Float32Array(12),
-    glows: new Float32Array(12),
+  const cameraState = {
+    cabinetActive: initialCabinet,
+    transition: initialCabinet ? 1 : 0,
+    heroPanX: 0,
+    heroPanXTarget: 0,
+    heroZoom: 1,
+    heroZoomTarget: 1,
+    heroYaw: 0,
+    heroYawTarget: 0,
+    heroPitch: 0,
+    heroPitchTarget: 0,
+    cabPanX: 0,
+    cabPanXTarget: 0,
+    cabPanY: 0,
+    cabPanYTarget: 0,
+    cabZoom: 1,
+    cabZoomTarget: 1,
+    cabYaw: 0,
+    cabYawTarget: 0,
+    cabPitch: 0,
+    cabPitchTarget: 0,
+    focusedBay: 0,
+    shadowMode: initialCabinet ? 1 : 0,
   };
-  if (initialCabinet) cabinetState.slides[cabinetState.openDrawer - 1] = 1;
+
+  if (params.has('panX')) {
+    const px = Number(params.get('panX') ?? 0) || 0;
+    if (initialCabinet) {
+      cameraState.cabPanX = px;
+      cameraState.cabPanXTarget = px;
+    } else {
+      const clamped = clamp(px, -PAN_LIMIT_X, PAN_LIMIT_X);
+      cameraState.heroPanX = clamped;
+      cameraState.heroPanXTarget = clamped;
+    }
+  }
+  if (params.has('panY') && initialCabinet) {
+    const py = Number(params.get('panY') ?? 0) || 0;
+    cameraState.cabPanY = py;
+    cameraState.cabPanYTarget = py;
+  }
+  if (params.has('zoom')) {
+    const z = Number(params.get('zoom') ?? 1) || 1;
+    if (initialCabinet) {
+      const cz = clamp(z, CABINET_ZOOM_MIN, CABINET_ZOOM_MAX);
+      cameraState.cabZoom = cz;
+      cameraState.cabZoomTarget = cz;
+    } else {
+      const hz = clamp(z, HERO_ZOOM_MIN, HERO_ZOOM_MAX);
+      cameraState.heroZoom = hz;
+      cameraState.heroZoomTarget = hz;
+    }
+  }
+  if (params.has('bay') && initialCabinet) {
+    const bayId = Number(params.get('bay') ?? 0);
+    if (bayId >= 1 && bayId <= 4) {
+      const b = cabinet.bays[bayId - 1];
+      cameraState.focusedBay = bayId;
+      cameraState.cabZoom = 0.44;
+      cameraState.cabZoomTarget = 0.44;
+      cameraState.cabPanX = b.centerX;
+      cameraState.cabPanXTarget = b.centerX;
+      cameraState.cabPanY = 2.8;
+      cameraState.cabPanYTarget = 2.8;
+    }
+  }
 
   const slotLight = { position: new Float32Array([3.5, -4.75, 5.65]), color: new Float32Array([0, 0, 0]) };
-  const drawerLights = {
-    count: 0,
-    positions: new Float32Array(12 * 3),
-    colors: new Float32Array(12 * 3),
-  };
-
   const scratchT = [0, 0, 0];
   const scratchS = [1, 1, 1];
+  const scratchOffset = [0, 0, 0];
 
   function setNode(name, offset, rotLocal, scaleLocal) {
     const list = byName.get(name);
@@ -425,7 +502,7 @@ try {
       setNode('ExitVialFill', vialOffset, null, [1, vialFill, 1]);
       staticChanged = true;
     }
-    const hideDrop = cabinetState.active || cachedHasSpawning;
+    const hideDrop = cachedHasSpawning;
     if (hideDrop !== lastHideDrop) {
       lastHideDrop = hideDrop;
       const drops = byName.get('SpawnerDrop');
@@ -449,11 +526,8 @@ try {
     }
     const targetMountY = mountTargetFor(propState.loupePos[0], propState.loupePos[1]);
     const nextMountY = propState.mountY + (targetMountY - propState.mountY) * Math.min(1, dt * 12);
-    if (Math.abs(nextMountY - targetMountY) > 0.002) {
-      propState.mountY = nextMountY;
-    } else {
-      propState.mountY = targetMountY;
-    }
+    propState.mountY = Math.abs(nextMountY - targetMountY) > 0.002 ? nextMountY : targetMountY;
+
     const loupeMoved = !loupeInitialized
       || propState.loupePos[0] !== prevX
       || propState.loupePos[1] !== prevY
@@ -483,7 +557,7 @@ try {
     }
 
     let targetLens = 0;
-    if (!cabinetState.active && engine.outcome() === OUTCOME_PLAYING && consoleState.selected > 0) {
+    if (!cameraState.cabinetActive && cameraState.transition < 0.05 && engine.outcome() === OUTCOME_PLAYING && consoleState.selected > 0) {
       const hover = propState.playHover ?? (propState.loupeLocked ? propState.loupePos : null);
       if (hover) {
         const picked = engine.pickDroplet(consoleState.selected, hover[0], hover[1]);
@@ -512,12 +586,11 @@ try {
   const ampouleNames = Array.from({ length: 8 }, (_, i) => `Ampoule${i + 1}`);
   const ampouleInsertNames = Array.from({ length: 8 }, (_, i) => `AmpouleInsert${i + 1}`);
   const slotBulbLists = Array.from({ length: 8 }, (_, i) => byName.get(`SlotBulb${i + 1}`) ?? null);
-  const scratchOffset = [0, 0, 0];
 
   function buttonTarget(name) {
     if (name === 'ButtonPause') return consoleState.paused ? 1 : 0;
     if (name === 'ButtonNuke') return consoleState.nuked ? 1 : consoleState.nukeArmed > 0 ? 0.45 : 0;
-    if (name === 'ButtonCabinet') return cabinetState.active ? 1 : 0;
+    if (name === 'ButtonCabinet') return cameraState.cabinetActive ? 1 : 0;
     if (name === 'ButtonFastForward') return consoleState.fastForward ? 1 : 0;
     if (name === 'ButtonRestart') return consoleState.restartPulse > 0 ? 1 : 0;
     return consoleState.muted ? 1 : 0;
@@ -675,177 +748,7 @@ try {
     return { moving, readoutChanged };
   }
 
-  let cabinetInitialized = false;
-  let cabinetSettled = false;
-  let lastCabinetFocus = null;
-  let lastHeroCull = null;
-  let lastCompletedSize = -1;
-  const sconceBulbs = byName.get('CabinetSconceBulb') ?? null;
-  const drawerNodeNames = Array.from({ length: 12 }, (_, i) => DRAWER_NODES.map(prefix => `${prefix}${i + 1}`));
-  const drawerNodeLists = drawerNodeNames.map(names => names.map(name => byName.get(name) ?? null));
-  const drawerBulbLists = Array.from({ length: 12 }, (_, i) => byName.get(`DrawerBulb${i + 1}`) ?? null);
-  const cabinetStatus = { moving: false, shadowChanged: false };
-
-  function applyCabinet(dt) {
-    const focus = cabinetState.active;
-    const heroCull = !focus && !cameraState.custom && Math.abs(cameraState.panX) < 1.0;
-    const focusChanged = focus !== lastCabinetFocus;
-    const heroCullChanged = heroCull !== lastHeroCull;
-    const completedChanged = cabinetState.completed.size !== lastCompletedSize;
-    if (cabinetInitialized && cabinetSettled && !focus && !focusChanged && !heroCullChanged && !completedChanged) {
-      cabinetStatus.moving = false;
-      cabinetStatus.shadowChanged = false;
-      return cabinetStatus;
-    }
-
-    let moving = false;
-    let shadowChanged = focusChanged || heroCullChanged;
-    lastCabinetFocus = focus;
-    lastHeroCull = heroCull;
-    lastCompletedSize = cabinetState.completed.size;
-
-    if (!cabinetInitialized || focusChanged) {
-      engine.terrain.hidden = focus;
-      engine.droplets.hidden = focus;
-      for (let i = 0; i < foregroundParts.length; i++) foregroundParts[i].hidden = focus;
-      if (sconceBulbs) {
-        const s = focus ? 3.8 : 0.01;
-        for (const b of sconceBulbs) {
-          b.material.emissive[0] = s;
-          b.material.emissive[1] = s * 0.72;
-          b.material.emissive[2] = s * 0.36;
-        }
-      }
-    }
-
-    const slideBlend = Math.min(1, dt * 10);
-    const glowBlend = Math.min(1, dt * 8);
-    const visibilityDirty = !cabinetInitialized || focusChanged || heroCullChanged || completedChanged;
-    let lightsDirty = !cabinetInitialized || focusChanged;
-    let anyActiveDrawer = false;
-
-    for (let i = 0; i < 12; i++) {
-      const n = i + 1;
-      const done = cabinetState.completed.has(n);
-      const isOpen = focus && cabinetState.openDrawer === n;
-      const slideTarget = isOpen ? 1 : 0;
-      const prevSlide = cabinetState.slides[i];
-      let nextSlide = prevSlide;
-      if (prevSlide !== slideTarget) {
-        const cand = prevSlide + (slideTarget - prevSlide) * slideBlend;
-        if (Math.abs(cand - slideTarget) > 0.002) {
-          nextSlide = cand;
-          moving = true;
-        } else {
-          nextSlide = slideTarget;
-        }
-        cabinetState.slides[i] = nextSlide;
-      }
-      const slideChanged = nextSlide !== prevSlide;
-      if (slideChanged) {
-        shadowChanged = true;
-        lightsDirty = true;
-      }
-      if (nextSlide > 0) anyActiveDrawer = true;
-
-      const dz = nextSlide * CABINET_DRAWER_SLIDE;
-      if (!cabinetInitialized || slideChanged) {
-        let offset = null;
-        if (dz > 0.0005) {
-          scratchOffset[0] = 0;
-          scratchOffset[1] = 0;
-          scratchOffset[2] = dz;
-          offset = scratchOffset;
-        }
-        const names = drawerNodeNames[i];
-        for (let pIdx = 0; pIdx < names.length; pIdx++) {
-          setNode(names[pIdx], offset, null, null);
-        }
-      }
-      if (visibilityDirty) {
-        const occluded = heroCull && HERO_OCCLUDED_DRAWERS.has(n);
-        const lists = drawerNodeLists[i];
-        for (let pIdx = 0; pIdx < DRAWER_NODES.length; pIdx++) {
-          const list = lists[pIdx];
-          if (!list) continue;
-          const prefix = DRAWER_NODES[pIdx];
-          const hide = occluded
-            || (prefix === 'DrawerVialFill' && !done)
-            || (prefix === 'DrawerBulb' && heroCull);
-          for (const p of list) p.hidden = hide;
-        }
-      }
-
-      const glowTarget = focus && (done || isOpen) ? (isOpen ? 1.15 : 0.9) : 0;
-      const prevGlow = cabinetState.glows[i];
-      let nextGlow = prevGlow;
-      if (prevGlow !== glowTarget) {
-        const cand = prevGlow + (glowTarget - prevGlow) * glowBlend;
-        if (Math.abs(cand - glowTarget) > 0.002) {
-          nextGlow = cand;
-          moving = true;
-        } else {
-          nextGlow = glowTarget;
-        }
-        cabinetState.glows[i] = nextGlow;
-      }
-      if (nextGlow > 0) anyActiveDrawer = true;
-      if (!cabinetInitialized || nextGlow !== prevGlow) {
-        lightsDirty = true;
-        const bulbs = drawerBulbLists[i];
-        if (bulbs) {
-          const strength = 0.004 + nextGlow * 8.5;
-          for (const b of bulbs) {
-            b.material.emissive[0] = strength;
-            b.material.emissive[1] = strength * 0.68;
-            b.material.emissive[2] = strength * 0.28;
-          }
-        }
-      }
-    }
-
-    if (lightsDirty) {
-      let lightCount = 0;
-      for (let i = 0; i < 12; i++) {
-        const g = cabinetState.glows[i];
-        const bulbs = drawerBulbLists[i];
-        if (bulbs && g > 0.01) {
-          const b0 = bulbs[0];
-          const dz = cabinetState.slides[i] * CABINET_DRAWER_SLIDE;
-          const k = lightCount * 3;
-          drawerLights.positions[k] = b0.restTranslation[0];
-          drawerLights.positions[k + 1] = b0.restTranslation[1] - 0.19;
-          drawerLights.positions[k + 2] = b0.restTranslation[2] + dz;
-          drawerLights.colors[k] = g * 3.8;
-          drawerLights.colors[k + 1] = g * 1.65;
-          drawerLights.colors[k + 2] = g * 0.42;
-          lightCount++;
-        }
-      }
-      drawerLights.count = lightCount;
-    }
-
-    cabinetInitialized = true;
-    cabinetSettled = !focus && !moving && !anyActiveDrawer;
-    cabinetStatus.moving = moving;
-    cabinetStatus.shadowChanged = shadowChanged;
-    return cabinetStatus;
-  }
-
-  const cameraState = { yaw: 0, pitch: 0.122, zoom: 1, panX: 0, panY: 0, custom: false };
-  if (params.has('yaw') || params.has('pitch') || params.has('zoom') || params.has('panY')) {
-    cameraState.custom = true;
-    cameraState.yaw = Number(params.get('yaw') ?? 0) || 0;
-    cameraState.pitch = Number(params.get('pitch') ?? 0.122) || 0.122;
-    cameraState.zoom = Number(params.get('zoom') ?? 1) || 1;
-    cameraState.panX = Number(params.get('panX') ?? 0) || 0;
-    cameraState.panY = Number(params.get('panY') ?? 0) || 0;
-  } else if (params.has('panX')) {
-    const px = Number(params.get('panX') ?? 0) || 0;
-    cameraState.panX = Math.max(-PAN_LIMIT_X, Math.min(PAN_LIMIT_X, px));
-  }
-
-  const panKeys = { left: false, right: false };
+  const moveKeys = { left: false, right: false, up: false, down: false };
   let dragging = null;
   let dirty = true;
   let lastOutcome = OUTCOME_PLAYING;
@@ -862,22 +765,72 @@ try {
   lastOutcome = engine.outcome();
   applyConsole(1);
   applyProps(1, true);
-  applyCabinet(1);
+  cabinet.update(1, cameraState.transition);
+
+  function clampCabinetPanTargets() {
+    const z = cameraState.cabZoomTarget;
+    const maxPanX = Math.max(0, CABINET_WALL_HALF_W * (1 - z * 0.88));
+    const maxPanY = Math.max(0, CABINET_WALL_HALF_H * (1 - z * 0.88));
+    cameraState.cabPanXTarget = clamp(cameraState.cabPanXTarget, -maxPanX, maxPanX);
+    cameraState.cabPanYTarget = clamp(cameraState.cabPanYTarget, -maxPanY, maxPanY);
+  }
 
   function resetCamera() {
-    Object.assign(cameraState, { yaw: 0, pitch: 0.122, zoom: 1, panX: 0, panY: 0, custom: false });
-    propState.loupeLocked = false;
-    propState.loupeTarget = LOUPE_HERO.slice();
+    if (cameraState.cabinetActive) {
+      cameraState.focusedBay = 0;
+      cameraState.cabZoomTarget = 1;
+      cameraState.cabPanXTarget = 0;
+      cameraState.cabPanYTarget = 0;
+      cameraState.cabYawTarget = 0;
+      cameraState.cabPitchTarget = 0;
+    } else {
+      cameraState.heroPanXTarget = 0;
+      cameraState.heroZoomTarget = 1;
+      cameraState.heroYawTarget = 0;
+      cameraState.heroPitchTarget = 0;
+      propState.loupeLocked = false;
+      propState.loupeTarget = LOUPE_HERO.slice();
+    }
+    dirty = true;
+  }
+
+  function focusBay(bayId) {
+    if (!cameraState.cabinetActive) return;
+    if (cameraState.focusedBay === bayId && cameraState.cabZoomTarget < 0.7) {
+      resetCamera();
+      return;
+    }
+    const bay = cabinet.bays[bayId - 1];
+    if (!bay) return;
+    cameraState.focusedBay = bayId;
+    cameraState.cabZoomTarget = 0.44;
+    cameraState.cabPanXTarget = bay.centerX;
+    cameraState.cabPanYTarget = 2.8;
+    cameraState.cabYawTarget = 0;
+    cameraState.cabPitchTarget = 0;
+    clampCabinetPanTargets();
     dirty = true;
   }
 
   function setCabinetView(active) {
-    if (cabinetState.active === active) return;
-    cabinetState.active = active;
-    if (active) cabinetState.openDrawer = engine.level + 1;
+    if (cameraState.cabinetActive === active) return;
+    cameraState.cabinetActive = active;
+    if (active) {
+      cabinet.setDrawerOpen(cabinet.activeDrawer);
+      cameraState.focusedBay = 0;
+      cameraState.cabZoomTarget = 1;
+      cameraState.cabPanXTarget = 0;
+      cameraState.cabPanYTarget = 0;
+      cameraState.cabYawTarget = 0;
+      cameraState.cabPitchTarget = 0;
+      propState.playHover = null;
+      propState.loupeTarget = LOUPE_HERO.slice();
+    } else {
+      cabinet.setHover(null, false);
+      cameraState.heroYawTarget = 0;
+      cameraState.heroPitchTarget = 0;
+    }
     propsDirty = true;
-    Object.assign(cameraState, { yaw: 0, pitch: 0, zoom: 1, panX: 0, panY: 0, custom: false });
-    draw.invalidateStaticShadows();
     dirty = true;
   }
 
@@ -896,14 +849,15 @@ try {
 
   function advanceAfterEnd() {
     if (lastOutcome === OUTCOME_WON) {
+      const nextDrawer = Math.min(120, cabinet.activeDrawer + 1);
       if (engine.level + 1 < engine.levelCount) {
-        resetGame(engine.level + 1);
+        resetGame(engine.level + 1, nextDrawer);
       } else {
-        cabinetState.openDrawer = engine.level + 1;
+        cabinet.setDrawerOpen(cabinet.activeDrawer);
         setCabinetView(true);
       }
     } else if (lastOutcome === OUTCOME_LOST) {
-      resetGame(engine.level);
+      resetGame(engine.level, cabinet.activeDrawer);
     }
   }
 
@@ -923,11 +877,12 @@ try {
     const dz = p1[2] - p0[2];
     if (Math.abs(dz) < 1e-6) return null;
     const t = (planeZ - p0[2]) / dz;
+    if (t < 0 || t > 1) return null;
     return [p0[0] + (p1[0] - p0[0]) * t, p0[1] + (p1[1] - p0[1]) * t];
   }
 
   function tankHitAt(clientX, clientY) {
-    if (cabinetState.active) return null;
+    if (cameraState.cabinetActive || cameraState.transition > 0.1) return null;
     const ray = pointerRay(clientX, clientY);
     if (!ray) return null;
     const hit = hitPlaneZ(ray, PLAY_PLANE_Z);
@@ -938,7 +893,7 @@ try {
   }
 
   function aimLoupeFromPointer(clientX, clientY) {
-    if (cabinetState.active) return;
+    if (cameraState.cabinetActive || cameraState.transition > 0.1) return;
     propState.playHover = tankHitAt(clientX, clientY);
     const ray = pointerRay(clientX, clientY);
     if (!ray) return;
@@ -946,8 +901,8 @@ try {
     if (!hit) return;
     const [wx, wy] = hit;
     if (Math.abs(wx) <= 8.65 && Math.abs(wy) <= 3.35) {
-      propState.loupeTarget[0] = Math.max(LOUPE_MIN_X, Math.min(LOUPE_MAX_X, wx));
-      propState.loupeTarget[1] = Math.max(LOUPE_MIN_Y, Math.min(LOUPE_MAX_Y, wy));
+      propState.loupeTarget[0] = clamp(wx, LOUPE_MIN_X, LOUPE_MAX_X);
+      propState.loupeTarget[1] = clamp(wy, LOUPE_MIN_Y, LOUPE_MAX_Y);
       dirty = true;
     }
   }
@@ -959,8 +914,9 @@ try {
     dirty = true;
   }
 
-  function resetGame(level = engine.level) {
+  function resetGame(level = engine.level, drawerIndex = null) {
     engine.reset(level);
+    cabinet.setActiveDrawer(drawerIndex ?? (engine.level + 1));
     consoleState.minRate = engine.minRate();
     consoleState.rate = engine.releaseRate();
     consoleState.selected = defaultSkillSlot();
@@ -1025,24 +981,26 @@ try {
   function handleSceneClick(clientX, clientY) {
     const ray = pointerRay(clientX, clientY);
     if (!ray) return;
-    if (cabinetState.active) {
-      const hit = hitPlaneZ(ray, CABINET_FRONT_Z);
-      if (!hit) return;
-      const [wx, wy] = hit;
-      if (wx < CABINET_X0 || wx > CABINET_X1 || wy < CABINET_Y0 || wy > CABINET_Y1) return;
-      const col = Math.min(CABINET_COLS - 1, Math.floor(((wx - CABINET_X0) / (CABINET_X1 - CABINET_X0)) * CABINET_COLS));
-      const row = Math.min(CABINET_ROWS - 1, Math.floor(((CABINET_Y1 - wy) / (CABINET_Y1 - CABINET_Y0)) * CABINET_ROWS));
-      const drawer = row * CABINET_COLS + col + 1;
+
+    if (cameraState.cabinetActive) {
+      const bayId = cabinet.pickBay(ray);
+      if (bayId > 0) {
+        focusBay(bayId);
+        return;
+      }
+      const drawer = cabinet.pickDrawer(ray);
+      if (drawer <= 0) return;
       const targetLevel = (drawer - 1) % engine.levelCount;
-      if (cabinetState.openDrawer === drawer) {
-        resetGame(targetLevel);
+      if (cabinet.openDrawer === drawer) {
+        resetGame(targetLevel, drawer);
         setCabinetView(false);
       } else {
-        cabinetState.openDrawer = drawer;
-        resetGame(targetLevel);
+        cabinet.setDrawerOpen(drawer);
+        resetGame(targetLevel, drawer);
       }
       return;
     }
+
     const picked = pickConsole(ray);
     if (picked !== 'ButtonNuke' && consoleState.nukeArmed > 0) {
       consoleState.nukeArmed = 0;
@@ -1066,13 +1024,14 @@ try {
         consoleState.fastForward = !consoleState.fastForward;
         dirty = true;
       } else if (picked === 'ButtonRestart') {
-        resetGame(engine.level);
+        resetGame(engine.level, cabinet.activeDrawer);
       } else if (picked === 'ButtonAudio') {
         consoleState.muted = !consoleState.muted;
         dirty = true;
       }
       return;
     }
+
     const tankHit = tankHitAt(clientX, clientY);
     if (tankHit) {
       if (lastOutcome !== OUTCOME_PLAYING) {
@@ -1090,22 +1049,17 @@ try {
       }
       return;
     }
-    const cabHit = hitPlaneZ(ray, CABINET_FRONT_Z);
-    if (cabHit && cabHit[0] >= 0.35 && cabHit[0] <= 16.85 && cabHit[1] >= -5.45 && cabHit[1] <= 4.1) {
+
+    if (cabinet.hitCabinetBounds(ray)) {
+      const drawer = cabinet.pickDrawer(ray);
+      if (drawer > 0) cabinet.setDrawerOpen(drawer);
       setCabinetView(true);
     }
   }
 
   canvas.addEventListener('pointerdown', e => {
     canvas.setPointerCapture(e.pointerId);
-    let mode;
-    if (cabinetState.active) {
-      mode = (e.button === 2 || e.button === 1 || e.shiftKey) ? 'pan' : 'orbit';
-    } else if (e.shiftKey) {
-      mode = 'orbit';
-    } else {
-      mode = 'panX';
-    }
+    const orbitMode = e.shiftKey || e.button === 1;
     dragging = {
       id: e.pointerId,
       startX: e.clientX,
@@ -1113,41 +1067,53 @@ try {
       x: e.clientX,
       y: e.clientY,
       moved: false,
-      mode,
+      mode: orbitMode ? 'orbit' : 'pan',
     };
   });
 
   canvas.addEventListener('pointermove', e => {
-    if (!propState.loupeLocked && !dragging) aimLoupeFromPointer(e.clientX, e.clientY);
-    if (!dragging || e.pointerId !== dragging.id) return;
+    if (!dragging) {
+      if (cameraState.cabinetActive && cameraState.transition > 0.65) {
+        const ray = pointerRay(e.clientX, e.clientY);
+        if (cabinet.setHover(ray, true)) dirty = true;
+      } else if (!propState.loupeLocked) {
+        aimLoupeFromPointer(e.clientX, e.clientY);
+      }
+      return;
+    }
+    if (e.pointerId !== dragging.id) return;
     const dx = e.clientX - dragging.x;
     const dy = e.clientY - dragging.y;
     if (!dragging.moved && Math.hypot(e.clientX - dragging.startX, e.clientY - dragging.startY) < 5) return;
     dragging.moved = true;
     dragging.x = e.clientX;
     dragging.y = e.clientY;
-    if (dragging.mode === 'panX' && !cameraState.custom) {
-      cameraState.panX = Math.max(-PAN_LIMIT_X, Math.min(PAN_LIMIT_X, cameraState.panX - dx * 0.024));
-      dirty = true;
-      return;
-    }
-    if (!cameraState.custom) {
-      cameraState.custom = true;
-      cameraState.pitch = cabinetState.active ? 0 : 0.122;
-    }
-    if (dragging.mode === 'orbit') {
-      cameraState.yaw -= dx * 0.006;
-      cameraState.pitch = Math.max(-0.35, Math.min(1.15, cameraState.pitch + dy * 0.006));
+
+    if (cameraState.cabinetActive) {
+      if (dragging.mode === 'orbit') {
+        cameraState.cabYawTarget = clamp(cameraState.cabYawTarget - dx * 0.0045, -0.45, 0.45);
+        cameraState.cabPitchTarget = clamp(cameraState.cabPitchTarget + dy * 0.0045, -0.32, 0.32);
+      } else {
+        const scale = 0.042 * cameraState.cabZoomTarget;
+        cameraState.cabPanXTarget -= dx * scale;
+        cameraState.cabPanYTarget += dy * scale;
+        cameraState.focusedBay = 0;
+        clampCabinetPanTargets();
+      }
+    } else if (dragging.mode === 'orbit') {
+      cameraState.heroYawTarget = clamp(cameraState.heroYawTarget - dx * 0.005, -0.55, 0.55);
+      cameraState.heroPitchTarget = clamp(cameraState.heroPitchTarget + dy * 0.005, -0.25, 0.45);
     } else {
-      cameraState.panX -= dx * 0.03 * cameraState.zoom;
-      if (dragging.mode === 'pan') cameraState.panY += dy * 0.03 * cameraState.zoom;
+      cameraState.heroPanXTarget = clamp(cameraState.heroPanXTarget - dx * 0.022 * cameraState.heroZoomTarget, -PAN_LIMIT_X, PAN_LIMIT_X);
     }
     dirty = true;
   });
 
   canvas.addEventListener('pointerleave', () => {
     propState.playHover = null;
-    if (!propState.loupeLocked && !dragging) {
+    if (cameraState.cabinetActive) {
+      if (cabinet.setHover(null, false)) dirty = true;
+    } else if (!propState.loupeLocked && !dragging) {
       propState.loupeTarget = LOUPE_HERO.slice();
       dirty = true;
     }
@@ -1162,42 +1128,75 @@ try {
 
   canvas.addEventListener('pointercancel', e => { if (dragging?.id === e.pointerId) dragging = null; });
   canvas.addEventListener('contextmenu', e => e.preventDefault());
+
   canvas.addEventListener('wheel', e => {
     e.preventDefault();
-    if (!cameraState.custom) {
-      cameraState.custom = true;
-      cameraState.pitch = cabinetState.active ? 0 : 0.122;
+    const factor = Math.exp(e.deltaY * 0.0011);
+    if (cameraState.cabinetActive) {
+      const prevZoom = cameraState.cabZoomTarget;
+      const nextZoom = clamp(prevZoom * factor, CABINET_ZOOM_MIN, CABINET_ZOOM_MAX);
+      if (nextZoom !== prevZoom) {
+        const ray = pointerRay(e.clientX, e.clientY);
+        const hit = ray ? hitPlaneZ(ray, CABINET_FRONT_Z) : null;
+        if (hit && nextZoom < prevZoom) {
+          const pull = 1 - nextZoom / prevZoom;
+          cameraState.cabPanXTarget = lerp(cameraState.cabPanXTarget, hit[0], pull * 0.85);
+          cameraState.cabPanYTarget = lerp(cameraState.cabPanYTarget, hit[1] - CABINET_CENTER_Y, pull * 0.85);
+        }
+        cameraState.cabZoomTarget = nextZoom;
+        cameraState.focusedBay = 0;
+        clampCabinetPanTargets();
+        dirty = true;
+      }
+    } else {
+      const nextZoom = clamp(cameraState.heroZoomTarget * factor, HERO_ZOOM_MIN, HERO_ZOOM_MAX);
+      if (nextZoom !== cameraState.heroZoomTarget) {
+        cameraState.heroZoomTarget = nextZoom;
+        dirty = true;
+      }
     }
-    cameraState.zoom = Math.max(0.22, Math.min(2.2, cameraState.zoom * Math.exp(e.deltaY * 0.0012)));
-    dirty = true;
   }, { passive: false });
+
   canvas.addEventListener('dblclick', resetCamera);
 
   window.addEventListener('keydown', e => {
-    if (e.key === 'ArrowLeft' || e.key === 'a' || e.key === 'A') {
-      panKeys.left = true;
-      return;
-    }
-    if (e.key === 'ArrowRight' || e.key === 'd' || e.key === 'D') {
-      panKeys.right = true;
-      return;
-    }
+    if (e.key === 'ArrowLeft' || e.key === 'a' || e.key === 'A') { moveKeys.left = true; return; }
+    if (e.key === 'ArrowRight' || e.key === 'd' || e.key === 'D') { moveKeys.right = true; return; }
+    if (e.key === 'ArrowUp' || e.key === 'w' || e.key === 'W') { moveKeys.up = true; return; }
+    if (e.key === 'ArrowDown' || e.key === 's' || e.key === 'S') { moveKeys.down = true; return; }
+
     if (e.key === 'r' || e.key === 'R') resetCamera();
-    else if (e.key === 'c' || e.key === 'C') setCabinetView(!cabinetState.active);
-    else if (e.key === 'Escape' && cabinetState.active) setCabinetView(false);
-    else if (e.key === 'Enter' && cabinetState.active) setCabinetView(false);
-    else if (e.key === 'Enter' && lastOutcome !== OUTCOME_PLAYING) advanceAfterEnd();
-    else if (e.key >= '1' && e.key <= '8') {
+    else if (e.key === 'c' || e.key === 'C' || e.key === 'Tab') {
+      e.preventDefault();
+      setCabinetView(!cameraState.cabinetActive);
+    } else if (e.key === 'Escape' && cameraState.cabinetActive) {
+      if (cameraState.cabZoomTarget < 0.92 || Math.abs(cameraState.cabYawTarget) > 0.02) {
+        resetCamera();
+      } else {
+        setCabinetView(false);
+      }
+    } else if (e.key === 'Enter' && cameraState.cabinetActive) {
+      setCabinetView(false);
+    } else if (e.key === 'Enter' && lastOutcome !== OUTCOME_PLAYING) {
+      advanceAfterEnd();
+    } else if (cameraState.cabinetActive && e.key >= '1' && e.key <= '4') {
+      focusBay(Number(e.key));
+    } else if (!cameraState.cabinetActive && e.key >= '1' && e.key <= '8') {
       selectSkill(Number(e.key));
     } else if (e.key === '-' || e.key === '_') {
       stepRate(-5);
     } else if (e.key === '=' || e.key === '+') {
       stepRate(5);
     } else if (e.key === '[') {
-      resetGame(engine.level - 1);
+      const prev = ((cabinet.activeDrawer - 2 + 120) % 120) + 1;
+      resetGame((prev - 1) % engine.levelCount, prev);
+      if (cameraState.cabinetActive) cabinet.setDrawerOpen(prev);
     } else if (e.key === ']') {
-      resetGame(engine.level + 1);
+      const next = (cabinet.activeDrawer % 120) + 1;
+      resetGame((next - 1) % engine.levelCount, next);
+      if (cameraState.cabinetActive) cabinet.setDrawerOpen(next);
     } else if (e.key === 'p' || e.key === 'P' || e.key === ' ') {
+      if (cameraState.cabinetActive) return;
       if (lastOutcome !== OUTCOME_PLAYING) {
         advanceAfterEnd();
       } else {
@@ -1205,7 +1204,7 @@ try {
         dirty = true;
       }
     } else if (e.key === 'n' || e.key === 'N') {
-      triggerNuke();
+      if (!cameraState.cabinetActive) triggerNuke();
     } else if (e.key === 'f' || e.key === 'F') {
       consoleState.fastForward = !consoleState.fastForward;
       dirty = true;
@@ -1213,89 +1212,167 @@ try {
       consoleState.muted = !consoleState.muted;
       dirty = true;
     } else if (e.key === 'Backspace') {
-      resetGame(engine.level);
+      resetGame(engine.level, cabinet.activeDrawer);
     } else if (e.key === 'l' || e.key === 'L') {
       propState.loupeLocked = !propState.loupeLocked;
       dirty = true;
     }
   });
+
   window.addEventListener('keyup', e => {
-    if (e.key === 'ArrowLeft' || e.key === 'a' || e.key === 'A') panKeys.left = false;
-    else if (e.key === 'ArrowRight' || e.key === 'd' || e.key === 'D') panKeys.right = false;
+    if (e.key === 'ArrowLeft' || e.key === 'a' || e.key === 'A') moveKeys.left = false;
+    else if (e.key === 'ArrowRight' || e.key === 'd' || e.key === 'D') moveKeys.right = false;
+    else if (e.key === 'ArrowUp' || e.key === 'w' || e.key === 'W') moveKeys.up = false;
+    else if (e.key === 'ArrowDown' || e.key === 's' || e.key === 'S') moveKeys.down = false;
   });
   window.addEventListener('blur', () => {
-    panKeys.left = false;
-    panKeys.right = false;
+    moveKeys.left = false;
+    moveKeys.right = false;
+    moveKeys.up = false;
+    moveKeys.down = false;
   });
   window.addEventListener('resize', () => { dirty = true; });
 
-  let cachedCamera = null;
-  let cachedCamAspect = NaN;
-  let cachedCamCabinet = null;
-  let cachedCamCustom = null;
-  let cachedCamYaw = NaN;
-  let cachedCamPitch = NaN;
-  let cachedCamZoom = NaN;
-  let cachedCamPanX = NaN;
-  let cachedCamPanY = NaN;
+  function computeHeroPose() {
+    const baseTarget = [HERO_TARGET[0] + cameraState.heroPanX, HERO_TARGET[1], HERO_TARGET[2]];
+    const baseVec = sub(HERO_EYE, HERO_TARGET);
+    const baseDist = Math.hypot(baseVec[0], baseVec[1], baseVec[2]);
+    const basePitch = Math.asin(baseVec[1] / baseDist);
+    const dist = baseDist * cameraState.heroZoom;
+    const pitch = clamp(basePitch + cameraState.heroPitch, -0.22, 0.72);
+    const yaw = cameraState.heroYaw;
+    const cp = Math.cos(pitch);
+    const eye = [
+      baseTarget[0] + dist * cp * Math.sin(yaw),
+      baseTarget[1] + dist * Math.sin(pitch),
+      baseTarget[2] + dist * cp * Math.cos(yaw),
+    ];
+    return { eye, target: baseTarget, focal: HERO_FOCAL, shiftY: HERO_SHIFT_Y };
+  }
+
+  function computeCabinetPose() {
+    const target = [cameraState.cabPanX, CABINET_CENTER_Y + cameraState.cabPanY, CABINET_FRONT_Z];
+    const dist = CABINET_BASE_DIST * cameraState.cabZoom;
+    const cp = Math.cos(cameraState.cabPitch);
+    const eye = [
+      target[0] + dist * cp * Math.sin(cameraState.cabYaw),
+      target[1] + dist * Math.sin(cameraState.cabPitch),
+      target[2] + dist * cp * Math.cos(cameraState.cabYaw),
+    ];
+    return { eye, target, focal: CABINET_FOCAL, shiftY: 0 };
+  }
 
   function computeCamera(aspect) {
-    if (
-      cachedCamera
-      && aspect === cachedCamAspect
-      && cabinetState.active === cachedCamCabinet
-      && cameraState.custom === cachedCamCustom
-      && cameraState.panX === cachedCamPanX
-      && (!cameraState.custom || (
-        cameraState.yaw === cachedCamYaw
-        && cameraState.pitch === cachedCamPitch
-        && cameraState.zoom === cachedCamZoom
-        && cameraState.panY === cachedCamPanY
-      ))
-    ) {
-      return cachedCamera;
-    }
-    cachedCamAspect = aspect;
-    cachedCamCabinet = cabinetState.active;
-    cachedCamCustom = cameraState.custom;
-    cachedCamYaw = cameraState.yaw;
-    cachedCamPitch = cameraState.pitch;
-    cachedCamZoom = cameraState.zoom;
-    cachedCamPanX = cameraState.panX;
-    cachedCamPanY = cameraState.panY;
-
-    const lampView = cabinetState.active ? cabinetLampView : heroLampView;
-    if (!cameraState.custom) {
-      if (cabinetState.active) {
-        const proj = perspective(aspect, 0, 1.0, 220.0, CABINET_FOCAL);
-        const view = lookAt(CABINET_EYE, CABINET_TARGET);
-        cachedCamera = { viewProj: multiplyMat4(proj, view), lampView, position: new Float32Array(CABINET_EYE), forward: norm(sub(CABINET_TARGET, CABINET_EYE)) };
-        return cachedCamera;
-      }
-      const eye = [HERO_EYE[0] + cameraState.panX, HERO_EYE[1], HERO_EYE[2]];
-      const target = [HERO_TARGET[0] + cameraState.panX, HERO_TARGET[1], HERO_TARGET[2]];
-      const proj = perspective(aspect, HERO_SHIFT_Y, 1.0, 220.0, HERO_FOCAL);
-      const view = lookAt(eye, target);
-      cachedCamera = { viewProj: multiplyMat4(proj, view), lampView, position: new Float32Array(eye), forward: norm(sub(target, eye)) };
-      return cachedCamera;
-    }
-    const baseDist = cabinetState.active ? 36.5 : 49.3;
-    const pivot = cabinetState.active ? CABINET_ORBIT_PIVOT : ORBIT_PIVOT;
-    const dist = baseDist * cameraState.zoom;
-    const target = [pivot[0] + cameraState.panX, pivot[1] + cameraState.panY, pivot[2]];
-    const cp = Math.cos(cameraState.pitch);
+    const s = smootherstep(cameraState.transition);
+    const hero = computeHeroPose();
+    const cab = computeCabinetPose();
+    const arcY = Math.sin(s * Math.PI) * CRANE_ARC_Y;
     const eye = [
-      target[0] + dist * cp * Math.sin(cameraState.yaw),
-      target[1] + dist * Math.sin(cameraState.pitch),
-      target[2] + dist * cp * Math.cos(cameraState.yaw),
+      lerp(hero.eye[0], cab.eye[0], s),
+      lerp(hero.eye[1], cab.eye[1], s) + arcY,
+      lerp(hero.eye[2], cab.eye[2], s),
     ];
-    const proj = perspective(aspect, 0, 1.0, 220.0, cabinetState.active ? CABINET_FOCAL : HERO_FOCAL);
+    const target = [
+      lerp(hero.target[0], cab.target[0], s),
+      lerp(hero.target[1], cab.target[1], s),
+      lerp(hero.target[2], cab.target[2], s),
+    ];
+    const focal = lerp(hero.focal, cab.focal, s);
+    const shiftY = lerp(hero.shiftY, cab.shiftY, s);
+    const proj = perspective(aspect, shiftY, 1.0, 260.0, focal);
     const view = lookAt(eye, target);
-    cachedCamera = { viewProj: multiplyMat4(proj, view), lampView, position: new Float32Array(eye), forward: norm(sub(target, eye)) };
-    return cachedCamera;
+    const lampView = cameraState.shadowMode === 1 ? cabinetLampView : heroLampView;
+    return {
+      viewProj: multiplyMat4(proj, view),
+      lampView,
+      position: new Float32Array(eye),
+      forward: norm(sub(target, eye)),
+    };
+  }
+
+  function stepCamera(dt) {
+    let moved = false;
+
+    const transTarget = cameraState.cabinetActive ? 1 : 0;
+    if (cameraState.transition !== transTarget) {
+      const step = dt / TRANSITION_DURATION;
+      if (cameraState.transition < transTarget) {
+        cameraState.transition = Math.min(transTarget, cameraState.transition + step);
+      } else {
+        cameraState.transition = Math.max(transTarget, cameraState.transition - step);
+      }
+      moved = true;
+    }
+
+    const nextShadowMode = cameraState.transition >= 0.5 ? 1 : 0;
+    if (nextShadowMode !== cameraState.shadowMode) {
+      cameraState.shadowMode = nextShadowMode;
+      draw.invalidateStaticShadows();
+      moved = true;
+    }
+
+    const panXDir = (moveKeys.right ? 1 : 0) - (moveKeys.left ? 1 : 0);
+    const panYDir = (moveKeys.up ? 1 : 0) - (moveKeys.down ? 1 : 0);
+    if (cameraState.cabinetActive) {
+      if (panXDir !== 0 || panYDir !== 0) {
+        const speed = CABINET_PAN_SPEED * Math.max(0.35, cameraState.cabZoomTarget) * dt;
+        cameraState.cabPanXTarget += panXDir * speed;
+        cameraState.cabPanYTarget += panYDir * speed;
+        cameraState.focusedBay = 0;
+        clampCabinetPanTargets();
+      }
+    } else if (panXDir !== 0) {
+      cameraState.heroPanXTarget = clamp(cameraState.heroPanXTarget + panXDir * PAN_SPEED_X * dt, -PAN_LIMIT_X, PAN_LIMIT_X);
+    }
+
+    const fields = [
+      ['heroPanX', 'heroPanXTarget', 12],
+      ['heroZoom', 'heroZoomTarget', 11],
+      ['heroYaw', 'heroYawTarget', 12],
+      ['heroPitch', 'heroPitchTarget', 12],
+      ['cabPanX', 'cabPanXTarget', 11],
+      ['cabPanY', 'cabPanYTarget', 11],
+      ['cabZoom', 'cabZoomTarget', 10],
+      ['cabYaw', 'cabYawTarget', 12],
+      ['cabPitch', 'cabPitchTarget', 12],
+    ];
+    for (let i = 0; i < fields.length; i++) {
+      const [curKey, tgtKey, rate] = fields[i];
+      const prev = cameraState[curKey];
+      const next = damp(prev, cameraState[tgtKey], rate, dt);
+      if (next !== prev) {
+        cameraState[curKey] = next;
+        moved = true;
+      }
+    }
+    return moved;
   }
 
   let last = performance.now();
+  let frameCount = 0;
+
+  window.__droplets = {
+    get state() {
+      return {
+        cabinetActive: cameraState.cabinetActive,
+        transition: cameraState.transition,
+        activeDrawer: cabinet.activeDrawer,
+        openDrawer: cabinet.openDrawer,
+        hoveredDrawer: cabinet.hoveredDrawer,
+        ladderX: cabinet.ladderX,
+        completedCount: cabinet.completedCount,
+        cabZoom: cameraState.cabZoom,
+        cabPanX: cameraState.cabPanX,
+        cabPanY: cameraState.cabPanY,
+        frameCount,
+      };
+    },
+    setCabinetView,
+    focusBay,
+    resetCamera,
+    openDrawer(n) { cabinet.setDrawerOpen(n); dirty = true; },
+    markCompleted(n, r) { cabinet.markCompleted(n, r); dirty = true; },
+  };
 
   function frame(now) {
     const dt = Math.min(LONGEST_FRAME, Math.max(0.001, (now - last) / 1000));
@@ -1309,21 +1386,13 @@ try {
       dirty = true;
     }
 
-    if (!cabinetState.active) {
-      const panDir = (panKeys.right ? 1 : 0) - (panKeys.left ? 1 : 0);
-      if (panDir !== 0) {
-        const nextPan = Math.max(-PAN_LIMIT_X, Math.min(PAN_LIMIT_X, cameraState.panX + panDir * PAN_SPEED_X * dt));
-        if (nextPan !== cameraState.panX) {
-          cameraState.panX = nextPan;
-          dirty = true;
-        }
-      }
-    }
+    const camMoved = stepCamera(dt);
+    const focusSmooth = smootherstep(cameraState.transition);
 
     let simMoved = false;
     let terrainRebuilt = 0;
     let crumbsMoving = false;
-    if (!consoleState.paused && !cabinetState.active) {
+    if (!consoleState.paused && !cameraState.cabinetActive && cameraState.transition < 0.05) {
       unspent += dt * (consoleState.fastForward ? 3 : 1);
       while (unspent >= STEP_SECONDS) {
         unspent -= STEP_SECONDS;
@@ -1339,7 +1408,8 @@ try {
         lastOutcome = outcome;
         levelEndTimer = 0;
         if (outcome === OUTCOME_WON) {
-          cabinetState.completed.add(engine.level + 1);
+          const ratio = engine.savedCount() / Math.max(1, engine.totalToSpawn());
+          cabinet.markCompleted(cabinet.activeDrawer, ratio);
         } else if (outcome === OUTCOME_LOST) {
           consoleState.restartPulse = 0.35;
         }
@@ -1353,34 +1423,37 @@ try {
         }
       }
     }
+
     const consoleStatus = applyConsole(dt);
     const currentProps = applyProps(dt, simMoved);
-    const currentCabinet = applyCabinet(dt);
+    const currentCabinet = cabinet.update(dt, focusSmooth);
 
     if (terrainRebuilt > 0 || consoleStatus.moving || currentProps.staticChanged || currentCabinet.shadowChanged) {
       draw.invalidateStaticShadows();
       dirty = true;
     }
-    if (simMoved || currentProps.loupeMoved) {
+    if (simMoved || currentProps.loupeMoved || currentCabinet.ladderMoved) {
       draw.invalidateDynamicShadows();
       dirty = true;
     }
     if (
-      consoleStatus.readoutChanged
+      camMoved
+      || consoleStatus.readoutChanged
       || currentProps.lensChanged
       || currentCabinet.moving
       || crumbsMoving
-      || (!consoleState.paused && engine.droplets.count > 0)
+      || (!consoleState.paused && !cameraState.cabinetActive && engine.droplets.count > 0)
     ) {
       dirty = true;
     }
 
     if (dirty) {
       dirty = false;
+      frameCount++;
       draw(computeCamera(width / height), {
         slotLight,
-        drawerLights,
-        cabinetFocus: cabinetState.active ? 1 : 0,
+        drawerLights: cabinet.drawerLights,
+        cabinetFocus: focusSmooth,
         lensTarget: propState.lensTarget,
       });
     }
