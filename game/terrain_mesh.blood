@@ -101,39 +101,36 @@ pub fn back_wall_z(wx: f32, wy: f32, level: u32) -> f32 {
         z = carve_niche(z, wx, wy, 0.45, 1.65, 1.15, 0.72, 1.75)
         z = carve_niche(z, wx, wy, -3.40, -1.05, 1.25, 0.72, 1.70)
     } else if level == LEVEL_TAILOR_MADE {
-        z = carve_niche(z, wx, wy, 0.0, 1.55, 1.45, 0.78, 1.65)
-        z = carve_niche(z, wx, wy, 0.0, -0.95, 1.60, 0.85, 1.55)
+        z = carve_niche(z, wx, wy, -1.5, 1.45, 1.55, 0.72, 1.55)
+        z = carve_niche(z, wx, wy, 1.6, -1.35, 1.65, 0.90, 1.55)
     } else if level == LEVEL_NOW_USE_MINERS {
-        z = carve_niche(z, wx, wy, -0.2, 2.20, 1.80, 0.65, 1.40)
-        z = carve_niche(z, wx, wy, 4.2, -0.95, 1.55, 0.85, 1.60)
+        z = carve_niche(z, wx, wy, -3.5, 1.65, 1.55, 0.75, 1.45)
+        z = carve_niche(z, wx, wy, 1.6, -1.05, 1.65, 0.95, 1.60)
     } else if level == LEVEL_USE_BASHERS {
-        z = carve_niche(z, wx, wy, -4.4, 0.85, 1.15, 0.95, 1.50)
-        z = carve_niche(z, wx, wy, -0.7, 0.95, 1.15, 0.95, 1.55)
-        z = carve_niche(z, wx, wy, 2.1, 0.80, 1.10, 0.95, 1.50)
-    } else if level == LEVEL_STEP_BY_STEP {
-        z = carve_niche(z, wx, wy, -2.1, -1.0, 1.35, 1.45, 1.55)
-        z = carve_niche(z, wx, wy, 2.8, -1.0, 1.35, 1.45, 1.55)
-    } else if level == LEVEL_HOLD_THE_LINE {
-        z = carve_niche(z, wx, wy, -4.8, 1.55, 1.15, 0.75, 1.55)
-        z = carve_niche(z, wx, wy, 0.8, -1.05, 1.85, 0.80, 1.65)
-    } else if level == LEVEL_MIND_THE_PRESS {
-        z = carve_niche(z, wx, wy, -1.4, -0.80, 1.25, 0.90, 1.45)
-        z = carve_niche(z, wx, wy, 2.4, -0.80, 1.25, 0.90, 1.45)
-        z = carve_niche(z, wx, wy, 0.6, 1.65, 1.60, 0.70, 1.35)
-    } else if level == LEVEL_IRON_VAULT {
-        z = carve_niche(z, wx, wy, 0.1, -0.70, 1.35, 1.65, 1.65)
-        z = carve_niche(z, wx, wy, 4.4, -1.75, 1.70, 0.95, 1.55)
-    } else if level == LEVEL_THE_CHASM {
-        z = carve_niche(z, wx, wy, -2.2, -0.85, 1.45, 1.55, 1.60)
-        z = carve_niche(z, wx, wy, 2.8, -0.85, 1.45, 1.55, 1.60)
-    } else if level == LEVEL_CLOCKWORK {
-        z = carve_niche(z, wx, wy, 1.8, 1.65, 1.35, 0.85, 1.45)
-        z = carve_niche(z, wx, wy, -2.2, -0.35, 1.65, 0.55, 1.35)
-        z = carve_niche(z, wx, wy, 1.2, -1.65, 1.55, 1.05, 1.55)
+        z = carve_niche(z, wx, wy, -4.4, 1.25, 1.15, 0.85, 1.50)
+        z = carve_niche(z, wx, wy, -1.5, 1.25, 1.10, 0.85, 1.50)
+        z = carve_niche(z, wx, wy, 4.2, -0.55, 1.55, 1.05, 1.55)
+    } else if level == LEVEL_BLOCK_AND_BOMB {
+        z = carve_niche(z, wx, wy, -2.5, 1.55, 1.55, 0.78, 1.60)
+        z = carve_niche(z, wx, wy, 0.4, -0.85, 1.75, 0.85, 1.60)
+    } else if level == LEVEL_BUILDERS_HELP {
+        z = carve_niche(z, wx, wy, -4.2, -0.65, 1.45, 1.20, 1.50)
+        z = carve_niche(z, wx, wy, 2.5, -1.10, 1.35, 1.45, 1.60)
+    } else if level == LEVEL_NOT_COMPLICATED {
+        z = carve_niche(z, wx, wy, -2.2, -0.35, 1.65, 1.15, 1.55)
+        z = carve_niche(z, wx, wy, 2.5, -0.95, 1.45, 1.40, 1.60)
+    } else if level == LEVEL_TRY_YOUR_BEST {
+        z = carve_niche(z, wx, wy, -3.2, -0.25, 1.55, 1.25, 1.55)
+        z = carve_niche(z, wx, wy, 3.2, -0.25, 1.55, 1.25, 1.55)
+    } else if level == LEVEL_SMILE_DROPLETS {
+        z = carve_niche(z, wx, wy, -4.2, -1.10, 1.45, 1.35, 1.55)
+        z = carve_niche(z, wx, wy, 2.6, -0.65, 1.65, 1.35, 1.60)
+    } else if level == LEVEL_KEEP_YOUR_HAIR {
+        z = carve_niche(z, wx, wy, -4.4, -0.35, 1.45, 1.25, 1.55)
+        z = carve_niche(z, wx, wy, 4.2, -0.35, 1.55, 1.25, 1.55)
     } else {
-        z = carve_niche(z, wx, wy, -2.3, -0.85, 1.35, 1.55, 1.55)
-        z = carve_niche(z, wx, wy, 0.3, 1.45, 1.20, 0.95, 1.45)
-        z = carve_niche(z, wx, wy, 3.3, -0.85, 1.35, 1.55, 1.55)
+        z = carve_niche(z, wx, wy, -4.8, -0.45, 1.35, 1.15, 1.50)
+        z = carve_niche(z, wx, wy, 2.5, -1.05, 1.35, 1.45, 1.60)
     }
     std.f32.max(std.f32.min(z, 0.42), -2.75)
 }

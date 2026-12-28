@@ -288,15 +288,15 @@ test "real levels with steel floor and wall seams stay flush" {
     let idxs: [u32; 16384] = [0; 16384]
     let counts: [u32; 2] = [0; 2]
 
-    let t7 = fresh_terrain(LEVEL_HOLD_THE_LINE)
-    let sx7 = milli_to_cell_x(-3400)
-    let sy7 = milli_to_cell_y(620)
-    let seam_x7 = (ORIGIN_X_MILLI + sx7 * CELL_MILLI).to_f32() / 1000.0
-    let floor_y7 = cell_top_milli_y(sy7).to_f32() / 1000.0
-    let hits7: u32 = 0
+    let t10 = fresh_terrain(LEVEL_SMILE_DROPLETS)
+    let sx10 = milli_to_cell_x(800)
+    let sy10 = milli_to_cell_y(-2480)
+    let seam_x10 = (ORIGIN_X_MILLI + sx10 * CELL_MILLI).to_f32() / 1000.0
+    let floor_y10 = cell_top_milli_y(sy10).to_f32() / 1000.0
+    let hits10: u32 = 0
     for dch in -1i32..=1 {
-        let ch = chunk_of(sx7 + dch * 16, sy7)
-        let _ = build_terrain_chunk(mut t7, ch, mut verts, mut idxs, mut counts)
+        let ch = chunk_of(sx10 + dch * 16, sy10)
+        let _ = build_terrain_chunk(mut t10, ch, mut verts, mut idxs, mut counts)
         let vcount = counts[0].to_u64()
         for v in 0..vcount {
             let at = v * TERRAIN_FLOATS
@@ -306,95 +306,41 @@ test "real levels with steel floor and wall seams stay flush" {
             let ny = verts[at + 4]
             let mat = verts[at + 7]
             if mat >= 1.5 || pz < 1.1 || ny <= 0.5 { continue }
-            if px >= seam_x7 - 0.20 && px <= seam_x7 + 0.002 && py > floor_y7 - 0.15 && py < floor_y7 + 0.15 {
-                assert py >= floor_y7 - 0.002
-                assert py <= floor_y7 + 0.001
-                hits7 += 1
+            if px >= seam_x10 - 0.002 && px <= seam_x10 + 0.20 && py > floor_y10 - 0.15 && py < floor_y10 + 0.15 {
+                assert py >= floor_y10 - 0.002
+                assert py <= floor_y10 + 0.001
+                hits10 += 1
             }
         }
     }
-    assert hits7 > 5
+    assert hits10 > 5
 
-    let t9 = fresh_terrain(LEVEL_IRON_VAULT)
-    let sx9 = milli_to_cell_x(-2350)
-    let sy9 = milli_to_cell_y(-880)
-    let seam_x9 = (ORIGIN_X_MILLI + sx9 * CELL_MILLI).to_f32() / 1000.0
-    let floor_y9 = cell_top_milli_y(sy9).to_f32() / 1000.0
-    let hits9: u32 = 0
+    let t11 = fresh_terrain(LEVEL_KEEP_YOUR_HAIR)
+    let sx11 = milli_to_cell_x(-1200)
+    let sy11 = milli_to_cell_y(-360)
+    let seam_x11 = (ORIGIN_X_MILLI + sx11 * CELL_MILLI).to_f32() / 1000.0
+    let seam_y11 = (ORIGIN_Y_MILLI + sy11 * CELL_MILLI).to_f32() / 1000.0
+    let hits11: u32 = 0
     for dch in -1i32..=1 {
-        let ch = chunk_of(sx9 + dch * 16, sy9)
-        let _ = build_terrain_chunk(mut t9, ch, mut verts, mut idxs, mut counts)
+        let ch = chunk_of(sx11 + dch * 16, sy11)
+        let _ = build_terrain_chunk(mut t11, ch, mut verts, mut idxs, mut counts)
         let vcount = counts[0].to_u64()
         for v in 0..vcount {
             let at = v * TERRAIN_FLOATS
             let px = verts[at]
             let py = verts[at + 1]
             let pz = verts[at + 2]
-            let ny = verts[at + 4]
+            let nx = verts[at + 3]
             let mat = verts[at + 7]
-            if mat >= 1.5 || pz < 1.1 || ny <= 0.5 { continue }
-            if px >= seam_x9 - 0.20 && px <= seam_x9 + 0.002 && py > floor_y9 - 0.15 && py < floor_y9 + 0.15 {
-                assert py >= floor_y9 - 0.002
-                assert py <= floor_y9 + 0.001
-                hits9 += 1
+            if mat >= 1.5 || pz < 1.1 || nx >= -0.5 { continue }
+            if py >= seam_y11 - 0.02 && py <= seam_y11 + 0.22 && px > seam_x11 - 0.15 && px < seam_x11 + 0.15 {
+                assert px >= seam_x11 - 0.015
+                assert px <= seam_x11 + 0.015
+                hits11 += 1
             }
         }
     }
-    assert hits9 > 5
-
-    let t4 = fresh_terrain(LEVEL_NOW_USE_MINERS)
-    let sx4 = milli_to_cell_x(3100)
-    let sy4 = milli_to_cell_y(540)
-    let seam_x4 = (ORIGIN_X_MILLI + sx4 * CELL_MILLI).to_f32() / 1000.0
-    let ceil_y4 = (ORIGIN_Y_MILLI + sy4 * CELL_MILLI).to_f32() / 1000.0
-    let hits4: u32 = 0
-    for dch in -1i32..=1 {
-        let ch = chunk_of(sx4 + dch * 16, sy4)
-        let _ = build_terrain_chunk(mut t4, ch, mut verts, mut idxs, mut counts)
-        let vcount = counts[0].to_u64()
-        for v in 0..vcount {
-            let at = v * TERRAIN_FLOATS
-            let px = verts[at]
-            let py = verts[at + 1]
-            let pz = verts[at + 2]
-            let ny = verts[at + 4]
-            let mat = verts[at + 7]
-            if mat >= 1.5 || pz < 1.1 || ny >= -0.5 { continue }
-            if px >= seam_x4 - 0.16 && px <= seam_x4 + 0.002 && py > ceil_y4 - 0.15 && py < ceil_y4 + 0.15 {
-                assert py >= ceil_y4 - 0.001
-                assert py <= ceil_y4 + 0.015
-                hits4 += 1
-            }
-        }
-    }
-    assert hits4 > 5
-
-    let t12 = fresh_terrain(LEVEL_THE_SPECIMEN)
-    let sx12 = milli_to_cell_x(-4550)
-    let sy12 = milli_to_cell_y(-880)
-    let seam_x12 = (ORIGIN_X_MILLI + sx12 * CELL_MILLI).to_f32() / 1000.0
-    let floor_y12 = cell_top_milli_y(sy12).to_f32() / 1000.0
-    let hits12: u32 = 0
-    for dch in -1i32..=1 {
-        let ch = chunk_of(sx12 + dch * 16, sy12)
-        let _ = build_terrain_chunk(mut t12, ch, mut verts, mut idxs, mut counts)
-        let vcount = counts[0].to_u64()
-        for v in 0..vcount {
-            let at = v * TERRAIN_FLOATS
-            let px = verts[at]
-            let py = verts[at + 1]
-            let pz = verts[at + 2]
-            let ny = verts[at + 4]
-            let mat = verts[at + 7]
-            if mat >= 1.5 || pz < 1.1 || ny <= 0.5 { continue }
-            if px >= seam_x12 - 0.002 && px <= seam_x12 + 0.20 && py > floor_y12 - 0.15 && py < floor_y12 + 0.15 {
-                assert py >= floor_y12 - 0.002
-                assert py <= floor_y12 + 0.001
-                hits12 += 1
-            }
-        }
-    }
-    assert hits12 > 5
+    assert hits11 > 5
 }
 
 test "all 12 levels exit and trap floors sit flush with simulation bounds" {
@@ -420,8 +366,10 @@ test "all 12 levels exit and trap floors sit flush with simulation bounds" {
             let pz = verts[at + 2]
             let ny = verts[at + 4]
             let mat = verts[at + 7]
-            if mat >= 1.5 || pz < 1.1 || ny <= 0.5 { continue }
-            if std.f32.abs(px - ex) <= 0.25 && std.f32.abs(py - ey) <= 0.15 {
+            if (mat > 1.5 && mat < 2.5) || pz < 1.1 || ny <= 0.5 { continue }
+            let x_tol = if mat >= 2.5 { 0.85 } else { 0.25 }
+            let y_tol = if mat >= 2.5 { 0.04 } else { 0.15 }
+            if std.f32.abs(px - ex) <= x_tol && std.f32.abs(py - ey) <= y_tol {
                 assert py >= ey - 0.002
                 assert py <= ey + 0.001
                 hits += 1
