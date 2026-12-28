@@ -42,7 +42,6 @@ export_models() {
     baku run art/console/game/ --session "$session" --no-qa -- only=local
     baku --session "$session" asset.export --path web/models/console.glb --objects "[$names]"
     baku --session "$session" session.shutdown
-    python3 -I art/console/pivots.py web/models/console.glb build/console-pivots.json
     chmod 644 web/models/console.glb
 }
 shot() {

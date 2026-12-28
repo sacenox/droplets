@@ -6,7 +6,6 @@ log="build/environment-$$.log"
 trap 'rm -f "$log"' EXIT
 baku() { ./scripts/baku.sh "$@" > "$log" 2>&1 || { cat "$log"; exit 1; }; }
 
-clay() { blender --factory-startup -b --python-exit-code 1 -P art/environment/clay.py -- "$PWD/build/clay.blend" "${VOXEL:-0.036}"; }
 model() { baku run art/environment/model/ --no-qa; }
 bake() {
     baku run art/environment/game/ --no-qa -- only="$1"
@@ -40,7 +39,6 @@ look_game() {
 }
 
 if [ $# -eq 0 ]; then
-    clay
     model
     for asset in table plinth brass clay; do bake "$asset"; done
     export_models

@@ -13,25 +13,9 @@ const CHUNK_MAX_VERTS = 4096;
 const CHUNK_MAX_INDICES = 16384;
 const BACK_MAX_VERTS = 6144;
 const BACK_MAX_INDICES = 32768;
-const MAX_EVENTS = 32;
-const MAX_CRUMBS = 180;
-const CRUMB_BOX_VERTS = 24;
-const CRUMB_BOX_INDICES = 36;
 const MAX_GLOWS = 6;
 
 export const STEP_SECONDS = 1 / 60;
-export const OUTCOME_PLAYING = 0;
-export const OUTCOME_WON = 1;
-export const OUTCOME_LOST = 2;
-
-const BOX_FACES = [
-  { n: [0, 0, 1], c: [[-1, -1, 1], [1, -1, 1], [1, 1, 1], [-1, 1, 1]] },
-  { n: [0, 0, -1], c: [[1, -1, -1], [-1, -1, -1], [-1, 1, -1], [1, 1, -1]] },
-  { n: [0, 1, 0], c: [[-1, 1, 1], [1, 1, 1], [1, 1, -1], [-1, 1, -1]] },
-  { n: [0, -1, 0], c: [[-1, -1, -1], [1, -1, -1], [1, -1, 1], [-1, -1, 1]] },
-  { n: [1, 0, 0], c: [[1, -1, 1], [1, -1, -1], [1, 1, -1], [1, 1, 1]] },
-  { n: [-1, 0, 0], c: [[-1, -1, -1], [-1, -1, 1], [-1, 1, 1], [-1, 1, -1]] },
-];
 
 async function fetchBytes(path) {
   const response = await fetch(path);
@@ -147,9 +131,7 @@ export async function loadEngine(gl, initialLevel = 0) {
 
   let cachedMemBuf = null;
   let cachedPoseView = null;
-  let cachedEventsView = null;
   let cachedCountsView = null;
-  let cachedPickView = null;
 
   const glows = new Float32Array(MAX_GLOWS * 4);
   let activePoseRows = 0;
@@ -161,17 +143,12 @@ export async function loadEngine(gl, initialLevel = 0) {
   const vertBufPtr = reserve(BACK_MAX_VERTS * TERRAIN_FLOATS * 4);
   const idxBufPtr = reserve(BACK_MAX_INDICES * 4);
   const countsPtr = reserve(8);
-  const eventsPtr = reserve(MAX_EVENTS * 4 * 4);
-  const pickPtr = reserve(8);
-  const pickResult = { state: 0, x: 0, y: 0 };
 
   function refreshViews() {
     if (cachedMemBuf === blood.memory.buffer) return;
     cachedMemBuf = blood.memory.buffer;
     cachedPoseView = new Float32Array(cachedMemBuf, poseBufPtr, poseFloats);
-    cachedEventsView = new Float32Array(cachedMemBuf, eventsPtr, MAX_EVENTS * 4);
     cachedCountsView = new Uint32Array(cachedMemBuf, countsPtr, 2);
-    cachedPickView = new Float32Array(cachedMemBuf, pickPtr, 2);
   }
 
   function updatePoses(ahead) {
@@ -216,139 +193,6 @@ export async function loadEngine(gl, initialLevel = 0) {
   let mergedIdxs = new Uint32Array(0);
   let terrainDirty = false;
   let terrainSyncNeeded = false;
-  let levelMeta = null;
-
-  function refreshLevelMeta() {
-    levelMeta = {
-      spawnX: blood.droplets_spawn_x(gamePtr),
-      spawnY: blood.droplets_spawn_y(gamePtr),
-      exitX: blood.droplets_exit_x(gamePtr),
-      exitY: blood.droplets_exit_y(gamePtr),
-      totalToSpawn: blood.droplets_total_to_spawn(gamePtr),
-      saveTarget: blood.droplets_save_target(gamePtr),
-      minRate: blood.droplets_min_rate(gamePtr),
-    };
-  }
-  const crumbSlot = createTerrainSlot(gl);
-  const crumbVerts = new Float32Array(MAX_CRUMBS * CRUMB_BOX_VERTS * TERRAIN_FLOATS);
-  const crumbIdxs = new Uint32Array(MAX_CRUMBS * CRUMB_BOX_INDICES);
-  for (let i = 0; i < MAX_CRUMBS; i++) {
-    for (let f = 0; f < 6; f++) {
-      const vb = i * CRUMB_BOX_VERTS + f * 4;
-      const ib = i * CRUMB_BOX_INDICES + f * 6;
-      crumbIdxs[ib] = vb;
-      crumbIdxs[ib + 1] = vb + 1;
-      crumbIdxs[ib + 2] = vb + 2;
-      crumbIdxs[ib + 3] = vb;
-      crumbIdxs[ib + 4] = vb + 2;
-      crumbIdxs[ib + 5] = vb + 3;
-    }
-  }
-  gl.bindVertexArray(crumbSlot.vao);
-  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, crumbSlot.ibo);
-  gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, crumbIdxs, gl.STATIC_DRAW);
-  gl.bindVertexArray(null);
-
-  const crumbs = [];
-  let rngState = 1337;
-  function rand() {
-    rngState = (rngState * 1664525 + 1013904223) >>> 0;
-    return rngState / 4294967296;
-  }
-
-  function spawnCrumbs(wx, wy, wz, power) {
-    const count = Math.min(18, Math.max(3, Math.round(power * 7)));
-    for (let i = 0; i < count; i++) {
-      if (crumbs.length >= MAX_CRUMBS) crumbs.shift();
-      const angle = rand() * Math.PI * 2;
-      const speed = (0.6 + rand() * 2.1) * Math.min(1.6, 0.7 + power * 0.45);
-      crumbs.push({
-        x: wx + (rand() - 0.5) * 0.28,
-        y: wy + (rand() - 0.5) * 0.24,
-        z: Math.min(2.96, wz + (rand() - 0.35) * 0.42),
-        vx: Math.cos(angle) * speed,
-        vy: Math.sin(angle) * speed * 0.65 + 0.7 + rand() * 0.9,
-        vz: (rand() - 0.45) * 0.7,
-        size: 0.032 + rand() * 0.044,
-        rot: rand() * Math.PI * 2,
-        spin: (rand() - 0.5) * 9.0,
-        life: 0.75 + rand() * 0.85,
-        age: 0,
-      });
-    }
-  }
-
-  function drainEvents() {
-    const n = blood.droplets_terrain_events(gamePtr, eventsPtr, MAX_EVENTS * 4);
-    if (n <= 0) return false;
-    refreshViews();
-    const ev = cachedEventsView;
-    for (let i = 0; i < n; i++) {
-      spawnCrumbs(ev[i * 4], ev[i * 4 + 1], ev[i * 4 + 2], ev[i * 4 + 3]);
-    }
-    return true;
-  }
-
-  function stepCrumbs(dt) {
-    if (crumbs.length === 0) {
-      crumbSlot.count = 0;
-      return false;
-    }
-    let write = 0;
-    for (let i = 0; i < crumbs.length; i++) {
-      const p = crumbs[i];
-      p.age += dt;
-      if (p.age >= p.life) continue;
-      p.vy -= 9.5 * dt;
-      p.x += p.vx * dt;
-      p.y += p.vy * dt;
-      p.z = Math.max(-0.4, Math.min(3.0, p.z + p.vz * dt));
-      p.rot += p.spin * dt;
-      if (p.y < -3.32) {
-        p.y = -3.32;
-        p.vy = -p.vy * 0.22;
-        p.vx *= 0.65;
-        p.vz *= 0.65;
-      }
-      crumbs[write++] = p;
-    }
-    crumbs.length = write;
-
-    let off = 0;
-    for (let i = 0; i < crumbs.length; i++) {
-      const p = crumbs[i];
-      const fade = 1 - Math.max(0, (p.age - p.life * 0.65) / (p.life * 0.35));
-      const s = p.size * fade;
-      const ca = Math.cos(p.rot);
-      const sa = Math.sin(p.rot);
-      for (let f = 0; f < 6; f++) {
-        const face = BOX_FACES[f];
-        const nx = face.n[0] * ca - face.n[1] * sa;
-        const ny = face.n[0] * sa + face.n[1] * ca;
-        const nz = face.n[2];
-        for (let k = 0; k < 4; k++) {
-          const c = face.c[k];
-          const lx = c[0] * s;
-          const ly = c[1] * s * 0.78;
-          const lz = c[2] * s * 0.85;
-          crumbVerts[off++] = p.x + lx * ca - ly * sa;
-          crumbVerts[off++] = p.y + lx * sa + ly * ca;
-          crumbVerts[off++] = p.z + lz;
-          crumbVerts[off++] = nx;
-          crumbVerts[off++] = ny;
-          crumbVerts[off++] = nz;
-          crumbVerts[off++] = 0.96;
-          crumbVerts[off++] = 1.0;
-        }
-      }
-    }
-    crumbSlot.count = crumbs.length * CRUMB_BOX_INDICES;
-    if (crumbs.length > 0) {
-      gl.bindBuffer(gl.ARRAY_BUFFER, crumbSlot.vbo);
-      gl.bufferData(gl.ARRAY_BUFFER, crumbVerts.subarray(0, off), gl.DYNAMIC_DRAW);
-    }
-    return true;
-  }
 
   function uploadMergedTerrain() {
     terrainDirty = false;
@@ -442,35 +286,16 @@ export async function loadEngine(gl, initialLevel = 0) {
     return rebuilt;
   }
 
-  function reset(level) {
-    currentLevel = ((level % levelCount) + levelCount) % levelCount;
-    crumbs.length = 0;
-    crumbSlot.count = 0;
-    chunkVerts.fill(null);
-    chunkIdxs.fill(null);
-    terrainSyncNeeded = false;
-    blood.droplets_reset(gamePtr, currentLevel);
-    refreshLevelMeta();
-    rebuildBackwall();
-    syncDirtyChunks();
-    updatePoses(0);
-  }
-
-  refreshLevelMeta();
   rebuildBackwall();
   syncDirtyChunks();
   updatePoses(0);
 
   const terrain = {
     hidden: false,
-    draw(glCtx, shadowPass) {
+    draw(glCtx) {
       if (terrainSlot.count > 0) {
         glCtx.bindVertexArray(terrainSlot.vao);
         glCtx.drawElements(glCtx.TRIANGLES, terrainSlot.count, glCtx.UNSIGNED_INT, 0);
-      }
-      if (!shadowPass && crumbSlot.count > 0) {
-        glCtx.bindVertexArray(crumbSlot.vao);
-        glCtx.drawElements(glCtx.TRIANGLES, crumbSlot.count, glCtx.UNSIGNED_INT, 0);
       }
     },
   };
@@ -522,13 +347,9 @@ export async function loadEngine(gl, initialLevel = 0) {
   return {
     terrain,
     droplets,
-    levelCount,
-    get level() { return currentLevel; },
-    reset,
     advance() {
       const dirtyChunks = blood.droplets_advance(gamePtr);
       if (dirtyChunks > 0) terrainSyncNeeded = true;
-      drainEvents();
       return dirtyChunks;
     },
     syncTerrain() {
@@ -537,71 +358,12 @@ export async function loadEngine(gl, initialLevel = 0) {
       return syncDirtyChunks();
     },
     updatePoses,
-    stepCrumbs,
-    assignSkill(slot, wx, wy) {
-      return blood.droplets_assign_skill(gamePtr, slot, wx, wy);
-    },
-    pickDroplet(slot, wx, wy) {
-      const state = blood.droplets_pick(gamePtr, slot, wx, wy, pickPtr, 2);
-      refreshViews();
-      pickResult.state = state;
-      pickResult.x = cachedPickView[0];
-      pickResult.y = cachedPickView[1];
-      return pickResult;
-    },
-    outcome() {
-      return blood.droplets_outcome(gamePtr);
-    },
-    lostCount() {
-      return blood.droplets_lost_count(gamePtr);
-    },
-    nuke() {
-      blood.droplets_nuke(gamePtr);
-    },
-    setRate(rate) {
-      return blood.droplets_set_rate(gamePtr, rate);
-    },
-    spawnX() {
-      return levelMeta.spawnX;
-    },
-    spawnY() {
-      return levelMeta.spawnY;
-    },
-    exitX() {
-      return levelMeta.exitX;
-    },
-    exitY() {
-      return levelMeta.exitY;
-    },
-    totalToSpawn() {
-      return levelMeta.totalToSpawn;
-    },
-    saveTarget() {
-      return levelMeta.saveTarget;
-    },
-    minRate() {
-      return levelMeta.minRate;
-    },
-    releaseRate() {
-      return blood.droplets_release_rate(gamePtr);
-    },
-    timeRemaining() {
-      return blood.droplets_time_remaining(gamePtr);
-    },
-    skillCount(slot) {
-      return blood.droplets_skill_count(gamePtr, slot);
-    },
-    activeCount() {
-      return blood.droplets_active_count(gamePtr);
-    },
-    savedCount() {
-      return blood.droplets_saved_count(gamePtr);
-    },
-    hasSpawning() {
-      return blood.droplets_has_spawning(gamePtr) !== 0;
-    },
-    solidPct() {
-      return blood.droplets_terrain_solid_pct(gamePtr);
-    },
+    spawnX: () => blood.droplets_spawn_x(gamePtr),
+    spawnY: () => blood.droplets_spawn_y(gamePtr),
+    exitX: () => blood.droplets_exit_x(gamePtr),
+    exitY: () => blood.droplets_exit_y(gamePtr),
+    totalToSpawn: () => blood.droplets_total_to_spawn(gamePtr),
+    savedCount: () => blood.droplets_saved_count(gamePtr),
+    hasSpawning: () => blood.droplets_has_spawning(gamePtr) !== 0,
   };
 }

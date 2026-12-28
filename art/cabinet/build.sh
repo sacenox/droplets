@@ -12,13 +12,7 @@ together() {
     for job in $jobs; do wait "$job"; done
 }
 
-cave() {
-    blender --factory-startup -b --python-exit-code 1 -P art/cabinet/plaster.py -- "$1" "$PWD/build/cabinet-plaster-$1.blend" "${VOXEL:-0.02}" > "$log" 2>&1 || { cat "$log"; exit 1; }
-    grep '^cave' "$log"
-}
-plaster() { seq 12 | xargs -P 6 -n 1 "$self" cave; }
 surroundings() {
-    [ -f build/clay.blend ] || ./art/environment/build.sh clay
     [ -f build/environment-parts.blend ] || ./art/environment/build.sh model
     [ -f build/lamp-parts.blend ] || ./art/lamp/build.sh model
     [ -f build/console-parts.blend ] || { ./art/console/build.sh stamps && ./art/console/build.sh model; }
@@ -63,17 +57,7 @@ export_models() {
     baku --session "$session" asset.export --path web/models/cabinet.glb --objects "[$(quoted CabinetCarcase CabinetPlaques CabinetRail CabinetSconce CabinetSconceBulb CabinetLadder)]"
     baku --session "$session" asset.export --path web/models/cabinet-drawer.glb --objects "[$(quoted DrawerBody DrawerGlass DrawerVialFill DrawerBulb $(seq -f 'DrawerPlaster%g' 12))]"
     baku --session "$session" session.shutdown
-    python3 -I art/cabinet/pivots.py web/models/cabinet.glb build/cabinet-pivots.json
-    python3 -I art/cabinet/pivots.py web/models/cabinet-drawer.glb
     chmod 644 web/models/cabinet.glb web/models/cabinet-drawer.glb
-}
-layout() {
-    session="cabinet-layout-$$"
-    baku run art/cabinet/model/ --session "$session" --no-qa -- stage=rest
-    ./scripts/baku.sh --session "$session" scene.inspect --type_filter MESH --limit 1000 --detail true > build/cabinet-rest.json
-    baku --session "$session" session.shutdown
-    python3 -I art/cabinet/layout.py build/cabinet-rest.json web/models/cabinet-drawer.glb art/cabinet/layout.json
-    cp art/cabinet/layout.json web/models/cabinet-layout.json
 }
 shot() {
     out="$1"
@@ -83,12 +67,12 @@ shot() {
 
 case "${1:-all}" in
     all)
-        together plaster surroundings
+        surroundings
         model
         together "bake carcase" "bake fittings" "bake drawer"
         together "bake glow" "bake glass" plaster_maps
         export_models
-        together layout "assemble master" "assemble game"
+        together "assemble master" "assemble game"
         together "shot cabinet-front shot=front save=true" "shot cabinet-game-front shot=front game=true"
         together "shot cabinet-hero shot=hero" "shot cabinet-game-hero shot=hero game=true"
         together "shot cabinet-drawer-close shot=close" "shot cabinet-game-drawer-close shot=close game=true"
