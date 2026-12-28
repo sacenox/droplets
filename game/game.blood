@@ -265,6 +265,82 @@ pub fn Game.assign_skill(mut game: Game, slot: u32, wx: f32, wy: f32) -> u32 {
     0
 }
 
+priv fn blocker_overlaps_y(y: i32, by: i32) -> bool {
+    y < by + BODY_HEIGHT_MILLI && y + BODY_HEIGHT_MILLI > by
+}
+
+priv fn apply_blocker_ground(mut game: Game, i: u64, x: i32, y: i32, reset_step: bool) -> bool {
+    for j in 0..MOST_DROPLETS {
+        if i == j { continue }
+        if game.droplets[j].action is Action.Block { x: bx, y: by } {
+            if !blocker_overlaps_y(y, by) { continue }
+            let sign = game.droplets[i].heading.sign()
+            let gap = (bx - x) * sign
+            if gap >= 0 && gap <= BLOCK_STOP {
+                let push = std.num.min(BLOCK_STOP - gap, 100)
+                let safe_x = safe_horizontal_push(game.terrain, x, y, x - sign * push, true)
+                game.droplets[i].heading = game.droplets[i].heading.flip()
+                game.droplets[i].action = Action.Walk { x: safe_x, y }
+                if reset_step { game.droplets[i].step = 0 }
+                return true
+            }
+        }
+    }
+    false
+}
+
+priv fn apply_blocker_build_ahead(mut game: Game, i: u64, x: i32, y: i32) -> bool {
+    let sign = game.droplets[i].heading.sign()
+    let next_x = x + sign * BUILD_STEP_X
+    let next_y = y + BUILD_STEP_Y
+    let brick_far = x + sign * (BUILD_RISER_X_MILLI + 400)
+    for j in 0..MOST_DROPLETS {
+        if i == j { continue }
+        if game.droplets[j].action is Action.Block { x: bx, y: by } {
+            let hit_next = blocker_overlaps_y(next_y, by) && (bx - next_x) * sign > -BLOCK_STOP && (bx - next_x) * sign < BLOCK_STOP
+            let hit_brick = blocker_overlaps_y(y, by) && (bx - brick_far) * sign > -BODY_RADIUS_MILLI && (bx - x) * sign >= 0 && (bx - brick_far) * sign < BODY_RADIUS_MILLI
+            if hit_next || hit_brick {
+                game.droplets[i].heading = game.droplets[i].heading.flip()
+                game.droplets[i].action = Action.Walk { x, y }
+                game.droplets[i].step = 0
+                return true
+            }
+        }
+    }
+    false
+}
+
+priv fn apply_blocker_air(mut game: Game, i: u64, x: i32, y: i32, fallen: i32, is_float: bool) {
+    let step_lim = if is_float { FLOAT_PUSH_MILLI } else { FALL_PUSH_MILLI }
+    for j in 0..MOST_DROPLETS {
+        if i == j { continue }
+        if game.droplets[j].action is Action.Block { x: bx, y: by } {
+            if !blocker_overlaps_y(y, by) { continue }
+            let dx = x - bx
+            let adx = if dx >= 0 { dx } else { -dx }
+            if adx < BLOCK_STOP {
+                let push_dir = if dx < 0 { -1 } else if dx > 0 { 1 } else { -game.droplets[i].heading.sign() }
+                let delta = std.num.min(BLOCK_STOP - adx, step_lim)
+                let safe_x = safe_horizontal_push(game.terrain, x, y, x + push_dir * delta, false)
+                if safe_x == x {
+                    let alt = safe_horizontal_push(game.terrain, x, y, x - push_dir * delta, false)
+                    if alt != x {
+                        safe_x = alt
+                        push_dir = -push_dir
+                    }
+                }
+                game.droplets[i].heading = if push_dir > 0 { Heading.Right } else { Heading.Left }
+                game.droplets[i].action = if is_float {
+                    Action.Float { x: safe_x, y }
+                } else {
+                    Action.Fall { x: safe_x, y, fallen }
+                }
+                return
+            }
+        }
+    }
+}
+
 pub fn Game.advance(mut game: Game) -> u32 {
     if game.outcome != Outcome.Playing {
         return game.terrain.dirty_count()
@@ -289,21 +365,29 @@ pub fn Game.advance(mut game: Game) -> u32 {
     for i in 0..MOST_DROPLETS {
         if !game.droplets[i].is_active() { continue }
         if game.droplets[i].action is Action.Build { x, y, .. } {
-            let next_step = (game.droplets[i].step + 1) % BUILD_STEPS_PER_CYCLE
-            if next_step == BUILD_LAY_STEP {
-                let sign = game.droplets[i].heading.sign()
-                let next_x = x + sign * BUILD_STEP_X
-                let next_y = y + BUILD_STEP_Y
-                let land_x = x + sign * (450 + BODY_RADIUS_MILLI)
-                if next_y < game.exit_y + EXIT_VIAL_HEIGHT_MILLI && next_y + BODY_HEIGHT_MILLI > game.exit_y {
-                    let gap_next = (game.exit_x - next_x) * sign
-                    let gap_land = (game.exit_x - land_x) * sign
-                    if (gap_next > -EXIT_VIAL_STOP_MILLI && gap_next < EXIT_VIAL_STOP_MILLI) || (gap_land > -EXIT_VIAL_STOP_MILLI && gap_land < EXIT_VIAL_STOP_MILLI) {
-                        game.droplets[i].action = Action.Walk { x, y }
-                        game.droplets[i].step = 0
+            if !apply_blocker_ground(mut game, i, x, y, true) {
+                let next_step = (game.droplets[i].step + 1) % BUILD_STEPS_PER_CYCLE
+                if next_step == 1 || next_step == BUILD_LAY_STEP {
+                    if !apply_blocker_build_ahead(mut game, i, x, y) {
+                        let sign = game.droplets[i].heading.sign()
+                        let next_x = x + sign * BUILD_STEP_X
+                        let next_y = y + BUILD_STEP_Y
+                        let land_x = x + sign * (BUILD_RISER_X_MILLI + 400 + BODY_RADIUS_MILLI)
+                        if next_y < game.exit_y + EXIT_VIAL_HEIGHT_MILLI && next_y + BODY_HEIGHT_MILLI > game.exit_y {
+                            let gap_next = (game.exit_x - next_x) * sign
+                            let gap_land = (game.exit_x - land_x) * sign
+                            if (gap_next > -EXIT_VIAL_STOP_MILLI && gap_next < EXIT_VIAL_STOP_MILLI) || (gap_land > -EXIT_VIAL_STOP_MILLI && gap_land < EXIT_VIAL_STOP_MILLI) {
+                                game.droplets[i].action = Action.Walk { x, y }
+                                game.droplets[i].step = 0
+                            }
+                        }
                     }
                 }
             }
+        } else if game.droplets[i].action is Action.Bash { x, y, .. } {
+            let _ = apply_blocker_ground(mut game, i, x, y, true)
+        } else if game.droplets[i].action is Action.Mine { x, y, .. } {
+            let _ = apply_blocker_ground(mut game, i, x, y, true)
         }
         if game.droplets[i].action is Action.Walk { x, y } {
             let dy_exit = if y >= game.exit_y { y - game.exit_y } else { game.exit_y - y }
@@ -328,27 +412,20 @@ pub fn Game.advance(mut game: Game) -> u32 {
                 let gap = (game.exit_x - x) * sign
                 if gap >= 0 && gap < EXIT_VIAL_STOP_MILLI {
                     let pull = std.num.min(EXIT_VIAL_STOP_MILLI - gap, WALK_MILLI_PER_STEP)
+                    let safe_x = safe_horizontal_push(game.terrain, x, y, x - sign * pull, true)
                     game.droplets[i].heading = game.droplets[i].heading.flip()
-                    game.droplets[i].action = Action.Walk { x: x - sign * pull, y }
+                    game.droplets[i].action = Action.Walk { x: safe_x, y }
                 }
             }
         }
-        if game.droplets[i].action is Action.Walk { x, y } {
-            for j in 0..MOST_DROPLETS {
-                if i == j { continue }
-                if game.droplets[j].action is Action.Block { x: bx, y: by } {
-                    let dy = if y >= by { y - by } else { by - y }
-                    if dy <= 520 {
-                        let sign = game.droplets[i].heading.sign()
-                        let gap = (bx - x) * sign
-                        if gap > 0 && gap <= BLOCK_STOP {
-                            game.droplets[i].heading = game.droplets[i].heading.flip()
-                            game.droplets[i].action = Action.Walk { x: bx - sign * BLOCK_STOP, y }
-                            break
-                        }
-                    }
-                }
-            }
+        match game.droplets[i].action {
+            Action.Walk { x, y } => { let _ = apply_blocker_ground(mut game, i, x, y, false) }
+            Action.Build { x, y, .. } => { let _ = apply_blocker_ground(mut game, i, x, y, true) }
+            Action.Bash { x, y, .. } => { let _ = apply_blocker_ground(mut game, i, x, y, true) }
+            Action.Mine { x, y, .. } => { let _ = apply_blocker_ground(mut game, i, x, y, true) }
+            Action.Fall { x, y, fallen } => apply_blocker_air(mut game, i, x, y, fallen, false)
+            Action.Float { x, y } => apply_blocker_air(mut game, i, x, y, 0, true)
+            _ => {}
         }
     }
     step_traps(mut game.traps, game.trap_count, mut game.droplets)

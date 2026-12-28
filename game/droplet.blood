@@ -13,6 +13,8 @@ pub const BUILD_STEPS_PER_CYCLE: i32 = 64
 pub const BUILD_LAY_STEP: i32 = 12
 pub const BUILD_STEP_X: i32 = 360
 pub const BUILD_STEP_Y: i32 = 200
+pub const BUILD_RISER_X_MILLI: i32 = 210
+pub const BUILD_HEADROOM_MILLI: i32 = 1180
 pub const BUILD_MAX_BRICKS: i32 = 12
 pub const BASH_STEPS_PER_CYCLE: i32 = 44
 pub const MINE_STEPS_PER_CYCLE: i32 = 44
@@ -43,8 +45,9 @@ pub const BODY_HEIGHT_MILLI: i32 = BODY_HEIGHT_CELLS * CELL_MILLI
 pub const BUBBLE_RADIUS: f32 = 0.72
 pub const BUBBLE_RADIUS_MILLI: i32 = 720
 pub const BUBBLE_CENTER_Y_MILLI: i32 = 480
-priv const FALL_PUSH_MILLI: i32 = 60
-priv const FLOAT_PUSH_MILLI: i32 = 35
+pub const FALL_PUSH_MILLI: i32 = 60
+pub const FLOAT_PUSH_MILLI: i32 = 35
+priv const CLIMB_BACK_MILLI: i32 = BODY_RADIUS_MILLI * 2
 pub const MOST_DROPLETS: u64 = 100
 pub const TANK_MIN_X_MILLI: i32 = ORIGIN_X_MILLI + BODY_RADIUS_MILLI
 pub const TANK_MAX_X_MILLI: i32 = MAX_X_MILLI - BODY_RADIUS_MILLI
@@ -239,13 +242,26 @@ priv fn first_blocked_column(t: Terrain, x: i32, foot_cy: i32, dir: i32) -> i32 
     -1
 }
 
+priv fn climb_air_span(wall_cx: i32, dir: i32) -> [i32; 2] {
+    if dir > 0 {
+        let face_x = cell_left_milli_x(wall_cx)
+        [milli_to_cell_x(face_x - CLIMB_BACK_MILLI), wall_cx - 1]
+    } else {
+        let face_x = cell_right_milli_x(wall_cx)
+        [wall_cx + 1, milli_to_cell_x(face_x + CLIMB_BACK_MILLI - 1)]
+    }
+}
+
 priv fn try_start_climb(mut d: Droplet, t: Terrain, x: i32, y: i32, foot_cy: i32, wall_cx: i32) -> bool {
     if !d.climber || wall_cx < 0 { return false }
     let dir = d.heading.sign()
-    if !t.has_solid_box(wall_cx, foot_cy, wall_cx, foot_cy + 10) { return false }
+    if !t.has_solid_box(wall_cx, foot_cy, wall_cx, foot_cy + MAX_STEP_UP_CELLS + 2) { return false }
     let climb_x = if dir > 0 { cell_left_milli_x(wall_cx) - 20 } else { cell_right_milli_x(wall_cx) + 20 }
     if climb_x < ORIGIN_X_MILLI + CELL_MILLI || climb_x > MAX_X_MILLI - CELL_MILLI { return false }
-    if t.is_solid(milli_to_cell_x(climb_x), foot_cy + 14) { return false }
+    if foot_cy + BODY_HEIGHT_CELLS >= TERRAIN_H.to_i32() - 2 { return false }
+    let air = climb_air_span(wall_cx, dir)
+    if air[0] < 0 || air[1] >= TERRAIN_W.to_i32() { return false }
+    if t.has_solid_box(air[0], foot_cy, air[1], foot_cy + BODY_HEIGHT_CELLS - 1) { return false }
     if t.is_solid(milli_to_cell_x(x), foot_cy + BODY_HEIGHT_CELLS - 1) { return false }
     d.action = Action.Climb { x: climb_x, y }
     d.step = 0
@@ -383,6 +399,18 @@ priv fn step_walk(mut d: Droplet, t: Terrain, x: i32, y: i32) {
     let foot_cy = milli_to_cell_y(y)
     let center_up = column_step_up(t, cx, foot_cy)
     if center_up < 0 {
+        if column_step_up(t, milli_to_cell_x(x), foot_cy) < 0 {
+            let esc_x = push_x_clear(t, x, y, false, WALK_MILLI_PER_STEP)
+            if esc_x != x {
+                if body_hits_floor(t, esc_x, foot_cy - 1) {
+                    d.action = Action.Walk { x: esc_x, y }
+                } else {
+                    d.action = Action.Fall { x: esc_x, y, fallen: 0 }
+                    d.step = 0
+                }
+                return
+            }
+        }
         if try_start_climb(mut d, t, x, y, foot_cy, cx) { return }
         d.heading = d.heading.flip()
         d.action = Action.Walk { x, y }
@@ -493,26 +521,73 @@ priv fn step_float(mut d: Droplet, t: Terrain, x: i32, y: i32) -> StepOutcome {
     StepOutcome.Alive
 }
 
+pub fn safe_horizontal_push(t: Terrain, x: i32, y: i32, target_x: i32, require_floor: bool) -> i32 {
+    if target_x == x { return x }
+    let dir = if target_x > x { 1 } else { -1 }
+    let foot_cy = milli_to_cell_y(y)
+    let head_cy = foot_cy + BODY_HEIGHT_CELLS - 1
+    let cur = x
+    while cur != target_x {
+        let rem = if dir > 0 { target_x - cur } else { cur - target_x }
+        let step = std.num.min(rem, 10)
+        let cand = cur + dir * step
+        if cand < TANK_MIN_X_MILLI || cand > TANK_MAX_X_MILLI { break }
+        if t.has_solid_box(body_cx_min(cand, BODY_RADIUS_MILLI), foot_cy, body_cx_max(cand, BODY_RADIUS_MILLI), head_cy) {
+            break
+        }
+        if require_floor && !body_hits_floor(t, cand, foot_cy - 1) { break }
+        cur = cand
+    }
+    cur
+}
+
 priv fn step_climb(mut d: Droplet, t: Terrain, x: i32, y: i32) {
     let dir = d.heading.sign()
     let next_y = y + CLIMB_MILLI_PER_STEP
     let cx = milli_to_cell_x(x)
-    let wall_cx = milli_to_cell_x(x + dir * 160)
-    let head_cy = milli_to_cell_y(next_y) + 16
-    if head_cy >= TERRAIN_H.to_i32() - 2 || t.is_solid(cx, head_cy) {
+    let wall_cx = cx + dir
+    let next_foot_cy = milli_to_cell_y(next_y)
+    let head_cy = next_foot_cy + BODY_HEIGHT_CELLS - 1
+    let air = climb_air_span(wall_cx, dir)
+    let fall_base = if dir > 0 {
+        cell_left_milli_x(wall_cx) - BODY_RADIUS_MILLI
+    } else {
+        cell_right_milli_x(wall_cx) + BODY_RADIUS_MILLI
+    }
+    let fall_x = push_x_clear(t, std.num.clamp(fall_base, TANK_MIN_X_MILLI, TANK_MAX_X_MILLI), y, false, BODY_RADIUS_MILLI)
+    if head_cy >= TERRAIN_H.to_i32() - 2 || air[0] < 0 || air[1] >= TERRAIN_W.to_i32() || t.has_solid_box(air[0], next_foot_cy, air[1], head_cy) {
         d.heading = d.heading.flip()
-        d.action = Action.Fall { x: x - dir * 120, y, fallen: 0 }
+        d.action = Action.Fall { x: fall_x, y, fallen: 0 }
         d.step = 0
         return
     }
-    let chest_cy = milli_to_cell_y(next_y) + 8
+    let chest_cy = next_foot_cy + 8
     if !t.is_solid(wall_cx, chest_cy) && !t.is_solid(wall_cx, chest_cy + 1) && !t.is_solid(wall_cx, chest_cy + 2) {
         let top_cy = chest_cy
-        while top_cy > 0 && !t.is_solid(wall_cx, top_cy - 1) {
+        while top_cy > next_foot_cy && !t.is_solid(wall_cx, top_cy - 1) {
             top_cy -= 1
         }
-        let ledge_y = if top_cy > 0 { cell_top_milli_y(top_cy - 1) } else { next_y }
-        d.action = Action.Walk { x: x + dir * 200, y: ledge_y }
+        if !t.is_solid(wall_cx, top_cy - 1) {
+            d.heading = d.heading.flip()
+            d.action = Action.Fall { x: fall_x, y, fallen: 0 }
+            d.step = 0
+            return
+        }
+        let ledge_y = cell_top_milli_y(top_cy - 1)
+        let ledge_x = x + dir * 200
+        let ledge_head_cy = top_cy + BODY_HEIGHT_CELLS - 1
+        let ledge_ok = ledge_x >= TANK_MIN_X_MILLI
+            && ledge_x <= TANK_MAX_X_MILLI
+            && ledge_head_cy < TERRAIN_H.to_i32() - 2
+            && !t.has_solid_box(body_cx_min(ledge_x, BODY_RADIUS_MILLI), top_cy, body_cx_max(ledge_x, BODY_RADIUS_MILLI), ledge_head_cy)
+            && !t.has_solid_box(air[0], next_foot_cy, air[1], ledge_head_cy)
+        if !ledge_ok {
+            d.heading = d.heading.flip()
+            d.action = Action.Fall { x: fall_x, y, fallen: 0 }
+            d.step = 0
+            return
+        }
+        d.action = Action.Walk { x: ledge_x, y: ledge_y }
         d.step = 0
         return
     }
@@ -526,19 +601,25 @@ priv fn step_dig(mut d: Droplet, mut t: Terrain, x: i32, y: i32, wait: i32) {
     }
     let cx = milli_to_cell_x(x)
     let cy = milli_to_cell_y(y)
-    if cy <= 3 || t.hits_steel_box(cx - 7, cy - 2, cx + 7, cy) {
+    if cy <= 3 || t.hits_steel_box(cx - 7, cy - 1, cx + 7, cy) {
         d.action = Action.Walk { x, y }
         d.step = 0
         return
     }
     let removed = t.carve_dig_slice(cx, cy - 1)
-    let below = t.has_solid_box(cx - 6, cy - 3, cx + 6, cy - 1)
+    let next_y = y - CELL_MILLI
+    let below = t.has_solid_box(cx - 6, cy - 2, cx + 6, cy - 2)
     if removed == 0 && !below {
         d.action = Action.Fall { x, y, fallen: 0 }
         d.step = 0
         return
     }
-    d.action = Action.Dig { x, y: y - CELL_MILLI, wait: 5 }
+    if !below {
+        d.action = Action.Fall { x, y: next_y, fallen: 0 }
+        d.step = 0
+        return
+    }
+    d.action = Action.Dig { x, y: next_y, wait: 5 }
 }
 
 priv fn step_bash(mut d: Droplet, mut t: Terrain, x: i32, y: i32, wait: i32, dry: i32) {
@@ -560,9 +641,9 @@ priv fn step_bash(mut d: Droplet, mut t: Terrain, x: i32, y: i32, wait: i32, dry
         d.step = 0
         return
     }
-    let sx0 = std.num.min(cx + dir * 2, cx + dir * 6)
-    let sx1 = std.num.max(cx + dir * 2, cx + dir * 6)
-    if t.hits_steel_box(sx0, cy + 2, sx1, cy + BODY_HEIGHT_CELLS - 1) {
+    let sx0 = std.num.min(cx + dir, cx + dir * 8)
+    let sx1 = std.num.max(cx + dir, cx + dir * 8)
+    if t.hits_steel_box(sx0, cy, sx1, cy + BODY_HEIGHT_CELLS - 1) {
         d.heading = d.heading.flip()
         d.action = Action.Walk { x, y }
         d.step = 0
@@ -591,7 +672,9 @@ priv fn step_mine(mut d: Droplet, mut t: Terrain, x: i32, y: i32, wait: i32, dry
         d.step = 0
         return
     }
-    if t.hits_steel_box(cx - 4, cy - 2, cx + 4, cy + 10) {
+    let sx0 = std.num.min(cx - dir * 2, cx + dir * 5)
+    let sx1 = std.num.max(cx - dir * 2, cx + dir * 5)
+    if t.hits_steel_box(sx0, cy - 1, sx1, cy + 16) {
         d.heading = d.heading.flip()
         d.action = Action.Walk { x, y }
         d.step = 0
@@ -608,50 +691,60 @@ priv fn step_mine(mut d: Droplet, mut t: Terrain, x: i32, y: i32, wait: i32, dry
     d.action = Action.Mine { x: x + dir * CELL_MILLI * 2, y: y - CELL_MILLI, wait: 6, dry: next_dry }
 }
 
+priv fn build_step_blocked(t: Terrain, x: i32, y: i32, dir: i32) -> i32 {
+    let next_x = x + dir * BUILD_STEP_X
+    let next_y = y + BUILD_STEP_Y
+    let cur_cy = milli_to_cell_y(y)
+    let ncy = milli_to_cell_y(next_y)
+    let cur_bx0 = body_cx_min(x, BODY_RADIUS_MILLI)
+    let cur_bx1 = body_cx_max(x, BODY_RADIUS_MILLI)
+    let bx0 = body_cx_min(next_x, BODY_RADIUS_MILLI)
+    let bx1 = body_cx_max(next_x, BODY_RADIUS_MILLI)
+    let cur_top_cy = milli_to_cell_y(y + BUILD_HEADROOM_MILLI - 1)
+    let next_top_cy = milli_to_cell_y(next_y + BUILD_HEADROOM_MILLI - 1)
+    let wall_hit = next_x < TANK_MIN_X_MILLI || next_x > TANK_MAX_X_MILLI || t.has_solid_box(bx0, ncy + 4, bx1, ncy + 14)
+    if wall_hit { return 1 }
+    let ceil_hit = next_top_cy >= TERRAIN_H.to_i32() - 2
+        || t.has_solid_box(bx0, ncy + 14, bx1, next_top_cy)
+        || t.has_solid_box(cur_bx0, cur_cy + 14, cur_bx1, cur_top_cy)
+    if ceil_hit { return 2 }
+    0
+}
+
 priv fn step_build(mut d: Droplet, mut t: Terrain, x: i32, y: i32, laid: i32) {
     let dir = d.heading.sign()
-    if d.step == BUILD_LAY_STEP {
-        let next_x = x + dir * BUILD_STEP_X
-        let next_y = y + BUILD_STEP_Y
-        let ncx = milli_to_cell_x(next_x)
-        let ncy = milli_to_cell_y(next_y)
-        let bx0 = body_cx_min(next_x, BODY_RADIUS_MILLI)
-        let bx1 = body_cx_max(next_x, BODY_RADIUS_MILLI)
-        let wx0 = std.num.min(ncx, ncx + dir * 2)
-        let wx1 = std.num.max(ncx, ncx + dir * 2)
-        let wall_hit = next_x < TANK_MIN_X_MILLI || next_x > TANK_MAX_X_MILLI || t.has_solid_box(wx0, ncy + 4, wx1, ncy + 14)
-        let ceil_hit = ncy + BODY_HEIGHT_CELLS >= TERRAIN_H.to_i32() - 2 || t.has_solid_box(bx0, ncy + 14, bx1, ncy + BODY_HEIGHT_CELLS - 1)
-        if wall_hit {
+    if d.step == 1 || d.step == BUILD_LAY_STEP {
+        let hit = build_step_blocked(t, x, y, dir)
+        if hit == 1 {
             d.heading = d.heading.flip()
             d.action = Action.Walk { x, y }
             d.step = 0
             return
         }
-        if ceil_hit {
+        if hit == 2 {
             d.action = Action.Walk { x, y }
             d.step = 0
             return
         }
-        let _ = t.stamp_brick(milli_to_cell_x(x), milli_to_cell_y(y), dir)
+        if d.step == BUILD_LAY_STEP {
+            let _ = t.stamp_brick(x, y, dir)
+        }
     }
     if d.step == 0 {
+        let hit = build_step_blocked(t, x, y, dir)
+        if hit == 1 {
+            d.heading = d.heading.flip()
+            d.action = Action.Walk { x, y }
+            return
+        }
+        if hit == 2 {
+            d.action = Action.Walk { x, y }
+            return
+        }
         let next_x = x + dir * BUILD_STEP_X
         let next_y = y + BUILD_STEP_Y
         let next_laid = laid + 1
-        let ncx = milli_to_cell_x(next_x)
-        let ncy = milli_to_cell_y(next_y)
-        let bx0 = body_cx_min(next_x, BODY_RADIUS_MILLI)
-        let bx1 = body_cx_max(next_x, BODY_RADIUS_MILLI)
-        let wx0 = std.num.min(ncx, ncx + dir * 2)
-        let wx1 = std.num.max(ncx, ncx + dir * 2)
-        let wall_hit = next_x < TANK_MIN_X_MILLI || next_x > TANK_MAX_X_MILLI || t.has_solid_box(wx0, ncy + 4, wx1, ncy + 14)
-        let ceil_hit = ncy + BODY_HEIGHT_CELLS >= TERRAIN_H.to_i32() - 2 || t.has_solid_box(bx0, ncy + 14, bx1, ncy + BODY_HEIGHT_CELLS - 1)
-        if wall_hit {
-            d.heading = d.heading.flip()
-            d.action = Action.Walk { x, y }
-            return
-        }
-        if ceil_hit || next_laid >= BUILD_MAX_BRICKS {
+        if next_laid >= BUILD_MAX_BRICKS {
             d.action = Action.Walk { x: next_x, y: next_y }
             return
         }
@@ -779,9 +872,8 @@ pub fn Droplet.step_terrain(mut d: Droplet, mut t: Terrain) -> StepOutcome {
         }
         Action.Block { x, y } => {
             d.step = (d.step + 1) % BLOCK_STEPS_PER_CYCLE
-            let cx = milli_to_cell_x(x)
             let cy = milli_to_cell_y(y)
-            if !t.has_solid_box(cx - 2, cy - 2, cx + 2, cy - 1) {
+            if !body_hits_floor(t, x, cy - 1) {
                 d.action = Action.Fall { x, y, fallen: 0 }
                 d.step = 0
             }
