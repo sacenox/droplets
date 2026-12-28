@@ -17,6 +17,7 @@ A browser puzzle game: guide a crowd of blood droplets through a glass-cased pla
 | `../made-with-bloodshot-anim`, `../year-in-blood-anim` | Films made with Blood and Bloodshot |
 | https://github.com/andynu/blood-tris | A friend's game with rules in Blood and WebAssembly. `tools/build.ts` shows the build. |
 | https://lemmini.de/ | Apache 2.0 licensed implementation with a faithful core loop and mechanics for us to use as an oracle. |
+| https://www.neolemmix.com/download.php?program=33 | NeoLemmix zip archive of all 120 Original Lemmings levels (Fun, Tricky, Taxing, Mayhem) in plain-text `.nxlv` format (plus rendered maps at `https://www.neolemmix.com/levelimg/orig/0101.png`–`0430.png`) for adapting level layouts, skill inventories, and pacing to Droplets' scale. |
 
 ## 3D art workflow
 
