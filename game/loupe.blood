@@ -1,0 +1,164 @@
+namespace droplets
+
+pub const LOUPE_HINGE_X: f32 = -8.83
+pub const LOUPE_HINGE_Y: f32 = -1.85
+pub const LOUPE_HINGE_Z: f32 = 3.72
+pub const LOUPE_HERO_X: f32 = -3.8
+pub const LOUPE_HERO_Y: f32 = 1.05
+pub const LOUPE_HERO_Z: f32 = 3.72
+pub const LOUPE_SHORTEST: f32 = 4.75
+pub const LOUPE_MOUNT_MIN_Y: f32 = -2.9
+pub const LOUPE_MOUNT_MAX_Y: f32 = 2.55
+pub const LOUPE_MIN_X: f32 = -7.55
+pub const LOUPE_MAX_X: f32 = 7.65
+pub const LOUPE_MIN_Y: f32 = -2.55
+pub const LOUPE_MAX_Y: f32 = 2.65
+pub const TANK_HIT_X: f32 = 8.45
+pub const TANK_HIT_Y: f32 = 3.35
+pub const PLAY_PLANE_Z: f32 = 2.15
+
+priv const LOUPE_ROOM: [f32; 6] = [2.45, 2.35, 2.35, 2.35, 2.35, 1.244]
+priv const LOUPE_ROOM_TOTAL: f32 = 2.45 + 2.35 + 2.35 + 2.35 + 2.35 + 1.244
+
+@repr(C)
+pub struct LoupeArmPose {
+    pub mount_offset_y: f32
+    pub outer_offset: Vec3
+    pub stage_offsets: [Vec3; 5]
+    pub head_offset: Vec3
+    pub arm_rot: Quat
+}
+
+@repr(C)
+@derive(Copy)
+pub struct LoupeState {
+    pub pos_x: f32
+    pub pos_y: f32
+    pub target_x: f32
+    pub target_y: f32
+    pub mount_y: f32
+    pub locked: bool
+    pub has_play_hover: bool
+    pub play_hover_x: f32
+    pub play_hover_y: f32
+    pub lens_target: f32
+    pub initialized: bool
+}
+
+pub fn LoupeState.init(mut l: LoupeState) {
+    l.pos_x = LOUPE_HERO_X
+    l.pos_y = LOUPE_HERO_Y
+    l.target_x = LOUPE_HERO_X
+    l.target_y = LOUPE_HERO_Y
+    l.mount_y = LOUPE_HINGE_Y
+    l.locked = false
+    l.has_play_hover = false
+    l.play_hover_x = 0.0
+    l.play_hover_y = 0.0
+    l.lens_target = 0.0
+    l.initialized = false
+}
+
+pub fn LoupeState.reset(mut l: LoupeState) {
+    l.locked = false
+    l.target_x = LOUPE_HERO_X
+    l.target_y = LOUPE_HERO_Y
+}
+
+pub fn LoupeState.clear_hover(mut l: LoupeState) {
+    l.has_play_hover = false
+}
+
+priv fn mount_target_for(lx: f32, ly: f32) -> f32 {
+    let dx = lx - LOUPE_HINGE_X
+    let d_rest = std.f32.hypot(dx, ly - LOUPE_HINGE_Y)
+    if d_rest >= LOUPE_SHORTEST { return LOUPE_HINGE_Y }
+    let need_y = std.f32.sqrt(std.f32.max(0.0, LOUPE_SHORTEST * LOUPE_SHORTEST - dx * dx))
+    if ly < -0.45 {
+        return std.f32.max(LOUPE_HINGE_Y, std.f32.min(LOUPE_MOUNT_MAX_Y, ly + need_y))
+    }
+    std.f32.max(LOUPE_MOUNT_MIN_Y, std.f32.min(LOUPE_HINGE_Y, ly - need_y))
+}
+
+pub fn LoupeState.aim_from_ray(mut l: LoupeState, ray: Ray) -> bool {
+    let changed = false
+    if ray_hit_plane_z(ray, PLAY_PLANE_Z) is .Some(play_hit) {
+        if std.f32.abs(play_hit[0]) <= TANK_HIT_X && play_hit[1] >= -3.4 && play_hit[1] <= TANK_HIT_Y {
+            l.has_play_hover = true
+            l.play_hover_x = play_hit[0]
+            l.play_hover_y = play_hit[1]
+        } else {
+            l.has_play_hover = false
+        }
+    } else {
+        l.has_play_hover = false
+    }
+    if ray_hit_plane_z(ray, LOUPE_HERO_Z) is .Some(hit) {
+        if std.f32.abs(hit[0]) <= 8.65 && std.f32.abs(hit[1]) <= 3.35 {
+            l.target_x = std.f32.clamp(hit[0], LOUPE_MIN_X, LOUPE_MAX_X)
+            l.target_y = std.f32.clamp(hit[1], LOUPE_MIN_Y, LOUPE_MAX_Y)
+            changed = true
+        }
+    }
+    changed
+}
+
+@repr(C)
+@derive(Copy)
+pub struct LoupeStepResult {
+    pub moved: bool
+    pub lens_changed: bool
+}
+
+pub fn LoupeState.step(mut l: LoupeState, dt: f32, target_lens: f32) -> LoupeStepResult {
+    let prev_x = l.pos_x
+    let prev_y = l.pos_y
+    let prev_mount = l.mount_y
+    let blend = std.f32.min(1.0, dt * 14.0)
+    let lx = l.pos_x + (l.target_x - l.pos_x) * blend
+    let ly = l.pos_y + (l.target_y - l.pos_y) * blend
+    if std.f32.hypot(lx - l.target_x, ly - l.target_y) > 0.002 {
+        l.pos_x = lx
+        l.pos_y = ly
+    } else {
+        l.pos_x = l.target_x
+        l.pos_y = l.target_y
+    }
+    let tgt_mount = mount_target_for(l.pos_x, l.pos_y)
+    let next_mount = l.mount_y + (tgt_mount - l.mount_y) * std.f32.min(1.0, dt * 12.0)
+    l.mount_y = if std.f32.abs(next_mount - tgt_mount) > 0.002 { next_mount } else { tgt_mount }
+
+    let moved = !l.initialized || l.pos_x != prev_x || l.pos_y != prev_y || l.mount_y != prev_mount
+    l.initialized = true
+
+    let prev_lens = l.lens_target
+    if prev_lens != target_lens {
+        let cand = prev_lens + (target_lens - prev_lens) * std.f32.min(1.0, dt * 16.0)
+        l.lens_target = if std.f32.abs(cand - target_lens) > 0.004 { cand } else { target_lens }
+    }
+    LoupeStepResult { moved, lens_changed: l.lens_target != prev_lens }
+}
+
+pub fn LoupeState.compute_arm(l: LoupeState) -> LoupeArmPose {
+    let rest_len = std.f32.hypot(LOUPE_HERO_X - LOUPE_HINGE_X, LOUPE_HERO_Y - LOUPE_HINGE_Y)
+    let rest_angle = std.f32.atan2(LOUPE_HERO_Y - LOUPE_HINGE_Y, LOUPE_HERO_X - LOUPE_HINGE_X)
+    let dx = l.pos_x - LOUPE_HINGE_X
+    let dy = l.pos_y - l.mount_y
+    let raw_len = std.f32.hypot(dx, dy)
+    let length = if raw_len > 1.0e-6 { raw_len } else { 1.0 }
+    let ux = dx / length
+    let uy = dy / length
+    let delta_angle = std.f32.atan2(dy, dx) - rest_angle
+    let arm_rot = quat_axis_angle(0.0, 0.0, 1.0, delta_angle)
+    let head_offset = vec3(l.pos_x - LOUPE_HERO_X, l.pos_y - LOUPE_HERO_Y, 0.0)
+    let mount_offset_y = l.mount_y - LOUPE_HINGE_Y
+    let grow = std.f32.max(0.0, length - rest_len)
+    let slide = std.f32.min(0.0, length - LOUPE_SHORTEST)
+    let outer_offset = vec3(ux * slide, mount_offset_y + uy * slide, 0.0)
+    let stage_offsets = [ZERO; 5]
+    for i in 0u64..5u64 {
+        slide += grow * LOUPE_ROOM[i] / LOUPE_ROOM_TOTAL
+        stage_offsets[i] = vec3(ux * slide, mount_offset_y + uy * slide, 0.0)
+    }
+    LoupeArmPose { mount_offset_y, outer_offset, stage_offsets, head_offset, arm_rot }
+}

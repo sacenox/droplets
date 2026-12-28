@@ -1,4 +1,19 @@
-import { loadEngine, STEP_SECONDS } from './engine.js';
+import {
+  FLAG_CABINET_BODY,
+  FLAG_CABINET_BULB,
+  FLAG_CABINET_GLASS,
+  FLAG_CABINET_PLASTER,
+  FLAG_CABINET_VIAL,
+  FLAG_CRUMBS,
+  FLAG_DYNAMIC_SHADOWS,
+  FLAG_PROGRESS_SAVE,
+  FLAG_READOUTS,
+  FLAG_REDRAW,
+  FLAG_STATIC_SHADOWS,
+  FLAG_TERRAIN_RESET,
+  FLAG_TERRAIN_SYNC,
+  loadEngine,
+} from './engine.js';
 import { composeTrs, createFallbackTextures, loadGlb } from './glb.js';
 import { createRenderer } from './scene-renderer.js';
 
@@ -12,97 +27,181 @@ const SCENE_ASSETS = [
   'models/props-loupe.glb',
 ];
 
-const LONGEST_FRAME = 0.1;
+const NODE_NAMES = [
+  'SpawnerBody', 'SpawnerGlass', 'SpawnerBlood', 'SpawnerDrop',
+  'ExitVialGlass', 'ExitVialCollar', 'ExitVialFill',
+  'LoupeMount', 'LoupeArmOuter', 'LoupeArmStage1', 'LoupeArmStage2', 'LoupeArmStage3', 'LoupeArmStage4', 'LoupeArmStage5', 'LoupeRing', 'LoupeLens', 'LoupeArmInner',
+  'CounterMinTens', 'CounterMinOnes', 'CounterRateTens', 'CounterRateOnes',
+  'KnobRateDown', 'KnobRateUp',
+  'ButtonPause', 'ButtonNuke', 'ButtonCabinet', 'ButtonFastForward', 'ButtonRestart', 'ButtonAudio',
+  'Ampoule1', 'Ampoule2', 'Ampoule3', 'Ampoule4', 'Ampoule5', 'Ampoule6', 'Ampoule7', 'Ampoule8',
+  'AmpouleInsert1', 'AmpouleInsert2', 'AmpouleInsert3', 'AmpouleInsert4', 'AmpouleInsert5', 'AmpouleInsert6', 'AmpouleInsert7', 'AmpouleInsert8',
+  'CabinetLadder',
+];
+
+const KEY_MAP = {
+  ArrowLeft: 1, a: 1, A: 1,
+  ArrowRight: 2, d: 2, D: 2,
+  ArrowUp: 3, w: 3, W: 3,
+  ArrowDown: 4, s: 4, S: 4,
+  r: 5, R: 5,
+  c: 6, C: 6, Tab: 6,
+  Escape: 7,
+  Enter: 8,
+  1: 11, 2: 12, 3: 13, 4: 14, 5: 15, 6: 16, 7: 17, 8: 18,
+  '-': 20, _: 20,
+  '=': 21, '+': 21,
+  '[': 22, ']': 23,
+  p: 24, P: 24, ' ': 24,
+  n: 25, N: 25,
+  f: 26, F: 26,
+  m: 27, M: 27,
+  Backspace: 28,
+  l: 29, L: 29,
+};
+
 const MAX_DPR = 1.5;
-const HERO_SENSOR = 36.0;
-const HERO_ASPECT = 16 / 9;
-const HERO_FOCAL = 80.0;
-const HERO_SHIFT_Y = -0.015;
-const HERO_EYE = [0, 5.2, 76.0];
-const HERO_TARGET = [0, 1.9, 0.0];
-const SPAWN_REST_X = -5.9;
-const SPAWN_REST_Y = 1.6;
-const VIAL_REST_X = 5.82;
-const VIAL_REST_Y = -1.76;
+const STORAGE_KEY = 'droplets.progress.v1';
+const ATLAS_COLS = 12;
+const ATLAS_ROWS = 10;
+const CELL_W = 160;
+const CELL_H = 64;
+const READOUT_W = 256;
+const READOUT_H = 128;
 
-function sub(a, b) { return [a[0] - b[0], a[1] - b[1], a[2] - b[2]]; }
-function dot(a, b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
-function cross(a, b) { return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]; }
-function norm(v) { const l = Math.hypot(v[0], v[1], v[2]) || 1; return [v[0] / l, v[1] / l, v[2] / l]; }
+function createReadoutDisplay(gl, partsList) {
+  if (!partsList || partsList.length === 0) return { set() {} };
+  const canvas2d = document.createElement('canvas');
+  canvas2d.width = READOUT_W;
+  canvas2d.height = READOUT_H;
+  const ctx = canvas2d.getContext('2d');
+  const tex = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, tex);
+  gl.texStorage2D(gl.TEXTURE_2D, 1, gl.SRGB8_ALPHA8, READOUT_W, READOUT_H);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  gl.bindTexture(gl.TEXTURE_2D, null);
+  for (const part of partsList) part.material.baseMap = tex;
+  return {
+    set(text, tone) {
+      const grad = ctx.createLinearGradient(0, 0, 0, READOUT_H);
+      grad.addColorStop(0, '#1c1814');
+      grad.addColorStop(1, '#0b0908');
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, READOUT_W, READOUT_H);
+      ctx.strokeStyle = '#3a3024';
+      ctx.lineWidth = 4;
+      ctx.strokeRect(2, 2, READOUT_W - 4, READOUT_H - 4);
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.28)';
+      ctx.fillRect(4, READOUT_H * 0.5 - 1, READOUT_W - 8, 2);
+      ctx.fillStyle = tone === 1 ? '#f5e29e' : tone === 2 ? '#e58864' : '#d9c9a3';
+      ctx.font = `700 ${text.length > 3 ? 82 : 94}px "DejaVu Sans Condensed", "Liberation Sans", sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(text, READOUT_W * 0.5, READOUT_H * 0.53);
+      gl.bindTexture(gl.TEXTURE_2D, tex);
+      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, canvas2d);
+      gl.bindTexture(gl.TEXTURE_2D, null);
+    },
+  };
+}
 
-function multiplyMat4(a, b) {
-  const out = new Float32Array(16);
-  for (let c = 0; c < 4; c++) {
-    for (let r = 0; r < 4; r++) {
-      out[c * 4 + r] = a[r] * b[c * 4] + a[4 + r] * b[c * 4 + 1] + a[8 + r] * b[c * 4 + 2] + a[12 + r] * b[c * 4 + 3];
+function createLabelAtlas(gl, engine) {
+  const canvas2d = document.createElement('canvas');
+  canvas2d.width = ATLAS_COLS * CELL_W;
+  canvas2d.height = ATLAS_ROWS * CELL_H;
+  const ctx = canvas2d.getContext('2d');
+  ctx.clearRect(0, 0, canvas2d.width, canvas2d.height);
+  ctx.fillStyle = 'rgba(18, 10, 5, 0.96)';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+
+  for (let i = 0; i < engine.cabinetCount; i++) {
+    const col = i % ATLAS_COLS;
+    const row = Math.floor(i / ATLAS_COLS);
+    const x0 = col * CELL_W;
+    const y0 = row * CELL_H;
+    const cx = x0 + CELL_W * 0.5;
+    const parts = engine.drawerLabel(i).split('\n');
+    if (parts.length > 1) {
+      ctx.font = '700 17px Georgia, "Times New Roman", serif';
+      ctx.fillText(parts[0], cx, y0 + 18);
+      ctx.font = `700 ${parts[1].length > 11 ? 18 : 22}px Georgia, "Times New Roman", serif`;
+      ctx.fillText(parts[1], cx, y0 + 44);
+    } else {
+      ctx.font = '700 30px Georgia, "Times New Roman", serif';
+      ctx.fillText(parts[0], cx, y0 + 34);
     }
   }
-  return out;
-}
 
-function lookAt(eye, target) {
-  const z = norm(sub(eye, target));
-  const x = norm(cross([0, 1, 0], z));
-  const y = cross(z, x);
-  return new Float32Array([
-    x[0], y[0], z[0], 0,
-    x[1], y[1], z[1], 0,
-    x[2], y[2], z[2], 0,
-    -dot(x, eye), -dot(y, eye), -dot(z, eye), 1,
-  ]);
-}
-
-function perspective(aspect, shiftY, near, far, focal) {
-  const baseX = focal / (HERO_SENSOR * 0.5);
-  let sx = baseX;
-  let sy = baseX * aspect;
-  if (aspect > HERO_ASPECT) {
-    sy = baseX * HERO_ASPECT;
-    sx = sy / aspect;
+  const tex = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, tex);
+  gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+  const levels = 1 + Math.floor(Math.log2(Math.max(canvas2d.width, canvas2d.height)));
+  gl.texStorage2D(gl.TEXTURE_2D, levels, gl.SRGB8_ALPHA8, canvas2d.width, canvas2d.height);
+  gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, canvas2d);
+  gl.generateMipmap(gl.TEXTURE_2D);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  const anisoExt = gl.getExtension('EXT_texture_filter_anisotropic');
+  if (anisoExt) {
+    gl.texParameterf(gl.TEXTURE_2D, anisoExt.TEXTURE_MAX_ANISOTROPY_EXT, Math.min(8, gl.getParameter(anisoExt.MAX_TEXTURE_MAX_ANISOTROPY_EXT)));
   }
-  const m = new Float32Array(16);
-  m[0] = sx;
-  m[5] = sy;
-  m[9] = 2 * shiftY * (sy / sx);
-  m[10] = (far + near) / (near - far);
-  m[11] = -1;
-  m[14] = (2 * far * near) / (near - far);
-  return m;
+  gl.bindTexture(gl.TEXTURE_2D, null);
+  return tex;
 }
 
-function ortho(left, right, bottom, top, near, far) {
-  const m = new Float32Array(16);
-  m[0] = 2 / (right - left);
-  m[5] = 2 / (top - bottom);
-  m[10] = -2 / (far - near);
-  m[12] = -(right + left) / (right - left);
-  m[13] = -(top + bottom) / (top - bottom);
-  m[14] = -(far + near) / (far - near);
-  m[15] = 1;
-  return m;
+function readStoredProgress() {
+  try {
+    const raw = window.localStorage?.getItem(STORAGE_KEY);
+    if (!raw) return '';
+    if (raw.startsWith('{')) {
+      const parsed = JSON.parse(raw);
+      return Object.entries(parsed).map(([k, v]) => `${k}:${v}`).join(',');
+    }
+    return raw;
+  } catch {
+    return '';
+  }
 }
 
-function makeLampView(center, halfW, halfH, far) {
-  const lightDir = [-21.5, 16.8, 20.0];
-  const eye = [center[0] + lightDir[0], center[1] + lightDir[1], center[2] + lightDir[2]];
-  return multiplyMat4(ortho(-halfW, halfW, -halfH, halfH, 1.0, far), lookAt(eye, center));
+function writeStoredProgress(spec) {
+  try {
+    window.localStorage?.setItem(STORAGE_KEY, spec);
+  } catch {
+  }
 }
 
 async function run() {
   const canvas = document.getElementById('view');
   const gl = canvas.getContext('webgl2', { antialias: false, alpha: false, powerPreference: 'high-performance' });
-  if (!gl) throw new Error('WebGL2 unavailable.');
+  if (!gl) throw new Error('This browser offers no WebGL2. Open the game in a current Chrome, Firefox, or Safari.');
 
-  const query = new URLSearchParams(window.location.search);
-  const initialLevel = Math.max(0, (Number(query.get('level')) || 1) - 1);
+  const params = new URLSearchParams(window.location.search);
+  const rawLevel = Number(params.get('level') ?? 1);
+  const initialLevel = Number.isFinite(rawLevel) && rawLevel >= 1 ? Math.floor(rawLevel) - 1 : 0;
+  const startCabinet = params.get('view') === 'cabinet';
+  const warmup = Math.max(0, Number(params.get('warmup') ?? 0) || 0);
 
   const fallbacks = createFallbackTextures(gl);
-  const [loaded, engine] = await Promise.all([
+  const [sceneLoaded, cabinetParts, drawerParts] = await Promise.all([
     Promise.all(SCENE_ASSETS.map(url => loadGlb(gl, url, fallbacks))),
-    loadEngine(gl, initialLevel),
+    loadGlb(gl, 'models/cabinet.glb', fallbacks),
+    loadGlb(gl, 'models/cabinet-drawer.glb', fallbacks),
   ]);
 
-  const parts = loaded.flat();
+  const engine = await loadEngine(gl, drawerParts, { initialLevel, startCabinet, warmup });
+  for (const part of cabinetParts) {
+    part.restTranslation[2] += engine.cabinetShiftZ;
+    composeTrs(part.restTranslation, part.restRotation, part.restScale, part.model);
+  }
+
+  const parts = [...sceneLoaded.flat(), ...cabinetParts];
   const byName = new Map();
   for (const part of parts) {
     const list = byName.get(part.name) ?? [];
@@ -110,87 +209,157 @@ async function run() {
     byName.set(part.name, list);
   }
 
-  function offsetNode(name, dx, dy, scaleY = 1) {
-    const list = byName.get(name);
-    if (!list) return;
-    for (const p of list) {
-      const t = [p.restTranslation[0] + dx, p.restTranslation[1] + dy, p.restTranslation[2]];
-      const s = [p.restScale[0], p.restScale[1] * scaleY, p.restScale[2]];
-      composeTrs(t, p.restRotation, s, p.model);
-    }
+  const nodePartLists = NODE_NAMES.map((name, id) => {
+    const list = byName.get(name) ?? [];
+    if (list.length > 0) engine.registerNode(id, list[0]);
+    return list;
+  });
+  const slotBulbLists = Array.from({ length: 8 }, (_, i) => {
+    const list = byName.get(`SlotBulb${i + 1}`) ?? [];
+    if (list.length > 0) engine.registerSlotBulbX(i + 1, list[0].restTranslation[0]);
+    return list;
+  });
+  const sconceBulbs = byName.get('CabinetSconceBulb') ?? [];
+
+  engine.loadProgress(readStoredProgress());
+  const queryCompleted = params.get('completed');
+  if (queryCompleted) engine.loadProgress(queryCompleted);
+  engine.setLabelAtlas(createLabelAtlas(gl, engine));
+
+  const readouts = [
+    createReadoutDisplay(gl, byName.get('ReadoutOut')),
+    createReadoutDisplay(gl, byName.get('ReadoutIn')),
+    createReadoutDisplay(gl, byName.get('ReadoutTime')),
+  ];
+
+  const draw = createRenderer(gl, parts, engine.terrain, engine.droplets, engine.cabinetPass);
+
+  function toNdc(clientX, clientY) {
+    const rect = canvas.getBoundingClientRect();
+    const w = Math.max(1, rect.width);
+    const h = Math.max(1, rect.height);
+    return [((clientX - rect.left) / w) * 2 - 1, 1 - ((clientY - rect.top) / h) * 2];
   }
 
-  const spawnDx = engine.spawnX() - SPAWN_REST_X;
-  const spawnDy = engine.spawnY() - SPAWN_REST_Y;
-  for (const name of ['SpawnerBody', 'SpawnerGlass', 'SpawnerBlood', 'SpawnerDrop']) {
-    offsetNode(name, spawnDx, spawnDy);
-  }
-  const exitDx = engine.exitX() - VIAL_REST_X;
-  const exitDy = engine.exitY() - VIAL_REST_Y;
-  offsetNode('ExitVialGlass', exitDx, exitDy);
-  offsetNode('ExitVialCollar', exitDx, exitDy);
+  let capturedPointer = null;
+  canvas.addEventListener('pointerdown', e => {
+    capturedPointer = e.pointerId;
+    canvas.setPointerCapture(e.pointerId);
+    engine.pointerDown(e.clientX, e.clientY, e.shiftKey || e.button === 1);
+  });
+  canvas.addEventListener('pointermove', e => {
+    if (capturedPointer !== null && e.pointerId !== capturedPointer) return;
+    const [nx, ny] = toNdc(e.clientX, e.clientY);
+    engine.pointerMove(e.clientX, e.clientY, nx, ny);
+  });
+  canvas.addEventListener('pointerup', e => {
+    if (capturedPointer !== e.pointerId) return;
+    capturedPointer = null;
+    const [nx, ny] = toNdc(e.clientX, e.clientY);
+    engine.pointerUp(nx, ny, e.button === 0);
+  });
+  canvas.addEventListener('pointercancel', e => {
+    if (capturedPointer !== e.pointerId) return;
+    capturedPointer = null;
+    engine.pointerCancel();
+  });
+  canvas.addEventListener('pointerleave', () => engine.pointerLeave());
+  canvas.addEventListener('contextmenu', e => e.preventDefault());
+  canvas.addEventListener('wheel', e => {
+    e.preventDefault();
+    const [nx, ny] = toNdc(e.clientX, e.clientY);
+    engine.wheel(e.deltaY, nx, ny);
+  }, { passive: false });
+  canvas.addEventListener('dblclick', () => engine.dblclick());
 
-  const draw = createRenderer(gl, parts, engine.terrain, engine.droplets, null);
-  const lampView = makeLampView([0, -1.5, 1.0], 17.5, 14.5, 85.0);
-  const forward = norm(sub(HERO_TARGET, HERO_EYE));
-  const viewMat = lookAt(HERO_EYE, HERO_TARGET);
-  const lighting = {
-    slotLight: { position: new Float32Array([0, 0, 0]), color: new Float32Array([0, 0, 0]) },
-    drawerLights: { count: 0, positions: new Float32Array(12), colors: new Float32Array(12) },
-    cabinetFocus: 0,
-    lensTarget: 0,
+  window.addEventListener('keydown', e => {
+    const code = KEY_MAP[e.key];
+    if (!code) return;
+    if (e.key === 'Tab') e.preventDefault();
+    engine.key(code, true);
+  });
+  window.addEventListener('keyup', e => {
+    const code = KEY_MAP[e.key];
+    if (code) engine.key(code, false);
+  });
+  window.addEventListener('blur', () => engine.blur());
+
+  window.__droplets = {
+    get state() { return engine.debugState(); },
+    setCabinetView: active => engine.setCabinetView(active),
+    focusBay: bay => engine.focusBay(bay),
+    resetCamera: () => engine.dblclick(),
+    openDrawer: n => engine.openDrawer(n),
+    markCompleted: (n, r) => engine.markCompleted(n, r),
   };
 
-  let lastTime = performance.now();
-  let unspent = 0;
-  let lastSaved = -1;
-  let lastHideDrop = null;
+  let last = performance.now();
+  let lastSconce = -1;
 
   function frame(now) {
-    const dt = Math.min((now - lastTime) * 0.001, LONGEST_FRAME);
-    lastTime = now;
-    unspent += dt;
-
-    let simMoved = false;
-    while (unspent >= STEP_SECONDS) {
-      engine.advance();
-      unspent -= STEP_SECONDS;
-      simMoved = true;
-    }
-
-    if (simMoved) {
-      if (engine.syncTerrain() > 0) draw.invalidateStaticShadows();
-      const saved = engine.savedCount();
-      if (saved !== lastSaved) {
-        lastSaved = saved;
-        const fill = Math.max(0.08, Math.min(1.0, 0.08 + (saved / Math.max(1, engine.totalToSpawn())) * 0.92));
-        offsetNode('ExitVialFill', exitDx, exitDy, fill);
-        draw.invalidateStaticShadows();
-      }
-      const hideDrop = engine.hasSpawning();
-      if (hideDrop !== lastHideDrop) {
-        lastHideDrop = hideDrop;
-        for (const d of byName.get('SpawnerDrop') ?? []) d.hidden = hideDrop;
-        draw.invalidateStaticShadows();
-      }
-      draw.invalidateDynamicShadows();
-    }
-
-    engine.updatePoses(unspent / STEP_SECONDS);
+    const dt = (now - last) * 0.001;
+    last = now;
 
     const dpr = Math.min(window.devicePixelRatio || 1, MAX_DPR);
     const width = Math.max(1, Math.round(canvas.clientWidth * dpr));
     const height = Math.max(1, Math.round(canvas.clientHeight * dpr));
+    let resized = false;
     if (canvas.width !== width || canvas.height !== height) {
       canvas.width = width;
       canvas.height = height;
+      resized = true;
     }
 
-    const viewProj = multiplyMat4(perspective(width / height, HERO_SHIFT_Y, 0.8, 220.0, HERO_FOCAL), viewMat);
-    draw({ viewProj, lampView, position: HERO_EYE, forward }, lighting);
+    const flags = engine.step(dt, width / height);
+    if (flags & FLAG_TERRAIN_RESET) engine.resetTerrain();
+    else if (flags & FLAG_TERRAIN_SYNC) engine.syncTerrain();
+    if (flags & FLAG_CRUMBS) engine.syncCrumbs();
+    if (flags & FLAG_READOUTS) {
+      for (let i = 0; i < 3; i++) {
+        const r = engine.readout(i);
+        readouts[i].set(r.text, r.tone);
+      }
+    }
+    engine.syncCabinetInstances(flags);
+    if (flags & FLAG_PROGRESS_SAVE) writeStoredProgress(engine.saveProgress());
+    if (flags & FLAG_STATIC_SHADOWS) draw.invalidateStaticShadows();
+    if (flags & FLAG_DYNAMIC_SHADOWS) draw.invalidateDynamicShadows();
+
+    if (resized || (flags & FLAG_REDRAW)) {
+      engine.updatePoses();
+      const { models, hidden, bulbEmissive } = engine.readNodes();
+      for (let id = 0; id < nodePartLists.length; id++) {
+        const list = nodePartLists[id];
+        if (list.length === 0) continue;
+        const mOff = id * 16;
+        const isHidden = hidden[id] !== 0;
+        for (let k = 0; k < list.length; k++) {
+          list[k].model.set(models.subarray(mOff, mOff + 16));
+          list[k].hidden = isHidden;
+        }
+      }
+      for (let i = 0; i < 8; i++) {
+        const strength = bulbEmissive[i];
+        const bulbs = slotBulbLists[i];
+        for (let k = 0; k < bulbs.length; k++) {
+          bulbs[k].material.emissive[0] = strength;
+          bulbs[k].material.emissive[1] = strength * 0.72;
+          bulbs[k].material.emissive[2] = strength * 0.34;
+        }
+      }
+      const { camera, lighting, sconcePower } = engine.readFrameUniforms();
+      if (Math.abs(sconcePower - lastSconce) > 0.01) {
+        lastSconce = sconcePower;
+        for (let k = 0; k < sconceBulbs.length; k++) {
+          sconceBulbs[k].material.emissive[0] = sconcePower;
+          sconceBulbs[k].material.emissive[1] = sconcePower * 0.72;
+          sconceBulbs[k].material.emissive[2] = sconcePower * 0.34;
+        }
+      }
+      draw(camera, lighting);
+    }
     requestAnimationFrame(frame);
   }
-
   requestAnimationFrame(frame);
 }
 

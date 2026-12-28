@@ -7,25 +7,246 @@ priv fn report(message: str, mut problem: [u8]) -> u32 {
     length.to_u32()
 }
 
-@export("droplets_game_bytes")
-pub fn game_bytes() -> u32 { std.mem.size_of<Game>().to_u32() }
+@export("droplets_scene_bytes")
+pub fn scene_bytes() -> u32 { std.mem.size_of<Scene>().to_u32() }
 
-@export("droplets_level_count")
-pub fn level_count() -> u32 { LEVEL_COUNT }
+@export("droplets_node_count")
+pub fn node_count() -> u32 { SCENE_NODE_COUNT.to_u32() }
 
-@export("droplets_start")
-pub fn start(mut game: Game, model: [u8], level: u32, mut problem: [u8]) -> u32 {
+@export("droplets_cabinet_count")
+pub fn cabinet_count() -> u32 { CABINET_COUNT.to_u32() }
+
+@export("droplets_cabinet_shift_z")
+pub fn cabinet_shift_z() -> f32 { CABINET_SHIFT_Z }
+
+@export("droplets_terrain_chunk_count")
+pub fn terrain_chunk_count() -> u32 { CHUNK_COUNT.to_u32() }
+
+@export("droplets_scene_start")
+pub fn scene_start(
+    mut s: Scene,
+    model: [u8],
+    layout_json: [u8],
+    level: u32,
+    start_cabinet: u32,
+    warmup: u32,
+    mut problem: [u8],
+) -> u32 {
     try {
-        game.init(model, level)?
+        s.init(model, layout_json, level, start_cabinet != 0, warmup)?
         0u32
     } catch {
         ModelError { message } => report(message, mut problem)
-        std.json.Bad { .. } => report("The droplet model holds broken JSON. Run scripts/droplet.sh.", mut problem)
+        std.json.Bad { .. } => report("Invalid JSON in droplet model or cabinet layout.", mut problem)
     }
 }
 
-@export("droplets_reset")
-pub fn reset(mut game: Game, level: u32) { game.reset(level) }
+@export("droplets_scene_register_node")
+pub fn scene_register_node(
+    mut s: Scene,
+    id: u32,
+    tx: f32, ty: f32, tz: f32,
+    rx: f32, ry: f32, rz: f32, rw: f32,
+    sx: f32, sy: f32, sz: f32,
+    min_x: f32, min_y: f32, min_z: f32,
+    max_x: f32, max_y: f32, max_z: f32,
+) {
+    s.register_node(id, tx, ty, tz, rx, ry, rz, rw, sx, sy, sz, min_x, min_y, min_z, max_x, max_y, max_z)
+}
+
+@export("droplets_scene_register_slot_bulb_x")
+pub fn scene_register_slot_bulb_x(mut s: Scene, slot: u32, x: f32) {
+    s.register_slot_bulb_x(slot, x)
+}
+
+@export("droplets_scene_load_progress")
+pub fn scene_load_progress(mut s: Scene, bytes: [u8]) {
+    s.cabinet.apply_progress_spec(bytes)
+    s.dirty = true
+}
+
+@export("droplets_scene_save_progress")
+pub fn scene_save_progress(s: Scene, mut out: [u8]) -> u32 {
+    s.cabinet.encode_progress(mut out)
+}
+
+@export("droplets_scene_step")
+pub fn scene_step(mut s: Scene, dt: f32, aspect: f32) -> u32 {
+    s.step(dt, aspect)
+}
+
+@export("droplets_scene_uniforms")
+pub fn scene_uniforms(s: Scene, mut out: [f32]) -> u32 {
+    s.write_frame_uniforms(mut out)
+}
+
+@export("droplets_scene_nodes")
+pub fn scene_nodes(s: Scene, mut models: [f32], mut hidden: [u8], mut bulb_emissive: [f32]) {
+    s.write_node_models(mut models, mut hidden, mut bulb_emissive)
+}
+
+@export("droplets_scene_poses")
+pub fn scene_poses(s: Scene, mut out: [f32]) -> u32 {
+    write_poses(s.game, s.unspent / (1.0 / 60.0), mut out)
+}
+
+@export("droplets_scene_readout")
+pub fn scene_readout(s: Scene, which: u32, mut out: [u8]) -> u32 {
+    let r = if which == 0 {
+        s.console.readout_out
+    } else if which == 1 {
+        s.console.readout_in
+    } else {
+        s.console.readout_time
+    }
+    let n = std.num.min(r.len.to_u64(), out.len)
+    for i in 0u64..n { out[i] = r.bytes[i] }
+    (r.tone << 8) | n.to_u32()
+}
+
+@export("droplets_scene_pointer_down")
+pub fn scene_pointer_down(mut s: Scene, px: f32, py: f32, orbit: u32) {
+    s.pointer_down(px, py, orbit != 0)
+}
+
+@export("droplets_scene_pointer_move")
+pub fn scene_pointer_move(mut s: Scene, px: f32, py: f32, nx: f32, ny: f32) {
+    s.pointer_move(px, py, nx, ny)
+}
+
+@export("droplets_scene_pointer_up")
+pub fn scene_pointer_up(mut s: Scene, nx: f32, ny: f32, primary: u32) {
+    s.pointer_up(nx, ny, primary != 0)
+}
+
+@export("droplets_scene_pointer_cancel")
+pub fn scene_pointer_cancel(mut s: Scene) {
+    s.pointer_cancel()
+}
+
+@export("droplets_scene_pointer_leave")
+pub fn scene_pointer_leave(mut s: Scene) {
+    s.pointer_leave()
+}
+
+@export("droplets_scene_wheel")
+pub fn scene_wheel(mut s: Scene, delta_y: f32, nx: f32, ny: f32) {
+    s.wheel(delta_y, nx, ny)
+}
+
+@export("droplets_scene_dblclick")
+pub fn scene_dblclick(mut s: Scene) {
+    s.reset_camera()
+}
+
+@export("droplets_scene_key")
+pub fn scene_key(mut s: Scene, code: u32, down: u32) {
+    s.key_event(code, down != 0)
+}
+
+@export("droplets_scene_blur")
+pub fn scene_blur(mut s: Scene) {
+    s.blur()
+}
+
+@export("droplets_scene_set_cabinet")
+pub fn scene_set_cabinet(mut s: Scene, active: u32) {
+    s.set_cabinet_view(active != 0)
+}
+
+@export("droplets_scene_focus_bay")
+pub fn scene_focus_bay(mut s: Scene, bay: u32) {
+    s.focus_bay(bay)
+}
+
+@export("droplets_scene_open_drawer")
+pub fn scene_open_drawer(mut s: Scene, drawer: u32) {
+    s.cabinet.set_drawer_open(drawer)
+    s.dirty = true
+}
+
+@export("droplets_scene_mark_completed")
+pub fn scene_mark_completed(mut s: Scene, drawer: u32, ratio: f32) {
+    if s.cabinet.mark_completed(drawer, ratio) { s.dirty = true }
+}
+
+@export("droplets_scene_debug")
+pub fn scene_debug(s: Scene, mut out: [f32]) -> u32 {
+    if out.len < 12 { return 0 }
+    out[0] = if s.camera.cabinet_active { 1.0 } else { 0.0 }
+    out[1] = s.camera.transition
+    out[2] = s.cabinet.active_drawer.to_f32()
+    out[3] = s.cabinet.open_drawer.to_f32()
+    out[4] = s.cabinet.hovered_drawer.to_f32()
+    out[5] = s.cabinet.ladder_x
+    out[6] = s.cabinet.completed_count().to_f32()
+    out[7] = s.camera.cab_zoom
+    out[8] = s.camera.cab_pan_x
+    out[9] = s.camera.cab_pan_y
+    out[10] = s.frame_count.to_f32()
+    out[11] = s.console.selected.to_f32()
+    12
+}
+
+@export("droplets_cabinet_body")
+pub fn cabinet_body(mut s: Scene, mut out: [f32]) -> u32 {
+    s.cabinet.write_body_instances(mut out)
+}
+
+@export("droplets_cabinet_glass")
+pub fn cabinet_glass(mut s: Scene, mut out: [f32]) -> u32 {
+    s.cabinet.write_glass_instances(mut out)
+}
+
+@export("droplets_cabinet_bulb")
+pub fn cabinet_bulb(mut s: Scene, mut out: [f32]) -> u32 {
+    s.cabinet.write_bulb_instances(mut out)
+}
+
+@export("droplets_cabinet_vial")
+pub fn cabinet_vial(mut s: Scene, mut out: [f32]) -> u32 {
+    s.cabinet.write_vial_instances(mut out)
+}
+
+@export("droplets_cabinet_plaster")
+pub fn cabinet_plaster(s: Scene, variant: u32, mut out: [f32]) -> u32 {
+    s.cabinet.write_plaster_instances(variant, mut out)
+}
+
+@export("droplets_cabinet_room")
+pub fn cabinet_room(s: Scene, mut out: [f32]) -> u32 {
+    s.cabinet.write_studio_room(mut out)
+}
+
+@export("droplets_cabinet_label")
+pub fn cabinet_label(s: Scene, idx: u32, mut out: [u8]) -> u32 {
+    drawer_label_text(s.cabinet, idx, mut out)
+}
+
+@export("droplets_crumbs_mesh")
+pub fn crumbs_mesh(s: Scene, mut verts: [f32], mut idxs: [u32], mut out_counts: [u32]) -> u32 {
+    s.crumbs.write_mesh(mut verts, mut idxs, mut out_counts)
+}
+
+@export("droplets_terrain_chunk_dirty")
+pub fn terrain_chunk_dirty(s: Scene, chunk: u32) -> u32 {
+    if chunk.to_u64() >= CHUNK_COUNT { return 0 }
+    s.game.terrain.dirty[chunk.to_u64()].to_u32()
+}
+
+@export("droplets_terrain_build_chunk")
+pub fn terrain_build_chunk(
+    mut s: Scene, chunk: u32, mut vertices: [f32], mut indices: [u32], mut out_counts: [u32]
+) -> u32 {
+    build_terrain_chunk(mut s.game.terrain, chunk, mut vertices, mut indices, mut out_counts)
+}
+
+@export("droplets_terrain_build_backwall")
+pub fn terrain_build_backwall(
+    s: Scene, mut vertices: [f32], mut indices: [u32], mut out_counts: [u32]
+) -> u32 {
+    build_terrain_backwall(s.game.terrain, mut vertices, mut indices, mut out_counts)
+}
 
 @export("droplets_model")
 pub fn model_mesh(model: [u8], mut vertices: [f32], mut indices: [u32], mut problem: [u8]) -> i32 {
@@ -45,113 +266,4 @@ pub fn bubble_mesh(mut vertices: [f32], mut indices: [u32]) -> u32 {
 @export("droplets_burst")
 pub fn burst_mesh(mut vertices: [f32], mut indices: [u32]) -> u32 {
     write_burst(mut vertices, mut indices).indices.to_u32()
-}
-
-@export("droplets_advance")
-pub fn advance(mut game: Game) -> u32 { game.advance() }
-
-@export("droplets_poses")
-pub fn poses(game: Game, ahead: f32, mut out: [f32]) -> u32 {
-    write_poses(game, ahead, mut out)
-}
-
-@export("droplets_assign_skill")
-pub fn assign_skill(mut game: Game, slot: u32, wx: f32, wy: f32) -> u32 {
-    game.assign_skill(slot, wx, wy)
-}
-
-@export("droplets_pick")
-pub fn pick(game: Game, slot: u32, wx: f32, wy: f32, mut out: [f32]) -> u32 {
-    game.pick_droplet(slot, wx, wy, mut out)
-}
-
-@export("droplets_outcome")
-pub fn outcome(game: Game) -> u32 { game.outcome.to_u32() }
-
-@export("droplets_lost_count")
-pub fn lost_count(game: Game) -> u32 { game.lost }
-
-@export("droplets_nuke")
-pub fn nuke(mut game: Game) { game.nuke() }
-
-@export("droplets_set_rate")
-pub fn set_rate(mut game: Game, rate: i32) -> i32 { game.set_release_rate(rate) }
-
-@export("droplets_spawn_x")
-pub fn spawn_x(game: Game) -> f32 { game.spawn_x.to_f32() / 1000.0 }
-
-@export("droplets_spawn_y")
-pub fn spawn_y(game: Game) -> f32 { game.spawn_y.to_f32() / 1000.0 }
-
-@export("droplets_exit_x")
-pub fn exit_x(game: Game) -> f32 { game.exit_x.to_f32() / 1000.0 }
-
-@export("droplets_exit_y")
-pub fn exit_y(game: Game) -> f32 { game.exit_y.to_f32() / 1000.0 }
-
-@export("droplets_total_to_spawn")
-pub fn total_to_spawn(game: Game) -> u32 { game.total_to_spawn }
-
-@export("droplets_save_target")
-pub fn save_target(game: Game) -> u32 { game.save_target }
-
-@export("droplets_min_rate")
-pub fn min_rate(game: Game) -> i32 { game.min_rate }
-
-@export("droplets_release_rate")
-pub fn release_rate(game: Game) -> i32 { game.release_rate }
-
-@export("droplets_time_remaining")
-pub fn time_remaining(game: Game) -> u32 { game.time_remaining }
-
-@export("droplets_skill_count")
-pub fn skill_count(game: Game, slot: u32) -> u32 { game.skill_count(slot) }
-
-@export("droplets_active_count")
-pub fn active_count(game: Game) -> u32 { game.active_count() }
-
-@export("droplets_saved_count")
-pub fn saved_count(game: Game) -> u32 { game.saved }
-
-@export("droplets_has_spawning")
-pub fn has_spawning(game: Game) -> u32 { game.has_spawning() }
-
-@export("droplets_terrain_solid_pct")
-pub fn terrain_solid_pct(game: Game) -> u32 { game.terrain.solid_pct() }
-
-@export("droplets_terrain_chunk_count")
-pub fn terrain_chunk_count() -> u32 { CHUNK_COUNT.to_u32() }
-
-@export("droplets_terrain_chunk_dirty")
-pub fn terrain_chunk_dirty(game: Game, chunk: u32) -> u32 {
-    if chunk.to_u64() >= CHUNK_COUNT { return 0 }
-    game.terrain.dirty[chunk.to_u64()].to_u32()
-}
-
-@export("droplets_terrain_build_chunk")
-pub fn terrain_build_chunk(
-    mut game: Game, chunk: u32, mut vertices: [f32], mut indices: [u32], mut out_counts: [u32]
-) -> u32 {
-    build_terrain_chunk(mut game.terrain, chunk, mut vertices, mut indices, mut out_counts)
-}
-
-@export("droplets_terrain_build_backwall")
-pub fn terrain_build_backwall(
-    game: Game, mut vertices: [f32], mut indices: [u32], mut out_counts: [u32]
-) -> u32 {
-    build_terrain_backwall(game.terrain, mut vertices, mut indices, mut out_counts)
-}
-
-@export("droplets_terrain_events")
-pub fn terrain_events(mut game: Game, mut out: [f32]) -> u32 {
-    let count = std.num.min(game.terrain.event_count.to_u64(), out.len / 4)
-    for i in 0..count {
-        let ev = game.terrain.events[i]
-        out[i * 4] = ev.wx
-        out[i * 4 + 1] = ev.wy
-        out[i * 4 + 2] = ev.wz
-        out[i * 4 + 3] = ev.power
-    }
-    game.terrain.event_count = 0
-    count.to_u32()
 }

@@ -1,0 +1,194 @@
+namespace droplets
+
+pub const MAX_CRUMBS: u64 = 180
+pub const CRUMB_BOX_VERTS: u64 = 24
+pub const CRUMB_BOX_INDICES: u64 = 36
+pub const CRUMB_VERTEX_FLOATS: u64 = 8
+
+@repr(C)
+@derive(Copy)
+pub struct Crumb {
+    pub x: f32
+    pub y: f32
+    pub z: f32
+    pub vx: f32
+    pub vy: f32
+    pub vz: f32
+    pub size: f32
+    pub rot: f32
+    pub spin: f32
+    pub life: f32
+    pub age: f32
+}
+
+pub const EMPTY_CRUMB: Crumb = Crumb {
+    x: 0.0, y: 0.0, z: 0.0,
+    vx: 0.0, vy: 0.0, vz: 0.0,
+    size: 0.0, rot: 0.0, spin: 0.0, life: 0.0, age: 0.0,
+}
+
+@repr(C)
+pub struct CrumbSystem {
+    pub items: [Crumb; 180]
+    pub count: u64
+    pub rng: u32
+}
+
+pub fn CrumbSystem.init(mut sys: CrumbSystem) {
+    sys.count = 0
+    sys.rng = 1337
+}
+
+pub fn CrumbSystem.clear(mut sys: CrumbSystem) {
+    sys.count = 0
+}
+
+@overflow(wrap)
+priv fn next_lcg(state: u32) -> u32 {
+    state * 1664525u32 + 1013904223u32
+}
+
+priv fn CrumbSystem.rand(mut sys: CrumbSystem) -> f32 {
+    sys.rng = next_lcg(sys.rng)
+    sys.rng.to_f64().to_f32() / 4294967296.0
+}
+
+priv fn CrumbSystem.spawn_burst(mut sys: CrumbSystem, wx: f32, wy: f32, wz: f32, power: f32) {
+    let raw_count = std.f32.round(power * 7.0).to_i32()
+    let n = std.num.clamp(raw_count, 3, 18).to_u64()
+    for _ in 0u64..n {
+        if sys.count >= MAX_CRUMBS {
+            for k in 1u64..MAX_CRUMBS {
+                sys.items[k - 1] = sys.items[k]
+            }
+            sys.count = MAX_CRUMBS - 1
+        }
+        let angle = sys.rand() * std.f32.TAU
+        let speed = (0.6 + sys.rand() * 2.1) * std.f32.min(1.6, 0.7 + power * 0.45)
+        let idx = sys.count
+        sys.items[idx] = Crumb {
+            x: wx + (sys.rand() - 0.5) * 0.28
+            y: wy + (sys.rand() - 0.5) * 0.24
+            z: std.f32.min(2.96, wz + (sys.rand() - 0.35) * 0.42)
+            vx: std.f32.cos(angle) * speed
+            vy: std.f32.sin(angle) * speed * 0.65 + 0.7 + sys.rand() * 0.9
+            vz: (sys.rand() - 0.45) * 0.7
+            size: 0.032 + sys.rand() * 0.044
+            rot: sys.rand() * std.f32.TAU
+            spin: (sys.rand() - 0.5) * 9.0
+            life: 0.75 + sys.rand() * 0.85
+            age: 0.0
+        }
+        sys.count += 1
+    }
+}
+
+pub fn CrumbSystem.drain(mut sys: CrumbSystem, mut t: Terrain) -> bool {
+    let n = t.event_count.to_u64()
+    if n == 0 { return false }
+    let limit = std.num.min(n, MOST_CRUMB_EVENTS)
+    for i in 0u64..limit {
+        let ev = t.events[i]
+        sys.spawn_burst(ev.wx, ev.wy, ev.wz, ev.power)
+    }
+    t.event_count = 0
+    true
+}
+
+pub fn CrumbSystem.step(mut sys: CrumbSystem, dt: f32) -> bool {
+    if sys.count == 0 { return false }
+    let write: u64 = 0
+    for i in 0u64..sys.count {
+        let p = sys.items[i]
+        p.age += dt
+        if p.age >= p.life { continue }
+        p.vy -= 9.5 * dt
+        p.x += p.vx * dt
+        p.y += p.vy * dt
+        p.z = std.f32.clamp(p.z + p.vz * dt, -0.4, 3.0)
+        p.rot += p.spin * dt
+        if p.y < -3.32 {
+            p.y = -3.32
+            p.vy = -p.vy * 0.22
+            p.vx *= 0.65
+            p.vz *= 0.65
+        }
+        sys.items[write] = p
+        write += 1
+    }
+    sys.count = write
+    sys.count > 0
+}
+
+priv fn push_face(
+    mut verts: [f32], start: u64,
+    p: Crumb, s: f32, ca: f32, sa: f32,
+    fnx: f32, fny: f32, fnz: f32,
+    c0: [f32; 3], c1: [f32; 3], c2: [f32; 3], c3: [f32; 3],
+) -> u64 {
+    let off = start
+    let nx = fnx * ca - fny * sa
+    let ny = fnx * sa + fny * ca
+    let nz = fnz
+    let corners = [c0, c1, c2, c3]
+    for k in 0u64..4u64 {
+        let c = corners[k]
+        let lx = c[0] * s
+        let ly = c[1] * s * 0.78
+        let lz = c[2] * s * 0.85
+        verts[off] = p.x + lx * ca - ly * sa
+        verts[off + 1] = p.y + lx * sa + ly * ca
+        verts[off + 2] = p.z + lz
+        verts[off + 3] = nx
+        verts[off + 4] = ny
+        verts[off + 5] = nz
+        verts[off + 6] = 0.96
+        verts[off + 7] = 1.0
+        off += 8
+    }
+    off
+}
+
+pub fn CrumbSystem.write_mesh(sys: CrumbSystem, mut verts: [f32], mut idxs: [u32], mut out_counts: [u32]) -> u32 {
+    if sys.count == 0 {
+        if out_counts.len >= 2 {
+            out_counts[0] = 0
+            out_counts[1] = 0
+        }
+        return 0
+    }
+    let max_by_v = verts.len / (CRUMB_BOX_VERTS * CRUMB_VERTEX_FLOATS)
+    let max_by_i = idxs.len / CRUMB_BOX_INDICES
+    let n = std.num.min(sys.count, std.num.min(max_by_v, max_by_i))
+    let off: u64 = 0
+    for i in 0u64..n {
+        let p = sys.items[i]
+        let fade = 1.0 - std.f32.max(0.0, (p.age - p.life * 0.65) / (p.life * 0.35))
+        let s = p.size * fade
+        let ca = std.f32.cos(p.rot)
+        let sa = std.f32.sin(p.rot)
+        off = push_face(mut verts, off, p, s, ca, sa, 0.0, 0.0, 1.0, [-1.0, -1.0, 1.0], [1.0, -1.0, 1.0], [1.0, 1.0, 1.0], [-1.0, 1.0, 1.0])
+        off = push_face(mut verts, off, p, s, ca, sa, 0.0, 0.0, -1.0, [1.0, -1.0, -1.0], [-1.0, -1.0, -1.0], [-1.0, 1.0, -1.0], [1.0, 1.0, -1.0])
+        off = push_face(mut verts, off, p, s, ca, sa, 0.0, 1.0, 0.0, [-1.0, 1.0, 1.0], [1.0, 1.0, 1.0], [1.0, 1.0, -1.0], [-1.0, 1.0, -1.0])
+        off = push_face(mut verts, off, p, s, ca, sa, 0.0, -1.0, 0.0, [-1.0, -1.0, -1.0], [1.0, -1.0, -1.0], [1.0, -1.0, 1.0], [-1.0, -1.0, 1.0])
+        off = push_face(mut verts, off, p, s, ca, sa, 1.0, 0.0, 0.0, [1.0, -1.0, 1.0], [1.0, -1.0, -1.0], [1.0, 1.0, -1.0], [1.0, 1.0, 1.0])
+        off = push_face(mut verts, off, p, s, ca, sa, -1.0, 0.0, 0.0, [-1.0, -1.0, -1.0], [-1.0, -1.0, 1.0], [-1.0, 1.0, 1.0], [-1.0, 1.0, -1.0])
+        for f in 0u64..6u64 {
+            let vb = (i * CRUMB_BOX_VERTS + f * 4).to_u32()
+            let ib = i * CRUMB_BOX_INDICES + f * 6
+            idxs[ib] = vb
+            idxs[ib + 1] = vb + 1
+            idxs[ib + 2] = vb + 2
+            idxs[ib + 3] = vb
+            idxs[ib + 4] = vb + 2
+            idxs[ib + 5] = vb + 3
+        }
+    }
+    let vert_count = (n * CRUMB_BOX_VERTS).to_u32()
+    let idx_count = (n * CRUMB_BOX_INDICES).to_u32()
+    if out_counts.len >= 2 {
+        out_counts[0] = vert_count
+        out_counts[1] = idx_count
+    }
+    idx_count
+}

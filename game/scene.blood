@@ -1,0 +1,766 @@
+namespace droplets
+
+pub const NODE_SPAWNER_BODY: u64 = 0
+pub const NODE_SPAWNER_GLASS: u64 = 1
+pub const NODE_SPAWNER_BLOOD: u64 = 2
+pub const NODE_SPAWNER_DROP: u64 = 3
+pub const NODE_EXIT_VIAL_GLASS: u64 = 4
+pub const NODE_EXIT_VIAL_COLLAR: u64 = 5
+pub const NODE_EXIT_VIAL_FILL: u64 = 6
+pub const NODE_LOUPE_MOUNT: u64 = 7
+pub const NODE_LOUPE_ARM_OUTER: u64 = 8
+pub const NODE_LOUPE_STAGE_1: u64 = 9
+pub const NODE_LOUPE_STAGE_2: u64 = 10
+pub const NODE_LOUPE_STAGE_3: u64 = 11
+pub const NODE_LOUPE_STAGE_4: u64 = 12
+pub const NODE_LOUPE_STAGE_5: u64 = 13
+pub const NODE_LOUPE_RING: u64 = 14
+pub const NODE_LOUPE_LENS: u64 = 15
+pub const NODE_LOUPE_ARM_INNER: u64 = 16
+pub const NODE_COUNTER_MIN_TENS: u64 = 17
+pub const NODE_COUNTER_MIN_ONES: u64 = 18
+pub const NODE_COUNTER_RATE_TENS: u64 = 19
+pub const NODE_COUNTER_RATE_ONES: u64 = 20
+pub const NODE_KNOB_RATE_DOWN: u64 = 21
+pub const NODE_KNOB_RATE_UP: u64 = 22
+pub const NODE_BUTTON_PAUSE: u64 = 23
+pub const NODE_BUTTON_NUKE: u64 = 24
+pub const NODE_BUTTON_CABINET: u64 = 25
+pub const NODE_BUTTON_FAST_FORWARD: u64 = 26
+pub const NODE_BUTTON_RESTART: u64 = 27
+pub const NODE_BUTTON_AUDIO: u64 = 28
+pub const NODE_AMPOULE_BASE: u64 = 29
+pub const NODE_AMPOULE_INSERT_BASE: u64 = 37
+pub const NODE_CABINET_LADDER: u64 = 45
+pub const SCENE_NODE_COUNT: u64 = 46
+
+pub const FLAG_REDRAW: u32 = 1
+pub const FLAG_STATIC_SHADOWS: u32 = 2
+pub const FLAG_DYNAMIC_SHADOWS: u32 = 4
+pub const FLAG_TERRAIN_SYNC: u32 = 8
+pub const FLAG_READOUTS: u32 = 16
+pub const FLAG_CABINET_BODY: u32 = 32
+pub const FLAG_CABINET_GLASS: u32 = 64
+pub const FLAG_CABINET_BULB: u32 = 128
+pub const FLAG_CABINET_PLASTER: u32 = 256
+pub const FLAG_CABINET_VIAL: u32 = 512
+pub const FLAG_PROGRESS_SAVE: u32 = 1024
+pub const FLAG_CRUMBS: u32 = 2048
+pub const FLAG_TERRAIN_RESET: u32 = 4096
+
+pub const KEY_LEFT: u32 = 1
+pub const KEY_RIGHT: u32 = 2
+pub const KEY_UP: u32 = 3
+pub const KEY_DOWN: u32 = 4
+pub const KEY_RESET: u32 = 5
+pub const KEY_CABINET: u32 = 6
+pub const KEY_ESCAPE: u32 = 7
+pub const KEY_ENTER: u32 = 8
+pub const KEY_DIGIT_1: u32 = 11
+pub const KEY_DIGIT_8: u32 = 18
+pub const KEY_RATE_DOWN: u32 = 20
+pub const KEY_RATE_UP: u32 = 21
+pub const KEY_PREV_LEVEL: u32 = 22
+pub const KEY_NEXT_LEVEL: u32 = 23
+pub const KEY_PAUSE: u32 = 24
+pub const KEY_NUKE: u32 = 25
+pub const KEY_FAST_FORWARD: u32 = 26
+pub const KEY_MUTE: u32 = 27
+pub const KEY_RESTART: u32 = 28
+pub const KEY_LOUPE_LOCK: u32 = 29
+
+priv const SPAWN_REST_X: f32 = -5.9
+priv const SPAWN_REST_Y: f32 = 1.6
+priv const VIAL_REST_X: f32 = 5.82
+priv const VIAL_REST_Y: f32 = -1.76
+priv const STEP_SECONDS: f32 = 1.0 / 60.0
+
+priv const UNIT_SCALE: Vec3 = Vec3 { x: 1.0, y: 1.0, z: 1.0 }
+
+@repr(C)
+pub struct Scene {
+    pub game: Game
+    pub crumbs: CrumbSystem
+    pub camera: CameraState
+    pub cabinet: CabinetState
+    pub console: ConsoleState
+    pub loupe: LoupeState
+    pub node_t: [Vec3; 46]
+    pub node_r: [Quat; 46]
+    pub node_s: [Vec3; 46]
+    pub node_min: [Vec3; 46]
+    pub node_max: [Vec3; 46]
+    pub node_reg: [u8; 46]
+    pub node_model: [Mat4; 46]
+    pub node_hidden: [u8; 46]
+    pub camera_out: CameraOutput
+    pub unspent: f32
+    pub aspect: f32
+    pub dirty: bool
+    pub props_dirty: bool
+    pub terrain_sync_needed: bool
+    pub terrain_reset_needed: bool
+    pub last_spawn_x: f32
+    pub last_spawn_y: f32
+    pub last_exit_x: f32
+    pub last_exit_y: f32
+    pub last_vial_fill: f32
+    pub last_hide_drop: i32
+    pub move_left: bool
+    pub move_right: bool
+    pub move_up: bool
+    pub move_down: bool
+    pub dragging: bool
+    pub drag_moved: bool
+    pub drag_orbit: bool
+    pub drag_start_x: f32
+    pub drag_start_y: f32
+    pub drag_x: f32
+    pub drag_y: f32
+    pub frame_count: u32
+}
+
+pub fn Scene.init(
+    mut s: Scene,
+    model: [u8],
+    layout_json: [u8],
+    initial_level: u32,
+    start_cabinet: bool,
+    warmup_ticks: u32,
+) fails { ModelError, std.json.Bad } {
+    s.game.init(model, initial_level)?
+    s.crumbs.init()
+    s.camera.init(start_cabinet)
+    s.cabinet.load_layout(layout_json)?
+    s.cabinet.set_active_drawer(s.game.level + 1)
+    if start_cabinet { s.cabinet.set_drawer_open(s.cabinet.active_drawer) }
+    s.console.init(s.game)
+    s.loupe.init()
+    s.node_t = [ZERO; 46]
+    s.node_r = [NO_TURN; 46]
+    s.node_s = [UNIT_SCALE; 46]
+    s.node_min = [ZERO; 46]
+    s.node_max = [ZERO; 46]
+    s.node_reg = [0u8; 46]
+    s.node_model = [IDENTITY_MAT4; 46]
+    s.node_hidden = [0u8; 46]
+    s.unspent = 0.0
+    s.aspect = HERO_ASPECT
+    s.dirty = true
+    s.props_dirty = true
+    s.terrain_sync_needed = true
+    s.terrain_reset_needed = true
+    s.last_spawn_x = -9999.0
+    s.last_spawn_y = -9999.0
+    s.last_exit_x = -9999.0
+    s.last_exit_y = -9999.0
+    s.last_vial_fill = -1.0
+    s.last_hide_drop = -1
+    s.move_left = false
+    s.move_right = false
+    s.move_up = false
+    s.move_down = false
+    s.dragging = false
+    s.drag_moved = false
+    s.drag_orbit = false
+    s.drag_start_x = 0.0
+    s.drag_start_y = 0.0
+    s.drag_x = 0.0
+    s.drag_y = 0.0
+    s.frame_count = 0
+    for _ in 0u32..warmup_ticks {
+        let _ = s.game.advance()
+        let _ = s.crumbs.drain(mut s.game.terrain)
+        let _ = s.crumbs.step(STEP_SECONDS)
+    }
+    s.console.last_outcome = s.game.outcome
+    s.camera_out = s.camera.compute(s.aspect)
+}
+
+pub fn Scene.register_node(
+    mut s: Scene,
+    id: u32,
+    tx: f32, ty: f32, tz: f32,
+    rx: f32, ry: f32, rz: f32, rw: f32,
+    sx: f32, sy: f32, sz: f32,
+    min_x: f32, min_y: f32, min_z: f32,
+    max_x: f32, max_y: f32, max_z: f32,
+) {
+    let idx = id.to_u64()
+    if idx >= SCENE_NODE_COUNT { return }
+    let t = vec3(tx, ty, tz)
+    let r = Quat { x: rx, y: ry, z: rz, w: rw }
+    let sc = vec3(sx, sy, sz)
+    s.node_t[idx] = t
+    s.node_r[idx] = r
+    s.node_s[idx] = sc
+    s.node_min[idx] = vec3(min_x, min_y, min_z)
+    s.node_max[idx] = vec3(max_x, max_y, max_z)
+    s.node_reg[idx] = 1u8
+    s.node_model[idx] = mat4_compose_trs(t, r, sc)
+}
+
+pub fn Scene.register_slot_bulb_x(mut s: Scene, slot: u32, x: f32) {
+    if slot >= 1 && slot <= 8 {
+        s.console.slot_bulb_x[(slot - 1).to_u64()] = x
+    }
+}
+
+priv fn Scene.set_node(mut s: Scene, idx: u64, offset: Vec3, rot_local: Option<Quat>, scale_local: Option<Vec3>) {
+    let t = s.node_t[idx].plus(offset)
+    let q = match rot_local {
+        .Some(rl) => quat_mul(s.node_r[idx], rl)
+        .None => s.node_r[idx]
+    }
+    let sc = match scale_local {
+        .Some(sl) => vec3(s.node_s[idx].x * sl.x, s.node_s[idx].y * sl.y, s.node_s[idx].z * sl.z)
+        .None => s.node_s[idx]
+    }
+    s.node_model[idx] = mat4_compose_trs(t, q, sc)
+}
+
+pub fn Scene.reset_game(mut s: Scene, level: u32, drawer_idx: u32) {
+    s.game.reset(level)
+    s.crumbs.clear()
+    let active_drawer = if drawer_idx > 0 { drawer_idx } else { s.game.level + 1 }
+    s.cabinet.set_active_drawer(active_drawer)
+    s.console.reset_for_level(s.game)
+    s.unspent = 0.0
+    s.props_dirty = true
+    s.terrain_sync_needed = true
+    s.terrain_reset_needed = true
+    s.dirty = true
+}
+
+pub fn Scene.set_cabinet_view(mut s: Scene, active: bool) {
+    if !s.camera.set_cabinet_view(active) { return }
+    if active {
+        s.cabinet.set_drawer_open(s.cabinet.active_drawer)
+        s.loupe.clear_hover()
+        s.loupe.target_x = LOUPE_HERO_X
+        s.loupe.target_y = LOUPE_HERO_Y
+    } else {
+        let _ = s.cabinet.set_hover(.None, false)
+    }
+    s.props_dirty = true
+    s.dirty = true
+}
+
+pub fn Scene.focus_bay(mut s: Scene, bay_id: u32) {
+    if !s.camera.cabinet_active || bay_id < 1 || bay_id > CABINET_BAY_COUNT.to_u32() { return }
+    let center_x = s.cabinet.bays[(bay_id - 1).to_u64()].center_x
+    s.camera.focus_bay(bay_id, center_x)
+    s.dirty = true
+}
+
+pub fn Scene.reset_camera(mut s: Scene) {
+    s.camera.reset()
+    if !s.camera.cabinet_active {
+        s.loupe.reset()
+    }
+    s.dirty = true
+}
+
+priv fn Scene.advance_after_end(mut s: Scene) {
+    if s.console.last_outcome == Outcome.Won {
+        let next_drawer = std.num.min(CABINET_COUNT.to_u32(), s.cabinet.active_drawer + 1)
+        if s.game.level + 1 < LEVEL_COUNT {
+            s.reset_game(s.game.level + 1, next_drawer)
+        } else {
+            s.cabinet.set_drawer_open(s.cabinet.active_drawer)
+            s.set_cabinet_view(true)
+        }
+    } else if s.console.last_outcome == Outcome.Lost {
+        s.reset_game(s.game.level, s.cabinet.active_drawer)
+    }
+}
+
+priv fn Scene.pick_console(s: Scene, ray: Ray) -> i32 {
+    let best: i32 = -1
+    let best_t: f32 = 1.0e9
+    for idx in NODE_KNOB_RATE_DOWN..(NODE_AMPOULE_BASE + 8) {
+        if s.node_reg[idx] == 0 || s.node_hidden[idx] != 0 { continue }
+        if ray_hit_local_box(ray, s.node_model[idx], s.node_min[idx], s.node_max[idx]) is .Some(t) {
+            if t < best_t {
+                best_t = t
+                best = idx.to_i32()
+            }
+        }
+    }
+    best
+}
+
+priv fn Scene.handle_click(mut s: Scene, nx: f32, ny: f32) {
+    let .Some(ray) = s.camera.pointer_ray(nx, ny, s.aspect) else { return }
+    if s.camera.cabinet_active {
+        let bay_id = s.cabinet.pick_bay(ray)
+        if bay_id > 0 {
+            s.focus_bay(bay_id)
+            return
+        }
+        let drawer = s.cabinet.pick_drawer(ray)
+        if drawer == 0 { return }
+        let target_level = (drawer - 1) % LEVEL_COUNT
+        if s.cabinet.open_drawer == drawer {
+            s.reset_game(target_level, drawer)
+            s.set_cabinet_view(false)
+        } else {
+            s.cabinet.set_drawer_open(drawer)
+            s.reset_game(target_level, drawer)
+        }
+        return
+    }
+
+    let picked = s.pick_console(ray)
+    if picked != NODE_BUTTON_NUKE.to_i32() && s.console.nuke_armed > 0.0 {
+        s.console.nuke_armed = 0.0
+        s.dirty = true
+    }
+    if picked >= 0 {
+        let p = picked.to_u64()
+        if p >= NODE_AMPOULE_BASE && p < NODE_AMPOULE_BASE + 8 {
+            if s.console.select_skill(s.game, (p - NODE_AMPOULE_BASE + 1).to_u32()) { s.dirty = true }
+        } else if p == NODE_KNOB_RATE_DOWN {
+            s.console.step_rate(mut s.game, -5)
+            s.dirty = true
+        } else if p == NODE_KNOB_RATE_UP {
+            s.console.step_rate(mut s.game, 5)
+            s.dirty = true
+        } else if p == NODE_BUTTON_PAUSE {
+            s.console.paused = !s.console.paused
+            s.dirty = true
+        } else if p == NODE_BUTTON_NUKE {
+            if s.console.trigger_nuke(mut s.game) { s.dirty = true }
+        } else if p == NODE_BUTTON_CABINET {
+            s.set_cabinet_view(true)
+        } else if p == NODE_BUTTON_FAST_FORWARD {
+            s.console.fast_forward = !s.console.fast_forward
+            s.dirty = true
+        } else if p == NODE_BUTTON_RESTART {
+            s.reset_game(s.game.level, s.cabinet.active_drawer)
+        } else if p == NODE_BUTTON_AUDIO {
+            s.console.muted = !s.console.muted
+            s.dirty = true
+        }
+        return
+    }
+
+    if !s.camera.cabinet_active && s.camera.transition <= 0.1 {
+        if ray_hit_plane_z(ray, PLAY_PLANE_Z) is .Some(hit) {
+            if std.f32.abs(hit[0]) <= TANK_HIT_X && hit[1] >= -3.4 && hit[1] <= TANK_HIT_Y {
+                if s.console.last_outcome != Outcome.Playing {
+                    s.advance_after_end()
+                    return
+                }
+                if s.console.selected > 0 && s.game.assign_skill(s.console.selected, hit[0], hit[1]) != 0 {
+                    s.console.spend_pulse = 1.0
+                    s.console.reconcile_skill(s.game)
+                    s.props_dirty = true
+                    s.dirty = true
+                }
+                return
+            }
+        }
+    }
+
+    if s.cabinet.hit_bounds(ray) {
+        let drawer = s.cabinet.pick_drawer(ray)
+        if drawer > 0 { s.cabinet.set_drawer_open(drawer) }
+        s.set_cabinet_view(true)
+    }
+}
+
+pub fn Scene.pointer_down(mut s: Scene, px: f32, py: f32, orbit: bool) {
+    s.dragging = true
+    s.drag_moved = false
+    s.drag_orbit = orbit
+    s.drag_start_x = px
+    s.drag_start_y = py
+    s.drag_x = px
+    s.drag_y = py
+}
+
+pub fn Scene.pointer_move(mut s: Scene, px: f32, py: f32, nx: f32, ny: f32) {
+    if !s.dragging {
+        if s.camera.cabinet_active && s.camera.transition > 0.65 {
+            let ray = s.camera.pointer_ray(nx, ny, s.aspect)
+            if s.cabinet.set_hover(ray, true) { s.dirty = true }
+        } else if !s.loupe.locked && !s.camera.cabinet_active && s.camera.transition <= 0.1 {
+            if s.camera.pointer_ray(nx, ny, s.aspect) is .Some(ray) {
+                if s.loupe.aim_from_ray(ray) { s.dirty = true }
+            }
+        }
+        return
+    }
+    let dx = px - s.drag_x
+    let dy = py - s.drag_y
+    if !s.drag_moved && std.f32.hypot(px - s.drag_start_x, py - s.drag_start_y) < 5.0 { return }
+    s.drag_moved = true
+    s.drag_x = px
+    s.drag_y = py
+    s.camera.drag(dx, dy, s.drag_orbit)
+    s.dirty = true
+}
+
+pub fn Scene.pointer_up(mut s: Scene, nx: f32, ny: f32, primary_button: bool) {
+    if !s.dragging { return }
+    let was_click = !s.drag_moved && primary_button
+    s.dragging = false
+    if was_click { s.handle_click(nx, ny) }
+}
+
+pub fn Scene.pointer_cancel(mut s: Scene) {
+    s.dragging = false
+}
+
+pub fn Scene.pointer_leave(mut s: Scene) {
+    s.loupe.clear_hover()
+    if s.camera.cabinet_active {
+        if s.cabinet.set_hover(.None, false) { s.dirty = true }
+    } else if !s.loupe.locked && !s.dragging {
+        s.loupe.target_x = LOUPE_HERO_X
+        s.loupe.target_y = LOUPE_HERO_Y
+        s.dirty = true
+    }
+}
+
+pub fn Scene.wheel(mut s: Scene, delta_y: f32, nx: f32, ny: f32) {
+    if s.camera.wheel(delta_y, nx, ny, s.aspect) { s.dirty = true }
+}
+
+pub fn Scene.key_event(mut s: Scene, code: u32, down: bool) {
+    if code == KEY_LEFT { s.move_left = down; return }
+    if code == KEY_RIGHT { s.move_right = down; return }
+    if code == KEY_UP { s.move_up = down; return }
+    if code == KEY_DOWN { s.move_down = down; return }
+    if !down { return }
+
+    if code == KEY_RESET { s.reset_camera() }
+    else if code == KEY_CABINET { s.set_cabinet_view(!s.camera.cabinet_active) }
+    else if code == KEY_ESCAPE && s.camera.cabinet_active {
+        if s.camera.cab_zoom_target < 0.92 || std.f32.abs(s.camera.cab_yaw_target) > 0.02 {
+            s.reset_camera()
+        } else {
+            s.set_cabinet_view(false)
+        }
+    } else if code == KEY_ENTER {
+        if s.camera.cabinet_active {
+            s.set_cabinet_view(false)
+        } else if s.console.last_outcome != Outcome.Playing {
+            s.advance_after_end()
+        }
+    } else if code >= KEY_DIGIT_1 && code <= KEY_DIGIT_8 {
+        let digit = code - KEY_DIGIT_1 + 1
+        if s.camera.cabinet_active {
+            if digit <= 4 { s.focus_bay(digit) }
+        } else {
+            if s.console.select_skill(s.game, digit) { s.dirty = true }
+        }
+    } else if code == KEY_RATE_DOWN {
+        s.console.step_rate(mut s.game, -5)
+        s.dirty = true
+    } else if code == KEY_RATE_UP {
+        s.console.step_rate(mut s.game, 5)
+        s.dirty = true
+    } else if code == KEY_PREV_LEVEL {
+        let prev = ((s.cabinet.active_drawer + 118) % 120) + 1
+        s.reset_game((prev - 1) % LEVEL_COUNT, prev)
+        if s.camera.cabinet_active { s.cabinet.set_drawer_open(prev) }
+    } else if code == KEY_NEXT_LEVEL {
+        let next = (s.cabinet.active_drawer % 120) + 1
+        s.reset_game((next - 1) % LEVEL_COUNT, next)
+        if s.camera.cabinet_active { s.cabinet.set_drawer_open(next) }
+    } else if code == KEY_PAUSE {
+        if s.camera.cabinet_active { return }
+        if s.console.last_outcome != Outcome.Playing {
+            s.advance_after_end()
+        } else {
+            s.console.paused = !s.console.paused
+            s.dirty = true
+        }
+    } else if code == KEY_NUKE {
+        if !s.camera.cabinet_active && s.console.trigger_nuke(mut s.game) { s.dirty = true }
+    } else if code == KEY_FAST_FORWARD {
+        s.console.fast_forward = !s.console.fast_forward
+        s.dirty = true
+    } else if code == KEY_MUTE {
+        s.console.muted = !s.console.muted
+        s.dirty = true
+    } else if code == KEY_RESTART {
+        s.reset_game(s.game.level, s.cabinet.active_drawer)
+    } else if code == KEY_LOUPE_LOCK {
+        s.loupe.locked = !s.loupe.locked
+        s.dirty = true
+    }
+}
+
+pub fn Scene.blur(mut s: Scene) {
+    s.move_left = false
+    s.move_right = false
+    s.move_up = false
+    s.move_down = false
+    s.dragging = false
+}
+
+priv fn Scene.apply_console_nodes(mut s: Scene, status: ConsoleStepResult) {
+    if status.counters_changed {
+        let min_r = s.console.min_rate
+        let rate = s.console.rate
+        s.set_node(NODE_COUNTER_MIN_TENS, ZERO, .Some(quat_axis_angle(1.0, 0.0, 0.0, (min_r / 10).to_f32() * DIGIT_STEP)), .None)
+        s.set_node(NODE_COUNTER_MIN_ONES, ZERO, .Some(quat_axis_angle(1.0, 0.0, 0.0, (min_r % 10).to_f32() * DIGIT_STEP)), .None)
+        s.set_node(NODE_COUNTER_RATE_TENS, ZERO, .Some(quat_axis_angle(1.0, 0.0, 0.0, (rate / 10).to_f32() * DIGIT_STEP)), .None)
+        s.set_node(NODE_COUNTER_RATE_ONES, ZERO, .Some(quat_axis_angle(1.0, 0.0, 0.0, (rate % 10).to_f32() * DIGIT_STEP)), .None)
+    }
+    if status.knobs_changed {
+        s.set_node(NODE_KNOB_RATE_DOWN, ZERO, .Some(quat_axis_angle(0.0, 1.0, 0.0, s.console.knob_down_angle)), .None)
+        s.set_node(NODE_KNOB_RATE_UP, ZERO, .Some(quat_axis_angle(0.0, 1.0, 0.0, s.console.knob_up_angle)), .None)
+    }
+    if status.buttons_changed {
+        for i in 0u64..CONSOLE_BUTTON_COUNT {
+            let p = s.console.presses[i]
+            let off = if p > 0.001 {
+                vec3(BUTTON_PRESS_X * p, BUTTON_PRESS_Y * p, BUTTON_PRESS_Z * p)
+            } else {
+                ZERO
+            }
+            s.set_node(NODE_BUTTON_PAUSE + i, off, .None, .None)
+        }
+    }
+    if status.lifts_changed {
+        for i in 0u64..8u64 {
+            let is_sel = s.console.selected == (i + 1).to_u32() && s.console.skill_counts[i] > 0
+            let dip = if is_sel && s.console.spend_pulse > 0.0 {
+                std.f32.sin(s.console.spend_pulse * std.f32.PI) * 0.16
+            } else {
+                0.0
+            }
+            let lift_y = std.f32.max(0.0, s.console.lifts[i] * LIFT_HEIGHT - dip)
+            let off = vec3(0.0, lift_y, 0.0)
+            s.set_node(NODE_AMPOULE_BASE + i, off, .None, .None)
+            s.set_node(NODE_AMPOULE_INSERT_BASE + i, off, .None, .None)
+        }
+    }
+}
+
+priv fn Scene.apply_props_and_loupe(mut s: Scene, dt: f32) -> (bool, bool, bool) {
+    let static_changed = false
+    let sx = s.game.spawn_x.to_f32() / 1000.0
+    let sy = s.game.spawn_y.to_f32() / 1000.0
+    if sx != s.last_spawn_x || sy != s.last_spawn_y {
+        s.last_spawn_x = sx
+        s.last_spawn_y = sy
+        let off = vec3(sx - SPAWN_REST_X, sy - SPAWN_REST_Y, 0.0)
+        s.set_node(NODE_SPAWNER_BODY, off, .None, .None)
+        s.set_node(NODE_SPAWNER_GLASS, off, .None, .None)
+        s.set_node(NODE_SPAWNER_BLOOD, off, .None, .None)
+        s.set_node(NODE_SPAWNER_DROP, off, .None, .None)
+        static_changed = true
+    }
+
+    let total = std.num.max(1u32, s.game.total_to_spawn)
+    let fill = std.f32.clamp(0.08 + (s.game.saved.to_f32() / total.to_f32()) * 0.92, 0.08, 1.0)
+    let ex = s.game.exit_x.to_f32() / 1000.0
+    let ey = s.game.exit_y.to_f32() / 1000.0
+    if ex != s.last_exit_x || ey != s.last_exit_y || fill != s.last_vial_fill {
+        s.last_exit_x = ex
+        s.last_exit_y = ey
+        s.last_vial_fill = fill
+        let off = vec3(ex - VIAL_REST_X, ey - VIAL_REST_Y, 0.0)
+        s.set_node(NODE_EXIT_VIAL_GLASS, off, .None, .None)
+        s.set_node(NODE_EXIT_VIAL_COLLAR, off, .None, .None)
+        s.set_node(NODE_EXIT_VIAL_FILL, off, .None, .Some(vec3(1.0, fill, 1.0)))
+        static_changed = true
+    }
+
+    let hide_drop = s.game.has_spawning().to_i32()
+    if hide_drop != s.last_hide_drop {
+        s.last_hide_drop = hide_drop
+        s.node_hidden[NODE_SPAWNER_DROP] = hide_drop.to_u8()
+        static_changed = true
+    }
+
+    let target_lens: f32 = 0.0
+    if !s.camera.cabinet_active && s.camera.transition < 0.05 && s.game.outcome == Outcome.Playing && s.console.selected > 0 {
+        if s.loupe.has_play_hover || s.loupe.locked {
+            let hx = if s.loupe.has_play_hover { s.loupe.play_hover_x } else { s.loupe.pos_x }
+            let hy = if s.loupe.has_play_hover { s.loupe.play_hover_y } else { s.loupe.pos_y }
+            let dummy = [0.0f32; 2]
+            let st = s.game.pick_droplet(s.console.selected, hx, hy, mut dummy)
+            if st == 1 { target_lens = 1.0 }
+            else if st == 2 { target_lens = 0.5 }
+        }
+    }
+
+    let ls = s.loupe.step(dt, target_lens)
+    if ls.moved {
+        let arm = s.loupe.compute_arm()
+        s.set_node(NODE_LOUPE_MOUNT, vec3(0.0, arm.mount_offset_y, 0.0), .None, .None)
+        s.set_node(NODE_LOUPE_ARM_OUTER, arm.outer_offset, .Some(arm.arm_rot), .None)
+        for i in 0u64..5u64 {
+            s.set_node(NODE_LOUPE_STAGE_1 + i, arm.stage_offsets[i], .Some(arm.arm_rot), .None)
+        }
+        s.set_node(NODE_LOUPE_RING, arm.head_offset, .None, .None)
+        s.set_node(NODE_LOUPE_LENS, arm.head_offset, .None, .None)
+        s.set_node(NODE_LOUPE_ARM_INNER, arm.head_offset, .Some(arm.arm_rot), .None)
+    }
+
+    (static_changed, ls.moved, ls.lens_changed)
+}
+
+pub fn Scene.step(mut s: Scene, raw_dt: f32, aspect: f32) -> u32 {
+    let dt = std.f32.clamp(raw_dt, 0.001, 0.1)
+    if std.f32.abs(aspect - s.aspect) > 1.0e-5 {
+        s.aspect = aspect
+        s.dirty = true
+    }
+
+    let flags: u32 = 0
+    let pan_x = (if s.move_right { 1.0 } else { 0.0 }) - (if s.move_left { 1.0 } else { 0.0 })
+    let pan_y = (if s.move_up { 1.0 } else { 0.0 }) - (if s.move_down { 1.0 } else { 0.0 })
+    let cam_res = s.camera.step(dt, pan_x, pan_y)
+    let focus = smootherstep(s.camera.transition)
+    if cam_res.shadow_mode_changed { flags = flags | FLAG_STATIC_SHADOWS }
+
+    let sim_moved = false
+    let crumbs_moving = false
+    if !s.console.paused && !s.camera.cabinet_active && s.camera.transition < 0.05 {
+        let mult: f32 = if s.console.fast_forward { 3.0 } else { 1.0 }
+        s.unspent += dt * mult
+        while s.unspent >= STEP_SECONDS {
+            s.unspent -= STEP_SECONDS
+            let dirty_chunks = s.game.advance()
+            if dirty_chunks > 0 { s.terrain_sync_needed = true }
+            let _ = s.crumbs.drain(mut s.game.terrain)
+            sim_moved = true
+        }
+        let had_crumbs = s.crumbs.count > 0
+        crumbs_moving = s.crumbs.step(dt)
+        if crumbs_moving || had_crumbs { flags = flags | FLAG_CRUMBS }
+
+        let outcome = s.game.outcome
+        if outcome != s.console.last_outcome {
+            s.console.last_outcome = outcome
+            s.console.level_end_timer = 0.0
+            if outcome == Outcome.Won {
+                let ratio = s.game.saved.to_f32() / std.num.max(1u32, s.game.total_to_spawn).to_f32()
+                let _ = s.cabinet.mark_completed(s.cabinet.active_drawer, ratio)
+            } else if outcome == Outcome.Lost {
+                s.console.restart_pulse = 0.35
+            }
+            s.dirty = true
+        }
+        if outcome != Outcome.Playing {
+            s.console.level_end_timer += dt
+            let limit = if outcome == Outcome.Won { WIN_ADVANCE_SECONDS } else { LOSS_RETRY_SECONDS }
+            if s.console.level_end_timer >= limit {
+                s.advance_after_end()
+            }
+        }
+    }
+
+    let con_res = s.console.step(s.game, dt, s.camera.cabinet_active)
+    s.apply_console_nodes(con_res)
+    let (props_static, loupe_moved, lens_changed) = s.apply_props_and_loupe(dt)
+    let cab_res = s.cabinet.step(dt, focus)
+
+    if cab_res.ladder_moved {
+        let dx = s.cabinet.ladder_x - s.cabinet.ladder_rest_x
+        s.set_node(NODE_CABINET_LADDER, vec3(dx, 0.0, 0.0), .None, .None)
+    }
+
+    if s.terrain_reset_needed {
+        s.terrain_reset_needed = false
+        s.terrain_sync_needed = false
+        flags = flags | FLAG_TERRAIN_RESET | FLAG_TERRAIN_SYNC | FLAG_STATIC_SHADOWS | FLAG_CRUMBS
+    } else if s.terrain_sync_needed {
+        s.terrain_sync_needed = false
+        flags = flags | FLAG_TERRAIN_SYNC | FLAG_STATIC_SHADOWS
+    }
+    if con_res.moving || props_static || cab_res.shadow_changed {
+        flags = flags | FLAG_STATIC_SHADOWS
+        s.dirty = true
+    }
+    if sim_moved || loupe_moved || cab_res.ladder_moved {
+        flags = flags | FLAG_DYNAMIC_SHADOWS
+        s.dirty = true
+    }
+    if con_res.readout_changed {
+        flags = flags | FLAG_READOUTS
+        s.dirty = true
+    }
+    if s.cabinet.body_dirty { flags = flags | FLAG_CABINET_BODY }
+    if s.cabinet.glass_dirty { flags = flags | FLAG_CABINET_GLASS }
+    if s.cabinet.bulb_dirty { flags = flags | FLAG_CABINET_BULB }
+    if s.cabinet.plaster_dirty {
+        flags = flags | FLAG_CABINET_PLASTER
+        s.cabinet.plaster_dirty = false
+    }
+    if s.cabinet.vials_dirty { flags = flags | FLAG_CABINET_VIAL }
+    if s.cabinet.progress_dirty {
+        flags = flags | FLAG_PROGRESS_SAVE
+        s.cabinet.progress_dirty = false
+    }
+
+    let active_droplets = s.game.active_count() > 0
+    if cam_res.moved || lens_changed || cab_res.moving || cab_res.sconce_changed || crumbs_moving || (!s.console.paused && !s.camera.cabinet_active && active_droplets) {
+        s.dirty = true
+    }
+
+    if s.dirty {
+        s.dirty = false
+        s.frame_count += 1
+        s.camera_out = s.camera.compute(s.aspect)
+        flags = flags | FLAG_REDRAW
+    }
+    flags
+}
+
+pub fn Scene.write_frame_uniforms(s: Scene, mut out: [f32]) -> u32 {
+    if out.len < 76 { return 0 }
+    for i in 0u64..16u64 { out[i] = s.camera_out.view_proj.m[i] }
+    for i in 0u64..16u64 { out[16 + i] = s.camera_out.lamp_view.m[i] }
+    out[32] = s.camera_out.position.x
+    out[33] = s.camera_out.position.y
+    out[34] = s.camera_out.position.z
+    out[35] = s.camera_out.forward.x
+    out[36] = s.camera_out.forward.y
+    out[37] = s.camera_out.forward.z
+    out[38] = s.camera_out.cabinet_focus
+    out[39] = s.loupe.lens_target
+    out[40] = s.console.slot_light_pos.x
+    out[41] = s.console.slot_light_pos.y
+    out[42] = s.console.slot_light_pos.z
+    out[43] = s.console.slot_light_col.x
+    out[44] = s.console.slot_light_col.y
+    out[45] = s.console.slot_light_col.z
+    out[46] = s.cabinet.drawer_light_count.to_f32()
+    for i in 0u64..12u64 { out[47 + i] = s.cabinet.drawer_light_pos[i] }
+    for i in 0u64..12u64 { out[59 + i] = s.cabinet.drawer_light_col[i] }
+    out[71] = s.cabinet.sconce_power
+    out[72] = s.cabinet.label_rect[0]
+    out[73] = s.cabinet.label_rect[1]
+    out[74] = s.cabinet.label_rect[2]
+    out[75] = s.cabinet.label_rect[3]
+    76
+}
+
+pub fn Scene.write_node_models(s: Scene, mut models: [f32], mut hidden: [u8], mut bulb_emissive: [f32]) {
+    if models.len >= SCENE_NODE_COUNT * 16 {
+        for n in 0u64..SCENE_NODE_COUNT {
+            let base = n * 16
+            for k in 0u64..16u64 {
+                models[base + k] = s.node_model[n].m[k]
+            }
+        }
+    }
+    if hidden.len >= SCENE_NODE_COUNT {
+        for n in 0u64..SCENE_NODE_COUNT {
+            hidden[n] = s.node_hidden[n]
+        }
+    }
+    if bulb_emissive.len >= 8 {
+        for i in 0u64..8u64 {
+            bulb_emissive[i] = s.console.slot_bulb_strength[i]
+        }
+    }
+}

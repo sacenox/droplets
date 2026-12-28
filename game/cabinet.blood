@@ -1,0 +1,754 @@
+namespace droplets
+
+pub const CABINET_COUNT: u64 = 120
+pub const CABINET_BAY_COUNT: u64 = 4
+pub const CABINET_ROW_COUNT: u64 = 10
+pub const CABINET_PLASTER_VARIANTS: u64 = 12
+pub const CABINET_INST_FLOATS: u64 = 8
+pub const STUDIO_ROOM_VERT_FLOATS: u64 = 7
+pub const STUDIO_ROOM_VERTS: u64 = 24
+
+priv const LADDER_DODGE_RADIUS: f32 = 5.2
+priv const LADDER_CLEAR_DIST: f32 = 6.2
+
+@repr(C)
+@derive(Copy)
+pub struct DrawerSpec {
+    pub index: u32
+    pub bay: u32
+    pub col: u32
+    pub row: u32
+    pub plaster_variant: u32
+    pub x: f32
+    pub y: f32
+    pub z: f32
+}
+
+pub const EMPTY_DRAWER: DrawerSpec = DrawerSpec {
+    index: 0, bay: 1, col: 1, row: 1, plaster_variant: 1, x: 0.0, y: 0.0, z: 0.0,
+}
+
+@repr(C)
+@derive(Copy)
+pub struct BaySpec {
+    pub id: u32
+    pub x0: f32
+    pub x1: f32
+    pub center_x: f32
+}
+
+pub const EMPTY_BAY: BaySpec = BaySpec { id: 0, x0: 0.0, x1: 0.0, center_x: 0.0 }
+
+@repr(C)
+pub struct CabinetState {
+    pub loaded: bool
+    pub drawers: [DrawerSpec; 120]
+    pub bays: [BaySpec; 4]
+    pub row_centers_y: [f32; 10]
+    pub vial_off: Vec3
+    pub bulb_off: Vec3
+    pub label_rect: [f32; 4]
+    pub front_z: f32
+    pub wall_z: f32
+    pub floor_y: f32
+    pub slide_dist: f32
+    pub half_w: f32
+    pub half_h: f32
+    pub ladder_rest_x: f32
+    pub ladder_min_x: f32
+    pub ladder_max_x: f32
+    pub active_drawer: u32
+    pub hovered_drawer: u32
+    pub open_drawer: u32
+    pub has_hover_x: bool
+    pub hover_world_x: f32
+    pub ladder_x: f32
+    pub ladder_target_x: f32
+    pub ladder_vel: f32
+    pub sconce_power: f32
+    pub slides: [f32; 120]
+    pub glows: [f32; 120]
+    pub completed: [f32; 120]
+    pub drawer_light_count: u32
+    pub drawer_light_pos: [f32; 12]
+    pub drawer_light_col: [f32; 12]
+    pub body_dirty: bool
+    pub glass_dirty: bool
+    pub bulb_dirty: bool
+    pub plaster_dirty: bool
+    pub vials_dirty: bool
+    pub progress_dirty: bool
+    pub initialized: bool
+}
+
+priv fn read_vec3_json(c: std.json.Cursor) -> Vec3 fails { std.json.Bad } {
+    let x = c.index(0)?.as_f64()?.to_f32()
+    let y = c.index(1)?.as_f64()?.to_f32()
+    let z = c.index(2)?.as_f64()?.to_f32()
+    vec3(x, z, -y)
+}
+
+pub fn CabinetState.init_empty(mut cab: CabinetState) {
+    cab.loaded = false
+    cab.drawers = [EMPTY_DRAWER; 120]
+    cab.bays = [EMPTY_BAY; 4]
+    cab.row_centers_y = [0.0f32; 10]
+    cab.vial_off = ZERO
+    cab.bulb_off = ZERO
+    cab.label_rect = [0.0f32; 4]
+    cab.front_z = CABINET_FRONT_Z
+    cab.wall_z = -18.8 + CABINET_SHIFT_Z
+    cab.floor_y = -10.3
+    cab.slide_dist = 2.0
+    cab.half_w = 1.395
+    cab.half_h = 0.925
+    cab.ladder_rest_x = 0.0
+    cab.ladder_min_x = -18.0
+    cab.ladder_max_x = 18.0
+    cab.active_drawer = 1
+    cab.hovered_drawer = 0
+    cab.open_drawer = 0
+    cab.has_hover_x = false
+    cab.hover_world_x = 0.0
+    cab.ladder_x = 0.0
+    cab.ladder_target_x = 0.0
+    cab.ladder_vel = 0.0
+    cab.sconce_power = -1.0
+    cab.slides = [0.0f32; 120]
+    cab.glows = [0.0f32; 120]
+    cab.completed = [0.0f32; 120]
+    cab.drawer_light_count = 0
+    cab.drawer_light_pos = [0.0f32; 12]
+    cab.drawer_light_col = [0.0f32; 12]
+    cab.body_dirty = true
+    cab.glass_dirty = true
+    cab.bulb_dirty = true
+    cab.plaster_dirty = true
+    cab.vials_dirty = true
+    cab.progress_dirty = false
+    cab.initialized = false
+}
+
+pub fn CabinetState.load_layout(mut cab: CabinetState, json_bytes: [u8]) fails { std.json.Bad } {
+    cab.init_empty()
+    let doc = std.json.Cursor.new(json_bytes)
+    let bounds = doc.field("bounds")?
+    cab.front_z = -bounds.field("frontY")?.as_f64()?.to_f32() + CABINET_SHIFT_Z
+    cab.wall_z = -bounds.field("wallY")?.as_f64()?.to_f32() + CABINET_SHIFT_Z
+    cab.floor_y = bounds.field("floorZ")?.as_f64()?.to_f32()
+
+    let dsize = doc.field("drawerSize")?
+    cab.half_w = dsize.index(0)?.as_f64()?.to_f32() * 0.5
+    cab.half_h = dsize.index(1)?.as_f64()?.to_f32() * 0.5
+    cab.slide_dist = doc.field("drawerSlide")?.as_f64()?.to_f32()
+
+    cab.vial_off = read_vec3_json(doc.field("drawerVialFillOffset")?)?
+    cab.bulb_off = read_vec3_json(doc.field("drawerBulbOffset")?)?
+
+    let lrect = doc.field("drawerLabelUv")?
+    for i in 0u64..4u64 {
+        cab.label_rect[i] = lrect.index(i)?.as_f64()?.to_f32()
+    }
+
+    let ladder = doc.field("ladder")?
+    cab.ladder_rest_x = ladder.field("restX")?.as_f64()?.to_f32()
+    cab.ladder_min_x = ladder.field("minX")?.as_f64()?.to_f32()
+    cab.ladder_max_x = ladder.field("maxX")?.as_f64()?.to_f32()
+    cab.ladder_x = cab.ladder_rest_x
+    cab.ladder_target_x = cab.ladder_rest_x
+
+    let bays_arr = doc.field("bays")?
+    for i in 0u64..CABINET_BAY_COUNT {
+        let b = bays_arr.index(i)?
+        cab.bays[i] = BaySpec {
+            id: b.field("id")?.as_u64()?.to_u32()
+            x0: b.field("x0")?.as_f64()?.to_f32()
+            x1: b.field("x1")?.as_f64()?.to_f32()
+            center_x: b.field("centerX")?.as_f64()?.to_f32()
+        }
+    }
+
+    let drawers_arr = doc.field("drawers")?
+    for i in 0u64..CABINET_COUNT {
+        let d = drawers_arr.index(i)?
+        let p = d.field("pos")?
+        let px = p.index(0)?.as_f64()?.to_f32()
+        let py = p.index(1)?.as_f64()?.to_f32()
+        let pz = p.index(2)?.as_f64()?.to_f32()
+        cab.drawers[i] = DrawerSpec {
+            index: d.field("index")?.as_u64()?.to_u32()
+            bay: d.field("bay")?.as_u64()?.to_u32()
+            col: d.field("col")?.as_u64()?.to_u32()
+            row: d.field("row")?.as_u64()?.to_u32()
+            plaster_variant: d.field("plasterVariant")?.as_u64()?.to_u32()
+            x: px
+            y: pz
+            z: -py + CABINET_SHIFT_Z
+        }
+    }
+    for r in 0u64..CABINET_ROW_COUNT {
+        cab.row_centers_y[r] = cab.drawers[r * 3].y
+    }
+    cab.loaded = true
+}
+
+pub fn CabinetState.mark_completed(mut cab: CabinetState, idx: u32, ratio: f32) -> bool {
+    if idx < 1 || idx > CABINET_COUNT.to_u32() { return false }
+    let clamped = std.f32.clamp(ratio, 0.25, 1.0)
+    let slot = (idx - 1).to_u64()
+    if clamped > cab.completed[slot] {
+        cab.completed[slot] = clamped
+        cab.vials_dirty = true
+        cab.progress_dirty = true
+        return true
+    }
+    false
+}
+
+pub fn CabinetState.completed_count(cab: CabinetState) -> u32 {
+    let n: u32 = 0
+    for i in 0u64..CABINET_COUNT {
+        if cab.completed[i] > 0.0 { n += 1 }
+    }
+    n
+}
+
+priv fn parse_u32_slice(bytes: [u8], start: u64, end: u64) -> Option<u32> {
+    if start >= end { return .None }
+    let acc: u32 = 0
+    for i in start..end {
+        let b = bytes[i]
+        if b < 48 || b > 57 { return .None }
+        acc = acc * 10 + (b - 48).to_u32()
+    }
+    .Some(acc)
+}
+
+priv fn parse_ratio_slice(bytes: [u8], start: u64, end: u64) -> Option<f32> {
+    if start >= end { return .None }
+    let int_part: f32 = 0.0
+    let frac_part: f32 = 0.0
+    let frac_scale: f32 = 1.0
+    let seen_dot = false
+    let seen_digit = false
+    for i in start..end {
+        let b = bytes[i]
+        if b == 46 {
+            if seen_dot { return .None }
+            seen_dot = true
+        } else if b >= 48 && b <= 57 {
+            seen_digit = true
+            let d = (b - 48).to_f32()
+            if seen_dot {
+                frac_scale *= 0.1
+                frac_part += d * frac_scale
+            } else {
+                int_part = int_part * 10.0 + d
+            }
+        } else {
+            return .None
+        }
+    }
+    if !seen_digit { return .None }
+    .Some(int_part + frac_part)
+}
+
+pub fn CabinetState.apply_progress_spec(mut cab: CabinetState, bytes: [u8]) {
+    let n = bytes.len
+    let pos: u64 = 0
+    while pos < n {
+        let tok_end = pos
+        while tok_end < n && bytes[tok_end] != 44 { tok_end += 1 }
+        if tok_end > pos {
+            let colon = pos
+            while colon < tok_end && bytes[colon] != 58 { colon += 1 }
+            if parse_u32_slice(bytes, pos, colon) is .Some(idx) {
+                let ratio = if colon < tok_end {
+                    parse_ratio_slice(bytes, colon + 1, tok_end) ?? 0.0
+                } else {
+                    1.0
+                }
+                if idx >= 1 && idx <= CABINET_COUNT.to_u32() && ratio > 0.0 {
+                    let slot = (idx - 1).to_u64()
+                    let clamped = std.f32.clamp(ratio, 0.25, 1.0)
+                    if clamped > cab.completed[slot] {
+                        cab.completed[slot] = clamped
+                        cab.vials_dirty = true
+                    }
+                }
+            }
+        }
+        pos = tok_end + 1
+    }
+}
+
+priv fn push_u32_ascii(mut out: [u8], start: u64, val: u32) -> u64 {
+    let at = start
+    if val >= 100 && at < out.len {
+        out[at] = (48 + val / 100).to_u8()
+        at += 1
+    }
+    if val >= 10 && at < out.len {
+        out[at] = (48 + (val / 10) % 10).to_u8()
+        at += 1
+    }
+    if at < out.len {
+        out[at] = (48 + val % 10).to_u8()
+        at += 1
+    }
+    at
+}
+
+pub fn CabinetState.encode_progress(cab: CabinetState, mut out: [u8]) -> u32 {
+    let at: u64 = 0
+    let first = true
+    for i in 0u64..CABINET_COUNT {
+        let r = cab.completed[i]
+        if r <= 0.0 { continue }
+        if !first && at < out.len {
+            out[at] = 44u8
+            at += 1
+        }
+        first = false
+        at = push_u32_ascii(mut out, at, (i + 1).to_u32())
+        if at < out.len { out[at] = 58u8; at += 1 }
+        let milli = std.f32.round(std.f32.clamp(r, 0.25, 1.0) * 1000.0).to_u32()
+        let whole = milli / 1000
+        let frac = milli % 1000
+        at = push_u32_ascii(mut out, at, whole)
+        if at < out.len { out[at] = 46u8; at += 1 }
+        if at < out.len { out[at] = (48 + frac / 100).to_u8(); at += 1 }
+        if at < out.len { out[at] = (48 + (frac / 10) % 10).to_u8(); at += 1 }
+        if at < out.len { out[at] = (48 + frac % 10).to_u8(); at += 1 }
+    }
+    at.to_u32()
+}
+
+priv fn CabinetState.compute_ladder_target(cab: CabinetState) -> f32 {
+    let avoid = [0.0f32; 2]
+    let avoid_len: u64 = 0
+    if cab.has_hover_x {
+        avoid[avoid_len] = cab.hover_world_x
+        avoid_len += 1
+    }
+    if cab.open_drawer > 0 {
+        avoid[avoid_len] = cab.drawers[(cab.open_drawer - 1).to_u64()].x
+        avoid_len += 1
+    }
+    if avoid_len == 0 { return cab.ladder_target_x }
+
+    let cur_blocked = false
+    for k in 0u64..avoid_len {
+        if std.f32.abs(cab.ladder_target_x - avoid[k]) < LADDER_DODGE_RADIUS { cur_blocked = true }
+    }
+    if !cur_blocked { return cab.ladder_target_x }
+
+    let cands = [0.0f32; 9]
+    let cand_len: u64 = 5
+    cands[0] = cab.ladder_min_x
+    cands[1] = cab.ladder_max_x
+    cands[2] = -9.75
+    cands[3] = 0.0
+    cands[4] = 9.75
+    for k in 0u64..avoid_len {
+        let left = avoid[k] - LADDER_CLEAR_DIST
+        let right = avoid[k] + LADDER_CLEAR_DIST
+        if left >= cab.ladder_min_x && left <= cab.ladder_max_x {
+            cands[cand_len] = left
+            cand_len += 1
+        }
+        if right >= cab.ladder_min_x && right <= cab.ladder_max_x {
+            cands[cand_len] = right
+            cand_len += 1
+        }
+    }
+
+    let found = false
+    let best: f32 = cab.ladder_min_x
+    let best_score: f32 = 1.0e9
+    for i in 0u64..cand_len {
+        let c = cands[i]
+        let blocked = false
+        for k in 0u64..avoid_len {
+            if std.f32.abs(c - avoid[k]) < LADDER_DODGE_RADIUS { blocked = true }
+        }
+        if blocked { continue }
+        let dist = std.f32.abs(c - cab.ladder_x)
+        let edge_bias: f32 = if std.f32.abs(c) > 12.0 { -0.8 } else { 0.0 }
+        let score = dist + edge_bias
+        if !found || score < best_score {
+            best_score = score
+            best = c
+            found = true
+        }
+    }
+    if found { return best }
+    if avoid[0] >= 0.0 { cab.ladder_min_x } else { cab.ladder_max_x }
+}
+
+pub fn CabinetState.set_drawer_open(mut cab: CabinetState, idx: u32) {
+    cab.open_drawer = idx
+    if idx > 0 { cab.ladder_target_x = cab.compute_ladder_target() }
+}
+
+pub fn CabinetState.set_active_drawer(mut cab: CabinetState, idx: u32) {
+    cab.active_drawer = std.num.clamp(idx, 1u32, CABINET_COUNT.to_u32())
+}
+
+pub fn CabinetState.pick_drawer(cab: CabinetState, ray: Ray) -> u32 {
+    if !cab.loaded { return 0 }
+    if cab.open_drawer > 0 {
+        let idx = (cab.open_drawer - 1).to_u64()
+        let d = cab.drawers[idx]
+        let dz = cab.slides[idx] * cab.slide_dist
+        if dz > 0.05 {
+            let lo = vec3(d.x - cab.half_w, d.y - cab.half_h, d.z - 1.3 + dz)
+            let hi = vec3(d.x + cab.half_w, d.y + cab.half_h, d.z + 1.75 + dz)
+            if ray_hit_aabb(ray, lo, hi).is_some() { return cab.open_drawer }
+        }
+    }
+    let .Some(hit) = ray_hit_plane_z(ray, cab.front_z) else { return 0 }
+    let wx = hit[0]
+    let wy = hit[1]
+    let bay_idx: i32 = -1
+    for i in 0u64..CABINET_BAY_COUNT {
+        if wx >= cab.bays[i].x0 && wx <= cab.bays[i].x1 {
+            bay_idx = i.to_i32()
+            break
+        }
+    }
+    if bay_idx < 0 { return 0 }
+    let b = cab.bays[bay_idx.to_u64()]
+    let col_f = std.f32.floor(((wx - b.x0) / (b.x1 - b.x0)) * 3.0)
+    let col = std.num.clamp(col_f.to_i32(), 0, 2)
+    let best_row: i32 = -1
+    let best_dy = cab.half_h + 0.08
+    for r in 0u64..CABINET_ROW_COUNT {
+        let dy = std.f32.abs(wy - cab.row_centers_y[r])
+        if dy < best_dy {
+            best_dy = dy
+            best_row = r.to_i32()
+        }
+    }
+    if best_row < 0 { return 0 }
+    (bay_idx * 30 + best_row * 3 + col + 1).to_u32()
+}
+
+pub fn CabinetState.pick_bay(cab: CabinetState, ray: Ray) -> u32 {
+    if !cab.loaded { return 0 }
+    let .Some(hit) = ray_hit_plane_z(ray, cab.front_z) else { return 0 }
+    if hit[1] < 10.35 || hit[1] > 11.65 { return 0 }
+    for i in 0u64..CABINET_BAY_COUNT {
+        if hit[0] >= cab.bays[i].x0 && hit[0] <= cab.bays[i].x1 { return cab.bays[i].id }
+    }
+    0
+}
+
+pub fn CabinetState.hit_bounds(cab: CabinetState, ray: Ray) -> bool {
+    if !cab.loaded { return false }
+    let .Some(hit) = ray_hit_plane_z(ray, cab.front_z) else { return false }
+    hit[0] >= -20.6 && hit[0] <= 20.6 && hit[1] >= cab.floor_y && hit[1] <= 12.6
+}
+
+pub fn CabinetState.set_hover(mut cab: CabinetState, ray: Option<Ray>, cabinet_active: bool) -> bool {
+    if !cabinet_active || ray.is_none() {
+        let changed = cab.hovered_drawer != 0 || cab.has_hover_x
+        cab.hovered_drawer = 0
+        cab.has_hover_x = false
+        return changed
+    }
+    let .Some(r) = ray else { return false }
+    let next_has_x = false
+    let next_x: f32 = 0.0
+    if ray_hit_plane_z(r, cab.front_z) is .Some(hit) {
+        if hit[0] >= -20.6 && hit[0] <= 20.6 && hit[1] >= cab.floor_y && hit[1] <= 12.6 {
+            next_has_x = true
+            next_x = hit[0]
+        }
+    }
+    let next_drawer = cab.pick_drawer(r)
+    let changed = next_drawer != cab.hovered_drawer || next_has_x != cab.has_hover_x || (next_has_x && next_x != cab.hover_world_x)
+    cab.hovered_drawer = next_drawer
+    cab.has_hover_x = next_has_x
+    cab.hover_world_x = next_x
+    if next_has_x {
+        cab.ladder_target_x = cab.compute_ladder_target()
+    }
+    changed
+}
+
+@repr(C)
+@derive(Copy)
+pub struct CabinetStepResult {
+    pub moving: bool
+    pub shadow_changed: bool
+    pub ladder_moved: bool
+    pub instances_dirty: bool
+    pub sconce_changed: bool
+}
+
+pub fn CabinetState.step(mut cab: CabinetState, dt: f32, cabinet_focus: f32) -> CabinetStepResult {
+    if !cab.loaded {
+        return CabinetStepResult { moving: false, shadow_changed: false, ladder_moved: false, instances_dirty: false, sconce_changed: false }
+    }
+    let moving = false
+    let shadow_changed = false
+    let ladder_moved = false
+    let sconce_changed = false
+    let slide_blend = std.f32.min(1.0, dt * 11.0)
+    let glow_blend = std.f32.min(1.0, dt * 10.0)
+
+    let target_sconce = 1.35 + cabinet_focus * 2.65
+    if std.f32.abs(target_sconce - cab.sconce_power) > 0.01 {
+        cab.sconce_power = target_sconce
+        sconce_changed = true
+    }
+
+    let ladder_err = cab.ladder_target_x - cab.ladder_x
+    if std.f32.abs(ladder_err) > 0.005 || std.f32.abs(cab.ladder_vel) > 0.005 {
+        cab.ladder_vel += (ladder_err * 62.0 - cab.ladder_vel * 15.2) * dt
+        cab.ladder_x += cab.ladder_vel * dt
+        if cab.ladder_x < cab.ladder_min_x {
+            cab.ladder_x = cab.ladder_min_x
+            cab.ladder_vel = 0.0
+        } else if cab.ladder_x > cab.ladder_max_x {
+            cab.ladder_x = cab.ladder_max_x
+            cab.ladder_vel = 0.0
+        }
+        if std.f32.abs(cab.ladder_target_x - cab.ladder_x) < 0.006 && std.f32.abs(cab.ladder_vel) < 0.02 {
+            cab.ladder_x = cab.ladder_target_x
+            cab.ladder_vel = 0.0
+        } else {
+            moving = true
+        }
+        ladder_moved = true
+    }
+
+    let any_slide = !cab.initialized
+    let any_glow = !cab.initialized
+    let show_glow = cabinet_focus > 0.02
+
+    for i in 0u64..CABINET_COUNT {
+        let n = (i + 1).to_u32()
+        let is_open = cab.open_drawer == n && cabinet_focus > 0.25
+        let is_hovered = cab.hovered_drawer == n && cabinet_focus > 0.35
+        let is_active = cab.active_drawer == n
+
+        let slide_tgt: f32 = if is_open { 1.0 } else { 0.0 }
+        let prev_slide = cab.slides[i]
+        if prev_slide != slide_tgt {
+            let cand = prev_slide + (slide_tgt - prev_slide) * slide_blend
+            if std.f32.abs(cand - slide_tgt) > 0.002 {
+                cab.slides[i] = cand
+                moving = true
+            } else {
+                cab.slides[i] = slide_tgt
+            }
+            any_slide = true
+            shadow_changed = true
+            if cab.completed[i] > 0.0 { cab.vials_dirty = true }
+        }
+
+        let glow_tgt: f32 = if is_open {
+            1.25
+        } else if is_hovered {
+            0.95
+        } else if is_active {
+            if show_glow { 0.78 } else { 0.42 }
+        } else {
+            0.0
+        }
+        let prev_glow = cab.glows[i]
+        if prev_glow != glow_tgt {
+            let cand = prev_glow + (glow_tgt - prev_glow) * glow_blend
+            if std.f32.abs(cand - glow_tgt) > 0.002 {
+                cab.glows[i] = cand
+                moving = true
+            } else {
+                cab.glows[i] = glow_tgt
+            }
+            any_glow = true
+        }
+    }
+
+    if any_slide {
+        cab.body_dirty = true
+        cab.glass_dirty = true
+        cab.plaster_dirty = true
+        cab.bulb_dirty = true
+    }
+    if any_glow {
+        cab.bulb_dirty = true
+    }
+
+    if any_slide || any_glow {
+        let light_count: u64 = 0
+        for i in 0u64..CABINET_COUNT {
+            if light_count >= 4 { break }
+            let g = cab.glows[i]
+            if g <= 0.02 { continue }
+            let d = cab.drawers[i]
+            let dz = cab.slides[i] * cab.slide_dist
+            let k = light_count * 3
+            cab.drawer_light_pos[k] = d.x + cab.bulb_off.x
+            cab.drawer_light_pos[k + 1] = d.y + cab.bulb_off.y - 0.14
+            cab.drawer_light_pos[k + 2] = d.z + cab.bulb_off.z + dz + 0.18
+            cab.drawer_light_col[k] = g * 4.4
+            cab.drawer_light_col[k + 1] = g * 1.9
+            cab.drawer_light_col[k + 2] = g * 0.46
+            light_count += 1
+        }
+        cab.drawer_light_count = light_count.to_u32()
+    }
+
+    let instances_dirty = cab.body_dirty || cab.glass_dirty || cab.bulb_dirty || cab.plaster_dirty || cab.vials_dirty
+    cab.initialized = true
+    CabinetStepResult { moving, shadow_changed, ladder_moved, instances_dirty, sconce_changed }
+}
+
+priv fn write_inst(mut out: [f32], slot: u64, x: f32, y: f32, z: f32, sy: f32, label_idx: f32, em: f32) {
+    let o = slot * CABINET_INST_FLOATS
+    out[o] = x
+    out[o + 1] = y
+    out[o + 2] = z
+    out[o + 3] = sy
+    out[o + 4] = label_idx
+    out[o + 5] = em
+    out[o + 6] = 0.0
+    out[o + 7] = 0.0
+}
+
+pub fn CabinetState.write_body_instances(mut cab: CabinetState, mut out: [f32]) -> u32 {
+    if !cab.loaded || out.len < CABINET_COUNT * CABINET_INST_FLOATS { return 0 }
+    for i in 0u64..CABINET_COUNT {
+        let d = cab.drawers[i]
+        let dz = cab.slides[i] * cab.slide_dist
+        write_inst(mut out, i, d.x, d.y, d.z + dz, 1.0, i.to_f32(), 1.0)
+    }
+    cab.body_dirty = false
+    CABINET_COUNT.to_u32()
+}
+
+pub fn CabinetState.write_glass_instances(mut cab: CabinetState, mut out: [f32]) -> u32 {
+    if !cab.loaded || out.len < CABINET_COUNT * CABINET_INST_FLOATS { return 0 }
+    for i in 0u64..CABINET_COUNT {
+        let d = cab.drawers[i]
+        let dz = cab.slides[i] * cab.slide_dist
+        write_inst(mut out, i, d.x, d.y, d.z + dz, 1.0, -1.0, 0.0)
+    }
+    cab.glass_dirty = false
+    CABINET_COUNT.to_u32()
+}
+
+pub fn CabinetState.write_bulb_instances(mut cab: CabinetState, mut out: [f32]) -> u32 {
+    if !cab.loaded || out.len < CABINET_COUNT * CABINET_INST_FLOATS { return 0 }
+    for i in 0u64..CABINET_COUNT {
+        let d = cab.drawers[i]
+        let dz = cab.slides[i] * cab.slide_dist
+        let em = 1.0 + cab.glows[i] * 2400.0
+        write_inst(mut out, i, d.x + cab.bulb_off.x, d.y + cab.bulb_off.y, d.z + cab.bulb_off.z + dz, 1.0, -1.0, em)
+    }
+    cab.bulb_dirty = false
+    CABINET_COUNT.to_u32()
+}
+
+pub fn CabinetState.write_vial_instances(mut cab: CabinetState, mut out: [f32]) -> u32 {
+    if !cab.loaded { return 0 }
+    let count: u64 = 0
+    for i in 0u64..CABINET_COUNT {
+        let r = cab.completed[i]
+        if r <= 0.0 { continue }
+        if (count + 1) * CABINET_INST_FLOATS > out.len { break }
+        let d = cab.drawers[i]
+        let dz = cab.slides[i] * cab.slide_dist
+        write_inst(mut out, count, d.x + cab.vial_off.x, d.y + cab.vial_off.y, d.z + cab.vial_off.z + dz, r, -1.0, 1.0)
+        count += 1
+    }
+    cab.vials_dirty = false
+    count.to_u32()
+}
+
+pub fn CabinetState.write_plaster_instances(cab: CabinetState, variant: u32, mut out: [f32]) -> u32 {
+    if !cab.loaded { return 0 }
+    let count: u64 = 0
+    for i in 0u64..CABINET_COUNT {
+        let d = cab.drawers[i]
+        if d.plaster_variant != variant { continue }
+        if (count + 1) * CABINET_INST_FLOATS > out.len { break }
+        let dz = cab.slides[i] * cab.slide_dist
+        write_inst(mut out, count, d.x, d.y, d.z + dz, 1.0, -1.0, 0.0)
+        count += 1
+    }
+    count.to_u32()
+}
+
+priv fn push_room_quad(
+    mut out: [f32], start: u64,
+    a: [f32; 3], b: [f32; 3], c: [f32; 3], d: [f32; 3],
+    n: [f32; 3], surf: f32,
+) -> u64 {
+    let off = start
+    let pts = [a, b, c, a, c, d]
+    for i in 0u64..6u64 {
+        let p = pts[i]
+        out[off] = p[0]
+        out[off + 1] = p[1]
+        out[off + 2] = p[2]
+        out[off + 3] = n[0]
+        out[off + 4] = n[1]
+        out[off + 5] = n[2]
+        out[off + 6] = surf
+        off += 7
+    }
+    off
+}
+
+pub fn CabinetState.write_studio_room(cab: CabinetState, mut out: [f32]) -> u32 {
+    if out.len < STUDIO_ROOM_VERTS * STUDIO_ROOM_VERT_FLOATS { return 0 }
+    let wz = cab.wall_z - 0.06
+    let fy = cab.floor_y
+    let off: u64 = 0
+    off = push_room_quad(mut out, off, [-95.0, fy - 0.5, wz], [95.0, fy - 0.5, wz], [95.0, 42.0, wz], [-95.0, 42.0, wz], [0.0, 0.0, 1.0], 0.0)
+    off = push_room_quad(mut out, off, [-95.0, fy, 45.0], [95.0, fy, 45.0], [95.0, fy, wz - 0.2], [-95.0, fy, wz - 0.2], [0.0, 1.0, 0.0], 1.0)
+    off = push_room_quad(mut out, off, [-95.0, fy, wz + 0.14], [95.0, fy, wz + 0.14], [95.0, fy + 1.45, wz + 0.14], [-95.0, fy + 1.45, wz + 0.14], [0.0, 0.0, 1.0], 1.0)
+    let _ = push_room_quad(mut out, off, [-95.0, fy + 1.45, wz + 0.14], [95.0, fy + 1.45, wz + 0.14], [95.0, fy + 1.45, wz], [-95.0, fy + 1.45, wz], [0.0, 1.0, 0.0], 1.0)
+    STUDIO_ROOM_VERTS.to_u32()
+}
+
+pub fn drawer_label_text(cab: CabinetState, idx: u32, mut out: [u8]) -> u32 {
+    if idx >= CABINET_COUNT.to_u32() { return 0 }
+    let d = cab.drawers[idx.to_u64()]
+    let tier = match d.bay {
+        1 => "I"
+        2 => "II"
+        3 => "III"
+        _ => "IV"
+    }
+    let local = ((d.index - 1) % 30) + 1
+    let d1 = (48 + local / 10).to_u8()
+    let d2 = (48 + local % 10).to_u8()
+    let title = match idx {
+        0 => "JUST DIG!"
+        1 => "ONLY FLOATERS"
+        _ => ""
+    }
+    let at: u64 = 0
+    let tb = std.bytes.of_str(tier)
+    for i in 0u64..tb.len() {
+        if at < out.len { out[at] = tb[i]; at += 1 }
+    }
+    let sep = std.bytes.of_str(" · ")
+    for i in 0u64..sep.len() {
+        if at < out.len { out[at] = sep[i]; at += 1 }
+    }
+    if at < out.len { out[at] = d1; at += 1 }
+    if at < out.len { out[at] = d2; at += 1 }
+    let name_b = std.bytes.of_str(title)
+    if name_b.len() > 0 {
+        if at < out.len { out[at] = 10u8; at += 1 }
+        for i in 0u64..name_b.len() {
+            if at < out.len { out[at] = name_b[i]; at += 1 }
+        }
+    }
+    at.to_u32()
+}

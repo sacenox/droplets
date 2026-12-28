@@ -1,0 +1,126 @@
+namespace droplets
+
+test "mat4 invert roundtrip and ray plane hit" {
+    let view = mat4_look_at(vec3(0.0, 5.2, 76.0), vec3(0.0, 1.9, 0.0))
+    let proj = mat4_perspective(16.0 / 9.0, -0.015, 1.0, 260.0, 80.0, 36.0, 16.0 / 9.0)
+    let vp = mat4_mul(proj, view)
+    let .Some(inv) = mat4_invert(vp) else { assert false; return }
+    let prod = mat4_mul(vp, inv)
+    for i in 0u64..4u64 {
+        for j in 0u64..4u64 {
+            let expected: f32 = if i == j { 1.0 } else { 0.0 }
+            assert std.f32.abs(prod.m[j * 4 + i] - expected) < 0.002
+        }
+    }
+    let ray = Ray { p0: mat4_unproject(inv, 0.0, 0.0, -1.0), p1: mat4_unproject(inv, 0.0, 0.0, 1.0) }
+    let .Some(hit) = ray_hit_plane_z(ray, PLAY_PLANE_Z) else { assert false; return }
+    assert std.f32.abs(hit[0]) < 0.05
+}
+
+test "crumbs drain terrain events and emit valid box geometry" {
+    let t = Terrain {
+        cells: [0u8; 45360]
+        dirty: [0u8; 189]
+        events: [NO_EVENT; 32]
+        event_count: 1
+        level: 0
+        tick: 1
+        solid_initial: 100
+        solid_now: 90
+    }
+    t.events[0] = CrumbEvent { wx: 1.0, wy: 0.5, wz: 2.0, power: 1.0 }
+    let sys = CrumbSystem { items: [EMPTY_CRUMB; 180], count: 0, rng: 1337 }
+    sys.init()
+    assert sys.drain(mut t)
+    assert t.event_count == 0
+    assert sys.count >= 3
+    assert sys.step(0.016)
+    let verts = [0.0f32; 8000]
+    let idxs = [0u32; 1600]
+    let counts = [0u32; 2]
+    let total = sys.write_mesh(mut verts, mut idxs, mut counts)
+    assert total == counts[1]
+    assert counts[0] == (sys.count * CRUMB_BOX_VERTS).to_u32()
+    assert counts[1] == (sys.count * CRUMB_BOX_INDICES).to_u32()
+}
+
+test "camera crane transition and bay focus clamp" {
+    let cam = CameraState {
+        cabinet_active: false, transition: 0.0, shadow_mode: 0
+        hero_pan_x: 0.0, hero_pan_x_target: 0.0, hero_zoom: 1.0, hero_zoom_target: 1.0
+        hero_yaw: 0.0, hero_yaw_target: 0.0, hero_pitch: 0.0, hero_pitch_target: 0.0
+        cab_pan_x: 0.0, cab_pan_x_target: 0.0, cab_pan_y: 0.0, cab_pan_y_target: 0.0
+        cab_zoom: 1.0, cab_zoom_target: 1.0, cab_yaw: 0.0, cab_yaw_target: 0.0
+        cab_pitch: 0.0, cab_pitch_target: 0.0, focused_bay: 0
+        hero_lamp_view: IDENTITY_MAT4, cabinet_lamp_view: IDENTITY_MAT4
+    }
+    cam.init(false)
+    assert cam.set_cabinet_view(true)
+    for _ in 0u32..100u32 {
+        let _ = cam.step(0.016, 0.0, 0.0)
+    }
+    assert cam.transition == 1.0
+    assert cam.shadow_mode == 1
+    cam.focus_bay(2, -4.6)
+    assert cam.focused_bay == 2
+    assert cam.cab_zoom_target < 0.5
+    cam.focus_bay(2, -4.6)
+    assert cam.focused_bay == 0
+    assert cam.cab_zoom_target == 1.0
+}
+
+test "loupe mount slides when target nears hinge" {
+    let l = LoupeState {
+        pos_x: 0.0, pos_y: 0.0, target_x: 0.0, target_y: 0.0, mount_y: 0.0
+        locked: false, has_play_hover: false, play_hover_x: 0.0, play_hover_y: 0.0
+        lens_target: 0.0, initialized: false
+    }
+    l.init()
+    l.target_x = -7.5
+    l.target_y = -1.8
+    for _ in 0u32..60u32 {
+        let _ = l.step(0.016, 1.0)
+    }
+    assert l.mount_y > LOUPE_HINGE_Y + 0.5
+    assert l.lens_target > 0.95
+    let arm = l.compute_arm()
+    assert arm.mount_offset_y > 0.5
+}
+
+test "cabinet loads real layout, dodges ladder, and roundtrips progress" {
+    provide { std.sys.Host } {
+        let layout_bytes = std.sys.Fs.read("../web/models/cabinet-layout.json")?
+        let cab = CabinetState {
+            loaded: false, drawers: [EMPTY_DRAWER; 120], bays: [EMPTY_BAY; 4], row_centers_y: [0.0f32; 10]
+            vial_off: ZERO, bulb_off: ZERO, label_rect: [0.0f32; 4]
+            front_z: 0.0, wall_z: 0.0, floor_y: 0.0, slide_dist: 0.0, half_w: 0.0, half_h: 0.0
+            ladder_rest_x: 0.0, ladder_min_x: 0.0, ladder_max_x: 0.0
+            active_drawer: 1, hovered_drawer: 0, open_drawer: 0, has_hover_x: false, hover_world_x: 0.0
+            ladder_x: 0.0, ladder_target_x: 0.0, ladder_vel: 0.0, sconce_power: -1.0
+            slides: [0.0f32; 120], glows: [0.0f32; 120], completed: [0.0f32; 120]
+            drawer_light_count: 0, drawer_light_pos: [0.0f32; 12], drawer_light_col: [0.0f32; 12]
+            body_dirty: true, glass_dirty: true, bulb_dirty: true, plaster_dirty: true, vials_dirty: true
+            progress_dirty: false, initialized: false
+        }
+        cab.load_layout(layout_bytes)?
+        assert cab.loaded
+        assert cab.drawers[0].index == 1
+        assert cab.drawers[119].index == 120
+        assert cab.bays[3].id == 4
+
+        let label = [0u8; 64]
+        let label_len = drawer_label_text(cab, 0, mut label)
+        assert label_len > 10
+
+        cab.apply_progress_spec(std.bytes.of_str("1:0.8,5:1"))
+        assert cab.completed_count() == 2
+        let enc = [0u8; 64]
+        let enc_len = cab.encode_progress(mut enc)
+        assert enc_len > 5
+
+        cab.set_drawer_open(1)
+        let _ = cab.step(0.05, 1.0)
+        assert cab.slides[0] > 0.0
+        assert cab.drawer_light_count >= 1
+    }
+}

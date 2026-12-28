@@ -1,0 +1,371 @@
+namespace droplets
+
+pub const BUTTON_PAUSE: u64 = 0
+pub const BUTTON_NUKE: u64 = 1
+pub const BUTTON_CABINET: u64 = 2
+pub const BUTTON_FAST_FORWARD: u64 = 3
+pub const BUTTON_RESTART: u64 = 4
+pub const BUTTON_AUDIO: u64 = 5
+pub const CONSOLE_BUTTON_COUNT: u64 = 6
+
+pub const TONE_NORMAL: u32 = 0
+pub const TONE_GOOD: u32 = 1
+pub const TONE_WARN: u32 = 2
+
+pub const BUTTON_PRESS_X: f32 = 0.0
+pub const BUTTON_PRESS_Y: f32 = -0.078
+pub const BUTTON_PRESS_Z: f32 = -0.019
+pub const LIFT_HEIGHT: f32 = 0.72
+pub const DIGIT_STEP: f32 = std.f32.TAU / 10.0
+pub const NUKE_ARM_SECONDS: f32 = 0.65
+pub const WIN_ADVANCE_SECONDS: f32 = 2.4
+pub const LOSS_RETRY_SECONDS: f32 = 2.6
+
+@repr(C)
+@derive(Copy)
+pub struct ReadoutValue {
+    pub bytes: [u8; 8]
+    pub len: u32
+    pub tone: u32
+}
+
+pub const EMPTY_READOUT: ReadoutValue = ReadoutValue { bytes: [0u8; 8], len: 0, tone: 0 }
+
+priv fn readout_eq(a: ReadoutValue, b: ReadoutValue) -> bool {
+    if a.len != b.len || a.tone != b.tone { return false }
+    for i in 0u64..a.len.to_u64() {
+        if a.bytes[i] != b.bytes[i] { return false }
+    }
+    true
+}
+
+priv fn make_two_digit(val: u32, tone: u32) -> ReadoutValue {
+    let clamped = std.num.min(99u32, val)
+    let out = EMPTY_READOUT
+    out.bytes[0] = (48u32 + clamped / 10).to_u8()
+    out.bytes[1] = (48u32 + clamped % 10).to_u8()
+    out.len = 2
+    out.tone = tone
+    out
+}
+
+priv fn make_pair(a: u8, b: u8, tone: u32) -> ReadoutValue {
+    let out = EMPTY_READOUT
+    out.bytes[0] = a
+    out.bytes[1] = b
+    out.len = 2
+    out.tone = tone
+    out
+}
+
+priv fn make_time(sec: u32, tone: u32) -> ReadoutValue {
+    let mins = std.num.min(99u32, sec / 60)
+    let rem = sec % 60
+    let out = EMPTY_READOUT
+    let idx: u64 = 0
+    if mins >= 10 {
+        out.bytes[idx] = (48u32 + mins / 10).to_u8()
+        idx += 1
+    }
+    out.bytes[idx] = (48u32 + mins % 10).to_u8()
+    idx += 1
+    out.bytes[idx] = 58u8
+    idx += 1
+    out.bytes[idx] = (48u32 + rem / 10).to_u8()
+    idx += 1
+    out.bytes[idx] = (48u32 + rem % 10).to_u8()
+    idx += 1
+    out.len = idx.to_u32()
+    out.tone = tone
+    out
+}
+
+@repr(C)
+pub struct ConsoleState {
+    pub selected: u32
+    pub min_rate: i32
+    pub rate: i32
+    pub last_min_rate: i32
+    pub last_rate: i32
+    pub paused: bool
+    pub nuked: bool
+    pub nuke_armed: f32
+    pub spend_pulse: f32
+    pub fast_forward: bool
+    pub restart_pulse: f32
+    pub muted: bool
+    pub knob_down_angle: f32
+    pub knob_down_target: f32
+    pub knob_up_angle: f32
+    pub knob_up_target: f32
+    pub presses: [f32; 6]
+    pub lifts: [f32; 8]
+    pub skill_counts: [u32; 8]
+    pub slot_bulb_x: [f32; 8]
+    pub slot_bulb_strength: [f32; 8]
+    pub slot_light_pos: Vec3
+    pub slot_light_col: Vec3
+    pub readout_out: ReadoutValue
+    pub readout_in: ReadoutValue
+    pub readout_time: ReadoutValue
+    pub last_outcome: Outcome
+    pub level_end_timer: f32
+    pub initialized: bool
+}
+
+pub fn ConsoleState.init(mut c: ConsoleState, game: Game) {
+    c.min_rate = game.min_rate
+    c.rate = game.release_rate
+    c.last_min_rate = -1
+    c.last_rate = -1
+    c.paused = false
+    c.nuked = false
+    c.nuke_armed = 0.0
+    c.spend_pulse = 0.0
+    c.fast_forward = false
+    c.restart_pulse = 0.0
+    c.muted = false
+    c.knob_down_angle = 0.0
+    c.knob_down_target = 0.0
+    c.knob_up_angle = 0.0
+    c.knob_up_target = 0.0
+    c.presses = [0.0f32; 6]
+    c.lifts = [0.0f32; 8]
+    c.skill_counts = [0u32; 8]
+    c.slot_bulb_x = [-3.5f32; 8]
+    c.slot_bulb_strength = [0.0f32; 8]
+    c.slot_light_pos = vec3(3.5, -4.75, 5.65)
+    c.slot_light_col = ZERO
+    c.readout_out = EMPTY_READOUT
+    c.readout_in = EMPTY_READOUT
+    c.readout_time = EMPTY_READOUT
+    c.last_outcome = game.outcome
+    c.level_end_timer = 0.0
+    c.initialized = false
+    c.selected = default_skill_slot(game)
+}
+
+pub fn default_skill_slot(game: Game) -> u32 {
+    for i in 1u32..=8u32 {
+        if game.skill_count(i) > 0 { return i }
+    }
+    0
+}
+
+pub fn ConsoleState.reset_for_level(mut c: ConsoleState, game: Game) {
+    c.min_rate = game.min_rate
+    c.rate = game.release_rate
+    c.selected = default_skill_slot(game)
+    c.paused = false
+    c.nuked = false
+    c.nuke_armed = 0.0
+    c.spend_pulse = 0.0
+    c.fast_forward = false
+    c.restart_pulse = 0.18
+    c.last_outcome = Outcome.Playing
+    c.level_end_timer = 0.0
+}
+
+pub fn ConsoleState.select_skill(mut c: ConsoleState, game: Game, slot: u32) -> bool {
+    if slot < 1 || slot > 8 { return false }
+    if game.skill_count(slot) == 0 { return false }
+    c.selected = slot
+    true
+}
+
+pub fn ConsoleState.reconcile_skill(mut c: ConsoleState, game: Game) {
+    if c.selected > 0 && game.skill_count(c.selected) > 0 { return }
+    c.selected = default_skill_slot(game)
+}
+
+pub fn ConsoleState.step_rate(mut c: ConsoleState, mut game: Game, delta: i32) {
+    c.rate = game.set_release_rate(c.rate + delta)
+    if delta < 0 {
+        c.knob_down_target -= 0.55
+    } else {
+        c.knob_up_target += 0.55
+    }
+}
+
+pub fn ConsoleState.trigger_nuke(mut c: ConsoleState, mut game: Game) -> bool {
+    if c.nuked || game.outcome != Outcome.Playing { return false }
+    if c.nuke_armed > 0.0 {
+        c.nuke_armed = 0.0
+        c.nuked = true
+        game.nuke()
+        return true
+    }
+    c.nuke_armed = NUKE_ARM_SECONDS
+    true
+}
+
+priv fn button_target(c: ConsoleState, idx: u64, cabinet_active: bool) -> f32 {
+    if idx == BUTTON_PAUSE { return if c.paused { 1.0 } else { 0.0 } }
+    if idx == BUTTON_NUKE {
+        if c.nuked { return 1.0 }
+        if c.nuke_armed > 0.0 { return 0.45 }
+        return 0.0
+    }
+    if idx == BUTTON_CABINET { return if cabinet_active { 1.0 } else { 0.0 } }
+    if idx == BUTTON_FAST_FORWARD { return if c.fast_forward { 1.0 } else { 0.0 } }
+    if idx == BUTTON_RESTART { return if c.restart_pulse > 0.0 { 1.0 } else { 0.0 } }
+    if c.muted { 1.0 } else { 0.0 }
+}
+
+@repr(C)
+@derive(Copy)
+pub struct ConsoleStepResult {
+    pub moving: bool
+    pub readout_changed: bool
+    pub counters_changed: bool
+    pub lifts_changed: bool
+    pub knobs_changed: bool
+    pub buttons_changed: bool
+}
+
+pub fn ConsoleState.step(mut c: ConsoleState, game: Game, dt: f32, cabinet_active: bool) -> ConsoleStepResult {
+    let moving = false
+    let readout_changed = false
+    let counters_changed = false
+    let knobs_changed = false
+    let buttons_changed = false
+
+    if c.nuke_armed > 0.0 {
+        c.nuke_armed = std.f32.max(0.0, c.nuke_armed - dt)
+        moving = true
+    }
+    if c.spend_pulse > 0.0 {
+        c.spend_pulse = std.f32.max(0.0, c.spend_pulse - dt * 7.0)
+        moving = true
+    }
+    if c.restart_pulse > 0.0 {
+        c.restart_pulse = std.f32.max(0.0, c.restart_pulse - dt)
+        moving = true
+    }
+
+    let active = game.active_count()
+    let saved = game.saved
+    let outcome = game.outcome
+    let time_sec = (game.time_remaining + 59) / 60
+
+    let next_out = make_two_digit(active, if c.nuke_armed > 0.0 { TONE_WARN } else { TONE_NORMAL })
+    let in_tone = if outcome == Outcome.Won || saved >= game.save_target {
+        TONE_GOOD
+    } else if outcome == Outcome.Lost {
+        TONE_WARN
+    } else {
+        TONE_NORMAL
+    }
+    let next_in = match outcome {
+        Outcome.Won => make_pair(79u8, 75u8, in_tone)
+        Outcome.Lost => make_pair(78u8, 79u8, in_tone)
+        Outcome.Playing => make_two_digit(saved, in_tone)
+    }
+    let time_tone = if outcome == Outcome.Lost || time_sec <= 30 { TONE_WARN } else { TONE_NORMAL }
+    let next_time = make_time(time_sec, time_tone)
+
+    if !readout_eq(c.readout_out, next_out) {
+        c.readout_out = next_out
+        readout_changed = true
+    }
+    if !readout_eq(c.readout_in, next_in) {
+        c.readout_in = next_in
+        readout_changed = true
+    }
+    if !readout_eq(c.readout_time, next_time) {
+        c.readout_time = next_time
+        readout_changed = true
+    }
+
+    if !c.initialized || c.min_rate != c.last_min_rate || c.rate != c.last_rate {
+        c.last_min_rate = c.min_rate
+        c.last_rate = c.rate
+        counters_changed = true
+        moving = true
+    }
+
+    let knob_blend = std.f32.min(1.0, dt * 16.0)
+    let prev_down = c.knob_down_angle
+    if prev_down != c.knob_down_target {
+        let cand = prev_down + (c.knob_down_target - prev_down) * knob_blend
+        if std.f32.abs(cand - c.knob_down_target) > 0.002 {
+            c.knob_down_angle = cand
+            moving = true
+        } else {
+            c.knob_down_angle = c.knob_down_target
+        }
+        knobs_changed = true
+    }
+    let prev_up = c.knob_up_angle
+    if prev_up != c.knob_up_target {
+        let cand = prev_up + (c.knob_up_target - prev_up) * knob_blend
+        if std.f32.abs(cand - c.knob_up_target) > 0.002 {
+            c.knob_up_angle = cand
+            moving = true
+        } else {
+            c.knob_up_angle = c.knob_up_target
+        }
+        knobs_changed = true
+    }
+    if !c.initialized { knobs_changed = true }
+
+    let btn_blend = std.f32.min(1.0, dt * 18.0)
+    for i in 0u64..CONSOLE_BUTTON_COUNT {
+        let tgt = button_target(c, i, cabinet_active)
+        let prev = c.presses[i]
+        if prev != tgt {
+            let cand = prev + (tgt - prev) * btn_blend
+            if std.f32.abs(cand - tgt) > 0.002 {
+                c.presses[i] = cand
+                moving = true
+            } else {
+                c.presses[i] = tgt
+            }
+            buttons_changed = true
+        }
+    }
+    if !c.initialized { buttons_changed = true }
+
+    let lift_blend = std.f32.min(1.0, dt * 10.0)
+    let lifts_changed = !c.initialized || c.spend_pulse > 0.0
+    for i in 0u64..8u64 {
+        let count = game.skill_count((i + 1).to_u32())
+        let count_changed = count != c.skill_counts[i]
+        if count_changed { c.skill_counts[i] = count }
+        let is_selected = c.selected == (i + 1).to_u32() && count > 0
+        let tgt: f32 = if is_selected { 1.0 } else { 0.0 }
+        let prev = c.lifts[i]
+        let next = prev
+        if prev != tgt {
+            let cand = prev + (tgt - prev) * lift_blend
+            if std.f32.abs(cand - tgt) > 0.002 {
+                next = cand
+                moving = true
+            } else {
+                next = tgt
+            }
+            c.lifts[i] = next
+        }
+        if !c.initialized || next != prev || count_changed || (is_selected && c.spend_pulse > 0.0) {
+            lifts_changed = true
+            let pulse: f32 = if is_selected { c.spend_pulse * 2.2 } else { 0.0 }
+            c.slot_bulb_strength[i] = if count == 0 { 0.0 } else { 0.42 + next * 8.1 + pulse }
+        }
+    }
+
+    if lifts_changed {
+        let max_glow: f32 = 0.0
+        let glow_x: f32 = -3.5
+        for i in 0u64..8u64 {
+            if c.lifts[i] > max_glow {
+                max_glow = c.lifts[i]
+                glow_x = c.slot_bulb_x[i]
+            }
+        }
+        c.slot_light_pos = vec3(glow_x, -4.72, 5.65)
+        c.slot_light_col = vec3(max_glow * 4.5, max_glow * 2.5, max_glow * 0.85)
+    }
+
+    c.initialized = true
+    ConsoleStepResult { moving, readout_changed, counters_changed, lifts_changed, knobs_changed, buttons_changed }
+}
