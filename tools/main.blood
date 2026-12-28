@@ -18,7 +18,7 @@ priv fn fmt_mb(bytes: u64) -> str {
     s
 }
 
-priv fn run_cli(args: [str]) -> u8 needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError, std.sys.Nonzero, std.json.Bad, std.Malformed, std.Overflow, ToolError } {
+priv fn run_cli(args: [str]) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError, std.sys.Nonzero, std.json.Bad, std.Malformed, std.Overflow, ToolError } {
     if args.len == 0 {
         std.sys.Stdio.eprintln("Usage: droplets-tool <pivots|pivots-pack|cabinet-layout|optimize-textures> [args...]")
         return 2

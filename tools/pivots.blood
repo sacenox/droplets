@@ -72,6 +72,9 @@ priv fn rewrite_nodes(
         first_node = false
         let name = node.str_or("name", "")?
         let has_row = pivots.contains(name)
+        if !always_write_zero && !has_row {
+            fail ToolError { message: "$name missing from pivot inspection JSON." }
+        }
         let row = if has_row { pivots.lookup(name) ?? ZERO_PIVOT } else { ZERO_PIVOT }
         if has_row && (row.ry != 0.0 || row.rz != 0.0) {
             fail ToolError { message: "$name turns around more than X. Tilt pivots around X only." }

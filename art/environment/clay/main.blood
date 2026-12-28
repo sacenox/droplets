@@ -27,25 +27,43 @@ priv fn carve_tunnel(
     s.object_remove(cutter)?
 }
 
-priv fn build_sculpt(s: baku.Scene, name: str, voxel: f32, detailed: bool) -> baku.Obj needs { baku.Baku } fails { baku.BaError } {
-    let body = s.box(name, 16.76, 6.2, 6.75)?.at(0.05, 0.03, -0.045)?
-    carve_box(s, body, "UpperGallery", 0.05, -1.85, 1.12, 14.8, 3.2, 2.7, 0.35)?
-    carve_box(s, body, "LowerCavern", -1.4, -1.85, -1.55, 11.4, 3.2, 1.75, 0.3)?
-    carve_box(s, body, "RightStep", 5.2, -1.85, -1.15, 5.6, 3.2, 1.25, 0.25)?
-    carve_tunnel(s, body, "TunnelA", 1.4, 1.65, 0.86, 0.66)?
-    carve_tunnel(s, body, "TunnelB", -5.2, -1.1, 1.06, 0.76)?
-    let _ = body.remesh(voxel)?
-    let _ = body.smooth_verts(0.45, 4)?
-    if detailed {
-        let _ = body.displace(0.09, 1.4, 3)?
-        let _ = body.smooth_verts(0.35, 2)?
-    } else {
-        let _ = body.displace(0.06, 1.2, 2)?
-        let _ = body.smooth_verts(0.4, 2)?
+priv fn bake_world_mesh(s: baku.Scene, raw: baku.Obj, name: str, angle: f32) -> baku.Obj needs { baku.Baku } fails { baku.BaError } {
+    let m = raw.read_mesh()?
+    let mat = m.info.matrix_world
+    let n = m.positions.len() / 3u64
+    let pts: Vec<f32> = Vec.with_capacity(m.positions.len())
+    for i in 0u64..n {
+        let x = m.positions[i * 3]
+        let y = m.positions[i * 3 + 1]
+        let z = m.positions[i * 3 + 2]
+        pts.push(mat[0] * x + mat[4] * y + mat[8] * z + mat[12])
+        pts.push(mat[1] * x + mat[5] * y + mat[9] * z + mat[13])
+        pts.push(mat[2] * x + mat[6] * y + mat[10] * z + mat[14])
     }
-    let _ = body.recalc_normals(false)?
-    let _ = body.smooth(45.0)?
-    body
+    let tris: Vec<u32> = Vec.with_capacity(m.triangles.len())
+    for c in m.triangles { tris.push(m.corner_points[c.to_u64()]) }
+    s.object_remove(raw)?
+    s.mesh(name, pts, tris)?.smooth(angle)?
+}
+
+priv fn build_sculpt(s: baku.Scene, name: str, voxel: f32, detailed: bool) -> baku.Obj needs { baku.Baku } fails { baku.BaError } {
+    let raw = s.box("${name}Raw", 16.76, 6.2, 6.75)?.at(0.05, 0.03, -0.045)?
+    carve_box(s, raw, "UpperGallery", 0.05, -1.85, 1.12, 14.8, 3.2, 2.7, 0.35)?
+    carve_box(s, raw, "LowerCavern", -1.4, -1.85, -1.55, 11.4, 3.2, 1.75, 0.3)?
+    carve_box(s, raw, "RightStep", 5.2, -1.85, -1.15, 5.6, 3.2, 1.25, 0.25)?
+    carve_tunnel(s, raw, "TunnelA", 1.4, 1.65, 0.86, 0.66)?
+    carve_tunnel(s, raw, "TunnelB", -5.2, -1.1, 1.06, 0.76)?
+    let _ = raw.remesh(voxel)?
+    let _ = raw.smooth_verts(0.45, 4)?
+    if detailed {
+        let _ = raw.displace(0.09, 1.4, 3)?
+        let _ = raw.smooth_verts(0.35, 2)?
+    } else {
+        let _ = raw.displace(0.06, 1.2, 2)?
+        let _ = raw.smooth_verts(0.4, 2)?
+    }
+    let _ = raw.recalc_normals(false)?
+    bake_world_mesh(s, raw, name, 45.0)?
 }
 
 pub fn run(s: baku.Scene) needs { baku.Baku } fails { baku.BaError } {

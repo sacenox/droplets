@@ -46,3 +46,24 @@ test "pivots-pack roundtrips a real GLB cleanly" {
         assert ok
     }
 }
+
+test "optimize_glb runs cleanly without leaking temp files" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("droplets-opt-")?
+        let dst = "${tmp.path()}/brick.glb"
+        let ok = try {
+            let _ = std.sys.Fs.copy_file("../web/models/props-brick.glb", dst)?
+            let (d0, d1, v0, v1) = optimize_glb(dst)?
+            d0 > 0 && d1 > 0 && v0 > 0 && v1 > 0
+        } catch {
+            std.sys.IoError { .. } => false
+            std.sys.Nonzero { .. } => false
+            std.json.Bad { .. } => false
+            std.Malformed { .. } => false
+            std.Overflow { .. } => false
+            ToolError { .. } => false
+        }
+        std.r#test.TempDir.close(move tmp)?
+        assert ok
+    }
+}

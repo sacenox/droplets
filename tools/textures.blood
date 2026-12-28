@@ -136,8 +136,11 @@ priv fn probe_image(path: str) -> (u64, u64, bool, bool) needs { std.sys.Process
     let w = std.num.parse_u64(parts[0])?
     let h = std.num.parse_u64(parts[1])?
     let has_alpha_chan = parts[2] == "Blend" || parts[2] == "True"
-    let min_a = std.num.parse_f64(parts[3])?
-    let has_translucent = has_alpha_chan && min_a < 0.996
+    let has_translucent = if has_alpha_chan {
+        std.num.parse_f64(parts[3])? < 0.996
+    } else {
+        false
+    }
     (w, h, has_translucent, has_alpha_chan)
 }
 
@@ -258,7 +261,20 @@ priv fn collect_roles(doc: std.json.Cursor) -> Map<u64, Vec<ImageUse>> fails { s
     roles
 }
 
-pub fn optimize_glb(path: str) -> (u64, u64, u64, u64) needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero, std.json.Bad, std.Malformed, std.Overflow, ToolError } {
+pub fn optimize_glb(path: str) -> (u64, u64, u64, u64) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError, std.sys.Nonzero, std.json.Bad, std.Malformed, std.Overflow, ToolError } {
+    let tmp = std.r#test.TempDir.with_prefix("droplets-tex-")?
+    let dir = tmp.keep()
+    defer {
+        try {
+            std.sys.Fs.remove_tree(dir)?
+        } catch {
+            std.sys.IoError { .. } => std.sys.Stdio.eprintln("Failed to remove temporary directory $dir.")
+        }
+    }
+    optimize_glb_in(path, dir)?
+}
+
+priv fn optimize_glb_in(path: str, tmp_dir: str) -> (u64, u64, u64, u64) needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero, std.json.Bad, std.Malformed, std.Overflow, ToolError } {
     let orig_bytes = std.sys.Fs.read(path)?
     let d0 = orig_bytes.len()
     let glb = read_glb(path)?
@@ -290,8 +306,8 @@ pub fn optimize_glb(path: str) -> (u64, u64, u64, u64) needs { std.sys.Fs, std.s
         let bv_i = img.field("bufferView")?.as_u64()?
         let orig_mime = img.str_or("mimeType", "image/png")?
         let raw = glb.bin.slice(bv_offsets[bv_i], bv_offsets[bv_i] + bv_lengths[bv_i])
-        let tmp_in = "/tmp/droplets-tex-in-$img_idx"
-        let tmp_out = "/tmp/droplets-tex-out-$img_idx"
+        let tmp_in = "$tmp_dir/in-$img_idx"
+        let tmp_out = "$tmp_dir/out-$img_idx"
         std.sys.Fs.write(tmp_in, raw)?
         let (w, h, has_alpha, has_alpha_chan) = probe_image(tmp_in)?
         before_vram += mip_bytes(w, h)

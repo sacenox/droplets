@@ -180,7 +180,9 @@ pub fn run_cabinet_layout(
     out.push_str("\n  ],\n  \"drawers\": [\n")
     for n in 0u64..120u64 {
         let p = rest[n]
-        let pv = variants.lookup(n + 1) ?? 1u64
+        let .Some(pv) = variants.lookup(n + 1) else {
+            fail ToolError { message: "Missing Plaster ${n + 1} variant in $inspection_path." }
+        }
         if n > 0 { out.push_str(",\n") }
         out.push_str("    {\n")
         out.push_str("      \"index\": "); out.push_u64(n + 1)

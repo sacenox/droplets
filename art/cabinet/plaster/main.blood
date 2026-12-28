@@ -74,19 +74,52 @@ priv fn carve_variant(s: baku.Scene, target: baku.Obj, idx: u32) needs { baku.Ba
     }
 }
 
+priv fn bake_world_mesh(s: baku.Scene, raw: baku.Obj, name: str, angle: f32) -> baku.Obj needs { baku.Baku } fails { baku.BaError } {
+    let m = raw.read_mesh()?
+    let mat = m.info.matrix_world
+    let n = m.positions.len() / 3u64
+    let pts: Vec<f32> = Vec.with_capacity(m.positions.len())
+    for i in 0u64..n {
+        let x = m.positions[i * 3]
+        let y = m.positions[i * 3 + 1]
+        let z = m.positions[i * 3 + 2]
+        pts.push(mat[0] * x + mat[4] * y + mat[8] * z + mat[12])
+        pts.push(mat[1] * x + mat[5] * y + mat[9] * z + mat[13])
+        pts.push(mat[2] * x + mat[6] * y + mat[10] * z + mat[14])
+    }
+    let tris: Vec<u32> = Vec.with_capacity(m.triangles.len())
+    for c in m.triangles { tris.push(m.corner_points[c.to_u64()]) }
+    s.object_remove(raw)?
+    s.mesh(name, pts, tris)?.smooth(angle)?
+}
+
 priv fn build_cave(s: baku.Scene, name: str, idx: u32, voxel: f32, detailed: bool) -> baku.Obj needs { baku.Baku } fails { baku.BaError } {
-    let rock = s.box(name, 3.2, 3.1, 1.8)?.at(0.0, 0.0, 0.1)?
-    carve_variant(s, rock, idx)?
-    let _ = rock.remesh(voxel)?
-    let _ = rock.smooth_verts(0.42, 3)?
+    let raw = s.box("${name}Raw", 3.2, 3.1, 1.8)?.at(0.0, 0.0, 0.1)?
+    carve_variant(s, raw, idx)?
+    let _ = raw.remesh(voxel)?
+    let _ = raw.smooth_verts(0.42, 3)?
     let disp_h: f32 = if detailed { 0.045 } else { 0.03 }
     let disp_s: f32 = 1.6 + (idx % 5).to_f32() * 0.25
-    let _ = rock.displace(disp_h, disp_s, 3)?
-    let _ = rock.smooth_verts(0.3, 2)?
-    let _ = rock.recalc_normals(false)?
-    let _ = rock.smooth(42.0)?
-    let _ = rock.scale(FIT_X, FIT_Y, FIT_Z)?.at(0.0, SEAT_Y + 1.55 * FIT_Y, SEAT_Z)?
-    rock
+    let _ = raw.displace(disp_h, disp_s, 3)?
+    let _ = raw.smooth_verts(0.3, 2)?
+    let _ = raw.recalc_normals(false)?
+    let _ = raw.scale(FIT_X, FIT_Y, FIT_Z)?.at(0.0, SEAT_Y + 1.55 * FIT_Y, SEAT_Z + 0.1 * FIT_Z)?
+    bake_world_mesh(s, raw, name, 42.0)?
+}
+
+priv fn tile_uvs(o: baku.Obj, idx: u32) needs { baku.Baku } fails { baku.BaError } {
+    let m = o.read_mesh()?
+    let tile_x = (idx % 4).to_f32()
+    let tile_y = (idx / 4).to_f32()
+    let tiled: Vec<f32> = Vec.with_capacity(m.uvs.len())
+    let n = m.uvs.len() / 2u64
+    for i in 0u64..n {
+        let u = (m.uvs[i * 2] * 0.988 + 0.006 + tile_x) * 0.25
+        let v = (m.uvs[i * 2 + 1] * 0.988 + 0.006 + tile_y) / 3.0
+        tiled.push(u)
+        tiled.push(v)
+    }
+    let _ = o.uv_named("UVMap", tiled)?
 }
 
 pub fn run(s: baku.Scene) needs { baku.Baku } fails { baku.BaError } {
@@ -99,5 +132,6 @@ pub fn run(s: baku.Scene) needs { baku.Baku } fails { baku.BaError } {
     let _ = low.decimate(0.35)?
     let _ = low.apply_modifiers()?
     let _ = low.uv_unwrap("UVMap", "smart", 0.01)?
+    tile_uvs(low, idx)?
     s.save_blend_ex(out, baku.SaveBlendOptions { relative_remap: true, autopack: false })?
 }
