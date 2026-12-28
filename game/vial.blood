@@ -1,13 +1,25 @@
 namespace droplets
 
 pub const SOURCE_BUBBLE_COUNT: u64 = 12
+pub const SOURCE_RIPPLE_COUNT: u64 = 3
+pub const SPAWNER_BUBBLE_COUNT: u64 = 4
+pub const EXIT_RIPPLE_COUNT: u64 = 2
+pub const EXIT_BUBBLE_COUNT: u64 = 5
 
 priv const SOURCE_WALL_BUBBLES: u64 = 8
 priv const SOURCE_BLOOD_HEIGHT: f32 = 2.35
 priv const SOURCE_BUBBLE_BOTTOM_DY: f32 = -1.52
 priv const SOURCE_BUBBLE_TOP_DY: f32 = 0.65
-priv const SOURCE_WALL_RADIUS: f32 = 0.855
+priv const SOURCE_WALL_RADIUS: f32 = 0.885
 priv const SOURCE_NEEDLE_LIMIT: f32 = 2.15
+priv const SOURCE_RIPPLE_BASE_RADIUS: f32 = 0.24
+
+priv const SPAWNER_BLOOD_HEIGHT: f32 = 0.64
+priv const SPAWNER_WALL_RADIUS: f32 = 0.398
+
+priv const EXIT_FILL_HEIGHT: f32 = 1.40
+priv const EXIT_WALL_RADIUS: f32 = 0.472
+priv const EXIT_RIPPLE_BASE_RADIUS: f32 = 0.32
 
 @repr(C)
 @derive(Copy)
@@ -32,6 +44,26 @@ pub const EMPTY_SOURCE_BUBBLE: SourceBubble = SourceBubble {
 }
 
 @repr(C)
+@derive(Copy)
+pub struct FluidRipple {
+    pub age: f32
+    pub duration: f32
+    pub x: f32
+    pub z: f32
+    pub max_scale: f32
+    pub active: u8
+}
+
+pub const EMPTY_FLUID_RIPPLE: FluidRipple = FluidRipple {
+    age: 0.0
+    duration: 0.9
+    x: 0.0
+    z: 0.0
+    max_scale: 1.0
+    active: 0u8
+}
+
+@repr(C)
 pub struct SourceVialState {
     pub clock: f32
     pub liquid_scale: f32
@@ -42,8 +74,11 @@ pub struct SourceVialState {
     pub meniscus_vel_z: f32
     pub needle_angle: f32
     pub needle_vel: f32
+    pub energy: f32
     pub was_spawning: bool
+    pub next_ripple: u64
     pub bubbles: [SourceBubble; 12]
+    pub ripples: [FluidRipple; 3]
 }
 
 pub const EMPTY_SOURCE_VIAL: SourceVialState = SourceVialState {
@@ -56,8 +91,11 @@ pub const EMPTY_SOURCE_VIAL: SourceVialState = SourceVialState {
     meniscus_vel_z: 0.0
     needle_angle: 0.0
     needle_vel: 0.0
+    energy: 0.0
     was_spawning: false
+    next_ripple: 0
     bubbles: [EMPTY_SOURCE_BUBBLE; 12]
+    ripples: [EMPTY_FLUID_RIPPLE; 3]
 }
 
 @repr(C)
@@ -69,6 +107,101 @@ pub struct SourceVialPose {
     pub bubble_offset: [Vec3; 12]
     pub bubble_scale: [Vec3; 12]
     pub bubble_hidden: [u8; 12]
+    pub ripple_offset: [Vec3; 3]
+    pub ripple_scale: [Vec3; 3]
+    pub ripple_hidden: [u8; 3]
+    pub energy: f32
+}
+
+@repr(C)
+pub struct SpawnerFluidState {
+    pub clock: f32
+    pub level_scale: f32
+    pub level_vel: f32
+    pub tilt_x: f32
+    pub tilt_z: f32
+    pub vel_x: f32
+    pub vel_z: f32
+    pub drop_recoil: f32
+    pub drop_recoil_vel: f32
+    pub energy: f32
+    pub was_spawning: bool
+    pub bubbles: [SourceBubble; 4]
+}
+
+pub const EMPTY_SPAWNER_FLUID: SpawnerFluidState = SpawnerFluidState {
+    clock: 0.0
+    level_scale: 1.0
+    level_vel: 0.0
+    tilt_x: 0.0
+    tilt_z: 0.0
+    vel_x: 0.0
+    vel_z: 0.0
+    drop_recoil: 0.0
+    drop_recoil_vel: 0.0
+    energy: 0.0
+    was_spawning: false
+    bubbles: [EMPTY_SOURCE_BUBBLE; 4]
+}
+
+@repr(C)
+pub struct SpawnerFluidPose {
+    pub blood_scale_y: f32
+    pub meniscus_offset: Vec3
+    pub meniscus_rot: Quat
+    pub drop_scale: Vec3
+    pub drop_hidden: u8
+    pub bubble_offset: [Vec3; 4]
+    pub bubble_scale: [Vec3; 4]
+    pub bubble_hidden: [u8; 4]
+    pub energy: f32
+}
+
+@repr(C)
+pub struct ExitVialState {
+    pub clock: f32
+    pub fill_level: f32
+    pub fill_vel: f32
+    pub tilt_x: f32
+    pub tilt_z: f32
+    pub vel_x: f32
+    pub vel_z: f32
+    pub energy: f32
+    pub last_saved: u32
+    pub next_ripple: u64
+    pub initialized: bool
+    pub bubbles: [SourceBubble; 5]
+    pub ripples: [FluidRipple; 2]
+}
+
+pub const EMPTY_EXIT_VIAL: ExitVialState = ExitVialState {
+    clock: 0.0
+    fill_level: 0.06
+    fill_vel: 0.0
+    tilt_x: 0.0
+    tilt_z: 0.0
+    vel_x: 0.0
+    vel_z: 0.0
+    energy: 0.0
+    last_saved: 0
+    next_ripple: 0
+    initialized: false
+    bubbles: [EMPTY_SOURCE_BUBBLE; 5]
+    ripples: [EMPTY_FLUID_RIPPLE; 2]
+}
+
+@repr(C)
+pub struct ExitVialPose {
+    pub fill_scale_y: f32
+    pub meniscus_offset: Vec3
+    pub meniscus_rot: Quat
+    pub ripple_offset: [Vec3; 2]
+    pub ripple_scale: [Vec3; 2]
+    pub ripple_hidden: [u8; 2]
+    pub bubble_offset: [Vec3; 5]
+    pub bubble_scale: [Vec3; 5]
+    pub bubble_hidden: [u8; 5]
+    pub energy: f32
 }
 
 priv fn wrap_unit(x: f32) -> f32 {
@@ -89,6 +222,28 @@ priv fn rate_needle_target(rate: i32, paused: bool) -> f32 {
     0.72 - norm * 2.12
 }
 
+priv fn exit_target_fill(saved: u32, total_to_spawn: u32) -> f32 {
+    let total = std.num.max(1u32, total_to_spawn)
+    std.f32.clamp(0.06 + (saved.to_f32() / total.to_f32()) * 0.94, 0.06, 1.0)
+}
+
+priv fn eval_ripple(r: FluidRipple, base_y: f32, tilt_x: f32, tilt_z: f32) -> (Vec3, Vec3, u8) {
+    if r.active == 0u8 || r.age >= r.duration {
+        return (ZERO, ZERO, 1u8)
+    }
+    let u = std.f32.clamp(r.age / r.duration, 0.0, 1.0)
+    let spread = 1.0 - (1.0 - u) * (1.0 - u)
+    let sxz = std.f32.lerp(0.24, r.max_scale, spread)
+    let rise = smootherstep(u / 0.14)
+    let fade = (1.0 - u) * (1.0 - u)
+    let sy = rise * fade
+    if sy < 0.015 {
+        return (ZERO, ZERO, 1u8)
+    }
+    let surf_lift = -r.x * tilt_z + r.z * tilt_x
+    (vec3(r.x, base_y - 0.014 + surf_lift, r.z), vec3(sxz, sy, sxz), 0u8)
+}
+
 pub fn SourceVialState.init(mut v: SourceVialState, initial_rate: i32) {
     v.clock = 0.0
     v.liquid_scale = 1.0
@@ -99,12 +254,15 @@ pub fn SourceVialState.init(mut v: SourceVialState, initial_rate: i32) {
     v.meniscus_vel_z = 0.0
     v.needle_angle = rate_needle_target(initial_rate, false)
     v.needle_vel = 0.0
+    v.energy = 0.15
     v.was_spawning = false
+    v.next_ripple = 0
+    v.ripples = [EMPTY_FLUID_RIPPLE; 3]
 
     let wall_phases: [f32; 8] = [0.06, 0.19, 0.33, 0.46, 0.58, 0.71, 0.82, 0.90]
     let wall_speeds: [f32; 8] = [0.27, 0.35, 0.23, 0.41, 0.30, 0.38, 0.25, 0.33]
     let wall_angles: [f32; 8] = [-1.08, -0.42, 0.28, 0.92, -0.76, 0.62, -0.08, 1.18]
-    let wall_scales: [f32; 8] = [0.95, 0.72, 1.15, 0.64, 1.05, 0.80, 0.88, 0.76]
+    let wall_scales: [f32; 8] = [0.92, 0.70, 1.08, 0.62, 0.98, 0.76, 0.84, 0.72]
     for i in 0u64..SOURCE_WALL_BUBBLES {
         v.bubbles[i] = SourceBubble {
             phase: wall_phases[i]
@@ -120,8 +278,8 @@ pub fn SourceVialState.init(mut v: SourceVialState, initial_rate: i32) {
     let surf_phases: [f32; 4] = [0.16, 0.44, 0.68, 0.86]
     let surf_speeds: [f32; 4] = [0.34, 0.28, 0.40, 0.31]
     let surf_angles: [f32; 4] = [-0.75, 0.48, -0.15, 1.08]
-    let surf_radii: [f32; 4] = [0.44, 0.56, 0.30, 0.52]
-    let surf_scales: [f32; 4] = [1.18, 0.92, 1.04, 0.86]
+    let surf_radii: [f32; 4] = [0.42, 0.52, 0.28, 0.48]
+    let surf_scales: [f32; 4] = [1.08, 0.86, 0.96, 0.80]
     for k in 0u64..4u64 {
         v.bubbles[SOURCE_WALL_BUBBLES + k] = SourceBubble {
             phase: surf_phases[k]
@@ -135,18 +293,47 @@ pub fn SourceVialState.init(mut v: SourceVialState, initial_rate: i32) {
     }
 }
 
+priv fn SourceVialState.spawn_ripple(mut v: SourceVialState, x: f32, z: f32, strength: f32) {
+    let dist = std.f32.sqrt(x * x + z * z)
+    let room = std.f32.max(0.18, 0.89 - dist)
+    let max_s = std.f32.clamp(room / SOURCE_RIPPLE_BASE_RADIUS, 0.65, 1.65)
+    let slot = v.next_ripple % SOURCE_RIPPLE_COUNT
+    v.next_ripple += 1
+    v.ripples[slot] = FluidRipple {
+        age: 0.0
+        duration: 0.85 + 0.25 * strength
+        x: x * 0.82
+        z: z * 0.82
+        max_scale: max_s
+        active: 1u8
+    }
+    v.energy = std.f32.min(1.0, v.energy + 0.35 + 0.25 * strength)
+}
+
 pub fn SourceVialState.step(mut v: SourceVialState, dt: f32, rate: i32, paused: bool, spawning: bool) -> SourceVialPose {
     let clamped_dt = std.f32.clamp(dt, 0.0, 0.05)
     let norm = std.f32.clamp((rate.to_f32() - 1.0) / 98.0, 0.0, 1.0)
     let activity = if paused { 0.45 } else { 0.72 + norm * 0.78 }
-    v.clock += clamped_dt * (if paused { 0.6 } else { 1.0 })
+    let time_scale = if paused { 0.55 } else { 1.0 }
+    v.clock += clamped_dt * time_scale
+    v.energy = std.f32.max(0.12 * activity, v.energy - clamped_dt * 1.45)
 
     if spawning && !v.was_spawning {
         v.liquid_vel -= 0.13
         v.needle_vel += 0.95
         v.meniscus_vel_x += 0.14
+        v.energy = std.f32.min(1.0, v.energy + 0.35)
     }
     v.was_spawning = spawning
+
+    for ri in 0u64..SOURCE_RIPPLE_COUNT {
+        if v.ripples[ri].active != 0u8 {
+            v.ripples[ri].age += clamped_dt * time_scale
+            if v.ripples[ri].age >= v.ripples[ri].duration {
+                v.ripples[ri].active = 0u8
+            }
+        }
+    }
 
     let pop_impulse_x: f32 = 0.0
     let pop_impulse_z: f32 = 0.0
@@ -166,6 +353,8 @@ pub fn SourceVialState.step(mut v: SourceVialState, dt: f32, rate: i32, paused: 
             pop_impulse_z -= sx * power
             pop_needle -= (0.45 + 0.35 * b.base_scale) * (if b.kind == 0u8 { 0.65 } else { 1.0 })
             pop_liquid += 0.032 * b.base_scale
+            let r_pop = if b.kind == 0u8 { 0.62 } else { b.radius }
+            v.spawn_ripple(r_pop * sx, r_pop * cz, b.base_scale)
         }
         if next >= 1.0 {
             let wrapped = next - std.f32.floor(next)
@@ -174,12 +363,12 @@ pub fn SourceVialState.step(mut v: SourceVialState, dt: f32, rate: i32, paused: 
             if b.kind == 0u8 {
                 let u = wrap_unit((b.angle + 1.25) / 2.5 + 0.38196601)
                 b.angle = -1.25 + u * 2.5
-                b.base_scale = 0.62 + wrap_unit(b.wobble_seed * 0.37) * 0.56
+                b.base_scale = 0.60 + wrap_unit(b.wobble_seed * 0.37) * 0.52
             } else {
                 let u = wrap_unit((b.angle + 1.85) / 3.7 + 0.61803399)
                 b.angle = -1.85 + u * 3.7
-                b.radius = 0.24 + wrap_unit(b.wobble_seed * 0.53) * 0.42
-                b.base_scale = 0.80 + wrap_unit(b.wobble_seed * 0.29) * 0.46
+                b.radius = 0.22 + wrap_unit(b.wobble_seed * 0.53) * 0.40
+                b.base_scale = 0.76 + wrap_unit(b.wobble_seed * 0.29) * 0.42
             }
         } else {
             b.phase = next
@@ -222,12 +411,12 @@ pub fn SourceVialState.step(mut v: SourceVialState, dt: f32, rate: i32, paused: 
             if b.phase < 0.78 {
                 let u = b.phase / 0.78
                 let rise = u * (0.62 + 0.38 * u)
-                let dy = std.f32.lerp(SOURCE_BUBBLE_BOTTOM_DY, bubble_top_dy - 0.02, rise)
+                let dy = std.f32.lerp(SOURCE_BUBBLE_BOTTOM_DY, bubble_top_dy - 0.04, rise)
                 let ang = b.angle + 0.14 * std.f32.sin(u * 5.2 + b.wobble_seed)
                 let dx = b.radius * std.f32.sin(ang)
                 let dz = b.radius * std.f32.cos(ang)
                 let appear = smootherstep(u / 0.11)
-                let grow = appear * (0.55 + 0.50 * u) * b.base_scale
+                let grow = appear * (0.55 + 0.48 * u) * b.base_scale
                 let wob = 0.08 * std.f32.sin(v.clock * 7.5 + b.wobble_seed * 2.1)
                 offsets[i] = vec3(dx, dy, dz)
                 scales[i] = vec3(grow * (1.0 + wob), grow * (1.06 - wob), grow * (1.0 + wob))
@@ -239,20 +428,20 @@ pub fn SourceVialState.step(mut v: SourceVialState, dt: f32, rate: i32, paused: 
                 let dx = r_surf * std.f32.sin(ang)
                 let dz = r_surf * std.f32.cos(ang)
                 let surf_lift = -dx * v.meniscus_tilt_z + dz * v.meniscus_tilt_x
-                let dy = bubble_top_dy + 0.015 + 0.045 * std.f32.sin(u * std.f32.PI * 0.65) + surf_lift
+                let dy = bubble_top_dy + 0.004 + 0.036 * std.f32.sin(u * std.f32.PI * 0.65) + surf_lift
                 let quiver = 0.12 * u * std.f32.sin(v.clock * 38.0 + b.wobble_seed)
-                let s_base = 1.05 * b.base_scale * (1.0 + 0.24 * u)
+                let s_base = 1.02 * b.base_scale * (1.0 + 0.20 * u)
                 offsets[i] = vec3(dx, dy, dz)
-                scales[i] = vec3(s_base * (1.12 + quiver), s_base * (0.94 - quiver), s_base * (1.12 + quiver))
+                scales[i] = vec3(s_base * (1.10 + quiver), s_base * (0.90 - quiver), s_base * (1.10 + quiver))
                 hidden[i] = 0u8
             } else {
                 let u = (b.phase - 0.93) / 0.07
                 let ang = b.angle + 0.14 * std.f32.sin(5.2 + b.wobble_seed)
                 let dx = 0.76 * std.f32.sin(ang)
                 let dz = 0.76 * std.f32.cos(ang)
-                let s = std.f32.max(0.0, (1.0 - u) * (1.0 - u)) * 1.15 * b.base_scale
-                offsets[i] = vec3(dx, bubble_top_dy + 0.05, dz)
-                scales[i] = vec3(s * 1.15, s * 0.85, s * 1.15)
+                let s = std.f32.max(0.0, (1.0 - u) * (1.0 - u)) * 1.12 * b.base_scale
+                offsets[i] = vec3(dx, bubble_top_dy + 0.036, dz)
+                scales[i] = vec3(s * 1.15, s * 0.80, s * 1.15)
                 hidden[i] = if s < 0.03 { 1u8 } else { 0u8 }
             }
         } else {
@@ -265,9 +454,9 @@ pub fn SourceVialState.step(mut v: SourceVialState, dt: f32, rate: i32, paused: 
                 let dx = b.radius * std.f32.sin(ang)
                 let dz = b.radius * std.f32.cos(ang)
                 let surf_lift = -dx * v.meniscus_tilt_z + dz * v.meniscus_tilt_x
-                let dy = bubble_top_dy + 0.008 + 0.042 * inflate + surf_lift
-                let sxz = (0.30 + 1.05 * inflate) * b.base_scale
-                let sy = (0.18 + 0.82 * inflate) * b.base_scale
+                let dy = bubble_top_dy - 0.004 + 0.034 * inflate + surf_lift
+                let sxz = (0.28 + 0.96 * inflate) * b.base_scale
+                let sy = (0.16 + 0.70 * inflate) * b.base_scale
                 offsets[i] = vec3(dx, dy, dz)
                 scales[i] = vec3(sxz, sy, sxz)
                 hidden[i] = 0u8
@@ -277,10 +466,10 @@ pub fn SourceVialState.step(mut v: SourceVialState, dt: f32, rate: i32, paused: 
                 let dx = b.radius * std.f32.sin(ang)
                 let dz = b.radius * std.f32.cos(ang)
                 let surf_lift = -dx * v.meniscus_tilt_z + dz * v.meniscus_tilt_x
-                let dy = bubble_top_dy + 0.050 + 0.025 * u + surf_lift
+                let dy = bubble_top_dy + 0.030 + 0.020 * u + surf_lift
                 let quiver = 0.11 * std.f32.sin(v.clock * 34.0 + b.wobble_seed)
-                let sxz = (1.35 + 0.15 * u) * b.base_scale * (1.0 + quiver)
-                let sy = (1.00 + 0.12 * u) * b.base_scale * (1.0 - quiver)
+                let sxz = (1.24 + 0.14 * u) * b.base_scale * (1.0 + quiver)
+                let sy = (0.86 + 0.10 * u) * b.base_scale * (1.0 - quiver)
                 offsets[i] = vec3(dx, dy, dz)
                 scales[i] = vec3(sxz, sy, sxz)
                 hidden[i] = 0u8
@@ -288,12 +477,22 @@ pub fn SourceVialState.step(mut v: SourceVialState, dt: f32, rate: i32, paused: 
                 let u = (b.phase - 0.90) / 0.10
                 let dx = b.radius * std.f32.sin(b.angle)
                 let dz = b.radius * std.f32.cos(b.angle)
-                let s = std.f32.max(0.0, (1.0 - u) * (1.0 - u)) * 1.42 * b.base_scale
-                offsets[i] = vec3(dx, bubble_top_dy + 0.075, dz)
-                scales[i] = vec3(s * 1.2, s * 0.7, s * 1.2)
+                let s = std.f32.max(0.0, (1.0 - u) * (1.0 - u)) * 1.32 * b.base_scale
+                offsets[i] = vec3(dx, bubble_top_dy + 0.048, dz)
+                scales[i] = vec3(s * 1.2, s * 0.65, s * 1.2)
                 hidden[i] = if s < 0.03 { 1u8 } else { 0u8 }
             }
         }
+    }
+
+    let rip_off = [ZERO; 3]
+    let rip_scl = [ZERO; 3]
+    let rip_hid = [1u8; 3]
+    for ri in 0u64..SOURCE_RIPPLE_COUNT {
+        let (ro, rs, rh) = eval_ripple(v.ripples[ri], meniscus_dy, v.meniscus_tilt_x, v.meniscus_tilt_z)
+        rip_off[ri] = ro
+        rip_scl[ri] = rs
+        rip_hid[ri] = rh
     }
 
     SourceVialPose {
@@ -307,5 +506,323 @@ pub fn SourceVialState.step(mut v: SourceVialState, dt: f32, rate: i32, paused: 
         bubble_offset: offsets
         bubble_scale: scales
         bubble_hidden: hidden
+        ripple_offset: rip_off
+        ripple_scale: rip_scl
+        ripple_hidden: rip_hid
+        energy: v.energy
+    }
+}
+
+pub fn SpawnerFluidState.init(mut v: SpawnerFluidState) {
+    v.clock = 0.0
+    v.level_scale = 1.0
+    v.level_vel = 0.0
+    v.tilt_x = 0.0
+    v.tilt_z = 0.0
+    v.vel_x = 0.0
+    v.vel_z = 0.0
+    v.drop_recoil = 0.0
+    v.drop_recoil_vel = 0.0
+    v.energy = 0.12
+    v.was_spawning = false
+
+    let phases: [f32; 4] = [0.12, 0.39, 0.66, 0.87]
+    let speeds: [f32; 4] = [0.34, 0.43, 0.29, 0.38]
+    let angles: [f32; 4] = [-0.92, -0.24, 0.36, 0.96]
+    let scales: [f32; 4] = [0.95, 0.78, 1.10, 0.84]
+    for i in 0u64..SPAWNER_BUBBLE_COUNT {
+        v.bubbles[i] = SourceBubble {
+            phase: phases[i]
+            speed: speeds[i]
+            angle: angles[i]
+            radius: SPAWNER_WALL_RADIUS
+            base_scale: scales[i]
+            wobble_seed: (i + 3).to_f32() * 2.31
+            kind: 0u8
+        }
+    }
+}
+
+pub fn SpawnerFluidState.step(
+    mut v: SpawnerFluidState,
+    dt: f32,
+    rate: i32,
+    paused: bool,
+    spawning_active: bool,
+    can_spawn_more: bool,
+    spawn_timer: i32,
+    interval: i32,
+) -> SpawnerFluidPose {
+    let clamped_dt = std.f32.clamp(dt, 0.0, 0.05)
+    let norm = std.f32.clamp((rate.to_f32() - 1.0) / 98.0, 0.0, 1.0)
+    let activity = if paused { 0.38 } else { 0.70 + norm * 0.75 }
+    v.clock += clamped_dt * (if paused { 0.5 } else { 1.0 })
+    v.energy = std.f32.max(0.10 * activity, v.energy - clamped_dt * 1.7)
+
+    if spawning_active && !v.was_spawning {
+        v.level_vel -= 0.26
+        v.vel_x += 0.24
+        v.vel_z -= 0.18
+        v.energy = 1.0
+    } else if !spawning_active && v.was_spawning {
+        v.drop_recoil = -0.34
+        v.drop_recoil_vel = 2.8
+        v.level_vel += 0.12
+        v.energy = std.f32.min(1.0, v.energy + 0.45)
+    }
+    v.was_spawning = spawning_active
+
+    let simmer = 1.0 + 0.018 * std.f32.sin(v.clock * 2.1) + 0.008 * std.f32.sin(v.clock * 4.2 + 0.7)
+    let (ls, lv) = step_oscillator(v.level_scale, v.level_vel, simmer, 8.2, 0.48, clamped_dt)
+    v.level_scale = std.f32.clamp(ls, 0.90, 1.06)
+    v.level_vel = std.f32.clamp(lv, -1.8, 1.8)
+
+    let tx = 0.018 * std.f32.sin(v.clock * 2.4 + 0.5)
+    let tz = 0.018 * std.f32.cos(v.clock * 1.95 + 1.2)
+    let (mx, mvx) = step_oscillator(v.tilt_x, v.vel_x, tx, 9.0, 0.42, clamped_dt)
+    let (mz, mvz) = step_oscillator(v.tilt_z, v.vel_z, tz, 9.0, 0.42, clamped_dt)
+    v.tilt_x = std.f32.clamp(mx, -0.075, 0.075)
+    v.tilt_z = std.f32.clamp(mz, -0.075, 0.075)
+    v.vel_x = std.f32.clamp(mvx, -2.0, 2.0)
+    v.vel_z = std.f32.clamp(mvz, -2.0, 2.0)
+
+    let (dr, drv) = step_oscillator(v.drop_recoil, v.drop_recoil_vel, 0.0, 18.0, 0.34, clamped_dt)
+    v.drop_recoil = std.f32.clamp(dr, -0.5, 0.5)
+    v.drop_recoil_vel = std.f32.clamp(drv, -8.0, 8.0)
+
+    let meniscus_dy = SPAWNER_BLOOD_HEIGHT * (v.level_scale - 1.0)
+    let drop_hidden: u8 = if spawning_active { 1u8 } else { 0u8 }
+    let drop_scale = vec3(1.0, 1.0, 1.0)
+    if !spawning_active {
+        if can_spawn_more {
+            let denom = std.num.max(1, interval).to_f32()
+            let progress = 1.0 - std.f32.clamp(spawn_timer.to_f32() / denom, 0.0, 1.0)
+            let swell = smootherstep(progress)
+            let neck = smootherstep((progress - 0.72) / 0.28)
+            let quiver = 0.028 * std.f32.sin(v.clock * 12.5) * (0.25 + 0.75 * swell)
+            let wob = v.drop_recoil * 0.42 + quiver
+            let sxz = (0.26 + 0.74 * swell) * (1.0 - 0.10 * neck) * (1.0 + wob * 0.55)
+            let sy = (0.22 + 0.72 * swell + 0.20 * neck) * (1.0 - wob * 0.75)
+            drop_scale = vec3(std.f32.clamp(sxz, 0.16, 1.2), std.f32.clamp(sy, 0.14, 1.32), std.f32.clamp(sxz, 0.16, 1.2))
+        } else {
+            let breath = 0.018 * std.f32.sin(v.clock * 3.1) + v.drop_recoil * 0.35
+            drop_scale = vec3(0.28 + breath * 0.3, 0.24 - breath * 0.4, 0.28 + breath * 0.3)
+        }
+    }
+
+    let offsets = [ZERO; 4]
+    let scales = [ZERO; 4]
+    let hidden = [0u8; 4]
+    let top_dy = 0.35 + meniscus_dy
+    for i in 0u64..SPAWNER_BUBBLE_COUNT {
+        let b = v.bubbles[i]
+        let next = b.phase + clamped_dt * b.speed * activity * (1.0 + 0.55 * v.energy)
+        if next >= 1.0 {
+            b.phase = next - std.f32.floor(next)
+            b.wobble_seed = wrap_unit(b.wobble_seed * 0.15915494 + 0.61803399) * 6.2831853
+            let u = wrap_unit((b.angle + 1.15) / 2.3 + 0.38196601)
+            b.angle = -1.15 + u * 2.3
+            b.base_scale = 0.68 + wrap_unit(b.wobble_seed * 0.43) * 0.44
+        } else {
+            b.phase = next
+        }
+        v.bubbles[i] = b
+
+        let u = b.phase
+        let rise = u * (0.58 + 0.42 * u)
+        let dy = std.f32.lerp(-0.34, top_dy, rise)
+        let bowl_t = std.f32.clamp((-dy - 0.04) / 0.40, 0.0, 0.94)
+        let r = SPAWNER_WALL_RADIUS * std.f32.sqrt(std.f32.max(0.14, 1.0 - bowl_t * bowl_t))
+        let ang = b.angle + 0.18 * std.f32.sin(u * 5.6 + b.wobble_seed)
+        let dx = r * std.f32.sin(ang)
+        let dz = r * std.f32.cos(ang)
+        let appear = smootherstep(u / 0.14)
+        let vanish = 1.0 - smootherstep((u - 0.86) / 0.14)
+        let s = appear * vanish * (0.65 + 0.40 * u) * b.base_scale
+        let wob = 0.09 * std.f32.sin(v.clock * 8.4 + b.wobble_seed)
+        offsets[i] = vec3(dx, dy, dz)
+        scales[i] = vec3(s * (1.0 + wob), s * (1.04 - wob), s * (1.0 + wob))
+        hidden[i] = if s < 0.03 { 1u8 } else { 0u8 }
+    }
+
+    SpawnerFluidPose {
+        blood_scale_y: v.level_scale
+        meniscus_offset: vec3(0.0, meniscus_dy, 0.0)
+        meniscus_rot: quat_mul(
+            quat_axis_angle(1.0, 0.0, 0.0, v.tilt_x),
+            quat_axis_angle(0.0, 0.0, 1.0, v.tilt_z),
+        )
+        drop_scale
+        drop_hidden
+        bubble_offset: offsets
+        bubble_scale: scales
+        bubble_hidden: hidden
+        energy: v.energy
+    }
+}
+
+pub fn ExitVialState.init(mut v: ExitVialState, saved: u32, total_to_spawn: u32) {
+    v.clock = 0.0
+    v.fill_level = exit_target_fill(saved, total_to_spawn)
+    v.fill_vel = 0.0
+    v.tilt_x = 0.0
+    v.tilt_z = 0.0
+    v.vel_x = 0.0
+    v.vel_z = 0.0
+    v.energy = 0.08
+    v.last_saved = saved
+    v.next_ripple = 0
+    v.initialized = true
+    v.ripples = [EMPTY_FLUID_RIPPLE; 2]
+
+    let phases: [f32; 5] = [0.08, 0.27, 0.49, 0.71, 0.89]
+    let speeds: [f32; 5] = [0.30, 0.39, 0.26, 0.44, 0.33]
+    let angles: [f32; 5] = [-1.02, -0.46, 0.14, 0.68, 1.12]
+    let scales: [f32; 5] = [0.92, 0.76, 1.04, 0.82, 0.88]
+    for i in 0u64..EXIT_BUBBLE_COUNT {
+        v.bubbles[i] = SourceBubble {
+            phase: phases[i]
+            speed: speeds[i]
+            angle: angles[i]
+            radius: EXIT_WALL_RADIUS
+            base_scale: scales[i]
+            wobble_seed: (i + 5).to_f32() * 1.87
+            kind: 0u8
+        }
+    }
+}
+
+priv fn ExitVialState.trigger_splash(mut v: ExitVialState, saved: u32) {
+    let side = if (saved & 1u32) == 0u32 { 1.0 } else { -1.0 }
+    v.fill_vel += 0.36
+    v.vel_x += 0.42 * side
+    v.vel_z -= 0.34 * side
+    v.energy = 1.0
+
+    let slot = v.next_ripple % EXIT_RIPPLE_COUNT
+    v.next_ripple += 1
+    let rx = 0.05 * side
+    let rz = 0.04 * (if (saved & 2u32) == 0u32 { 1.0 } else { -1.0 })
+    let room = 0.48 - std.f32.sqrt(rx * rx + rz * rz)
+    v.ripples[slot] = FluidRipple {
+        age: 0.0
+        duration: 1.05
+        x: rx
+        z: rz
+        max_scale: std.f32.clamp(room / EXIT_RIPPLE_BASE_RADIUS, 0.9, 1.48)
+        active: 1u8
+    }
+
+    let b0 = (saved.to_u64() * 2) % EXIT_BUBBLE_COUNT
+    let b1 = (b0 + 1) % EXIT_BUBBLE_COUNT
+    v.bubbles[b0].phase = 0.06
+    v.bubbles[b0].base_scale = 1.06
+    v.bubbles[b1].phase = 0.16
+    v.bubbles[b1].base_scale = 0.88
+}
+
+pub fn ExitVialState.step(mut v: ExitVialState, dt: f32, paused: bool, saved: u32, total_to_spawn: u32) -> ExitVialPose {
+    let clamped_dt = std.f32.clamp(dt, 0.0, 0.05)
+    let target = exit_target_fill(saved, total_to_spawn)
+
+    if !v.initialized || saved < v.last_saved {
+        v.init(saved, total_to_spawn)
+    } else if saved > v.last_saved {
+        v.last_saved = saved
+        v.trigger_splash(saved)
+    }
+
+    let time_scale = if paused { 0.45 } else { 1.0 }
+    v.clock += clamped_dt * time_scale
+    v.energy = std.f32.max(0.06, v.energy - clamped_dt * 1.15)
+
+    for ri in 0u64..EXIT_RIPPLE_COUNT {
+        if v.ripples[ri].active != 0u8 {
+            v.ripples[ri].age += clamped_dt * time_scale
+            if v.ripples[ri].age >= v.ripples[ri].duration {
+                v.ripples[ri].active = 0u8
+            }
+        }
+    }
+
+    let (fl, fv) = step_oscillator(v.fill_level, v.fill_vel, target, 8.8, 0.44, clamped_dt)
+    v.fill_level = std.f32.clamp(fl, 0.058, 1.03)
+    v.fill_vel = std.f32.clamp(fv, -2.5, 2.5)
+
+    let tx = 0.008 * std.f32.sin(v.clock * 1.85 + 0.2)
+    let tz = 0.008 * std.f32.cos(v.clock * 1.45 + 1.0)
+    let (mx, mvx) = step_oscillator(v.tilt_x, v.vel_x, tx, 8.4, 0.40, clamped_dt)
+    let (mz, mvz) = step_oscillator(v.tilt_z, v.vel_z, tz, 8.4, 0.40, clamped_dt)
+    v.tilt_x = std.f32.clamp(mx, -0.075, 0.075)
+    v.tilt_z = std.f32.clamp(mz, -0.075, 0.075)
+    v.vel_x = std.f32.clamp(mvx, -2.2, 2.2)
+    v.vel_z = std.f32.clamp(mvz, -2.2, 2.2)
+
+    let meniscus_y = v.fill_level * EXIT_FILL_HEIGHT
+    let rip_off = [ZERO; 2]
+    let rip_scl = [ZERO; 2]
+    let rip_hid = [1u8; 2]
+    for ri in 0u64..EXIT_RIPPLE_COUNT {
+        let (ro, rs, rh) = eval_ripple(v.ripples[ri], meniscus_y, v.tilt_x, v.tilt_z)
+        rip_off[ri] = ro
+        rip_scl[ri] = rs
+        rip_hid[ri] = rh
+    }
+
+    let bubble_vis = smootherstep((v.fill_level - 0.11) / 0.13)
+    let offsets = [ZERO; 5]
+    let scales = [ZERO; 5]
+    let hidden = [1u8; 5]
+    let max_y = std.f32.max(0.08, meniscus_y - 0.05)
+    let min_y = std.f32.min(0.09, max_y)
+    let bubble_speed_gain = (0.45 + 1.25 * v.energy) * time_scale
+
+    for i in 0u64..EXIT_BUBBLE_COUNT {
+        let b = v.bubbles[i]
+        let next = b.phase + clamped_dt * b.speed * bubble_speed_gain
+        if next >= 1.0 {
+            b.phase = next - std.f32.floor(next)
+            b.wobble_seed = wrap_unit(b.wobble_seed * 0.15915494 + 0.61803399) * 6.2831853
+            let u = wrap_unit((b.angle + 1.18) / 2.36 + 0.38196601)
+            b.angle = -1.18 + u * 2.36
+            b.base_scale = 0.68 + wrap_unit(b.wobble_seed * 0.41) * 0.42
+        } else {
+            b.phase = next
+        }
+        v.bubbles[i] = b
+
+        if bubble_vis <= 0.02 {
+            hidden[i] = 1u8
+            continue
+        }
+        let u = b.phase
+        let rise = u * (0.60 + 0.40 * u)
+        let dy = std.f32.lerp(min_y, max_y, rise)
+        let ang = b.angle + 0.16 * std.f32.sin(u * 5.0 + b.wobble_seed)
+        let dx = EXIT_WALL_RADIUS * std.f32.sin(ang)
+        let dz = EXIT_WALL_RADIUS * std.f32.cos(ang)
+        let appear = smootherstep(u / 0.14)
+        let vanish = 1.0 - smootherstep((u - 0.85) / 0.15)
+        let s = bubble_vis * appear * vanish * (0.60 + 0.45 * u) * b.base_scale
+        let wob = 0.08 * std.f32.sin(v.clock * 7.8 + b.wobble_seed)
+        offsets[i] = vec3(dx, dy, dz)
+        scales[i] = vec3(s * (1.0 + wob), s * (1.04 - wob), s * (1.0 + wob))
+        hidden[i] = if s < 0.03 { 1u8 } else { 0u8 }
+    }
+
+    ExitVialPose {
+        fill_scale_y: v.fill_level
+        meniscus_offset: vec3(0.0, meniscus_y, 0.0)
+        meniscus_rot: quat_mul(
+            quat_axis_angle(1.0, 0.0, 0.0, v.tilt_x),
+            quat_axis_angle(0.0, 0.0, 1.0, v.tilt_z),
+        )
+        ripple_offset: rip_off
+        ripple_scale: rip_scl
+        ripple_hidden: rip_hid
+        bubble_offset: offsets
+        bubble_scale: scales
+        bubble_hidden: hidden
+        energy: v.energy
     }
 }

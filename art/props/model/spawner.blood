@@ -2,6 +2,7 @@ use baku;
 
 priv const HUB: [f32; 3] = [-5.9, -2.15, 3.45]
 priv const HOSE: f32 = 0.145
+priv const BULB: Rim = Rim { wall: 0.415, reach: 0.418, low: -0.014, high: 0.036, curl: 0.034 }
 
 priv fn body(mut p: Part) {
     lathe(mut p, origin(), [
@@ -27,11 +28,17 @@ priv fn body(mut p: Part) {
 }
 
 priv fn dripper(mut p: Part) {
-    lathe(mut p, origin(), [
-        [0.0, -1.85], [0.034, -1.85], [0.05, -1.842], [0.055, -1.825], [0.064, -1.64], [0.075, -1.585], [0.11, -1.55], [0.18, -1.52], [0.27, -1.47], [0.35, -1.4]
-        [0.415, -1.315], [0.455, -1.235], [0.47, -1.16], [0.47, -0.21], [0.488, -0.194], [0.492, -0.17], [0.486, -0.148], [0.47, -0.134], [0.47, -0.12]
+    let wall: Vec<[f32; 2]> = [[0.0, -1.85], [0.034, -1.85], [0.05, -1.842], [0.055, -1.825], [0.064, -1.66]]
+    for q in cubic([0.064, -1.66], [0.066, -1.61], [0.1, -1.5725], [0.15, -1.556], 8) { wall.push(q) }
+    for k in 1u32..15u32 {
+        let angle = 0.325 + (TURN / 4.0 - 0.325) * k.to_f32() / 14.0
+        wall.push([0.47 * angle.sin(), -1.12 - 0.46 * angle.cos()])
+    }
+    for q in [
+        [0.47f32, -0.21], [0.488, -0.194], [0.492, -0.17], [0.486, -0.148], [0.47, -0.134], [0.47, -0.12]
         [0.487, -0.106], [0.49, -0.085], [0.484, -0.067], [0.47, -0.056], [0.47, -0.004], [0.435, -0.004], [0.435, -0.26]
-    ], Lathe { segments: 32 })
+    ] { wall.push(q) }
+    lathe(mut p, origin(), wall, Lathe { segments: 64 })
 }
 
 priv const ROUTE: [[f32; 3]; 14] = [
@@ -90,21 +97,17 @@ priv fn hose(mut p: Part) {
     skin(mut p, rings, Skin { scale: 0.6, rows: 6 })
 }
 
-priv fn reservoir(mut p: Part) {
-    lathe(mut p, origin(), [
-        [0.0, -0.28], [0.05, -0.274], [0.15, -0.242], [0.24, -0.19], [0.315, -0.115], [0.37, -0.03], [0.4, 0.05], [0.41, 0.13], [0.41, 0.642], [0.406, 0.65]
-    ], Lathe { segments: 32, scale: 0.8 })
-    dish(mut p, origin(), [[0.406, 0.65], [0.392, 0.63], [0.36, 0.614], [0.28, 0.604], [0.14, 0.6], [0.0, 0.599]], 32, 0.8)
-}
-
 priv fn drop(mut p: Part) {
-    let bead: Vec<[f32; 2]> = [[0.0, -0.36]]
-    for k in 1u32..8u32 {
-        let angle = k.to_f32() * 0.29
-        bead.push([0.11 * angle.sin(), -0.25 - 0.11 * angle.cos()])
+    let bead: Vec<[f32; 2]> = []
+    for k in 0u32..29u32 {
+        let angle = k.to_f32() / 14.0
+        bead.push([0.115 * angle.sin(), -0.245 - 0.115 * angle.cos()])
     }
-    for point in [[0.079f32, -0.158], [0.06, -0.12], [0.044, -0.08], [0.035, -0.045], [0.033, -0.02], [0.038, 0.0], [0.0, 0.0]] { bead.push(point) }
-    lathe(mut p, origin(), bead, Lathe { segments: 20 })
+    let hip = bead[28]
+    for q in cubic(hip, [hip[0] - 0.0229, hip[1] + 0.05], [0.029, -0.115], [0.0285, -0.055], 16) { bead.push(q) }
+    for q in cubic([0.0285, -0.055], [0.0285, -0.028], [0.034, -0.008], [0.042, 0.003], 8) { bead.push(q) }
+    for q in cubic([0.042, 0.003], [0.044, 0.012], [0.024, 0.02], [0.0, 0.02], 8) { bead.push(q) }
+    lathe(mut p, origin(), bead, Lathe { segments: 64, scale: 0.4 })
 }
 
 pub fn spawner(s: baku.Scene) needs { baku.Baku } fails { baku.BaError } {
@@ -114,15 +117,21 @@ pub fn spawner(s: baku.Scene) needs { baku.Baku } fails { baku.BaError } {
     begin(mut p)
     hose(mut p)
     begin(mut p)
-    reservoir(mut p)
+    pool(mut p, bowl([0.0, -0.28], [BULB.wall, 0.41], 28), BULB, 0.64, 0.3)
     begin(mut p)
     drop(mut p)
+    begin(mut p)
+    meniscus(mut p, BULB)
+    begin(mut p)
+    bubble(mut p, 0.048, 0.04)
     pack(mut p)
-    let wet = s.find_material("Prop blood")?
+    let fluid = s.find_material("Prop blood")?
     let _ = finish(s, p, Piece { index: 0, name: "SpawnerBody", pivot: HUB })?.mat(s.find_material("Prop brass")?)?
     let _ = finish(s, p, Piece { index: 1, name: "SpawnerTube", pivot: ROUTE[0], crease: 60.0 })?.mat(rubber(s)?)?
-    let _ = finish(s, p, Piece { index: 2, name: "SpawnerBlood", pivot: [HUB[0], HUB[1], 2.2], crease: 80.0 })?.mat(wet)?
-    let _ = finish(s, p, Piece { index: 3, name: "SpawnerDrop", pivot: [HUB[0], HUB[1], 1.6], crease: 180.0 })?.mat(wet)?
+    let _ = finish(s, p, Piece { index: 2, name: "SpawnerBlood", pivot: [HUB[0], HUB[1], 2.2], crease: 80.0 })?.mat(fluid)?
+    let _ = finish(s, p, Piece { index: 3, name: "SpawnerDrop", pivot: [HUB[0], HUB[1], 1.6], crease: 180.0 })?.mat(fluid)?
+    let _ = finish(s, p, Piece { index: 4, name: "SpawnerMeniscus", pivot: [HUB[0], HUB[1], 2.84], crease: 80.0 })?.mat(fluid)?
+    let _ = finish(s, p, Piece { index: 5, name: "SpawnerBubble", pivot: [HUB[0], HUB[1], 2.45], crease: 180.0 })?.mat(fluid)?
     let g = part(3.2, 2.5)
     begin(mut g)
     dripper(mut g)

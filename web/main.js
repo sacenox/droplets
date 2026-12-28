@@ -24,8 +24,6 @@ const SCENE_ASSETS = [
   'models/environment-tank.glb',
   'models/lamp.glb',
   'models/console.glb',
-  'models/props-spawner.glb',
-  'models/props-vial.glb',
   'models/props-loupe.glb',
 ];
 
@@ -48,6 +46,12 @@ const NODE_NAMES = [
   'SourceVialBubble0', 'SourceVialBubble1', 'SourceVialBubble2', 'SourceVialBubble3',
   'SourceVialBubble4', 'SourceVialBubble5', 'SourceVialBubble6', 'SourceVialBubble7',
   'SourceVialBubble8', 'SourceVialBubble9', 'SourceVialBubble10', 'SourceVialBubble11',
+  'SourceVialRipple0', 'SourceVialRipple1', 'SourceVialRipple2',
+  'SpawnerMeniscus',
+  'SpawnerBubble0', 'SpawnerBubble1', 'SpawnerBubble2', 'SpawnerBubble3',
+  'ExitVialMeniscus',
+  'ExitVialRipple0', 'ExitVialRipple1',
+  'ExitVialBubble0', 'ExitVialBubble1', 'ExitVialBubble2', 'ExitVialBubble3', 'ExitVialBubble4',
 ];
 
 const KEY_MAP = {
@@ -207,9 +211,11 @@ async function run() {
   const warmup = Math.max(0, Number(params.get('warmup') ?? 0) || 0);
 
   const fallbacks = createFallbackTextures(gl);
-  const [sceneLoaded, sourceParts, cabinetParts, drawerParts, trapPinsParts, trapBurnerParts, trapPressParts] = await Promise.all([
+  const [sceneLoaded, sourceParts, spawnerParts, vialParts, cabinetParts, drawerParts, trapPinsParts, trapBurnerParts, trapPressParts] = await Promise.all([
     Promise.all(SCENE_ASSETS.map(url => loadGlb(gl, url, fallbacks))),
     loadGlb(gl, 'models/props-source.glb', fallbacks),
+    loadGlb(gl, 'models/props-spawner.glb', fallbacks),
+    loadGlb(gl, 'models/props-vial.glb', fallbacks),
     loadGlb(gl, 'models/cabinet.glb', fallbacks),
     loadGlb(gl, 'models/cabinet-drawer.glb', fallbacks),
     loadGlb(gl, 'models/traps-pins.glb', fallbacks),
@@ -241,8 +247,16 @@ async function run() {
     return out;
   }
 
-  const sourceStaticParts = sourceParts.filter(p => p.name !== 'SourceVialBubble');
-  const sourceBubbleParts = cloneSlots(sourceParts, 'SourceVialBubble', 'SourceVialBubble', 12, false, false);
+  const fluidParts = [
+    ...sourceParts.filter(p => p.name !== 'SourceVialBubble' && p.name !== 'SourceVialRipple'),
+    ...cloneSlots(sourceParts, 'SourceVialBubble', 'SourceVialBubble', 12, false, false),
+    ...cloneSlots(sourceParts, 'SourceVialRipple', 'SourceVialRipple', 3, false, true),
+    ...spawnerParts.filter(p => p.name !== 'SpawnerBubble'),
+    ...cloneSlots(spawnerParts, 'SpawnerBubble', 'SpawnerBubble', 4, false, false),
+    ...vialParts.filter(p => p.name !== 'ExitVialRipple' && p.name !== 'ExitVialBubble'),
+    ...cloneSlots(vialParts, 'ExitVialRipple', 'ExitVialRipple', 2, false, true),
+    ...cloneSlots(vialParts, 'ExitVialBubble', 'ExitVialBubble', 5, false, true),
+  ];
 
   const trapParts = [
     ...cloneSlots(trapPinsParts, 'TrapPins', 'TrapPins', 4, false, true),
@@ -258,7 +272,7 @@ async function run() {
     composeTrs(part.restTranslation, part.restRotation, part.restScale, part.model);
   }
 
-  const parts = [...sceneLoaded.flat(), ...sourceStaticParts, ...sourceBubbleParts, ...cabinetParts, ...trapParts];
+  const parts = [...sceneLoaded.flat(), ...fluidParts, ...cabinetParts, ...trapParts];
   const byName = new Map();
   for (const part of parts) {
     const list = byName.get(part.name) ?? [];

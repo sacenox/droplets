@@ -30,6 +30,22 @@ function drawPart(gl, part) {
   else gl.drawArrays(gl.TRIANGLES, 0, part.count);
 }
 
+function fluidDescriptor(name) {
+  if (name === 'SourceVialBlood') return { kind: 0, radius: 0.92, density: 1.08, vessel: 0, overlay: false };
+  if (name === 'SpawnerBlood') return { kind: 0, radius: 0.415, density: 0.88, vessel: 1, overlay: false };
+  if (name === 'ExitVialFill') return { kind: 0, radius: 0.495, density: 0.98, vessel: 2, overlay: false };
+  if (name === 'SpawnerDrop') return { kind: 1, radius: 0.115, density: 1.0, vessel: 1, overlay: false };
+  if (name === 'SourceVialMeniscus') return { kind: 2, radius: 0.925, density: 1.08, vessel: 0, overlay: false };
+  if (name === 'SpawnerMeniscus') return { kind: 2, radius: 0.418, density: 0.90, vessel: 1, overlay: false };
+  if (name === 'ExitVialMeniscus') return { kind: 2, radius: 0.498, density: 0.98, vessel: 2, overlay: false };
+  if (name.startsWith('SourceVialBubble')) return { kind: 3, radius: 0.115, density: 1.0, vessel: 0, overlay: true };
+  if (name.startsWith('SpawnerBubble')) return { kind: 3, radius: 0.048, density: 1.0, vessel: 1, overlay: true };
+  if (name.startsWith('ExitVialBubble')) return { kind: 3, radius: 0.054, density: 1.0, vessel: 2, overlay: true };
+  if (name.startsWith('SourceVialRipple')) return { kind: 4, radius: 0.24, density: 1.0, vessel: 0, overlay: true };
+  if (name.startsWith('ExitVialRipple')) return { kind: 4, radius: 0.32, density: 1.0, vessel: 2, overlay: true };
+  return null;
+}
+
 function glassLayer(part) {
   if (part.name.startsWith('DrawerGlass')) return 0;
   if (part.name === 'TankGlass') return 1;
@@ -139,6 +155,7 @@ export function createRenderer(gl, parts, dynamicTerrain = null, dropletPass = n
     droplet: buildProgram(gl, 'droplet', ['view', 'lampView', 'camera'], { shadows: 4, poses: 5 }),
     burst: buildProgram(gl, 'burst', ['view', 'camera'], { poses: 5 }),
     bubble: buildProgram(gl, 'bubble', ['view', 'camera'], { poses: 5 }),
+    bloodFluid: buildProgram(gl, 'bloodFluid', ['view', 'lampView', 'camera', 'model', 'fluidParams', 'fluidClock'], { shadows: 4 }),
     glass: buildProgram(
       gl,
       'glass',
@@ -165,17 +182,42 @@ export function createRenderer(gl, parts, dynamicTerrain = null, dropletPass = n
     if (!materialIds.has(part.material)) materialIds.set(part.material, nextMaterialId++);
   }
 
-  const opaque = parts
-    .filter(p => p.material.alphaMode !== 'BLEND')
-    .sort((a, b) => {
-      const ds = (a.material.doubleSided ? 1 : 0) - (b.material.doubleSided ? 1 : 0);
-      return ds !== 0 ? ds : materialIds.get(a.material) - materialIds.get(b.material);
-    });
-  const shadowCasters = opaque.filter(
-    p => p.name !== 'LampBulb' && p.name !== 'CabinetSconceBulb' && !p.name.startsWith('SlotBulb') && !p.name.startsWith('DrawerBulb') && !p.name.startsWith('TrapBurnerCoils') && p.name !== 'SourceVialMeniscus' && p.name !== 'SourceVialNeedle' && !p.name.startsWith('SourceVialBubble'),
+  const fluidOpaque = [];
+  const fluidOverlay = [];
+  const nonFluidOpaque = [];
+  for (const part of parts) {
+    if (part.material.alphaMode === 'BLEND') continue;
+    const desc = fluidDescriptor(part.name);
+    if (desc) {
+      if (desc.overlay) fluidOverlay.push({ part, desc });
+      else fluidOpaque.push({ part, desc });
+    } else {
+      nonFluidOpaque.push(part);
+    }
+  }
+  const opaque = nonFluidOpaque.sort((a, b) => {
+    const ds = (a.material.doubleSided ? 1 : 0) - (b.material.doubleSided ? 1 : 0);
+    return ds !== 0 ? ds : materialIds.get(a.material) - materialIds.get(b.material);
+  });
+  const allSolid = [...opaque, ...fluidOpaque.map(f => f.part)];
+  const shadowCasters = allSolid.filter(
+    p => p.name !== 'LampBulb'
+      && p.name !== 'CabinetSconceBulb'
+      && !p.name.startsWith('SlotBulb')
+      && !p.name.startsWith('DrawerBulb')
+      && !p.name.startsWith('TrapBurnerCoils')
+      && p.name !== 'SourceVialNeedle'
+      && p.name !== 'SourceVialMeniscus'
+      && p.name !== 'SpawnerMeniscus'
+      && p.name !== 'SpawnerDrop'
+      && p.name !== 'ExitVialMeniscus',
   );
-  const staticShadowCasters = shadowCasters.filter(p => !p.name.startsWith('Loupe') && p.name !== 'CabinetLadder' && !p.name.startsWith('TrapPressHammer'));
-  const dynamicShadowCasters = shadowCasters.filter(p => p.name.startsWith('Loupe') || p.name === 'CabinetLadder' || p.name.startsWith('TrapPressHammer'));
+  const staticShadowCasters = shadowCasters.filter(
+    p => !p.name.startsWith('Loupe') && p.name !== 'CabinetLadder' && !p.name.startsWith('TrapPressHammer') && p.name !== 'ExitVialFill',
+  );
+  const dynamicShadowCasters = shadowCasters.filter(
+    p => p.name.startsWith('Loupe') || p.name === 'CabinetLadder' || p.name.startsWith('TrapPressHammer') || p.name === 'ExitVialFill',
+  );
   const loupeLenses = parts.filter(p => p.name === 'LoupeLens');
   const transparentItems = parts
     .filter(p => p.material.alphaMode === 'BLEND' && p.name !== 'LoupeLens')
@@ -341,7 +383,7 @@ export function createRenderer(gl, parts, dynamicTerrain = null, dropletPass = n
   }
 
   function draw(camera, lighting) {
-    const { slotLight, drawerLights, cabinetFocus, lensTarget = 0 } = lighting;
+    const { slotLight, drawerLights, cabinetFocus, lensTarget = 0, fluidClock = 0, fluidEnergy = [0, 0, 0] } = lighting;
     const w = gl.canvas.width;
     const h = gl.canvas.height;
     ensureTargets(w, h);
@@ -464,6 +506,25 @@ export function createRenderer(gl, parts, dynamicTerrain = null, dropletPass = n
       }
     }
 
+    const fluidProg = programs.bloodFluid;
+    const fluidLoc = fluidProg.loc;
+    if (fluidOpaque.length > 0) {
+      gl.enable(gl.CULL_FACE);
+      gl.cullFace(gl.BACK);
+      gl.useProgram(fluidProg.program);
+      gl.uniformMatrix4fv(fluidLoc.view, false, camera.viewProj);
+      gl.uniformMatrix4fv(fluidLoc.lampView, false, camera.lampView);
+      gl.uniform3fv(fluidLoc.camera, camera.position);
+      gl.uniform1f(fluidLoc.fluidClock, fluidClock);
+      for (let i = 0; i < fluidOpaque.length; i++) {
+        const { part, desc } = fluidOpaque[i];
+        if (part.hidden) continue;
+        gl.uniformMatrix4fv(fluidLoc.model, false, part.model);
+        gl.uniform4f(fluidLoc.fluidParams, desc.kind, desc.radius, desc.density, fluidEnergy[desc.vessel] ?? 0);
+        drawPart(gl, part);
+      }
+    }
+
     gl.depthFunc(gl.LEQUAL);
     gl.depthMask(false);
     gl.disable(gl.CULL_FACE);
@@ -471,6 +532,27 @@ export function createRenderer(gl, parts, dynamicTerrain = null, dropletPass = n
     gl.bindVertexArray(emptyVao);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     gl.depthFunc(gl.LESS);
+
+    if (fluidOverlay.length > 0) {
+      gl.enable(gl.BLEND);
+      gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+      gl.depthMask(false);
+      gl.enable(gl.CULL_FACE);
+      gl.cullFace(gl.BACK);
+      gl.useProgram(fluidProg.program);
+      gl.uniformMatrix4fv(fluidLoc.view, false, camera.viewProj);
+      gl.uniformMatrix4fv(fluidLoc.lampView, false, camera.lampView);
+      gl.uniform3fv(fluidLoc.camera, camera.position);
+      gl.uniform1f(fluidLoc.fluidClock, fluidClock);
+      for (let i = 0; i < fluidOverlay.length; i++) {
+        const { part, desc } = fluidOverlay[i];
+        if (part.hidden) continue;
+        gl.uniformMatrix4fv(fluidLoc.model, false, part.model);
+        gl.uniform4f(fluidLoc.fluidParams, desc.kind, desc.radius, desc.density, fluidEnergy[desc.vessel] ?? 0);
+        drawPart(gl, part);
+      }
+      gl.disable(gl.CULL_FACE);
+    }
 
     const glassProg = programs.glass;
     const glassLoc = glassProg.loc;

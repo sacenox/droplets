@@ -1312,3 +1312,163 @@ void main() {
   color = vec4(coat * alpha + highlight, alpha);
 }`,
 };
+
+export const bloodFluid = {
+  vertex: `${HEAD}
+layout(location=0) in vec3 position;
+layout(location=1) in vec3 normal;
+uniform mat4 view;
+uniform mat4 model;
+out vec3 world;
+out vec3 vNormal;
+out vec3 vLocalPos;
+out vec3 vScale;
+void main() {
+  vec4 w = model * vec4(position, 1.0);
+  world = w.xyz;
+  mat3 m3 = mat3(model);
+  vScale = vec3(length(m3[0]), length(m3[1]), length(m3[2]));
+  vNormal = transpose(inverse(m3)) * normal;
+  vLocalPos = position;
+  gl_Position = view * w;
+}`,
+  fragment: `${HEAD}${COMMON}${SHADOW}
+uniform vec3 camera;
+uniform vec4 fluidParams;
+uniform float fluidClock;
+in vec3 world;
+in vec3 vNormal;
+in vec3 vLocalPos;
+in vec3 vScale;
+out vec4 color;
+
+void main() {
+  vec3 n = normalize(vNormal);
+  if (!gl_FrontFacing) n = -n;
+  vec3 v = normalize(camera - world);
+  float kind = fluidParams.x;
+  float radius = max(fluidParams.y, 0.01);
+  float density = fluidParams.z;
+  float energy = fluidParams.w;
+
+  vec3 toBulb = BULB_POS - world;
+  float bulbDist2 = dot(toBulb, toBulb);
+  vec3 bulbDir = toBulb * inversesqrt(max(bulbDist2, 1e-4));
+  vec3 bulbRad = BULB_COLOR * (1.0 / (1.0 + 0.12 * bulbDist2));
+
+  if (kind > 3.5) {
+    float edgeFade = smoothstep(0.0, 0.0022, vLocalPos.y);
+    float lifeFade = clamp(vScale.y, 0.0, 1.0);
+    float slope = clamp(1.0 - abs(n.y), 0.0, 1.0);
+    float straight = clamp(dot(n, v), 0.0, 1.0);
+    float fresnel = 0.04 + 0.72 * pow(1.0 - straight, 4.0);
+    vec3 hKey = normalize(v + KEY_DIR);
+    vec3 hBulb = normalize(v + bulbDir);
+    vec3 hRim = normalize(v + RIM_R_DIR);
+    vec3 refl = envRadiance(reflect(-v, n), 0.04);
+    vec3 spec = KEY_COLOR * pow(max(dot(n, hKey), 0.0), 170.0) * 1.9
+      + bulbRad * pow(max(dot(n, hBulb), 0.0), 120.0) * 0.95
+      + RIM_COLOR * pow(max(dot(n, hRim), 0.0), 70.0) * 0.75;
+    vec3 rubyCrest = vec3(0.55, 0.008, 0.016) * (0.5 + 0.8 * max(dot(n, KEY_DIR), 0.0));
+    vec3 col = mix(rubyCrest, refl * 1.15, fresnel) + spec;
+    float specBoost = min(length(spec) * 0.36, 0.55);
+    float alpha = clamp((0.14 + slope * 2.5 + specBoost) * edgeFade * lifeFade, 0.0, 0.86);
+    color = vec4(display(col), alpha);
+    return;
+  }
+
+  if (kind > 2.5) {
+    float straight = clamp(dot(n, v), 0.0, 1.0);
+    float rim = pow(1.0 - straight, 2.2);
+    float thinRim = pow(1.0 - straight, 4.2);
+    vec3 hKey = normalize(v + KEY_DIR);
+    vec3 hBulb = normalize(v + bulbDir);
+    vec3 hFill = normalize(v + FILL_DIR);
+    vec3 hRim = normalize(v + RIM_R_DIR);
+    float keySpec = pow(max(dot(n, hKey), 0.0), 210.0) * 2.3;
+    float bulbSpec = pow(max(dot(n, hBulb), 0.0), 140.0) * 1.15;
+    float fillSpec = pow(max(dot(n, hFill), 0.0), 64.0) * 0.55;
+    float rimSpec = pow(max(dot(n, hRim), 0.0), 80.0) * 0.65;
+    vec3 glint = KEY_COLOR * keySpec + bulbRad * bulbSpec + FILL_COLOR * fillSpec + RIM_COLOR * rimSpec;
+    vec3 refl = envRadiance(reflect(-v, n), 0.035);
+    float causticArc = pow(clamp(dot(-KEY_DIR, n) * 0.58 + 0.42, 0.0, 1.0), 2.5) * (0.32 + 0.68 * rim);
+    float bulbArc = pow(clamp(dot(-bulbDir, n) * 0.55 + 0.45, 0.0, 1.0), 2.4) * (0.25 + 0.75 * rim);
+    vec3 interior = vec3(0.055, 0.001, 0.0025);
+    vec3 rubyRim = vec3(0.76, 0.014, 0.020) * (0.32 * rim + 0.68 * thinRim);
+    vec3 causticGlow = vec3(1.15, 0.038, 0.032) * (causticArc * 0.78 + bulbArc * 0.35);
+    vec3 col = interior + rubyRim + causticGlow + refl * (0.14 + 0.55 * thinRim) + glint;
+    float glintAlpha = min(length(glint) * 0.38, 0.68);
+    float alpha = clamp(0.22 + 0.66 * rim + 0.38 * causticArc + glintAlpha, 0.0, 0.96);
+    color = vec4(display(col), alpha);
+    return;
+  }
+
+  float radial = clamp(length(vLocalPos.xz) / radius, 0.0, 1.0);
+  if (kind > 1.5) {
+    float wave = sin(radial * 20.0 - fluidClock * 3.6) * (0.007 + 0.022 * energy) * (1.0 - radial * 0.65);
+    vec2 radDir = length(vLocalPos.xz) > 1e-4 ? normalize(vLocalPos.xz) : vec2(1.0, 0.0);
+    n = normalize(n + vec3(radDir.x * wave, 0.0, radDir.y * wave));
+  } else if (kind < 0.5) {
+    float rippleN = sin(world.y * 6.5 - fluidClock * 1.4 + world.x * 4.0) * (0.005 + 0.008 * energy);
+    n = normalize(n + vec3(rippleN, rippleN * 0.5, -rippleN));
+  }
+
+  float straight = clamp(dot(n, v), 0.0, 1.0);
+  float light = lit(world, n, KEY_DIR);
+  vec3 hKey = normalize(v + KEY_DIR);
+  vec3 hBulb = normalize(v + bulbDir);
+  vec3 hFill = normalize(v + FILL_DIR);
+  vec3 hRim = normalize(v + RIM_R_DIR);
+
+  float fresnel = (kind > 1.5 ? 0.036 : 0.028) + (kind > 1.5 ? 0.72 : 0.64) * pow(1.0 - straight, 5.0);
+  vec3 shine = envRadiance(reflect(-v, n), 0.045) * mix(0.68, 1.18, light);
+  shine += KEY_COLOR * pow(max(dot(n, hKey), 0.0), 175.0) * 1.60 * mix(0.45, 1.0, light);
+  if (kind < 0.5) {
+    vec3 nFlat = normalize(vec3(n.x, n.y * 0.35, n.z));
+    vec3 hFlat = normalize(vec3(hKey.x, hKey.y * 0.35, hKey.z));
+    shine += KEY_COLOR * pow(max(dot(nFlat, hFlat), 0.0), 92.0) * 0.62 * mix(0.40, 1.0, light);
+  }
+  shine += bulbRad * pow(max(dot(n, hBulb), 0.0), 130.0) * 0.78;
+  shine += FILL_COLOR * pow(max(dot(n, hFill), 0.0), 54.0) * 0.85;
+  shine += RIM_COLOR * pow(max(dot(n, hRim), 0.0), 70.0) * 0.70;
+
+  float inTank = step(abs(world.x), 8.6) * step(-3.6, world.y) * step(world.y, 3.45) * step(abs(world.z), 3.25);
+  vec3 behindBase = mix(vec3(0.66, 0.52, 0.38), vec3(0.80, 0.74, 0.66), inTank);
+  vec3 through = refract(-v, n, 1.0 / 1.36);
+  float floorGlow = smoothstep(0.28, -0.72, through.y);
+  vec3 behind = behindBase * mix(vec3(0.62, 0.64, 0.68), KEY_COLOR * 0.50 + bulbRad * 0.34, 0.40 + 0.60 * floorGlow);
+
+  vec3 absorb = vec3(4.55, 28.0, 24.0);
+  float depth;
+  if (kind > 1.5) {
+    float capillaryLip = smoothstep(0.76, 0.99, radial) * smoothstep(-0.004, 0.026, vLocalPos.y);
+    float centerDepth = 0.68 + 0.72 * density * straight;
+    depth = mix(centerDepth, 0.34, capillaryLip * 0.78);
+  } else if (kind > 0.5) {
+    float girth = length(vLocalPos.xz) * vScale.x;
+    depth = 0.16 + 5.2 * girth * straight;
+  } else {
+    float chord = 0.24 + (0.62 + 0.95 * straight * straight) * density;
+    float lowerCurve = smoothstep(-0.08, -0.82, n.y) * 0.44;
+    float litEdge = smoothstep(0.55, 0.05, straight) * (0.20 + 0.22 * max(dot(n, KEY_DIR), 0.0));
+    depth = max(0.20, chord * (1.0 - lowerCurve) * (1.0 - litEdge));
+  }
+
+  vec3 clear = behind * exp(-absorb * depth);
+  float keyFocus = pow(clamp(dot(-KEY_DIR, n) * 0.5 + 0.5, 0.0, 1.0), 2.6) * mix(0.45, 1.0, light);
+  float bulbFocus = pow(clamp(dot(-bulbDir, n) * 0.5 + 0.5, 0.0, 1.0), 2.4);
+  float rimGlow = pow(1.0 - straight, 2.4);
+  float swirl = 0.5 + 0.5 * sin(world.y * 5.2 - fluidClock * 1.15 + sin(world.x * 3.8 + world.z * 3.5 + fluidClock * 0.65));
+  vec3 caustics = (KEY_COLOR * (0.20 * keyFocus + 0.10 * rimGlow * mix(0.45, 1.0, light)) + bulbRad * (0.16 * bulbFocus + 0.08 * rimGlow))
+    * vec3(0.20, 0.0025, 0.005) * exp(-absorb.x * depth * 0.50) * (0.90 + (0.14 + 0.14 * energy) * swirl);
+
+  if (kind > 1.5) {
+    float lipGlint = smoothstep(0.84, 0.995, radial) * smoothstep(0.0, 0.032, vLocalPos.y);
+    float dirLit = pow(max(dot(n, KEY_DIR) * 0.5 + 0.5, 0.0), 1.8);
+    caustics += vec3(0.18, 0.003, 0.006) * lipGlint * dirLit;
+  }
+
+  vec3 cloudy = vec3(0.022, 0.0004, 0.0010) * (KEY_COLOR * mix(0.32, 1.0, light) * clamp(dot(n, KEY_DIR) * 0.6 + 0.4, 0.0, 1.0) + bulbRad * 0.22 + 0.40);
+  color = vec4(display((clear * 0.88 + caustics + cloudy) * (1.0 - fresnel) + shine * fresnel), 1.0);
+}`,
+};

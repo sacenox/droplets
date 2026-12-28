@@ -77,15 +77,6 @@ pub fn plaster(s: baku.Scene) -> baku.Mat needs { baku.Baku } fails { baku.BaErr
     g.mat
 }
 
-pub fn blood(s: baku.Scene, name: str, thick: [f32; 3], thin: [f32; 3]) -> baku.Mat needs { baku.Baku } fails { baku.BaError } {
-    let g = s.graph(name)?
-    let depth = g.ao(0.16, 24)?.flag("inside", true)?.flag("only_local", true)?
-    let edge = g.map_range(0.25, 0.75, 1.0, 0.0, true)?.input("value", depth, "ao")?
-    let colour = g.mix_color("MIX", 0.5)?.vec("a", thick)?.vec("b", thin)?.input("factor", edge, "result")?
-    let _ = g.bsdf().input("base_color", colour, "result")?.float("roughness", 0.1)?.float("coat_weight", 0.25)?.float("coat_roughness", 0.04)?
-    g.mat
-}
-
 priv fn marks(g: baku.MatGraph, scale: [f32; 2]) -> baku.ShaderNode needs { baku.Baku } fails { baku.BaError } {
     let at = g.node("separate_xyz")?.input("vector", g.tex_coord()?, "object")?
     let angle = g.math("ARCTAN2")?.input("Value", at, "y")?.input("Value_001", at, "x")?
@@ -105,11 +96,11 @@ priv fn sheen(g: baku.MatGraph, fac: baku.ShaderNode, outlet: str) -> baku.Shade
 pub fn blown_glass(s: baku.Scene, name: str, etched: Option<[f32; 2]>) -> baku.Mat needs { baku.Baku } fails { baku.BaError } {
     let g = s.graph(name)?
     let shine = g.principled()?.vec("base_color", [1.0, 1.0, 1.0])?.float("metallic", 1.0)?.float("roughness", 0.04)?
-    let half = g.map_range(0.02, 0.7, 0.035, 0.95, true)?.input("value", g.fresnel(1.5)?, "fac")?
+    let half = g.map_range(0.04, 0.7, 0.012, 0.95, true)?.input("value", g.fresnel(1.5)?, "fac")?
     let wall = g.color_ramp([
-        baku.RampStop { pos: 0.35, color: [0.96, 0.98, 0.97, 1.0] }
-        baku.RampStop { pos: 0.72, color: [0.74, 0.8, 0.76, 1.0] }
-        baku.RampStop { pos: 0.92, color: [0.3, 0.36, 0.33, 1.0] }
+        baku.RampStop { pos: 0.5, color: [0.985, 0.992, 0.989, 1.0] }
+        baku.RampStop { pos: 0.8, color: [0.86, 0.9, 0.88, 1.0] }
+        baku.RampStop { pos: 0.96, color: [0.36, 0.42, 0.39, 1.0] }
     ])?.input("fac", g.layer_weight(0.5)?, "facing")?
     let clear = g.transparent([1.0, 1.0, 1.0])?.input("color", wall, "color")?
     let mix = g.mix_shader(0.1)?.input("fac", sheen(g, half, "result")?, "value")?.input("closure1", clear, "BSDF")?.input("closure2", shine, "BSDF")?
@@ -138,12 +129,6 @@ pub fn lens_glass(s: baku.Scene) -> baku.Mat needs { baku.Baku } fails { baku.Ba
     ])?.input("fac", g.map_range(0.0, 1.325, 0.0, 1.0, true)?.input("value", radius, "value")?, "result")?
     let mix = g.mix_shader(0.1)?.input("fac", sheen(g, bevel, "color")?, "value")?.input("closure1", g.transparent([0.985, 0.992, 0.988])?, "BSDF")?.input("closure2", shine, "BSDF")?
     let _ = g.output("surface", mix, "closure")?
-    g.mat
-}
-
-pub fn wet(s: baku.Scene, name: str, colour: [f32; 3], roughness: f32) -> baku.Mat needs { baku.Baku } fails { baku.BaError } {
-    let g = s.graph(name)?
-    let _ = g.bsdf().vec("base_color", colour)?.float("roughness", roughness)?.float("coat_weight", 0.25)?.float("coat_roughness", 0.04)?
     g.mat
 }
 

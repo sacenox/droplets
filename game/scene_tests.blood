@@ -225,12 +225,13 @@ test "console initializes selected lift and settles spend pulse cleanly" {
     }
 }
 
-test "source vial bubbles rise, pop, tilt meniscus, and respond to release rate" {
+test "source vial bubbles rise, pop, spawn ripples, tilt meniscus, and respond to release rate" {
     let v = EMPTY_SOURCE_VIAL
     v.init(1)
     let low_angle = v.needle_angle
     let saw_wall_pop = false
     let saw_surf_pop = false
+    let saw_ripple = false
     for step in 0u32..360u32 {
         let spawning = step == 40u32
         let pose = v.step(1.0 / 60.0, 50, false, spawning)
@@ -239,7 +240,7 @@ test "source vial bubbles rise, pop, tilt meniscus, and respond to release rate"
             if pose.bubble_hidden[i] == 0u8 {
                 let off = pose.bubble_offset[i]
                 let rad = std.f32.sqrt(off.x * off.x + off.z * off.z)
-                assert rad <= 0.90
+                assert rad <= 0.92
                 assert off.y >= -1.55 && off.y <= 1.05
             } else if i < 8u64 {
                 saw_wall_pop = true
@@ -247,9 +248,13 @@ test "source vial bubbles rise, pop, tilt meniscus, and respond to release rate"
                 saw_surf_pop = true
             }
         }
+        for ri in 0u64..SOURCE_RIPPLE_COUNT {
+            if pose.ripple_hidden[ri] == 0u8 { saw_ripple = true }
+        }
     }
     assert saw_wall_pop
     assert saw_surf_pop
+    assert saw_ripple
     assert std.f32.abs(v.meniscus_tilt_x) > 0.0001 || std.f32.abs(v.meniscus_tilt_z) > 0.0001
 
     for _ in 0u32..180u32 {
@@ -257,4 +262,43 @@ test "source vial bubbles rise, pop, tilt meniscus, and respond to release rate"
     }
     assert v.needle_angle < low_angle - 0.8
     assert v.needle_angle >= -2.16 && v.needle_angle <= 2.16
+}
+
+test "spawner fluid swells pendant drop, hides during spawn, and pulses meniscus" {
+    let spw = EMPTY_SPAWNER_FLUID
+    spw.init()
+    let early = spw.step(1.0 / 60.0, 50, false, false, true, 98, 102)
+    let late = spw.step(1.0 / 60.0, 50, false, false, true, 4, 102)
+    assert early.drop_hidden == 0u8 && late.drop_hidden == 0u8
+    assert late.drop_scale.y > early.drop_scale.y + 0.5
+    let active = spw.step(1.0 / 60.0, 50, false, true, true, 102, 102)
+    assert active.drop_hidden == 1u8
+    let after = spw.step(1.0 / 60.0, 50, false, false, true, 100, 102)
+    assert after.drop_hidden == 0u8
+    assert after.energy > 0.3
+}
+
+test "exit vial hides bubbles at empty fill and splashes ripples and bubbles on save" {
+    let exv = EMPTY_EXIT_VIAL
+    exv.init(0, 10)
+    let empty_pose = exv.step(1.0 / 60.0, false, 0, 10)
+    assert empty_pose.fill_scale_y < 0.08
+    for i in 0u64..EXIT_BUBBLE_COUNT {
+        assert empty_pose.bubble_hidden[i] == 1u8
+    }
+    let saw_ripple = false
+    let saw_bubble = false
+    for step in 0u32..180u32 {
+        let saved: u32 = if step < 10u32 { 3 } else { 5 }
+        let p = exv.step(1.0 / 60.0, false, saved, 10)
+        for ri in 0u64..EXIT_RIPPLE_COUNT {
+            if p.ripple_hidden[ri] == 0u8 { saw_ripple = true }
+        }
+        for bi in 0u64..EXIT_BUBBLE_COUNT {
+            if p.bubble_hidden[bi] == 0u8 { saw_bubble = true }
+        }
+    }
+    assert saw_ripple
+    assert saw_bubble
+    assert exv.fill_level > 0.45 && exv.fill_level < 0.62
 }

@@ -4,7 +4,7 @@ set --
 i=0
 while [ $i -le 20 ]; do
     y=$((1032 - i * 32))
-    if [ $((i % 5)) -eq 0 ]; then right=478 thick=5; else right=418 thick=3; fi
+    if [ $((i % 5)) -eq 0 ]; then right=478 thick=3; else right=418 thick=2; fi
     set -- "$@" -draw "rectangle 330,$((y - thick)) $right,$((y + thick))"
     i=$((i + 1))
 done

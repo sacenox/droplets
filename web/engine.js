@@ -19,7 +19,7 @@ const MAX_GLOWS = 6;
 const INST_FLOATS = 8;
 const ROOM_VERTS = 24;
 const ROOM_FLOATS = 7;
-const UNIFORM_FLOATS = 76;
+const UNIFORM_FLOATS = 80;
 const STR_BUF_BYTES = 2048;
 const MAX_AUDIO_EVENTS = 32;
 const AUDIO_EVENT_FLOATS = 4;
@@ -640,7 +640,18 @@ export async function loadEngine(gl, drawerParts, { initialLevel = 0, startCabin
       drawerLights.positions.set(u.subarray(47, 59));
       drawerLights.colors.set(u.subarray(59, 71));
       labelRect.set(u.subarray(72, 76));
-      return { camera, lighting: { slotLight, drawerLights, cabinetFocus: u[38], lensTarget: u[39] }, sconcePower: u[71] };
+      return {
+        camera,
+        lighting: {
+          slotLight,
+          drawerLights,
+          cabinetFocus: u[38],
+          lensTarget: u[39],
+          fluidClock: u[76],
+          fluidEnergy: [u[77], u[78], u[79]],
+        },
+        sconcePower: u[71],
+      };
     },
     readNodes() {
       blood.droplets_scene_nodes(scenePtr, nodeModelsPtr, nodeCount * 16, nodeHiddenPtr, nodeCount, bulbEmissivePtr, 12);

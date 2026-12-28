@@ -1,0 +1,120 @@
+use baku;
+
+priv const DEEP: [f32; 3] = [0.62, 0.003, 0.012]
+priv const DRUNK: [f32; 3] = [0.72, 0.0, 0.05]
+priv const FACING: f32 = 0.02
+
+pub enum Joint { Sealed, Above, Below, Through }
+
+priv fn drink(g: baku.MatGraph, density: f32, glow: f32) needs { baku.Baku } fails { baku.BaError } {
+    let absorb = g.node("volume_absorption")?.vec("color", DRUNK)?.float("density", density)?
+    let scatter = g.node("volume_scatter")?.vec("color", [1.0, 0.02, 0.03])?.float("density", glow)?.float("anisotropy", 0.4)?
+    let _ = g.output("volume", g.add_shader()?.input("closure1", absorb, "volume")?.input("closure2", scatter, "volume")?, "closure")?
+}
+
+priv fn upward(g: baku.MatGraph) -> baku.ShaderNode needs { baku.Baku } fails { baku.BaError } {
+    let at = g.geometry()?
+    let normal = g.node("separate_xyz")?.input("vector", at, "true_normal")?
+    let flip = g.map_range(0.0, 1.0, 1.0, -1.0, true)?.input("value", at, "backfacing")?
+    g.math("MULTIPLY")?.input("Value", normal, "z")?.input("Value_001", flip, "result")?
+}
+
+pub fn ruby(s: baku.Scene, name: str, density: f32, glow: f32, clarity: f32, wet: f32, joint: Joint) -> baku.Mat needs { baku.Baku } fails { baku.BaError } {
+    let g = s.graph(name)?
+    drink(g, density, glow)?
+    let open = g.transparent([1.0, 1.0, 1.0])?
+    if joint is .Through {
+        let _ = g.output("surface", open, "BSDF")?
+        return g.mat
+    }
+    let skin = g.principled()?.vec("base_color", DEEP)?.float("roughness", 0.035)?.float("ior", 1.36)?.float("transmission_weight", clarity)?.float("subsurface_weight", 0.5 * (1.0 - clarity))?.float("coat_weight", 0.6 * wet)?.float("specular_ior_level", 0.5 * wet)?.float("coat_roughness", 0.02)?
+    let stain = g.transparent([0.9, 0.1, 0.09])?
+    let body = g.mix_shader(0.0)?.input("fac", g.light_path()?, "is_shadow_ray")?.input("closure1", skin, "BSDF")?.input("closure2", stain, "BSDF")?
+    let seam: Option<baku.ShaderNode> = match joint {
+        .Above => .Some(g.math("GREATER_THAN")?.input("Value", upward(g)?, "value")?.float("Value_001", FACING)?)
+        .Below => .Some(g.math("LESS_THAN")?.input("Value", upward(g)?, "value")?.float("Value_001", -0.3)?)
+        _ => .None
+    }
+    if seam is .Some(mask) {
+        let _ = g.output("surface", g.mix_shader(0.0)?.input("fac", mask, "value")?.input("closure1", body, "closure")?.input("closure2", open, "BSDF")?, "closure")?
+    } else {
+        let _ = g.output("surface", body, "closure")?
+    }
+    g.mat
+}
+
+priv fn toward(g: baku.MatGraph, way: [f32; 3]) -> baku.ShaderNode needs { baku.Baku } fails { baku.BaError } {
+    g.vector_math("DOT_PRODUCT")?.input("Vector", g.geometry()?, "normal")?.vec("Vector_001", way)?
+}
+
+pub fn gas(s: baku.Scene) -> baku.Mat needs { baku.Baku } fails { baku.BaError } {
+    let g = s.graph("Ruby gas")?
+    let film = g.principled()?.vec("base_color", [1.0, 0.9, 0.86])?.float("roughness", 0.01)?.float("ior", 0.735)?.float("transmission_weight", 1.0)?.float("thin_film_thickness", 380.0)?.float("thin_film_ior", 1.33)?
+    let rim = g.color_ramp([
+        baku.RampStop { pos: 0.2, color: [0.0, 0.0, 0.0, 1.0] }
+        baku.RampStop { pos: 0.7, color: [0.5, 0.03, 0.012, 1.0] }
+        baku.RampStop { pos: 0.92, color: [1.0, 0.24, 0.07, 1.0] }
+        baku.RampStop { pos: 1.0, color: [0.3, 0.02, 0.01, 1.0] }
+    ])?.input("fac", g.layer_weight(0.5)?, "facing")?
+    let gather = g.map_range(-0.1, 0.8, 0.12, 1.5, true)?.input("value", toward(g, [0.5, -0.35, -0.79])?, "value")?
+    let glint = g.map_range(0.98, 0.989, 0.0, 1.0, true)?.input("value", toward(g, [-0.32, -0.79, 0.52])?, "value")?
+    let front = g.map_range(0.0, 1.0, 1.0, 0.0, true)?.input("value", g.geometry()?, "backfacing")?
+    let caught = g.math("MULTIPLY")?.input("Value", gather, "result")?.input("Value_001", front, "result")?
+    let spark = g.math("MULTIPLY")?.input("Value", glint, "result")?.input("Value_001", front, "result")?
+    let amber = g.emission([1.0, 1.0, 1.0], 1.0)?.input("color", rim, "color")?.input("strength", caught, "value")?
+    let white = g.emission([2.2, 1.5, 1.0], 1.0)?.input("strength", spark, "value")?
+    let light = g.add_shader()?.input("closure1", amber, "emission")?.input("closure2", white, "emission")?
+    let lit = g.add_shader()?.input("closure1", film, "BSDF")?.input("closure2", light, "closure")?
+    let clear = g.transparent([1.0, 1.0, 1.0])?
+    let _ = g.output("surface", g.mix_shader(0.0)?.input("fac", g.light_path()?, "is_shadow_ray")?.input("closure1", lit, "closure")?.input("closure2", clear, "BSDF")?, "closure")?
+    g.mat
+}
+
+priv struct Vessel { pub key: str, pub clarity: f32, pub density: f32, pub glow: f32, pub column: str, pub lid: str }
+
+priv fn wear(s: baku.Scene, name: str, mat: baku.Mat) needs { baku.Baku } fails { baku.BaError } {
+    let _ = s.object(name)?.clear_materials()?.mat(mat)?
+}
+
+pub fn pour(s: baku.Scene, game: bool) needs { baku.Baku } fails { baku.BaError } {
+    if game { let _ = s.link_asset("build/props-parts.blend", "ExitVialPlug", true)? }
+    let vessels: [Vessel; 3] = [
+        Vessel { key: "Source", clarity: 0.94, density: baku.arg_f32("source", 4.2), glow: 0.8, column: "SourceVialBlood", lid: "SourceVialMeniscus" }
+        Vessel { key: "Spawner", clarity: 0.89, density: baku.arg_f32("spawner", 8.0), glow: 1.4, column: "SpawnerBlood", lid: "SpawnerMeniscus" }
+        Vessel { key: "Exit", clarity: 0.89, density: baku.arg_f32("exit", 6.0), glow: 1.3, column: "ExitVialFill", lid: "ExitVialMeniscus" }
+    ]
+    for v in vessels {
+        let key = v.key
+        wear(s, v.column, ruby(s, "$key ruby", v.density, v.glow, v.clarity, 0.12, .Above)?)?
+        wear(s, v.lid, ruby(s, "$key ruby meniscus", v.density, v.glow, 0.88, 1.0, .Below)?)?
+    }
+    wear(s, "SpawnerDrop", ruby(s, "Drop ruby", 9.0, 0.8, 0.88, 1.0, .Sealed)?)?
+    wear(s, "ExitVialPlug", ruby(s, "Exit ruby plug", vessels[2].density, vessels[2].glow, 1.0, 0.0, .Through)?)?
+    wear(s, "SourceVialRipple", ruby(s, "Source ruby ripple", vessels[0].density, vessels[0].glow, 0.88, 1.0, .Below)?)?
+    wear(s, "ExitVialRipple", ruby(s, "Exit ruby ripple", vessels[2].density, vessels[2].glow, 0.88, 1.0, .Below)?)?
+    let bead = gas(s)?
+    for name in ["SourceVialBubble", "SpawnerBubble", "ExitVialBubble"] { wear(s, name, bead)? }
+}
+
+priv fn rise(s: baku.Scene, name: str, hub: [f32; 2], wall: f32, wide: f32, at: Vec<[f32; 3]>) needs { baku.Baku } fails { baku.BaError } {
+    let first = s.object(name)?
+    for i in 0u64..at.len() {
+        let reach = wall - wide * at[i][2] - 0.012
+        let depth = (reach * reach - at[i][0] * at[i][0]).sqrt()
+        let bead = if i == 0u64 { first } else { first.duplicate("$name $i")? }
+        let _ = bead.at(hub[0] + at[i][0], hub[1] - depth, at[i][1])?.scale(at[i][2], at[i][2], at[i][2])?
+    }
+}
+
+pub fn simmer(s: baku.Scene, fill: f32) needs { baku.Baku } fails { baku.BaError } {
+    let level = -1.66 + 1.4 * fill
+    let room = (fill * 3.0).min(1.0)
+    let _ = s.object("ExitVialFill")?.scale(1.0, 1.0, fill)?
+    let _ = s.object("ExitVialPlug")?.scale(1.0, 1.0, fill)?
+    let _ = s.object("ExitVialMeniscus")?.at(5.82, -1.85, level)?
+    let _ = s.object("ExitVialRipple")?.at(5.82, -1.85, level - 0.0155)?
+    let _ = s.object("SourceVialRipple")?.at(-11.55, -1.5, -2.8655)?
+    rise(s, "SourceVialBubble", [-11.55, -1.5], 0.92, 0.115, [[-0.52, -4.6, 0.7], [0.3, -4.25, 0.55], [-0.1, -3.85, 0.9], [0.55, -3.6, 0.75], [-0.42, -3.3, 1.0], [0.16, -3.12, 0.6], [0.5, -3.0, 0.9]])?
+    rise(s, "SpawnerBubble", [-5.9, -2.15], 0.415, 0.048, [[0.0, 2.45, 1.0], [-0.2, 2.62, 0.7], [0.17, 2.7, 0.85]])?
+    rise(s, "ExitVialBubble", [5.82, -1.85], 0.495, 0.054, [[-0.2, level - 0.9 * fill, 0.8 * room], [0.15, level - 0.55 * fill, room], [-0.06, level - 0.22 * fill, 0.7 * room]])?
+}

@@ -23,9 +23,11 @@ model() {
     baku run art/props/model/ --no-qa
 }
 veil() {
+    case "$1" in dripper | jar) rim='#6f7c75' ;; *) rim='#c9d2cb' ;; esac
     magick "build/maps/props-$1-veil.png" -alpha off -channel R -separate +channel -colorspace Gray "build/maps/props-$1-alpha.png"
     magick "build/maps/props-$1-veil.png" -alpha off -channel G -separate +channel -colorspace Gray -level 25%,75% "build/maps/props-$1-ink.png"
     magick \( "build/maps/props-$1-ink.png" -alpha off -evaluate multiply 0 -fill '#c9d2cb' -colorize 100 -set colorspace sRGB -type TrueColor \) \
+        \( +clone -fill "$rim" -colorize 100 \) \( "build/maps/props-$1-alpha.png" -level 16%,45% \) -composite \
         \( +clone -fill '#7b5a30' -colorize 100 \) \( "build/maps/props-$1-ink.png" -morphology Dilate Disk:1 \) -composite -type TrueColor "build/maps/props-$1-tint.png"
     magick "build/maps/props-$1-ink.png" -evaluate multiply 0.9 "build/maps/props-$1-alpha.png" -compose Lighten -composite "build/maps/props-$1-cover.png"
     magick "build/maps/props-$1-tint.png" "build/maps/props-$1-cover.png" -alpha off -compose CopyOpacity -composite -depth 8 -strip "PNG32:build/maps/props-$1.png"
@@ -44,9 +46,9 @@ export_models() {
     baku run art/props/game/ --session "$session" --no-qa
     ./scripts/baku.sh --session "$session" scene.inspect --type_filter MESH > build/props-pivots.json
     baku run art/props/game/ --session "$session" --no-qa -- only=local
-    write spawner '"SpawnerBody","SpawnerGlass","SpawnerTube","SpawnerBlood","SpawnerDrop"'
-    write vial '"ExitVialGlass","ExitVialCollar","ExitVialFill"'
-    write source '"SourceVialStand","SourceVialGlass","SourceVialBlood","SourceVialMeniscus","SourceVialBubble","SourceVialNeedle"'
+    write spawner '"SpawnerBody","SpawnerGlass","SpawnerTube","SpawnerBlood","SpawnerMeniscus","SpawnerDrop","SpawnerBubble"'
+    write vial '"ExitVialGlass","ExitVialCollar","ExitVialFill","ExitVialMeniscus","ExitVialRipple","ExitVialBubble"'
+    write source '"SourceVialStand","SourceVialGlass","SourceVialBlood","SourceVialMeniscus","SourceVialBubble","SourceVialRipple","SourceVialNeedle"'
     write loupe '"LoupeMount","LoupeArmOuter","LoupeArmInner","LoupeArmStage1","LoupeArmStage2","LoupeArmStage3","LoupeArmStage4","LoupeArmStage5","LoupeRing","LoupeLens"'
     write brick '"BuilderBrick"'
     baku --session "$session" session.shutdown
@@ -75,6 +77,10 @@ case "${1:-all}" in
         pair "shot props-hero shot=hero save=true" "shot props-game-hero shot=hero game=true"
         pair "shot props-spawner-close shot=spawner-close" "shot props-vial-brick-close shot=vial-brick-close"
         pair "shot props-source-close shot=source-close" "shot props-game-source-close shot=source-close game=true"
+        pair "shot props-source-macro shot=source-macro" "shot props-game-source-macro shot=source-macro game=true"
+        pair "shot props-spawner-macro shot=spawner-macro" "shot props-game-spawner-macro shot=spawner-macro game=true"
+        pair "shot props-vial-macro shot=vial-macro" "shot props-game-vial-macro shot=vial-macro game=true"
+        pair "shot props-vial-empty shot=vial-macro game=true fill=0.06" "shot props-vial-full shot=vial-macro game=true fill=1.0"
         pair "shot props-hose shot=hose" "shot props-game-hose shot=hose game=true"
         pair "shot props-loupe-close shot=loupe-close" "shot props-game-loupe-close shot=loupe-close game=true"
         pair "shot props-loupe-reach shot=loupe-reach x=8.2 z=2.8" "shot props-game-loupe-reach shot=loupe-reach game=true x=8.2 z=2.8"

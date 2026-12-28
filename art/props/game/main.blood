@@ -11,9 +11,6 @@ priv fn finishes() -> Vec<Finish> {
         Finish { name: "Prop rubber", metal: 0.0 }
         Finish { name: "Prop blood", metal: 0.0 }
         Finish { name: "Bone plaster", metal: 0.0 }
-        Finish { name: "Source blood", metal: 0.0 }
-        Finish { name: "Source meniscus", metal: 0.0 }
-        Finish { name: "Source bubble", metal: 0.0 }
         Finish { name: "Gauge dial", metal: 0.0 }
         Finish { name: "Gauge steel", metal: 1.0 }
     ]
@@ -71,8 +68,8 @@ priv fn emit(g: baku.MatGraph, alpha: baku.ShaderNode, ink: Option<baku.ShaderNo
 priv fn wall(g: baku.MatGraph) -> baku.ShaderNode needs { baku.Baku } fails { baku.BaError } {
     let side = g.node("separate_xyz")?.input("vector", g.geometry()?, "normal")?
     let away = g.math("ABSOLUTE")?.input("Value", side, "x")?
-    let edge = g.color_ramp([stop(0.0, 0.03), stop(0.6, 0.05), stop(0.86, 0.18), stop(1.0, 0.56)])?.input("fac", away, "value")?
-    sum(g, edge, "color", [band(g, side, "x", [-0.74, -0.68, -0.64, -0.54], 0.2)?])?
+    let edge = g.color_ramp([stop(0.0, 0.006), stop(0.7, 0.012), stop(0.9, 0.09), stop(0.97, 0.3), stop(1.0, 0.56)])?.input("fac", away, "value")?
+    sum(g, edge, "color", [band(g, side, "x", [-0.73, -0.7, -0.69, -0.65], 0.13)?, band(g, side, "x", [0.8, 0.815, 0.83, 0.845], 0.1)?])?
 }
 
 priv fn dripper_veil(s: baku.Scene) -> baku.Mat needs { baku.Baku } fails { baku.BaError } {
@@ -81,7 +78,7 @@ priv fn dripper_veil(s: baku.Scene) -> baku.Mat needs { baku.Baku } fails { baku
     let beads: Vec<baku.ShaderNode> = [
         band(g, at, "z", [-0.21, -0.18, -0.16, -0.13], 0.24)?
         band(g, at, "z", [-0.12, -0.09, -0.08, -0.05], 0.24)?
-        band(g, at, "z", [-2.0, -1.9, -1.6, -1.45], 0.2)?
+        band(g, at, "z", [-2.0, -1.9, -1.62, -1.54], 0.18)?
     ]
     emit(g, sum(g, wall(g)?, "value", beads)?, .None)?
 }
@@ -142,9 +139,9 @@ pub fn run(s: baku.Scene) needs { baku.Baku } fails { baku.BaError } {
         return
     }
     let _ = s.import_asset("build/props-parts.blend")?
-    let spawner: Vec<str> = ["SpawnerBody", "SpawnerTube", "SpawnerBlood", "SpawnerDrop"]
-    let vial: Vec<str> = ["ExitVialCollar", "ExitVialFill"]
-    let source: Vec<str> = ["SourceVialStand", "SourceVialBlood", "SourceVialMeniscus", "SourceVialBubble", "SourceVialNeedle"]
+    let spawner: Vec<str> = ["SpawnerBody", "SpawnerTube", "SpawnerBlood", "SpawnerMeniscus", "SpawnerDrop", "SpawnerBubble"]
+    let vial: Vec<str> = ["ExitVialCollar", "ExitVialFill", "ExitVialMeniscus", "ExitVialRipple", "ExitVialBubble"]
+    let source: Vec<str> = ["SourceVialStand", "SourceVialBlood", "SourceVialMeniscus", "SourceVialBubble", "SourceVialRipple", "SourceVialNeedle"]
     let loupe: Vec<str> = ["LoupeMount", "LoupeArmOuter", "LoupeArmInner", "LoupeRing", "LoupeArmStage1", "LoupeArmStage2", "LoupeArmStage3", "LoupeArmStage4", "LoupeArmStage5"]
     if only == "spawner" { maps(s, spread(s, spawner)?, Atlas { key: "spawner", width: 3072, height: 1523 })? }
     if only == "vial" { maps(s, spread(s, vial)?, Atlas { key: "vial", width: 1536, height: 1034 })? }
@@ -153,14 +150,14 @@ pub fn run(s: baku.Scene) needs { baku.Baku } fails { baku.BaError } {
     if only == "brick" { maps(s, s.object("BuilderBrick")?, Atlas { key: "brick", width: 1024, height: 1024, high: "BrickHigh" })? }
     if only == "dripper" { bake(s, s.object("SpawnerGlass")?.mat(dripper_veil(s)?)?, Atlas { key: "dripper", width: 768, height: 600 }, baku.BakeType.Emit, "veil", 16u32, baku.BakeFormat.Png16)? }
     if only == "jar" { bake(s, s.object("ExitVialGlass")?.mat(etched_veil(s, Etching {
-        name: "Vial veil", scale: [0.0, 2.2], zones: [[-1.0, -0.9, 0.06, 0.13, 0.24], [1.6, 1.7, 1.72, 1.82, 0.1], [2.06, 2.1, 2.5, 2.6, 0.22]]
+        name: "Vial veil", scale: [0.0, 2.2], zones: [[-1.0, -0.9, 0.03, 0.08, 0.14], [1.66, 1.7, 1.72, 1.77, 0.1], [2.06, 2.1, 2.5, 2.6, 0.14]]
     })?)?, Atlas { key: "jar", width: 1440, height: 1520 }, baku.BakeType.Emit, "veil", 16u32, baku.BakeFormat.Png16)? }
     if only == "flask" { bake(s, s.object("SourceVialGlass")?.mat(etched_veil(s, Etching {
-        name: "Flask veil", haze: 0.42, scale: [-0.14, 4.46], zones: [[-1.0, -0.9, 0.5, 0.62, 0.24], [3.2, 3.36, 3.5, 3.7, 0.1], [4.0, 4.05, 5.0, 5.1, 0.22]]
+        name: "Flask veil", haze: 0.7, scale: [-0.14, 4.46], zones: [[-1.0, -0.9, 0.3, 0.38, 0.14], [3.2, 3.36, 3.5, 3.7, 0.03], [4.0, 4.05, 5.0, 5.1, 0.22]]
     })?)?, Atlas { key: "flask", width: 2048, height: 1639 }, baku.BakeType.Emit, "veil", 16u32, baku.BakeFormat.Png16)? }
     if only == "lens" { bake(s, s.object("LoupeLens")?.mat(lens_veil(s)?)?, Atlas { key: "lens", width: 1408, height: 717 }, baku.BakeType.Emit, "veil", 16u32, baku.BakeFormat.Png16)? }
     if only == "" {
-        let _ = s.object("BrickHigh")?.delete()?
+        for name in ["BrickHigh", "ExitVialPlug"] { let _ = s.object(name)?.delete()? }
         dress(s, spawner, baked(s, "spawner")?)?
         dress(s, vial, baked(s, "vial")?)?
         dress(s, source, baked(s, "source")?)?

@@ -1,0 +1,116 @@
+use baku;
+
+pub const FINE: u32 = 96
+priv const WET: f32 = 0.15
+priv const FILM: f32 = 0.005
+
+@derive(Copy)
+pub struct Rim { pub wall: f32, pub reach: f32, pub low: f32, pub high: f32, pub curl: f32 }
+
+priv fn climb(m: Rim, r: f32) -> f32 { m.low + (m.high - m.low) * ((r - m.reach) / m.curl).exp() }
+
+pub fn cubic(from: [f32; 2], lead: [f32; 2], trail: [f32; 2], to: [f32; 2], steps: u32) -> Vec<[f32; 2]> {
+    let out: Vec<[f32; 2]> = []
+    for k in 1u32..(steps + 1u32) {
+        let t = k.to_f32() / steps.to_f32()
+        let s = 1.0 - t
+        let q: [f32; 2] = [0.0, 0.0]
+        for i in 0u64..2u64 { q[i] = s * s * s * from[i] + 3.0 * s * s * t * lead[i] + 3.0 * s * t * t * trail[i] + t * t * t * to[i] }
+        out.push(q)
+    }
+    out
+}
+
+pub fn bowl(from: [f32; 2], size: [f32; 2], steps: u32) -> Vec<[f32; 2]> {
+    let out: Vec<[f32; 2]> = []
+    for k in 0u32..(steps + 1u32) {
+        let angle = k.to_f32() / steps.to_f32() * TURN / 4.0
+        out.push([from[0] + size[0] * angle.sin(), from[1] + size[1] * (1.0 - angle.cos())])
+    }
+    out
+}
+
+pub fn reversed(profile: Vec<[f32; 2]>) -> Vec<[f32; 2]> {
+    let out: Vec<[f32; 2]> = []
+    for k in 0u64..profile.len() { out.push(profile[profile.len() - 1u64 - k]) }
+    out
+}
+
+pub fn hollow(floor: Vec<[f32; 2]>) -> Vec<[f32; 2]> {
+    let out: Vec<[f32; 2]> = []
+    for k in 0u64..(floor.len() * 2u64 / 3u64) { out.push(floor[k]) }
+    out = reversed(out)
+    out.push([0.0, floor[0][1]])
+    out
+}
+
+priv fn inward(edge: f32) -> Vec<f32> {
+    let out: Vec<f32> = []
+    for k in 0u32..18u32 {
+        let t = k.to_f32() / 18.0
+        out.push(edge * (1.0 - t * t * (0.35 + 0.65 * t)))
+    }
+    out.push(0.0)
+    out
+}
+
+pub fn sunk(m: Rim, top: f32, least: f32) -> Vec<[f32; 2]> {
+    let out: Vec<[f32; 2]> = []
+    for r in inward(m.wall) { out.push([r, top + (climb(m, r) - FILM * 0.6).min(0.0) / least]) }
+    out
+}
+
+pub fn pool(mut p: Part, base: Vec<[f32; 2]>, m: Rim, top: f32, least: f32) {
+    let side = base.clone()
+    let knee = base[base.len() - 1u64][1]
+    for k in 1u32..13u32 { side.push([m.wall, knee + (top - knee) * k.to_f32() / 12.0]) }
+    if base[0][0] > 0.0001 { dish(mut p, origin(), [[0.0, 0.0], [base[0][0] * 0.5, 0.0], base[0]], FINE, WET) }
+    lathe(mut p, origin(), side, Lathe { segments: FINE, scale: WET })
+    dish(mut p, origin(), sunk(m, top, least), FINE, WET)
+}
+
+pub fn meniscus(mut p: Part, m: Rim) {
+    let under: Vec<[f32; 2]> = []
+    for r in inward(m.wall) { under.push([r, (climb(m, r) - FILM).min(0.0)]) }
+    let lip = (m.high - m.low) * 0.09
+    let crest: [f32; 2] = [m.reach - lip, m.high]
+    let inner: [f32; 2] = [m.reach - lip * 1.9, climb(m, m.reach - lip * 1.9)]
+    let slope = (inner[1] - m.low) / m.curl
+    let shoulder: [f32; 2] = [m.reach, m.high - lip * 1.6]
+    let wall: Vec<[f32; 2]> = [[m.wall, 0.0]]
+    for q in cubic([m.wall, 0.0], [m.wall, shoulder[1] * 0.4], [m.reach, shoulder[1] * 0.6], shoulder, 6) { wall.push(q) }
+    for q in cubic(shoulder, [m.reach, m.high - lip * 0.5], [m.reach - lip * 0.4, m.high], crest, 6) { wall.push(q) }
+    for q in cubic(crest, [crest[0] - lip * 0.35, m.high], [inner[0] + lip * 0.3, inner[1] + lip * 0.3 * slope], inner, 6) { wall.push(q) }
+    let top: Vec<[f32; 2]> = []
+    for r in inward(inner[0]) { top.push([r, climb(m, r)]) }
+    dish(mut p, origin(), reversed(under), FINE, WET)
+    lathe(mut p, origin(), wall, Lathe { segments: FINE, scale: WET })
+    dish(mut p, origin(), top, FINE, WET)
+}
+
+pub fn ripple(mut p: Part, from: f32, to: f32, height: f32) {
+    let crest: Vec<[f32; 2]> = [[to, 0.0]]
+    for k in 1u32..30u32 {
+        let t = k.to_f32() / 30.0
+        let swell = (t * TURN * 0.5).sin()
+        let beat = (3.0 * (t - 0.5) * TURN * 0.5).cos()
+        crest.push([to + (from - to) * t, height * swell * swell * (0.12 + 0.88 * beat * beat)])
+    }
+    crest.push([from, 0.0])
+    dish(mut p, origin(), crest, FINE, WET)
+    dish(mut p, origin(), [[from, 0.0], [to, 0.0]], FINE, WET)
+}
+
+pub fn bubble(mut p: Part, wide: f32, tall: f32) {
+    let bead: Vec<[f32; 2]> = [[0.0, -tall]]
+    for k in 1u32..28u32 {
+        let angle = k.to_f32() * TURN / 56.0
+        bead.push([wide * angle.sin(), -tall * angle.cos()])
+    }
+    bead.push([0.0, tall])
+    lathe(mut p, origin(), bead, Lathe { segments: 48, scale: WET * 2.0 })
+}
+
+pub fn wet(s: baku.Scene) -> baku.Mat needs { baku.Baku } fails { baku.BaError } {
+    s.material("Prop blood", baku.Pbr { base_color: [0.3, 0.003, 0.008], roughness: 0.035, ior: 1.36, coat: 0.6, coat_roughness: 0.02 })?
+}

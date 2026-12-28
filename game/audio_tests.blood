@@ -194,9 +194,11 @@ test "scene audio handles console clicks, mute suppression, cabinet, and win chi
                 lens_target: 0.0, initialized: false
             }
             source_vial: EMPTY_SOURCE_VIAL
-            node_t: [ZERO; 79], node_r: [NO_TURN; 79], node_s: [vec3(1.0, 1.0, 1.0); 79]
-            node_min: [ZERO; 79], node_max: [ZERO; 79], node_reg: [0u8; 79]
-            node_model: [IDENTITY_MAT4; 79], node_hidden: [0u8; 79]
+            spawner_fluid: EMPTY_SPAWNER_FLUID
+            exit_vial: EMPTY_EXIT_VIAL
+            node_t: [ZERO; 95], node_r: [NO_TURN; 95], node_s: [vec3(1.0, 1.0, 1.0); 95]
+            node_min: [ZERO; 95], node_max: [ZERO; 95], node_reg: [0u8; 95]
+            node_model: [IDENTITY_MAT4; 95], node_hidden: [0u8; 95]
             burner_emissive: [0.0f32; 4], last_press_dy: [0.0f32; 3], traps_layout_dirty: false
             camera_out: CameraOutput { view_proj: IDENTITY_MAT4, lamp_view: IDENTITY_MAT4, position: ZERO, forward: ZERO, cabinet_focus: 0.0 }
             unspent: 0.0, aspect: 1.77, dirty: false, dynamic_shadow_needed: false, terrain_sync_needed: false, terrain_reset_needed: false

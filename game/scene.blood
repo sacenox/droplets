@@ -41,7 +41,13 @@ pub const NODE_SOURCE_BLOOD: u64 = 64
 pub const NODE_SOURCE_MENISCUS: u64 = 65
 pub const NODE_SOURCE_NEEDLE: u64 = 66
 pub const NODE_SOURCE_BUBBLE_BASE: u64 = 67
-pub const SCENE_NODE_COUNT: u64 = 79
+pub const NODE_SOURCE_RIPPLE_BASE: u64 = 79
+pub const NODE_SPAWNER_MENISCUS: u64 = 82
+pub const NODE_SPAWNER_BUBBLE_BASE: u64 = 83
+pub const NODE_EXIT_VIAL_MENISCUS: u64 = 87
+pub const NODE_EXIT_VIAL_RIPPLE_BASE: u64 = 88
+pub const NODE_EXIT_VIAL_BUBBLE_BASE: u64 = 90
+pub const SCENE_NODE_COUNT: u64 = 95
 
 pub const FLAG_REDRAW: u32 = 1
 pub const FLAG_STATIC_SHADOWS: u32 = 2
@@ -99,14 +105,16 @@ pub struct Scene {
     pub console: ConsoleState
     pub loupe: LoupeState
     pub source_vial: SourceVialState
-    pub node_t: [Vec3; 79]
-    pub node_r: [Quat; 79]
-    pub node_s: [Vec3; 79]
-    pub node_min: [Vec3; 79]
-    pub node_max: [Vec3; 79]
-    pub node_reg: [u8; 79]
-    pub node_model: [Mat4; 79]
-    pub node_hidden: [u8; 79]
+    pub spawner_fluid: SpawnerFluidState
+    pub exit_vial: ExitVialState
+    pub node_t: [Vec3; 95]
+    pub node_r: [Quat; 95]
+    pub node_s: [Vec3; 95]
+    pub node_min: [Vec3; 95]
+    pub node_max: [Vec3; 95]
+    pub node_reg: [u8; 95]
+    pub node_model: [Mat4; 95]
+    pub node_hidden: [u8; 95]
     pub burner_emissive: [f32; 4]
     pub last_press_dy: [f32; 3]
     pub traps_layout_dirty: bool
@@ -159,14 +167,16 @@ pub fn Scene.init(
     s.console.init(s.game)
     s.loupe.init()
     s.source_vial.init(s.console.rate)
-    s.node_t = [ZERO; 79]
-    s.node_r = [NO_TURN; 79]
-    s.node_s = [UNIT_SCALE; 79]
-    s.node_min = [ZERO; 79]
-    s.node_max = [ZERO; 79]
-    s.node_reg = [0u8; 79]
-    s.node_model = [IDENTITY_MAT4; 79]
-    s.node_hidden = [0u8; 79]
+    s.spawner_fluid.init()
+    s.exit_vial.init(s.game.saved, s.game.total_to_spawn)
+    s.node_t = [ZERO; 95]
+    s.node_r = [NO_TURN; 95]
+    s.node_s = [UNIT_SCALE; 95]
+    s.node_min = [ZERO; 95]
+    s.node_max = [ZERO; 95]
+    s.node_reg = [0u8; 95]
+    s.node_model = [IDENTITY_MAT4; 95]
+    s.node_hidden = [0u8; 95]
     s.burner_emissive = [0.0f32; 4]
     s.last_press_dy = [0.0f32; 3]
     s.traps_layout_dirty = true
@@ -257,6 +267,10 @@ pub fn Scene.reset_game(mut s: Scene, level: u32, drawer_idx: u32) {
     let active_drawer = if drawer_idx > 0 { drawer_idx } else { s.game.level + 1 }
     s.cabinet.set_active_drawer(active_drawer)
     s.console.reset_for_level(s.game)
+    s.spawner_fluid.init()
+    s.exit_vial.init(s.game.saved, s.game.total_to_spawn)
+    s.last_vial_fill = -1.0
+    s.last_hide_drop = -1
     s.unspent = 0.0
     s.dynamic_shadow_needed = true
     s.terrain_sync_needed = true
@@ -679,36 +693,23 @@ priv fn Scene.apply_props_and_loupe(mut s: Scene, dt: f32) -> (bool, bool, bool)
     let static_changed = false
     let sx = s.game.spawn_x.to_f32() / 1000.0
     let sy = s.game.spawn_y.to_f32() / 1000.0
+    let spawn_off = vec3(sx - SPAWN_REST_X, sy - SPAWN_REST_Y, 0.0)
     if sx != s.last_spawn_x || sy != s.last_spawn_y {
         s.last_spawn_x = sx
         s.last_spawn_y = sy
-        let off = vec3(sx - SPAWN_REST_X, sy - SPAWN_REST_Y, 0.0)
-        s.set_node(NODE_SPAWNER_BODY, off, .None, .None)
-        s.set_node(NODE_SPAWNER_GLASS, off, .None, .None)
-        s.set_node(NODE_SPAWNER_BLOOD, off, .None, .None)
-        s.set_node(NODE_SPAWNER_DROP, off, .None, .None)
+        s.set_node(NODE_SPAWNER_BODY, spawn_off, .None, .None)
+        s.set_node(NODE_SPAWNER_GLASS, spawn_off, .None, .None)
         static_changed = true
     }
 
-    let total = std.num.max(1u32, s.game.total_to_spawn)
-    let fill = std.f32.clamp(0.08 + (s.game.saved.to_f32() / total.to_f32()) * 0.92, 0.08, 1.0)
     let ex = s.game.exit_x.to_f32() / 1000.0
     let ey = s.game.exit_y.to_f32() / 1000.0
-    if ex != s.last_exit_x || ey != s.last_exit_y || fill != s.last_vial_fill {
+    let exit_off = vec3(ex - VIAL_REST_X, ey - VIAL_REST_Y, 0.0)
+    if ex != s.last_exit_x || ey != s.last_exit_y {
         s.last_exit_x = ex
         s.last_exit_y = ey
-        s.last_vial_fill = fill
-        let off = vec3(ex - VIAL_REST_X, ey - VIAL_REST_Y, 0.0)
-        s.set_node(NODE_EXIT_VIAL_GLASS, off, .None, .None)
-        s.set_node(NODE_EXIT_VIAL_COLLAR, off, .None, .None)
-        s.set_node(NODE_EXIT_VIAL_FILL, off, .None, .Some(vec3(1.0, fill, 1.0)))
-        static_changed = true
-    }
-
-    let hide_drop = s.game.has_spawning().to_i32()
-    if hide_drop != s.last_hide_drop {
-        s.last_hide_drop = hide_drop
-        s.node_hidden[NODE_SPAWNER_DROP] = hide_drop.to_u8()
+        s.set_node(NODE_EXIT_VIAL_GLASS, exit_off, .None, .None)
+        s.set_node(NODE_EXIT_VIAL_COLLAR, exit_off, .None, .None)
         static_changed = true
     }
 
@@ -738,24 +739,69 @@ priv fn Scene.apply_props_and_loupe(mut s: Scene, dt: f32) -> (bool, bool, bool)
     }
 
     let (traps_static, traps_dyn, traps_glow) = s.apply_traps()
-    let vial_moved = s.apply_source_vial(dt)
-    (static_changed || traps_static, ls.moved || traps_dyn, ls.lens_changed || traps_glow || vial_moved)
+    let (fluid_dyn, fluid_moved) = s.apply_fluids(dt, spawn_off, exit_off)
+    (static_changed || traps_static, ls.moved || traps_dyn || fluid_dyn, ls.lens_changed || traps_glow || fluid_moved)
 }
 
-priv fn Scene.apply_source_vial(mut s: Scene, dt: f32) -> bool {
-    if s.camera.cabinet_active && s.camera.transition >= 0.99 { return false }
-    let pose = s.source_vial.step(dt, s.console.rate, s.console.paused, s.game.has_spawning() != 0)
-    s.set_node(NODE_SOURCE_BLOOD, ZERO, .None, .Some(vec3(1.0, pose.blood_scale_y, 1.0)))
-    s.set_node(NODE_SOURCE_MENISCUS, pose.meniscus_offset, .Some(pose.meniscus_rot), .None)
-    s.set_node(NODE_SOURCE_NEEDLE, ZERO, .Some(pose.needle_rot), .None)
+priv fn Scene.apply_fluids(mut s: Scene, dt: f32, spawn_off: Vec3, exit_off: Vec3) -> (bool, bool) {
+    if s.camera.cabinet_active && s.camera.transition >= 0.99 { return (false, false) }
+    let spawning_active = s.game.has_spawning() != 0
+    let src = s.source_vial.step(dt, s.console.rate, s.console.paused, spawning_active)
+    s.set_node(NODE_SOURCE_BLOOD, ZERO, .None, .Some(vec3(1.0, src.blood_scale_y, 1.0)))
+    s.set_node(NODE_SOURCE_MENISCUS, src.meniscus_offset, .Some(src.meniscus_rot), .None)
+    s.set_node(NODE_SOURCE_NEEDLE, ZERO, .Some(src.needle_rot), .None)
     for i in 0u64..SOURCE_BUBBLE_COUNT {
         let id = NODE_SOURCE_BUBBLE_BASE + i
-        s.node_hidden[id] = pose.bubble_hidden[i]
-        if pose.bubble_hidden[i] == 0u8 {
-            s.set_node(id, pose.bubble_offset[i], .None, .Some(pose.bubble_scale[i]))
+        s.node_hidden[id] = src.bubble_hidden[i]
+        if src.bubble_hidden[i] == 0u8 {
+            s.set_node(id, src.bubble_offset[i], .None, .Some(src.bubble_scale[i]))
         }
     }
-    true
+    for i in 0u64..SOURCE_RIPPLE_COUNT {
+        let id = NODE_SOURCE_RIPPLE_BASE + i
+        s.node_hidden[id] = src.ripple_hidden[i]
+        if src.ripple_hidden[i] == 0u8 {
+            s.set_node(id, src.ripple_offset[i], .Some(src.meniscus_rot), .Some(src.ripple_scale[i]))
+        }
+    }
+
+    let can_spawn_more = s.game.spawning && s.game.spawned < s.game.total_to_spawn
+    let interval = spawn_interval(s.game.release_rate)
+    let spw = s.spawner_fluid.step(dt, s.console.rate, s.console.paused, spawning_active, can_spawn_more, s.game.spawn_timer, interval)
+    s.set_node(NODE_SPAWNER_BLOOD, spawn_off, .None, .Some(vec3(1.0, spw.blood_scale_y, 1.0)))
+    s.set_node(NODE_SPAWNER_MENISCUS, spawn_off.plus(spw.meniscus_offset), .Some(spw.meniscus_rot), .None)
+    s.node_hidden[NODE_SPAWNER_DROP] = spw.drop_hidden
+    if spw.drop_hidden == 0u8 {
+        s.set_node(NODE_SPAWNER_DROP, spawn_off, .None, .Some(spw.drop_scale))
+    }
+    for i in 0u64..SPAWNER_BUBBLE_COUNT {
+        let id = NODE_SPAWNER_BUBBLE_BASE + i
+        s.node_hidden[id] = spw.bubble_hidden[i]
+        if spw.bubble_hidden[i] == 0u8 {
+            s.set_node(id, spawn_off.plus(spw.bubble_offset[i]), .None, .Some(spw.bubble_scale[i]))
+        }
+    }
+
+    let exv = s.exit_vial.step(dt, s.console.paused, s.game.saved, s.game.total_to_spawn)
+    let dyn_shadow = std.f32.abs(exv.fill_scale_y - s.last_vial_fill) > 0.002
+    if dyn_shadow { s.last_vial_fill = exv.fill_scale_y }
+    s.set_node(NODE_EXIT_VIAL_FILL, exit_off, .None, .Some(vec3(1.0, exv.fill_scale_y, 1.0)))
+    s.set_node(NODE_EXIT_VIAL_MENISCUS, exit_off.plus(exv.meniscus_offset), .Some(exv.meniscus_rot), .None)
+    for i in 0u64..EXIT_RIPPLE_COUNT {
+        let id = NODE_EXIT_VIAL_RIPPLE_BASE + i
+        s.node_hidden[id] = exv.ripple_hidden[i]
+        if exv.ripple_hidden[i] == 0u8 {
+            s.set_node(id, exit_off.plus(exv.ripple_offset[i]), .Some(exv.meniscus_rot), .Some(exv.ripple_scale[i]))
+        }
+    }
+    for i in 0u64..EXIT_BUBBLE_COUNT {
+        let id = NODE_EXIT_VIAL_BUBBLE_BASE + i
+        s.node_hidden[id] = exv.bubble_hidden[i]
+        if exv.bubble_hidden[i] == 0u8 {
+            s.set_node(id, exit_off.plus(exv.bubble_offset[i]), .None, .Some(exv.bubble_scale[i]))
+        }
+    }
+    (dyn_shadow, true)
 }
 
 priv fn Scene.apply_traps(mut s: Scene) -> (bool, bool, bool) {
@@ -970,7 +1016,7 @@ pub fn Scene.step(mut s: Scene, raw_dt: f32, aspect: f32) -> u32 {
 }
 
 pub fn Scene.write_frame_uniforms(s: Scene, mut out: [f32]) -> u32 {
-    if out.len < 76 { return 0 }
+    if out.len < 80 { return 0 }
     for i in 0u64..16u64 { out[i] = s.camera_out.view_proj.m[i] }
     for i in 0u64..16u64 { out[16 + i] = s.camera_out.lamp_view.m[i] }
     out[32] = s.camera_out.position.x
@@ -995,7 +1041,11 @@ pub fn Scene.write_frame_uniforms(s: Scene, mut out: [f32]) -> u32 {
     out[73] = s.cabinet.label_rect[1]
     out[74] = s.cabinet.label_rect[2]
     out[75] = s.cabinet.label_rect[3]
-    76
+    out[76] = s.source_vial.clock
+    out[77] = s.source_vial.energy
+    out[78] = s.spawner_fluid.energy
+    out[79] = s.exit_vial.energy
+    80
 }
 
 pub fn Scene.write_node_models(s: Scene, mut models: [f32], mut hidden: [u8], mut bulb_emissive: [f32]) {
