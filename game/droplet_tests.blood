@@ -1453,3 +1453,115 @@ test "floater inflates bubble smoothly, build_end animates, fused blocker glows,
         }
     }
 }
+
+test "walkers cross narrow gaps before builder ladders in both directions and still fall in wide chasms" {
+    let floor_cy: i32 = 40
+    let y0 = cell_top_milli_y(floor_cy)
+    let r_edge = milli_to_cell_x(0)
+    let r_edge_right = ORIGIN_X_MILLI + (r_edge + 1) * CELL_MILLI
+    let r_offsets: [i32; 5] = [-210, -160, -110, -60, -10]
+    for k in 0u64..5u64 {
+        let t = flat_terrain(10)
+        for cy in 11i32..=floor_cy {
+            for cx in 0i32..=r_edge { let _ = t.set_cell(cx, cy, Cell.Plaster, false) }
+        }
+        let bx = r_edge_right + r_offsets[k]
+        let builder = Droplet { action: Action.Build { x: bx, y: y0, laid: 0 }, heading: Heading.Right, step: 0, climber: false, floater: false, nuked: false, fuse: 0 }
+        for _ in 0..(BUILD_STEPS_PER_CYCLE * 3) { let _ = step_drop(mut builder, mut t) }
+        assert builder.action is Action.Build { y, .. } && y == y0 + BUILD_STEP_Y * 3
+
+        let up = walker_at(r_edge_right - 900, y0, Heading.Right)
+        let fell = false
+        for _ in 0..240 {
+            let _ = step_drop(mut up, mut t)
+            if up.action is Action.Fall { .. } { fell = true }
+            if up.action is Action.Walk { x, .. } && x > bx + BUILD_STEP_X * 2 { break }
+        }
+        assert !fell
+        assert up.action is Action.Walk { x, y } && x > bx + BUILD_STEP_X * 2 && y >= y0 + BUILD_STEP_Y * 2
+
+        let down = walker_at(bx + BUILD_STEP_X, y0 + BUILD_STEP_Y, Heading.Left)
+        for _ in 0..180 { let _ = step_drop(mut down, mut t) }
+        assert down.action is Action.Walk { x, y } && x < r_edge_right - 400 && y == y0
+    }
+
+    let l_edge = milli_to_cell_x(0)
+    let l_edge_left = ORIGIN_X_MILLI + l_edge * CELL_MILLI
+    let l_offsets: [i32; 5] = [210, 160, 110, 60, 10]
+    for k in 0u64..5u64 {
+        let t = flat_terrain(10)
+        for cy in 11i32..=floor_cy {
+            for cx in l_edge..TERRAIN_W.to_i32() { let _ = t.set_cell(cx, cy, Cell.Plaster, false) }
+        }
+        let bx = l_edge_left + l_offsets[k]
+        let builder = Droplet { action: Action.Build { x: bx, y: y0, laid: 0 }, heading: Heading.Left, step: 0, climber: false, floater: false, nuked: false, fuse: 0 }
+        for _ in 0..(BUILD_STEPS_PER_CYCLE * 3) { let _ = step_drop(mut builder, mut t) }
+        assert builder.action is Action.Build { y, .. } && y == y0 + BUILD_STEP_Y * 3
+
+        let up = walker_at(l_edge_left + 900, y0, Heading.Left)
+        let fell = false
+        for _ in 0..240 {
+            let _ = step_drop(mut up, mut t)
+            if up.action is Action.Fall { .. } { fell = true }
+            if up.action is Action.Walk { x, .. } && x < bx - BUILD_STEP_X * 2 { break }
+        }
+        assert !fell
+        assert up.action is Action.Walk { x, y } && x < bx - BUILD_STEP_X * 2 && y >= y0 + BUILD_STEP_Y * 2
+
+        let down = walker_at(bx - BUILD_STEP_X, y0 + BUILD_STEP_Y, Heading.Right)
+        for _ in 0..180 { let _ = step_drop(mut down, mut t) }
+        assert down.action is Action.Walk { x, y } && x > l_edge_left + 400 && y == y0
+    }
+
+    let t_gap = flat_terrain(10)
+    for cy in 11i32..=floor_cy {
+        for cx in 0i32..=r_edge { let _ = t_gap.set_cell(cx, cy, Cell.Plaster, false) }
+    }
+    for cy in (floor_cy + 1)..=(floor_cy + 4) {
+        for cx in (r_edge + 2)..(r_edge + 10) { let _ = t_gap.set_cell(cx, cy, Cell.Brick, false) }
+    }
+    let gap_x = cell_center_milli_x(r_edge + 1)
+    assert body_hits_floor(t_gap, gap_x, floor_cy)
+    assert !body_hits_floor(t_gap, gap_x, floor_cy - 1)
+    assert !body_hits_floor(t_gap, gap_x, floor_cy + 1)
+
+    let drop = Droplet { action: Action.Fall { x: gap_x, y: y0 + 25, fallen: 0 }, heading: Heading.Right, step: 0, climber: false, floater: false, nuked: false, fuse: 0 }
+    let _ = step_drop(mut drop, mut t_gap)
+    assert drop.action is Action.Walk { y, .. } && y == y0
+
+    let t_wide = flat_terrain(10)
+    for cy in 11i32..=floor_cy {
+        for cx in 0i32..=r_edge { let _ = t_wide.set_cell(cx, cy, Cell.Plaster, false) }
+    }
+    for cy in (floor_cy + 1)..=(floor_cy + 4) {
+        for cx in (r_edge + 7)..(r_edge + 15) { let _ = t_wide.set_cell(cx, cy, Cell.Brick, false) }
+    }
+    let w_wide = walker_at(r_edge_right - 200, y0, Heading.Right)
+    let fell_wide = false
+    for _ in 0..80 {
+        let _ = step_drop(mut w_wide, mut t_wide)
+        if w_wide.action is Action.Fall { .. } { fell_wide = true }
+    }
+    assert fell_wide
+
+    let t_chain = flat_terrain(10)
+    for cy in 11i32..=floor_cy {
+        for cx in 0i32..=r_edge { let _ = t_chain.set_cell(cx, cy, Cell.Plaster, false) }
+    }
+    let b1 = Droplet { action: Action.Build { x: r_edge_right - 160, y: y0, laid: 0 }, heading: Heading.Right, step: 0, climber: false, floater: false, nuked: false, fuse: 0 }
+    for _ in 0..(BUILD_STEPS_PER_CYCLE * 2) { let _ = step_drop(mut b1, mut t_chain) }
+    assert b1.action is Action.Build { .. }
+    let b2_x = r_edge_right - 160 + BUILD_STEP_X * 2 + 180
+    let b2_y = y0 + BUILD_STEP_Y * 2
+    let b2 = Droplet { action: Action.Build { x: b2_x, y: b2_y, laid: 0 }, heading: Heading.Right, step: 0, climber: false, floater: false, nuked: false, fuse: 0 }
+    for _ in 0..(BUILD_STEPS_PER_CYCLE * 2) { let _ = step_drop(mut b2, mut t_chain) }
+    let chained = walker_at(r_edge_right - 800, y0, Heading.Right)
+    let chain_fell = false
+    for _ in 0..260 {
+        let _ = step_drop(mut chained, mut t_chain)
+        if chained.action is Action.Fall { .. } { chain_fell = true }
+        if chained.action is Action.Walk { x, .. } && x > b2_x + BUILD_STEP_X { break }
+    }
+    assert !chain_fell
+    assert chained.action is Action.Walk { x, y } && x > b2_x + BUILD_STEP_X && y >= b2_y + BUILD_STEP_Y
+}
