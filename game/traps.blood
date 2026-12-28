@@ -5,22 +5,26 @@ pub const TRAP_PINS_SLOTS: u64 = 4
 pub const TRAP_BURNER_SLOTS: u64 = 4
 pub const TRAP_PRESS_SLOTS: u64 = 3
 
-priv const PINS_HALF_X_MILLI: i32 = 960
+pub const PINS_HALF_X_MILLI: i32 = 1050
 priv const PINS_MIN_Y_MILLI: i32 = -120
-priv const PINS_MAX_Y_MILLI: i32 = 420
+pub const PINS_HEIGHT_MILLI: i32 = 560
 
-priv const BURNER_HALF_X_MILLI: i32 = 1040
+pub const BURNER_HALF_X_MILLI: i32 = 1150
 priv const BURNER_MIN_Y_MILLI: i32 = -120
-priv const BURNER_MAX_Y_MILLI: i32 = 320
+pub const BURNER_HEIGHT_MILLI: i32 = 340
 
+pub const PRESS_FRAME_HALF_X_MILLI: i32 = 740
+pub const PRESS_FRAME_HEIGHT_MILLI: i32 = 2050
+pub const PRESS_HAMMER_HALF_X_MILLI: i32 = 460
+pub const PRESS_HAMMER_REST_Y_MILLI: i32 = 1140
+pub const PRESS_SOLID_STOP_MILLI: i32 = PRESS_HAMMER_HALF_X_MILLI + BODY_RADIUS_MILLI
 priv const PRESS_TRIGGER_X_MILLI: i32 = 360
-priv const PRESS_CRUSH_X_MILLI: i32 = 440
 priv const PRESS_MIN_Y_MILLI: i32 = -80
-priv const PRESS_MAX_Y_MILLI: i32 = 920
 pub const PRESS_IMPACT_TICK: i32 = 7
 pub const PRESS_HOLD_END_TICK: i32 = 26
 pub const PRESS_RESET_TICK: i32 = 96
 pub const PRESS_STROKE_Y: f32 = 1.08
+pub const BOMB_HEIGHT_MILLI: i32 = 1200
 
 @repr(C, u8)
 @derive(Copy, Eq)
@@ -75,6 +79,10 @@ pub fn TrapState.hammer_offset_y(tr: TrapState) -> f32 {
     -PRESS_STROKE_Y * (1.0 - lift)
 }
 
+pub fn TrapState.hammer_bottom_milli(tr: TrapState) -> i32 {
+    tr.y + PRESS_HAMMER_REST_Y_MILLI + (tr.hammer_offset_y() * 1000.0).to_i32()
+}
+
 pub fn burner_pulse_strength(tick: u32, slot: u64) -> f32 {
     let phase = tick.to_f32() * 0.065 + slot.to_f32() * 1.7
     1.55 + 0.35 * std.f32.sin(phase) + 0.14 * std.f32.cos(phase * 2.3)
@@ -91,8 +99,23 @@ priv fn droplet_trap_foot(d: Droplet) -> Option<[i32; 2]> {
         Action.Mine { x, y, .. } => .Some([x, y])
         Action.Build { x, y, .. } => .Some([x, y])
         Action.Block { x, y } => .Some([x, y])
+        Action.Bomb { x, y } => .Some([x, y])
         _ => .None
     }
+}
+
+pub fn droplet_trap_height(d: Droplet) -> i32 {
+    match d.action {
+        Action.Build { .. } => BUILD_HEADROOM_MILLI
+        Action.Bomb { .. } => BOMB_HEIGHT_MILLI
+        Action.Float { .. } => BUBBLE_CENTER_Y_MILLI + BUBBLE_RADIUS_MILLI
+        _ => BODY_HEIGHT_MILLI
+    }
+}
+
+pub fn press_overlaps_y(tr: TrapState, py: i32, height: i32) -> bool {
+    let shoe_y = tr.hammer_bottom_milli()
+    py >= tr.y + PRESS_MIN_Y_MILLI && py < tr.y + PRESS_FRAME_HEIGHT_MILLI && py + height > shoe_y
 }
 
 priv fn in_box(px: i32, py: i32, tx: i32, ty: i32, half_x: i32, min_y: i32, max_y: i32) -> bool {
@@ -108,7 +131,7 @@ pub fn step_traps(mut traps: [TrapState; 8], trap_count: u32, mut droplets: [Dro
         if tr.kind == TrapKind.Pins {
             for di in 0u64..MOST_DROPLETS {
                 let .Some(pos) = droplet_trap_foot(droplets[di]) else { continue }
-                if in_box(pos[0], pos[1], tr.x, tr.y, PINS_HALF_X_MILLI, PINS_MIN_Y_MILLI, PINS_MAX_Y_MILLI) {
+                if in_box(pos[0], pos[1], tr.x, tr.y, PINS_HALF_X_MILLI, PINS_MIN_Y_MILLI, PINS_HEIGHT_MILLI) {
                     droplets[di].action = Action.Splat { x: pos[0], y: tr.y + 80 }
                     droplets[di].step = 0
                 }
@@ -116,7 +139,7 @@ pub fn step_traps(mut traps: [TrapState; 8], trap_count: u32, mut droplets: [Dro
         } else if tr.kind == TrapKind.Burner {
             for di in 0u64..MOST_DROPLETS {
                 let .Some(pos) = droplet_trap_foot(droplets[di]) else { continue }
-                if in_box(pos[0], pos[1], tr.x, tr.y, BURNER_HALF_X_MILLI, BURNER_MIN_Y_MILLI, BURNER_MAX_Y_MILLI) {
+                if in_box(pos[0], pos[1], tr.x, tr.y, BURNER_HALF_X_MILLI, BURNER_MIN_Y_MILLI, BURNER_HEIGHT_MILLI) {
                     droplets[di].action = Action.Splat { x: pos[0], y: tr.y + 120 }
                     droplets[di].step = 0
                 }
@@ -124,8 +147,12 @@ pub fn step_traps(mut traps: [TrapState; 8], trap_count: u32, mut droplets: [Dro
         } else if tr.kind == TrapKind.Press {
             if tr.timer == 0 {
                 let triggered = for di in 0u64..MOST_DROPLETS {
-                    let .Some(pos) = droplet_trap_foot(droplets[di]) else { continue }
-                    if in_box(pos[0], pos[1], tr.x, tr.y, PRESS_TRIGGER_X_MILLI, PRESS_MIN_Y_MILLI, PRESS_MAX_Y_MILLI) {
+                    let d = droplets[di]
+                    let .Some(pos) = droplet_trap_foot(d) else { continue }
+                    let dx = if pos[0] >= tr.x { pos[0] - tr.x } else { tr.x - pos[0] }
+                    let under = dx <= PRESS_TRIGGER_X_MILLI && pos[1] >= tr.y + PRESS_MIN_Y_MILLI && pos[1] < tr.y + PRESS_HAMMER_REST_Y_MILLI
+                    let hit_rest = dx <= PRESS_HAMMER_HALF_X_MILLI && press_overlaps_y(tr, pos[1], droplet_trap_height(d))
+                    if under || hit_rest {
                         break true
                     }
                 } else { false }
@@ -134,16 +161,24 @@ pub fn step_traps(mut traps: [TrapState; 8], trap_count: u32, mut droplets: [Dro
                 }
             } else {
                 let next_timer = tr.timer + 1
-                if next_timer == PRESS_IMPACT_TICK {
+                let next_state = TrapState {
+                    kind: tr.kind
+                    x: tr.x
+                    y: tr.y
+                    timer: if next_timer >= PRESS_RESET_TICK { 0 } else { next_timer }
+                }
+                if next_state.timer > 0 {
                     for di in 0u64..MOST_DROPLETS {
-                        let .Some(pos) = droplet_trap_foot(droplets[di]) else { continue }
-                        if in_box(pos[0], pos[1], tr.x, tr.y, PRESS_CRUSH_X_MILLI, PRESS_MIN_Y_MILLI, PRESS_MAX_Y_MILLI) {
+                        let d = droplets[di]
+                        let .Some(pos) = droplet_trap_foot(d) else { continue }
+                        let dx = if pos[0] >= tr.x { pos[0] - tr.x } else { tr.x - pos[0] }
+                        if dx <= PRESS_HAMMER_HALF_X_MILLI && press_overlaps_y(next_state, pos[1], droplet_trap_height(d)) {
                             droplets[di].action = Action.Splat { x: pos[0], y: tr.y + 40 }
                             droplets[di].step = 0
                         }
                     }
                 }
-                traps[ti].timer = if next_timer >= PRESS_RESET_TICK { 0 } else { next_timer }
+                traps[ti].timer = next_state.timer
             }
         }
     }

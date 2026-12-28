@@ -341,6 +341,77 @@ priv fn apply_blocker_air(mut game: Game, i: u64, x: i32, y: i32, fallen: i32, i
     }
 }
 
+priv fn apply_press_ground(mut game: Game, i: u64, x: i32, y: i32, reset_step: bool) -> bool {
+    let n = std.num.min(game.trap_count.to_u64(), MAX_TRAPS)
+    let h = droplet_trap_height(game.droplets[i])
+    for ti in 0u64..n {
+        let tr = game.traps[ti]
+        if tr.kind != TrapKind.Press { continue }
+        if !press_overlaps_y(tr, y, h) { continue }
+        let dx = x - tr.x
+        let adx = if dx >= 0 { dx } else { -dx }
+        if adx < PRESS_SOLID_STOP_MILLI {
+            let away = if dx < 0 { -1 } else if dx > 0 { 1 } else { -game.droplets[i].heading.sign() }
+            let push = std.num.min(PRESS_SOLID_STOP_MILLI - adx, 120)
+            let safe_x = safe_horizontal_push(game.terrain, x, y, x + away * push, true)
+            game.droplets[i].heading = if away > 0 { Heading.Right } else { Heading.Left }
+            game.droplets[i].action = Action.Walk { x: safe_x, y }
+            if reset_step { game.droplets[i].step = 0 }
+            return true
+        }
+    }
+    false
+}
+
+priv fn apply_press_build(mut game: Game, i: u64, x: i32, y: i32) -> bool {
+    let n = std.num.min(game.trap_count.to_u64(), MAX_TRAPS)
+    let sign = game.droplets[i].heading.sign()
+    let next_x = x + sign * BUILD_STEP_X
+    let next_y = y + BUILD_STEP_Y
+    let brick_far = x + sign * (BUILD_RISER_X_MILLI + 400)
+    for ti in 0u64..n {
+        let tr = game.traps[ti]
+        if tr.kind != TrapKind.Press { continue }
+        let dx_cur = if x >= tr.x { x - tr.x } else { tr.x - x }
+        let dx_next = if next_x >= tr.x { next_x - tr.x } else { tr.x - next_x }
+        let dx_brick = if brick_far >= tr.x { brick_far - tr.x } else { tr.x - brick_far }
+        let hit_cur = dx_cur < PRESS_SOLID_STOP_MILLI && press_overlaps_y(tr, y, BUILD_HEADROOM_MILLI)
+        let hit_next = dx_next < PRESS_SOLID_STOP_MILLI && press_overlaps_y(tr, next_y, BUILD_HEADROOM_MILLI)
+        let hit_brick = dx_brick < PRESS_HAMMER_HALF_X_MILLI && press_overlaps_y(tr, y + BUILD_STEP_Y, BODY_HEIGHT_MILLI)
+        if hit_cur || hit_next || hit_brick {
+            game.droplets[i].action = Action.Walk { x, y }
+            game.droplets[i].step = 0
+            return true
+        }
+    }
+    false
+}
+
+priv fn apply_press_air(mut game: Game, i: u64, x: i32, y: i32, fallen: i32, is_float: bool) {
+    let n = std.num.min(game.trap_count.to_u64(), MAX_TRAPS)
+    let h = droplet_trap_height(game.droplets[i])
+    let step_lim = if is_float { FLOAT_PUSH_MILLI } else { FALL_PUSH_MILLI }
+    for ti in 0u64..n {
+        let tr = game.traps[ti]
+        if tr.kind != TrapKind.Press { continue }
+        if !press_overlaps_y(tr, y, h) { continue }
+        let dx = x - tr.x
+        let adx = if dx >= 0 { dx } else { -dx }
+        if adx > PRESS_HAMMER_HALF_X_MILLI && adx < PRESS_SOLID_STOP_MILLI {
+            let push_dir = if dx < 0 { -1 } else { 1 }
+            let delta = std.num.min(PRESS_SOLID_STOP_MILLI - adx, step_lim)
+            let safe_x = safe_horizontal_push(game.terrain, x, y, x + push_dir * delta, false)
+            game.droplets[i].heading = if push_dir > 0 { Heading.Right } else { Heading.Left }
+            game.droplets[i].action = if is_float {
+                Action.Float { x: safe_x, y }
+            } else {
+                Action.Fall { x: safe_x, y, fallen }
+            }
+            return
+        }
+    }
+}
+
 pub fn Game.advance(mut game: Game) -> u32 {
     if game.outcome != Outcome.Playing {
         return game.terrain.dirty_count()
@@ -365,7 +436,7 @@ pub fn Game.advance(mut game: Game) -> u32 {
     for i in 0..MOST_DROPLETS {
         if !game.droplets[i].is_active() { continue }
         if game.droplets[i].action is Action.Build { x, y, .. } {
-            if !apply_blocker_ground(mut game, i, x, y, true) {
+            if !apply_blocker_ground(mut game, i, x, y, true) && !apply_press_build(mut game, i, x, y) {
                 let next_step = (game.droplets[i].step + 1) % BUILD_STEPS_PER_CYCLE
                 if next_step == 1 || next_step == BUILD_LAY_STEP {
                     if !apply_blocker_build_ahead(mut game, i, x, y) {
@@ -385,9 +456,13 @@ pub fn Game.advance(mut game: Game) -> u32 {
                 }
             }
         } else if game.droplets[i].action is Action.Bash { x, y, .. } {
-            let _ = apply_blocker_ground(mut game, i, x, y, true)
+            if !apply_blocker_ground(mut game, i, x, y, true) {
+                let _ = apply_press_ground(mut game, i, x, y, true)
+            }
         } else if game.droplets[i].action is Action.Mine { x, y, .. } {
-            let _ = apply_blocker_ground(mut game, i, x, y, true)
+            if !apply_blocker_ground(mut game, i, x, y, true) {
+                let _ = apply_press_ground(mut game, i, x, y, true)
+            }
         }
         if game.droplets[i].action is Action.Walk { x, y } {
             let dy_exit = if y >= game.exit_y { y - game.exit_y } else { game.exit_y - y }
@@ -429,6 +504,18 @@ pub fn Game.advance(mut game: Game) -> u32 {
         }
     }
     step_traps(mut game.traps, game.trap_count, mut game.droplets)
+    for i in 0..MOST_DROPLETS {
+        if !game.droplets[i].is_active() { continue }
+        match game.droplets[i].action {
+            Action.Walk { x, y } => { let _ = apply_press_ground(mut game, i, x, y, false) }
+            Action.Build { x, y, .. } => { let _ = apply_press_build(mut game, i, x, y) }
+            Action.Bash { x, y, .. } => { let _ = apply_press_ground(mut game, i, x, y, true) }
+            Action.Mine { x, y, .. } => { let _ = apply_press_ground(mut game, i, x, y, true) }
+            Action.Fall { x, y, fallen } => apply_press_air(mut game, i, x, y, fallen, false)
+            Action.Float { x, y } => apply_press_air(mut game, i, x, y, 0, true)
+            _ => {}
+        }
+    }
     let finished = game.time_remaining == 0 || ((!game.spawning || game.spawned >= game.total_to_spawn) && game.active_count() == 0)
     if finished {
         game.outcome = if game.saved >= game.save_target { Outcome.Won } else { Outcome.Lost }

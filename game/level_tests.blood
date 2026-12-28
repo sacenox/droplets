@@ -109,8 +109,24 @@ test "all 12 levels have titles, flush trap floors, and clear exit alcoves" {
             let tx = milli_to_cell_x(tr.x)
             assert t.is_solid(tx, milli_to_cell_y(tr.y - 30))
             assert !t.is_solid(tx, milli_to_cell_y(tr.y + 150))
-            if tr.kind == TrapKind.Press {
-                assert !t.is_solid(tx, milli_to_cell_y(tr.y + 1950))
+            if tr.kind == TrapKind.Pins {
+                let x0 = milli_to_cell_x(tr.x - PINS_HALF_X_MILLI - 99)
+                let x1 = milli_to_cell_x(tr.x + PINS_HALF_X_MILLI + 99)
+                let y0 = milli_to_cell_y(tr.y)
+                let y1 = milli_to_cell_y(tr.y + PINS_HEIGHT_MILLI)
+                assert !t.has_solid_box(x0, y0, x1, y1)
+            } else if tr.kind == TrapKind.Burner {
+                let x0 = milli_to_cell_x(tr.x - BURNER_HALF_X_MILLI - 99)
+                let x1 = milli_to_cell_x(tr.x + BURNER_HALF_X_MILLI + 99)
+                let y0 = milli_to_cell_y(tr.y)
+                let y1 = milli_to_cell_y(tr.y + BURNER_HEIGHT_MILLI)
+                assert !t.has_solid_box(x0, y0, x1, y1)
+            } else if tr.kind == TrapKind.Press {
+                let x0 = milli_to_cell_x(tr.x - PRESS_FRAME_HALF_X_MILLI)
+                let x1 = milli_to_cell_x(tr.x + PRESS_FRAME_HALF_X_MILLI - 1)
+                let y0 = milli_to_cell_y(tr.y)
+                let y1 = milli_to_cell_y(tr.y + PRESS_FRAME_HEIGHT_MILLI + 200)
+                assert !t.has_solid_box(x0, y0, x1, y1)
             }
         }
     }
@@ -144,6 +160,120 @@ test "traps kill walkers on pins and burner and crush on press cycle" {
     }
     assert traps[2].timer == 0
     assert traps[2].hammer_offset_y() == 0.0
+}
+
+test "pins and burner hitboxes align with mesh dimensions" {
+    let traps = [NO_TRAP_STATE; 8]
+    traps[0] = TrapState.from_spec(trap_spec(TrapKind.Pins, 0, 0))
+    traps[1] = TrapState.from_spec(trap_spec(TrapKind.Burner, 4000, 0))
+
+    let drops = [NOBODY; 100]
+    drops[0] = Droplet { action: Action.Walk { x: 1050, y: 0 }, heading: Heading.Right, step: 0, climber: false, floater: false, fuse: 0 }
+    drops[1] = Droplet { action: Action.Float { x: -1050, y: 560 }, heading: Heading.Right, step: 0, climber: false, floater: true, fuse: 0 }
+    drops[2] = Droplet { action: Action.Walk { x: 1060, y: 0 }, heading: Heading.Right, step: 0, climber: false, floater: false, fuse: 0 }
+    drops[3] = Droplet { action: Action.Float { x: 0, y: 570 }, heading: Heading.Right, step: 0, climber: false, floater: true, fuse: 0 }
+
+    drops[4] = Droplet { action: Action.Walk { x: 4000 + 1150, y: 0 }, heading: Heading.Right, step: 0, climber: false, floater: false, fuse: 0 }
+    drops[5] = Droplet { action: Action.Float { x: 4000 - 1150, y: 340 }, heading: Heading.Right, step: 0, climber: false, floater: true, fuse: 0 }
+    drops[6] = Droplet { action: Action.Walk { x: 4000 + 1160, y: 0 }, heading: Heading.Right, step: 0, climber: false, floater: false, fuse: 0 }
+    drops[7] = Droplet { action: Action.Float { x: 4000, y: 350 }, heading: Heading.Right, step: 0, climber: false, floater: true, fuse: 0 }
+
+    step_traps(mut traps, 2, mut drops)
+    assert drops[0].action is Action.Splat { .. }
+    assert drops[1].action is Action.Splat { .. }
+    assert !(drops[2].action is Action.Splat { .. })
+    assert !(drops[3].action is Action.Splat { .. })
+    assert drops[4].action is Action.Splat { .. }
+    assert drops[5].action is Action.Splat { .. }
+    assert !(drops[6].action is Action.Splat { .. })
+    assert !(drops[7].action is Action.Splat { .. })
+}
+
+test "press stays hazardous and solid through descent, floor hold, and low lift" {
+    provide { std.sys.Host } {
+        let traps = [NO_TRAP_STATE; 8]
+        traps[0] = TrapState { kind: TrapKind.Press, x: 0, y: 0, timer: 12 }
+        traps[1] = TrapState { kind: TrapKind.Press, x: 3000, y: 0, timer: 50 }
+        let drops = [NOBODY; 100]
+        drops[0] = Droplet { action: Action.Walk { x: 0, y: 0 }, heading: Heading.Right, step: 0, climber: false, floater: false, fuse: 0 }
+        drops[1] = Droplet { action: Action.Walk { x: 3000, y: 0 }, heading: Heading.Right, step: 0, climber: false, floater: false, fuse: 0 }
+        step_traps(mut traps, 2, mut drops)
+        assert drops[0].action is Action.Splat { .. }
+        assert drops[1].action is Action.Splat { .. }
+
+        let g = sim_game(LEVEL_MIND_THE_PRESS)?
+        g.spawning = false
+        g.total_to_spawn = 4
+        g.spawned = 4
+        g.traps[0].timer = 10
+        g.droplets[0] = Droplet { action: Action.Walk { x: g.traps[0].x - PRESS_SOLID_STOP_MILLI - 5, y: g.traps[0].y }, heading: Heading.Right, step: 0, climber: false, floater: false, fuse: 0 }
+        let _ = g.advance()
+        assert g.droplets[0].heading == Heading.Left
+        if g.droplets[0].action is Action.Walk { x, .. } {
+            assert x <= g.traps[0].x - PRESS_SOLID_STOP_MILLI
+        } else {
+            assert false
+        }
+
+        g.traps[0].timer = 55
+        g.droplets[1] = Droplet { action: Action.Walk { x: g.traps[0].x - PRESS_SOLID_STOP_MILLI - 5, y: g.traps[0].y }, heading: Heading.Right, step: 0, climber: false, floater: false, fuse: 0 }
+        let _ = g.advance()
+        assert g.droplets[1].heading == Heading.Left
+
+        let g2 = sim_game(LEVEL_MIND_THE_PRESS)?
+        g2.total_to_spawn = 6
+        g2.release_rate = 99
+        for _ in 0..2400 {
+            let _ = g2.advance()
+            if g2.outcome != Outcome.Playing { break }
+        }
+        assert g2.saved == 0
+        assert g2.lost == 6
+    }
+}
+
+test "resting press hammer blocks raised walkers, builders, and swelling bombers" {
+    provide { std.sys.Host } {
+        let g = sim_game(LEVEL_MIND_THE_PRESS)?
+        g.spawning = false
+        g.total_to_spawn = 4
+        g.spawned = 4
+        let px = g.traps[0].x
+        let py = g.traps[0].y
+        let cy0 = milli_to_cell_y(py)
+        let bx0 = milli_to_cell_x(px - 1500)
+        let bx1 = milli_to_cell_x(px - 700)
+        for cy in cy0..(cy0 + 3) {
+            for cx in bx0..=bx1 {
+                let _ = g.terrain.set_cell(cx, cy, Cell.Brick, false)
+            }
+        }
+        let raised_y = cell_top_milli_y(cy0 + 2)
+        g.droplets[0] = Droplet { action: Action.Walk { x: px - PRESS_SOLID_STOP_MILLI - 5, y: raised_y }, heading: Heading.Right, step: 0, climber: false, floater: false, fuse: 0 }
+        let _ = g.advance()
+        assert g.traps[0].timer == 0
+        assert g.droplets[0].heading == Heading.Left
+
+        let g_build = sim_game(LEVEL_MIND_THE_PRESS)?
+        g_build.spawning = false
+        g_build.total_to_spawn = 2
+        g_build.spawned = 2
+        g_build.droplets[0] = Droplet { action: Action.Build { x: g_build.traps[0].x - 900, y: g_build.traps[0].y, laid: 0 }, heading: Heading.Right, step: 0, climber: false, floater: false, fuse: 0 }
+        g_build.droplets[1] = Droplet { action: Action.Build { x: g_build.traps[1].x, y: g_build.traps[1].y, laid: 0 }, heading: Heading.Right, step: 0, climber: false, floater: false, fuse: 0 }
+        let _ = g_build.advance()
+        assert g_build.droplets[0].action is Action.Walk { .. }
+        assert g_build.droplets[1].action is Action.Walk { .. }
+
+        let g_bomb = sim_game(LEVEL_MIND_THE_PRESS)?
+        g_bomb.spawning = false
+        g_bomb.total_to_spawn = 1
+        g_bomb.spawned = 1
+        g_bomb.droplets[0] = Droplet { action: Action.Bomb { x: g_bomb.traps[0].x - 420, y: g_bomb.traps[0].y }, heading: Heading.Right, step: 0, climber: false, floater: false, fuse: 0 }
+        let _ = g_bomb.advance()
+        assert g_bomb.traps[0].timer == 1
+        let _ = g_bomb.advance()
+        assert g_bomb.droplets[0].action is Action.Splat { .. }
+    }
 }
 
 test "left-facing basher stops on steel and left-facing builder stops on walls" {
@@ -365,7 +495,7 @@ test "level 12 the specimen combines bridges, miner under press, and all traps" 
             if !br1 { br1 = assign_walker_in_band(mut g, 5, -4850, -4550, -1000, -700, .Some(Heading.Right)) }
             if br1 && !blocked { blocked = assign_walker_in_band(mut g, 4, -5600, -5100, -1000, -700, .Some(Heading.Right)) }
             if br1 && !mined { mined = assign_walker_in_band(mut g, 7, -1200, 150, 200, 500, .Some(Heading.Right)) }
-            if mined && !br2 { br2 = assign_walker_in_band(mut g, 5, 2050, 2400, -900, -600, .Some(Heading.Right)) }
+            if mined && !br2 { br2 = assign_walker_in_band(mut g, 5, 1800, 2030, -900, -600, .Some(Heading.Right)) }
             if br2 && !freed && g.saved >= 1 { freed = assign_blocker_bomb(mut g) }
             if g.outcome != Outcome.Playing { break }
         }
