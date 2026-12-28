@@ -1,0 +1,407 @@
+namespace droplets
+
+priv fn sim_game(level: u32) -> Game needs { std.sys.Fs } fails { ModelError, std.json.Bad, std.sys.IoError } {
+    let model = std.sys.Fs.read("../web/models/droplet.glb")?
+    let rig = Rig.read(model)?
+    let g = Game {
+        rig
+        terrain: Terrain {
+            cells: [0u8; 45360]
+            dirty: [0u8; 189]
+            events: [NO_EVENT; 32]
+            event_count: 0
+            level: 0
+            tick: 0
+            solid_initial: 0
+            solid_now: 0
+        }
+        droplets: [NOBODY; 100]
+        traps: [NO_TRAP_STATE; 8]
+        trap_count: 0
+        level: 0
+        tick: 0
+        spawn_x: 0
+        spawn_y: 0
+        exit_x: 0
+        exit_y: 0
+        total_to_spawn: 0
+        save_target: 0
+        spawned: 0
+        saved: 0
+        lost: 0
+        spawn_timer: 0
+        release_rate: 50
+        min_rate: 50
+        time_remaining: 0
+        skills: [0u32; 8]
+        spawning: false
+        outcome: Outcome.Playing
+    }
+    g.reset(level)
+    g
+}
+
+priv fn assign_walker_in_band(
+    mut g: Game, slot: u32,
+    min_x: i32, max_x: i32, min_y: i32, max_y: i32,
+    want_heading: Option<Heading>,
+) -> bool {
+    for i in 0u64..MOST_DROPLETS {
+        let d = g.droplets[i]
+        if d.action is Action.Walk { x, y } {
+            if x < min_x || x > max_x || y < min_y || y > max_y { continue }
+            if want_heading is .Some(h) && d.heading != h { continue }
+            let c = d.center_milli()
+            if g.assign_skill(slot, c[0].to_f32() / 1000.0, c[1].to_f32() / 1000.0) == 1 {
+                return true
+            }
+        }
+    }
+    false
+}
+
+priv fn assign_blocker_bomb(mut g: Game) -> bool {
+    for i in 0u64..MOST_DROPLETS {
+        let d = g.droplets[i]
+        if d.action is Action.Block { .. } && d.fuse == 0 {
+            let c = d.center_milli()
+            if g.assign_skill(3, c[0].to_f32() / 1000.0, c[1].to_f32() / 1000.0) == 1 {
+                return true
+            }
+        }
+    }
+    false
+}
+
+test "all 12 levels have titles, flush trap floors, and clear exit alcoves" {
+    for lvl in 0u32..LEVEL_COUNT {
+        let title = level_title(lvl)
+        assert title.len() > 0 && title.len() <= 16
+        let spec = level_spec(lvl)
+        assert spec.id == lvl
+        assert spec.total_to_spawn >= spec.save_target
+        let t = Terrain {
+            cells: [0u8; 45360], dirty: [0u8; 189], events: [NO_EVENT; 32], event_count: 0
+            level: 0, tick: 0, solid_initial: 0, solid_now: 0
+        }
+        t.init(lvl)
+        assert t.solid_initial > 5000
+
+        let ex = milli_to_cell_x(spec.exit_x)
+        assert t.is_solid(ex, milli_to_cell_y(spec.exit_y - 30))
+        assert !t.is_solid(ex, milli_to_cell_y(spec.exit_y + 180))
+        assert !t.is_solid(ex, milli_to_cell_y(spec.exit_y + 2000))
+
+        for ti in 0u64..spec.trap_count.to_u64() {
+            let tr = spec.traps[ti]
+            let tx = milli_to_cell_x(tr.x)
+            assert t.is_solid(tx, milli_to_cell_y(tr.y - 30))
+            assert !t.is_solid(tx, milli_to_cell_y(tr.y + 150))
+            if tr.kind == TrapKind.Press {
+                assert !t.is_solid(tx, milli_to_cell_y(tr.y + 1950))
+            }
+        }
+    }
+}
+
+test "traps kill walkers on pins and burner and crush on press cycle" {
+    let traps = [NO_TRAP_STATE; 8]
+    traps[0] = TrapState.from_spec(trap_spec(TrapKind.Pins, 0, 0))
+    traps[1] = TrapState.from_spec(trap_spec(TrapKind.Burner, 3000, 0))
+    traps[2] = TrapState.from_spec(trap_spec(TrapKind.Press, 6000, 0))
+
+    let drops = [NOBODY; 100]
+    drops[0] = Droplet { action: Action.Float { x: 100, y: 120 }, heading: Heading.Right, step: 0, climber: false, floater: true, fuse: 0 }
+    drops[1] = Droplet { action: Action.Walk { x: 3100, y: 0 }, heading: Heading.Right, step: 0, climber: false, floater: false, fuse: 0 }
+    drops[2] = Droplet { action: Action.Walk { x: 6000, y: 0 }, heading: Heading.Right, step: 0, climber: false, floater: false, fuse: 0 }
+
+    step_traps(mut traps, 3, mut drops)
+    assert drops[0].action is Action.Splat { .. }
+    assert drops[1].action is Action.Splat { .. }
+    assert traps[2].timer == 1
+    assert !(drops[2].action is Action.Splat { .. })
+
+    for _ in 0..(PRESS_IMPACT_TICK - 1) {
+        step_traps(mut traps, 3, mut drops)
+    }
+    assert drops[2].action is Action.Splat { .. }
+    assert traps[2].hammer_offset_y() <= -1.07
+
+    for _ in 0..PRESS_RESET_TICK {
+        step_traps(mut traps, 3, mut drops)
+    }
+    assert traps[2].timer == 0
+    assert traps[2].hammer_offset_y() == 0.0
+}
+
+test "left-facing basher stops on steel and left-facing builder stops on walls" {
+    let t = Terrain {
+        cells: [0u8; 45360], dirty: [0u8; 189], events: [NO_EVENT; 32], event_count: 0
+        level: 0, tick: 0, solid_initial: 0, solid_now: 0
+    }
+    for cy in 0i32..=20 {
+        for cx in 0i32..TERRAIN_W.to_i32() { let _ = t.set_cell(cx, cy, Cell.Plaster, false) }
+    }
+    let wall_cx = milli_to_cell_x(-600)
+    for cy in 21i32..=45 {
+        for cx in (wall_cx - 8)..=wall_cx { let _ = t.set_cell(cx, cy, Cell.Steel, false) }
+    }
+    let y0 = cell_top_milli_y(20)
+    let basher = Droplet { action: Action.Bash { x: -400, y: y0, wait: 0, dry: 0 }, heading: Heading.Left, step: 0, climber: false, floater: false, fuse: 0 }
+    let _ = basher.step_terrain(mut t)
+    assert basher.action is Action.Walk { .. }
+    assert basher.heading == Heading.Right
+
+    let builder = Droplet { action: Action.Build { x: -300, y: y0, laid: 0 }, heading: Heading.Left, step: 0, climber: false, floater: false, fuse: 0 }
+    for _ in 0..BUILD_STEPS_PER_CYCLE { let _ = builder.step_terrain(mut t) }
+    assert builder.action is Action.Walk { .. }
+    assert builder.heading == Heading.Right
+}
+
+test "level 3 tailor made solves with blocker and bomber" {
+    provide { std.sys.Host } {
+        let g = sim_game(LEVEL_TAILOR_MADE)?
+        let blocked = false
+        let bombed = false
+        let freed = false
+        for _ in 0..4800 {
+            let _ = g.advance()
+            if !blocked { blocked = assign_walker_in_band(mut g, 4, 700, 1300, 500, 800, .Some(Heading.Right)) }
+            if !bombed { bombed = assign_walker_in_band(mut g, 3, -900, -400, 500, 800, .None) }
+            if blocked && bombed && !freed && g.saved >= g.save_target {
+                freed = assign_blocker_bomb(mut g)
+            }
+            if g.outcome != Outcome.Playing { break }
+        }
+        assert g.saved >= g.save_target
+        assert g.outcome == Outcome.Won
+    }
+}
+
+test "level 4 now use miners solves with climbers and miner" {
+    provide { std.sys.Host } {
+        let g = sim_game(LEVEL_NOW_USE_MINERS)?
+        let mined = false
+        for _ in 0..5000 {
+            let _ = g.advance()
+            for i in 0u64..MOST_DROPLETS {
+                let d = g.droplets[i]
+                if !d.climber && d.action is Action.Walk { x, y } && x > -5500 && y < 900 {
+                    let c = d.center_milli()
+                    let _ = g.assign_skill(1, c[0].to_f32() / 1000.0, c[1].to_f32() / 1000.0)
+                }
+            }
+            if !mined { mined = assign_walker_in_band(mut g, 7, 150, 550, 1500, 1800, .Some(Heading.Right)) }
+            if g.outcome != Outcome.Playing { break }
+        }
+        assert g.saved >= g.save_target
+        assert g.outcome == Outcome.Won
+    }
+}
+
+test "level 5 use bashers solves through all three bulkheads" {
+    provide { std.sys.Host } {
+        let g = sim_game(LEVEL_USE_BASHERS)?
+        let b1 = false
+        let b2 = false
+        let b3 = false
+        for _ in 0..4600 {
+            let _ = g.advance()
+            if !b1 { b1 = assign_walker_in_band(mut g, 6, -3150, -2800, -1000, -700, .Some(Heading.Right)) }
+            if b1 && !b2 { b2 = assign_walker_in_band(mut g, 6, -300, 50, -1000, -700, .Some(Heading.Right)) }
+            if b2 && !b3 { b3 = assign_walker_in_band(mut g, 6, 2550, 2900, -1000, -700, .Some(Heading.Right)) }
+            if g.outcome != Outcome.Playing { break }
+        }
+        assert g.saved >= g.save_target
+        assert g.outcome == Outcome.Won
+    }
+}
+
+test "level 6 step by step solves across both pin beds" {
+    provide { std.sys.Host } {
+        let g = sim_game(LEVEL_STEP_BY_STEP)?
+        let br1 = false
+        let br2 = false
+        for _ in 0..6400 {
+            let _ = g.advance()
+            if !br1 { br1 = assign_walker_in_band(mut g, 5, -3450, -3150, -1000, -700, .Some(Heading.Right)) }
+            if br1 && !br2 { br2 = assign_walker_in_band(mut g, 5, 1150, 1400, -550, -250, .Some(Heading.Right)) }
+            if g.outcome != Outcome.Playing { break }
+        }
+        assert g.saved >= g.save_target
+        assert g.outcome == Outcome.Won
+    }
+}
+
+test "level 7 hold the line solves with blocker, digger, and steel" {
+    provide { std.sys.Host } {
+        let g = sim_game(LEVEL_HOLD_THE_LINE)?
+        let blocked = false
+        let dug = false
+        let bombed = false
+        for _ in 0..4800 {
+            let _ = g.advance()
+            if !blocked { blocked = assign_walker_in_band(mut g, 4, 700, 1300, 500, 800, .Some(Heading.Right)) }
+            if !dug { dug = assign_walker_in_band(mut g, 8, -4600, -4000, 500, 800, .None) }
+            if blocked && dug && !bombed && g.saved >= g.save_target {
+                bombed = assign_blocker_bomb(mut g)
+            }
+            if g.outcome != Outcome.Playing { break }
+        }
+        assert g.saved >= g.save_target
+        assert g.outcome == Outcome.Won
+    }
+}
+
+test "level 8 mind the press bypasses both presses over upper gallery" {
+    provide { std.sys.Host } {
+        let g = sim_game(LEVEL_MIND_THE_PRESS)?
+        let blocked = false
+        let built = false
+        let bashed = false
+        let freed = false
+        for _ in 0..6400 {
+            let _ = g.advance()
+            if !built { built = assign_walker_in_band(mut g, 5, -4750, -4450, -1000, -700, .Some(Heading.Right)) }
+            if built && !blocked { blocked = assign_walker_in_band(mut g, 4, -5500, -5000, -1000, -700, .Some(Heading.Right)) }
+            if built && !bashed { bashed = assign_walker_in_band(mut g, 6, -200, 120, 400, 750, .Some(Heading.Right)) }
+            if bashed && !freed && g.saved >= 1 { freed = assign_blocker_bomb(mut g) }
+            if g.outcome != Outcome.Playing { break }
+        }
+        assert g.saved >= g.save_target
+        assert g.outcome == Outcome.Won
+    }
+}
+
+test "level 9 iron vault climbs steel, bridges burner, and mines into vault" {
+    provide { std.sys.Host } {
+        let g = sim_game(LEVEL_IRON_VAULT)?
+        let scout = false
+        let b_pit = false
+        let mined = false
+        for _ in 0..10000 {
+            let _ = g.advance()
+            if !scout { scout = assign_walker_in_band(mut g, 1, -5500, -3500, -1000, -700, .Some(Heading.Right)) }
+            if scout && !b_pit { b_pit = assign_walker_in_band(mut g, 5, -1450, -1100, 100, 400, .Some(Heading.Right)) }
+            if b_pit && !mined { mined = assign_walker_in_band(mut g, 7, 2500, 3100, 100, 400, .Some(Heading.Right)) }
+            if mined {
+                for i in 0u64..MOST_DROPLETS {
+                    let d = g.droplets[i]
+                    if !d.climber && d.action is Action.Walk { x, y } && x < -2400 && y < 0 {
+                        let c = d.center_milli()
+                        let _ = g.assign_skill(1, c[0].to_f32() / 1000.0, c[1].to_f32() / 1000.0)
+                    }
+                }
+            }
+            if g.outcome != Outcome.Playing { break }
+        }
+        assert g.saved >= g.save_target
+        assert g.outcome == Outcome.Won
+    }
+}
+
+test "level 10 the chasm bridges burner, bashes stalactite, and bridges pins" {
+    provide { std.sys.Host } {
+        let g = sim_game(LEVEL_THE_CHASM)?
+        let br1 = false
+        let blocked = false
+        let bashed = false
+        let br2 = false
+        let freed = false
+        for _ in 0..8400 {
+            let _ = g.advance()
+            if !br1 { br1 = assign_walker_in_band(mut g, 5, -4300, -4000, -1000, -700, .Some(Heading.Right)) }
+            if br1 && !blocked { blocked = assign_walker_in_band(mut g, 4, -5500, -5000, -1000, -700, .Some(Heading.Right)) }
+            if br1 && !bashed { bashed = assign_walker_in_band(mut g, 6, -150, 200, -450, -150, .Some(Heading.Right)) }
+            if bashed && !br2 { br2 = assign_walker_in_band(mut g, 5, 1650, 2000, -450, -150, .Some(Heading.Right)) }
+            if br2 && !freed && g.saved >= 1 { freed = assign_blocker_bomb(mut g) }
+            if g.outcome != Outcome.Playing { break }
+        }
+        assert g.saved >= g.save_target
+        assert g.outcome == Outcome.Won
+    }
+}
+
+test "level 11 clockwork solves three-tier route past press and pins" {
+    provide { std.sys.Host } {
+        let g = sim_game(LEVEL_CLOCKWORK)?
+        let bashed = false
+        let dug = false
+        let bridged = false
+        for _ in 0..7600 {
+            let _ = g.advance()
+            if !bashed { bashed = assign_walker_in_band(mut g, 6, -2200, -1820, 500, 800, .Some(Heading.Right)) }
+            if bashed && !dug { dug = assign_walker_in_band(mut g, 8, -200, 450, 500, 800, .Some(Heading.Right)) }
+            if dug && !bridged { bridged = assign_walker_in_band(mut g, 5, -550, -230, -2800, -2500, .Some(Heading.Right)) }
+            if g.outcome != Outcome.Playing { break }
+        }
+        assert g.saved >= g.save_target
+        assert g.outcome == Outcome.Won
+    }
+}
+
+test "level 12 the specimen combines bridges, miner under press, and all traps" {
+    provide { std.sys.Host } {
+        let g = sim_game(LEVEL_THE_SPECIMEN)?
+        let br1 = false
+        let blocked = false
+        let mined = false
+        let br2 = false
+        let freed = false
+        for _ in 0..9600 {
+            let _ = g.advance()
+            if !br1 { br1 = assign_walker_in_band(mut g, 5, -4500, -4150, -1000, -700, .Some(Heading.Right)) }
+            if br1 && !blocked { blocked = assign_walker_in_band(mut g, 4, -5600, -5100, -1000, -700, .Some(Heading.Right)) }
+            if br1 && !mined { mined = assign_walker_in_band(mut g, 7, -1200, 150, 200, 500, .Some(Heading.Right)) }
+            if mined && !br2 { br2 = assign_walker_in_band(mut g, 5, 2050, 2400, -900, -600, .Some(Heading.Right)) }
+            if br2 && !freed && g.saved >= 1 { freed = assign_blocker_bomb(mut g) }
+            if g.outcome != Outcome.Playing { break }
+        }
+        assert g.saved >= g.save_target
+        assert g.outcome == Outcome.Won
+    }
+}
+
+test "unattended droplets fail on trap maps and cabinet labels cover all 12 maps" {
+    provide { std.sys.Host } {
+        let layout_bytes = std.sys.Fs.read("../web/models/cabinet-layout.json")?
+        let cab = CabinetState {
+            loaded: false, drawers: [EMPTY_DRAWER; 120], bays: [EMPTY_BAY; 4], row_centers_y: [0.0f32; 10]
+            vial_off: ZERO, bulb_off: ZERO, label_rect: [0.0f32; 4]
+            front_z: 0.0, wall_z: 0.0, floor_y: 0.0, slide_dist: 0.0, half_w: 0.0, half_h: 0.0
+            ladder_rest_x: 0.0, ladder_min_x: 0.0, ladder_max_x: 0.0
+            active_drawer: 1, hovered_drawer: 0, open_drawer: 0, has_hover_x: false, hover_world_x: 0.0
+            ladder_x: 0.0, ladder_target_x: 0.0, ladder_vel: 0.0, sconce_power: -1.0
+            slides: [0.0f32; 120], glows: [0.0f32; 120], completed: [0.0f32; 120]
+            drawer_light_count: 0, drawer_light_pos: [0.0f32; 12], drawer_light_col: [0.0f32; 12]
+            body_dirty: true, glass_dirty: true, bulb_dirty: true, plaster_dirty: true, vials_dirty: true
+            progress_dirty: false, initialized: false
+        }
+        cab.load_layout(layout_bytes)?
+        for idx in 0u32..LEVEL_COUNT {
+            let buf = [0u8; 64]
+            let n = drawer_label_text(cab, idx, mut buf)
+            assert n > 10
+        }
+
+        let lethal_maps: [u32; 6] = [
+            LEVEL_TAILOR_MADE
+            LEVEL_STEP_BY_STEP
+            LEVEL_HOLD_THE_LINE
+            LEVEL_MIND_THE_PRESS
+            LEVEL_THE_CHASM
+            LEVEL_THE_SPECIMEN
+        ]
+        for k in 0u64..6u64 {
+            let g = sim_game(lethal_maps[k])?
+            g.total_to_spawn = 1
+            for _ in 0..1600 {
+                let _ = g.advance()
+                if g.outcome != Outcome.Playing { break }
+            }
+            assert g.saved == 0
+            assert g.lost == 1
+            assert g.outcome == Outcome.Lost
+        }
+    }
+}

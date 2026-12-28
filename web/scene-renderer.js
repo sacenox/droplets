@@ -172,10 +172,10 @@ export function createRenderer(gl, parts, dynamicTerrain = null, dropletPass = n
       return ds !== 0 ? ds : materialIds.get(a.material) - materialIds.get(b.material);
     });
   const shadowCasters = opaque.filter(
-    p => p.name !== 'LampBulb' && p.name !== 'CabinetSconceBulb' && !p.name.startsWith('SlotBulb') && !p.name.startsWith('DrawerBulb'),
+    p => p.name !== 'LampBulb' && p.name !== 'CabinetSconceBulb' && !p.name.startsWith('SlotBulb') && !p.name.startsWith('DrawerBulb') && !p.name.startsWith('TrapBurnerCoils'),
   );
-  const staticShadowCasters = shadowCasters.filter(p => !p.name.startsWith('Loupe') && p.name !== 'CabinetLadder');
-  const dynamicShadowCasters = shadowCasters.filter(p => p.name.startsWith('Loupe') || p.name === 'CabinetLadder');
+  const staticShadowCasters = shadowCasters.filter(p => !p.name.startsWith('Loupe') && p.name !== 'CabinetLadder' && !p.name.startsWith('TrapPressHammer'));
+  const dynamicShadowCasters = shadowCasters.filter(p => p.name.startsWith('Loupe') || p.name === 'CabinetLadder' || p.name.startsWith('TrapPressHammer'));
   const loupeLenses = parts.filter(p => p.name === 'LoupeLens');
   const transparentItems = parts
     .filter(p => p.material.alphaMode === 'BLEND' && p.name !== 'LoupeLens')

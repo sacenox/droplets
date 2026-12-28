@@ -289,7 +289,7 @@ pub fn Terrain.carve_bomb_crater(mut t: Terrain, cx: i32, cy: i32) -> u32 {
 
 pub fn Terrain.stamp_brick(mut t: Terrain, cx: i32, cy: i32, dir: i32) -> u32 {
     let added: u32 = 0
-    let x0 = if dir >= 0 { cx + 2 } else { cx - 10 }
+    let x0 = if dir >= 0 { cx + 1 } else { cx - 9 }
     let x1 = x0 + 8
     for dy in 0i32..4 {
         for x in x0..x1 {
@@ -362,16 +362,262 @@ priv fn fill_only_floaters(mut t: Terrain) {
     }
 }
 
+priv fn fill_spawner_cutout(wx: f32, wy: f32, west: f32, start_floor: f32, n: f32) -> bool {
+    let flank = -4.25 + 0.28 * (wy - 3.1) + n * 0.6
+    let spawner_arm = wx < flank && wy > 2.38 + n * 0.5
+    let spawner_head = wx > west && wx < flank && wy > start_floor
+    spawner_arm || spawner_head
+}
+
+priv fn stamp_steel_rect(mut t: Terrain, x0: f32, x1: f32, y0: f32, y1: f32) {
+    let cx0 = std.num.max(milli_to_cell_x((x0 * 1000.0).to_i32()), 0)
+    let cx1 = std.num.min(milli_to_cell_x((x1 * 1000.0).to_i32()), TERRAIN_W.to_i32() - 1)
+    let cy0 = std.num.max(milli_to_cell_y((y0 * 1000.0).to_i32()), 0)
+    let cy1 = std.num.min(milli_to_cell_y((y1 * 1000.0).to_i32()), TERRAIN_H.to_i32() - 1)
+    for cy in cy0..cy1 {
+        for cx in cx0..cx1 {
+            t.cells[cell_index(cx, cy)] = Cell.Steel.to_u8()
+        }
+    }
+}
+
+priv fn fill_tailor_made(mut t: Terrain) {
+    for cy in 0..TERRAIN_H.to_i32() {
+        let wy = cell_to_world_y(cy)
+        for cx in 0..TERRAIN_W.to_i32() {
+            let wx = cell_to_world_x(cx)
+            let n = terrain_noise(wx, wy)
+            let west = -7.08 + 0.10 * (wy - 0.5) * (wy - 0.5) + n * 0.8
+            let east = 7.08 - 0.10 * (wy + 0.6) * (wy + 0.6) + n * 0.8
+            let ceil = 2.66 + 0.14 * std.f32.sin(wx * 0.45 + 0.3) + n
+            let upper_room = wx > west && wx < 1.50 && wy > 0.63 && wy < ceil
+            let burner_pit = wx >= 1.50 && wx < 3.92 && wy > 0.23 && wy < ceil - 0.12
+            let plug_arch = 0.46 * (1.0 - terrain_smoothstep(0.55, 1.45, std.f32.abs(wx + 0.65)))
+            let lower_base = -0.15 + 0.08 * std.f32.cos(wx * 0.65) + n * 0.8 + plug_arch
+            let alcove_arch = 1.25 + 0.10 * std.f32.cos((wx - 5.4) * 1.1) + n * 0.7
+            let alcove_blend = terrain_smoothstep(4.05, 4.85, wx)
+            let lower_ceil = lower_base + (alcove_arch - lower_base) * alcove_blend
+            let lower_west = -7.02 + 0.12 * (wy + 1.0) * (wy + 1.0) + n * 0.8
+            let lower_room = wx > lower_west && wx < east && wy > -1.77 && wy < lower_ceil
+            let air = fill_spawner_cutout(wx, wy, west, 0.63, n) || upper_room || burner_pit || lower_room
+            t.cells[cell_index(cx, cy)] = if air { Cell.Air.to_u8() } else { Cell.Plaster.to_u8() }
+        }
+    }
+}
+
+priv fn fill_now_use_miners(mut t: Terrain) {
+    for cy in 0..TERRAIN_H.to_i32() {
+        let wy = cell_to_world_y(cy)
+        for cx in 0..TERRAIN_W.to_i32() {
+            let wx = cell_to_world_x(cx)
+            let n = terrain_noise(wx, wy)
+            let west = -7.08 + 0.09 * (wy - 0.5) * (wy - 0.5) + n * 0.7
+            let east = 7.08 - 0.09 * (wy + 0.6) * (wy + 0.6) + n * 0.7
+            let ceil = 2.92 + 0.09 * std.f32.sin(wx * 0.48) + n * 0.6
+            let spawn_room = wx > west && wx < -2.55 && wy > 0.63 && wy < ceil
+            let upper_terrace = wx >= -2.55 && wx < 2.35 && wy > 1.63 && wy < ceil
+            let lower_room = wx > 1.75 && wx < east && wy > -1.77 && wy < 0.53
+            let air = fill_spawner_cutout(wx, wy, west, 0.63, n) || spawn_room || upper_terrace || lower_room
+            t.cells[cell_index(cx, cy)] = if air { Cell.Air.to_u8() } else { Cell.Plaster.to_u8() }
+        }
+    }
+    stamp_steel_rect(mut t, 3.10, 6.85, 0.53, 1.03)
+}
+
+priv fn fill_use_bashers(mut t: Terrain) {
+    for cy in 0..TERRAIN_H.to_i32() {
+        let wy = cell_to_world_y(cy)
+        for cx in 0..TERRAIN_W.to_i32() {
+            let wx = cell_to_world_x(cx)
+            let n = terrain_noise(wx, wy)
+            let west = -7.08 + 0.08 * (wy + 0.2) * (wy + 0.2) + n * 0.7
+            let east = 7.08 - 0.08 * (wy + 0.2) * (wy + 0.2) + n * 0.7
+            let ceil = 2.42 + 0.16 * std.f32.sin(wx * 0.55 + 0.4) + n
+            let wall1 = wx >= -2.75 + n * 0.45 && wx <= -1.65 + n * 0.45
+            let wall2 = wx >= 0.10 + n * 0.45 && wx <= 1.25 + n * 0.45
+            let wall3 = wx >= 2.95 + n * 0.45 && wx <= 4.00 + n * 0.45
+            let corridor = wx > west && wx < east && wy > -0.87 && wy < ceil && !wall1 && !wall2 && !wall3
+            let air = fill_spawner_cutout(wx, wy, west, -0.87, n) || corridor
+            t.cells[cell_index(cx, cy)] = if air { Cell.Air.to_u8() } else { Cell.Plaster.to_u8() }
+        }
+    }
+}
+
+priv fn fill_step_by_step(mut t: Terrain) {
+    for cy in 0..TERRAIN_H.to_i32() {
+        let wy = cell_to_world_y(cy)
+        for cx in 0..TERRAIN_W.to_i32() {
+            let wx = cell_to_world_x(cx)
+            let n = terrain_noise(wx, wy)
+            let west = -7.08 + 0.08 * (wy + 0.3) * (wy + 0.3) + n * 0.7
+            let east = 7.08 - 0.08 * (wy + 0.3) * (wy + 0.3) + n * 0.7
+            let ceil = 2.75 + 0.14 * std.f32.sin(wx * 0.42 + 0.2) + n * 0.8
+            let west_terrace = wx > west && wx < -3.10 && wy > -0.87 && wy < ceil
+            let pit1 = wx >= -3.10 && wx <= -0.80 && wy > -2.77 && wy < ceil
+            let mid_island = wx > -0.80 && wx < 1.45 && wy > -0.42 && wy < ceil
+            let pit2 = wx >= 1.45 && wx <= 3.75 && wy > -2.77 && wy < ceil
+            let east_terrace = wx > 3.75 && wx < east && wy > -0.42 && wy < ceil
+            let air = fill_spawner_cutout(wx, wy, west, -0.87, n) || west_terrace || pit1 || mid_island || pit2 || east_terrace
+            t.cells[cell_index(cx, cy)] = if air { Cell.Air.to_u8() } else { Cell.Plaster.to_u8() }
+        }
+    }
+}
+
+priv fn fill_hold_the_line(mut t: Terrain) {
+    for cy in 0..TERRAIN_H.to_i32() {
+        let wy = cell_to_world_y(cy)
+        for cx in 0..TERRAIN_W.to_i32() {
+            let wx = cell_to_world_x(cx)
+            let n = terrain_noise(wx, wy)
+            let west = -7.08 + 0.10 * (wy - 0.5) * (wy - 0.5) + n * 0.8
+            let east = 7.08 - 0.10 * (wy + 0.6) * (wy + 0.6) + n * 0.8
+            let ceil = 2.66 + 0.14 * std.f32.sin(wx * 0.48 + 0.4) + n
+            let upper_room = wx > west && wx < 1.50 && wy > 0.63 && wy < ceil
+            let burner_pit = wx >= 1.50 && wx < 3.92 && wy > 0.23 && wy < ceil - 0.12
+            let alcove_arch = 1.22 + 0.10 * std.f32.cos((wx - 5.65) * 1.1) + n * 0.7
+            let lower_ceil = -0.15 + (alcove_arch + 0.15) * terrain_smoothstep(4.05, 4.85, wx)
+            let lower_west = -7.02 + 0.12 * (wy + 1.0) * (wy + 1.0) + n * 0.8
+            let lower_room = wx > lower_west && wx < east && wy > -1.77 && wy < lower_ceil
+            let air = fill_spawner_cutout(wx, wy, west, 0.63, n) || upper_room || burner_pit || lower_room
+            t.cells[cell_index(cx, cy)] = if air { Cell.Air.to_u8() } else { Cell.Plaster.to_u8() }
+        }
+    }
+    stamp_steel_rect(mut t, -3.40, 1.50, -0.15, 0.63)
+}
+
+priv fn fill_mind_the_press(mut t: Terrain) {
+    for cy in 0..TERRAIN_H.to_i32() {
+        let wy = cell_to_world_y(cy)
+        for cx in 0..TERRAIN_W.to_i32() {
+            let wx = cell_to_world_x(cx)
+            let n = terrain_noise(wx, wy)
+            let west = -7.08 + 0.08 * (wy + 0.2) * (wy + 0.2) + n * 0.7
+            let east = 7.08 - 0.08 * (wy + 0.4) * (wy + 0.4) + n * 0.7
+            let ceil = 2.76 + 0.12 * std.f32.sin(wx * 0.45) + n * 0.7
+            let west_terrace = wx > west && wx < -4.40 && wy > -0.87 && wy < ceil
+            let west_shaft = wx >= -4.40 && wx < -1.95 && wy > -1.77 && wy < ceil
+            let lower_wall = wx >= 0.10 + n * 0.35 && wx <= 1.15 + n * 0.35
+            let lower_gauntlet = wx >= -1.95 && wx < 3.85 && wy > -1.77 && wy < 0.33 && !lower_wall
+            let upper_wall = wx >= 0.15 + n * 0.35 && wx <= 1.15 + n * 0.35
+            let upper_bypass = wx >= -1.95 && wx < 3.85 && wy > 0.53 && wy < ceil && !upper_wall
+            let east_atrium = wx >= 3.85 && wx < east && wy > -1.77 && wy < ceil
+            let air = fill_spawner_cutout(wx, wy, west, -0.87, n) || west_terrace || west_shaft || lower_gauntlet || upper_bypass || east_atrium
+            t.cells[cell_index(cx, cy)] = if air { Cell.Air.to_u8() } else { Cell.Plaster.to_u8() }
+        }
+    }
+}
+
+priv fn fill_iron_vault(mut t: Terrain) {
+    for cy in 0..TERRAIN_H.to_i32() {
+        let wy = cell_to_world_y(cy)
+        for cx in 0..TERRAIN_W.to_i32() {
+            let wx = cell_to_world_x(cx)
+            let n = terrain_noise(wx, wy)
+            let west = -7.08 + 0.08 * (wy + 0.2) * (wy + 0.2) + n * 0.7
+            let east = 7.08 - 0.08 * (wy + 0.4) * (wy + 0.4) + n * 0.7
+            let ceil = 2.95 + 0.08 * std.f32.sin(wx * 0.44 + 0.3) + n * 0.5
+            let left_room = wx > west && wx < -2.35 && wy > -0.87 && wy < ceil
+            let wall_head = wx >= -2.35 && wx < -1.05 && wy > 0.23 && wy < ceil
+            let burner_shaft = wx >= -1.05 && wx < 1.45 && wy > -2.97 && wy < ceil
+            let east_upper = wx >= 1.45 && wx < east && wy > 0.23 && wy < ceil
+            let vault_arch = -0.10 + 0.08 * std.f32.cos((wx - 5.7) * 1.1) + n * 0.5
+            let vault_ceil = -0.37 + (vault_arch + 0.37) * terrain_smoothstep(4.3, 5.1, wx)
+            let lower_vault = wx > 2.10 && wx < east && wy > -2.87 && wy < vault_ceil
+            let air = fill_spawner_cutout(wx, wy, west, -0.87, n) || left_room || wall_head || burner_shaft || east_upper || lower_vault
+            t.cells[cell_index(cx, cy)] = if air { Cell.Air.to_u8() } else { Cell.Plaster.to_u8() }
+        }
+    }
+    stamp_steel_rect(mut t, -2.35, -1.05, -2.97, 0.23)
+    stamp_steel_rect(mut t, 4.50, 7.08, -0.37, 0.23)
+}
+
+priv fn fill_the_chasm(mut t: Terrain) {
+    for cy in 0..TERRAIN_H.to_i32() {
+        let wy = cell_to_world_y(cy)
+        for cx in 0..TERRAIN_W.to_i32() {
+            let wx = cell_to_world_x(cx)
+            let n = terrain_noise(wx, wy)
+            let west = -7.08 + 0.08 * (wy + 0.2) * (wy + 0.2) + n * 0.7
+            let east = 7.08 - 0.08 * (wy + 0.2) * (wy + 0.2) + n * 0.7
+            let ceil = 2.86 + 0.12 * std.f32.sin(wx * 0.42 + 0.6) + n * 0.7
+            let west_terrace = wx > west && wx < -3.65 && wy > -0.87 && wy < ceil
+            let left_pit = wx >= -3.65 && wx < -1.15 && wy > -2.97 && wy < ceil
+            let stalactite = wx >= 0.25 + n * 0.3 && wx <= 1.05 + n * 0.3
+            let mid_island = wx >= -1.15 && wx < 2.05 && wy > -0.32 && wy < ceil && !stalactite
+            let right_pit = wx >= 2.05 && wx < 4.45 && wy > -2.97 && wy < ceil
+            let east_terrace = wx >= 4.45 && wx < east && wy > -0.42 && wy < ceil
+            let air = fill_spawner_cutout(wx, wy, west, -0.87, n) || west_terrace || left_pit || mid_island || right_pit || east_terrace
+            t.cells[cell_index(cx, cy)] = if air { Cell.Air.to_u8() } else { Cell.Plaster.to_u8() }
+        }
+    }
+}
+
+priv fn fill_clockwork(mut t: Terrain) {
+    for cy in 0..TERRAIN_H.to_i32() {
+        let wy = cell_to_world_y(cy)
+        for cx in 0..TERRAIN_W.to_i32() {
+            let wx = cell_to_world_x(cx)
+            let n = terrain_noise(wx, wy)
+            let west = -7.08 + 0.08 * (wy + 0.1) * (wy + 0.1) + n * 0.6
+            let east = 7.08 - 0.08 * (wy + 0.4) * (wy + 0.4) + n * 0.6
+            let ceil = 2.95 + 0.08 * std.f32.sin(wx * 0.46) + n * 0.5
+            let bulkhead = wx >= -1.80 + n * 0.3 && wx <= -0.95 + n * 0.3
+            let tier1 = wx > west && wx < 3.80 && wy > 0.63 && wy < ceil && !bulkhead
+            let tier2 = wx > -6.80 && wx < 2.80 && wy > -0.97 && wy < 0.18
+            let west_drop = wx > -6.80 && wx < -4.50 && wy > -2.67 && wy < 0.18
+            let tier3_west = wx > -6.80 && wx < -1.30 && wy > -2.67 && wy < -1.27
+            let east_ceil = 0.45 + 0.75 * terrain_smoothstep(3.4, 4.4, wx) + n * 0.6
+            let tier3_east_left = wx >= -1.30 && wx < -0.20 && wy > -2.67 && wy < east_ceil
+            let pin_trench = wx >= -0.20 && wx < 2.45 && wy > -3.17 && wy < east_ceil
+            let tier3_east_right = wx >= 2.45 && wx < east && wy > -2.67 && wy < east_ceil
+            let air = fill_spawner_cutout(wx, wy, west, 0.63, n) || tier1 || tier2 || west_drop || tier3_west || tier3_east_left || pin_trench || tier3_east_right
+            t.cells[cell_index(cx, cy)] = if air { Cell.Air.to_u8() } else { Cell.Plaster.to_u8() }
+        }
+    }
+    stamp_steel_rect(mut t, -7.08, -1.80, 0.18, 0.63)
+    stamp_steel_rect(mut t, -4.50, 2.80, -1.27, -0.97)
+}
+
+priv fn fill_the_specimen(mut t: Terrain) {
+    for cy in 0..TERRAIN_H.to_i32() {
+        let wy = cell_to_world_y(cy)
+        for cx in 0..TERRAIN_W.to_i32() {
+            let wx = cell_to_world_x(cx)
+            let n = terrain_noise(wx, wy)
+            let west = -7.08 + 0.08 * (wy + 0.2) * (wy + 0.2) + n * 0.6
+            let east = 7.08 - 0.08 * (wy + 0.2) * (wy + 0.2) + n * 0.6
+            let ceil = 2.95 + 0.08 * std.f32.sin(wx * 0.44 + 0.5) + n * 0.5
+            let west_shelf = wx > west && wx < -3.75 && wy > -0.87 && wy < ceil
+            let west_pit = wx >= -3.75 && wx < -1.35 && wy > -2.97 && wy < ceil
+            let bastion_top = wx >= -1.35 && wx < 1.55 && wy > 0.33 && wy < ceil
+            let east_ledge = wx >= 1.55 && wx < 2.45 && wy > -0.77 && wy < ceil
+            let east_chasm = wx >= 2.45 && wx < 4.75 && wy > -2.97 && wy < ceil
+            let east_terrace = wx >= 4.75 && wx < east && wy > -0.42 && wy < ceil
+            let air = fill_spawner_cutout(wx, wy, west, -0.87, n) || west_shelf || west_pit || bastion_top || east_ledge || east_chasm || east_terrace
+            t.cells[cell_index(cx, cy)] = if air { Cell.Air.to_u8() } else { Cell.Plaster.to_u8() }
+        }
+    }
+    stamp_steel_rect(mut t, -7.08, -4.55, -1.27, -0.87)
+    stamp_steel_rect(mut t, -0.85, 1.55, -1.70, -1.10)
+}
+
 pub fn Terrain.init(mut t: Terrain, level: u32) {
     t.level = level % LEVEL_COUNT
     t.tick = 0
     t.event_count = 0
     for i in 0..MOST_CRUMB_EVENTS { t.events[i] = NO_EVENT }
-    if t.level == LEVEL_ONLY_FLOATERS {
-        fill_only_floaters(mut t)
-    } else {
-        fill_just_dig(mut t)
-    }
+    if t.level == LEVEL_JUST_DIG { fill_just_dig(mut t) }
+    else if t.level == LEVEL_ONLY_FLOATERS { fill_only_floaters(mut t) }
+    else if t.level == LEVEL_TAILOR_MADE { fill_tailor_made(mut t) }
+    else if t.level == LEVEL_NOW_USE_MINERS { fill_now_use_miners(mut t) }
+    else if t.level == LEVEL_USE_BASHERS { fill_use_bashers(mut t) }
+    else if t.level == LEVEL_STEP_BY_STEP { fill_step_by_step(mut t) }
+    else if t.level == LEVEL_HOLD_THE_LINE { fill_hold_the_line(mut t) }
+    else if t.level == LEVEL_MIND_THE_PRESS { fill_mind_the_press(mut t) }
+    else if t.level == LEVEL_IRON_VAULT { fill_iron_vault(mut t) }
+    else if t.level == LEVEL_THE_CHASM { fill_the_chasm(mut t) }
+    else if t.level == LEVEL_CLOCKWORK { fill_clockwork(mut t) }
+    else { fill_the_specimen(mut t) }
     let solid: u32 = 0
     for i in 0..TERRAIN_CELLS {
         if cell_is_solid(cell_from_raw(t.cells[i])) { solid += 1 }

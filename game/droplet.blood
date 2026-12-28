@@ -354,7 +354,9 @@ priv fn step_bash(mut d: Droplet, mut t: Terrain, x: i32, y: i32, wait: i32, dry
         d.step = 0
         return
     }
-    if t.hits_steel_box(cx + dir * 2, cy + 2, cx + dir * 5, cy + 14) {
+    let sx0 = std.num.min(cx + dir * 2, cx + dir * 5)
+    let sx1 = std.num.max(cx + dir * 2, cx + dir * 5)
+    if t.hits_steel_box(sx0, cy + 2, sx1, cy + 14) {
         d.heading = d.heading.flip()
         d.action = Action.Walk { x, y }
         d.step = 0
@@ -411,7 +413,9 @@ priv fn step_build(mut d: Droplet, mut t: Terrain, x: i32, y: i32, laid: i32) {
         let next_laid = laid + 1
         let ncx = milli_to_cell_x(next_x)
         let ncy = milli_to_cell_y(next_y)
-        let wall_hit = next_x < TANK_MIN_X_MILLI || next_x > TANK_MAX_X_MILLI || t.has_solid_box(ncx, ncy + 4, ncx + dir * 2, ncy + 14)
+        let wx0 = std.num.min(ncx, ncx + dir * 2)
+        let wx1 = std.num.max(ncx, ncx + dir * 2)
+        let wall_hit = next_x < TANK_MIN_X_MILLI || next_x > TANK_MAX_X_MILLI || t.has_solid_box(wx0, ncy + 4, wx1, ncy + 14)
         let ceil_hit = ncy + 16 >= TERRAIN_H.to_i32() - 2 || t.is_solid(ncx, ncy + 16)
         if wall_hit {
             d.heading = d.heading.flip()

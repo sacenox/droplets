@@ -25,6 +25,8 @@ pub struct Game {
     pub rig: Rig
     pub terrain: Terrain
     pub droplets: [Droplet; 100]
+    pub traps: [TrapState; 8]
+    pub trap_count: u32
     pub level: u32
     pub tick: u32
     pub spawn_x: i32
@@ -55,6 +57,11 @@ pub fn Game.reset(mut game: Game, level: u32) {
     game.level = spec.id
     game.terrain.init(spec.id)
     for i in 0..MOST_DROPLETS { game.droplets[i] = NOBODY }
+    for i in 0..MAX_TRAPS { game.traps[i] = NO_TRAP_STATE }
+    game.trap_count = spec.trap_count
+    for i in 0..spec.trap_count.to_u64() {
+        if i < MAX_TRAPS { game.traps[i] = TrapState.from_spec(spec.traps[i]) }
+    }
     game.tick = 0
     game.spawn_x = spec.spawn_x
     game.spawn_y = spec.spawn_y
@@ -128,16 +135,27 @@ priv fn droplet_pickable(d: Droplet) -> bool {
     !(d.action is Action.Gone) && !(d.action is Action.Splat { .. }) && !(d.action is Action.Exit { .. }) && !(d.action is Action.Bomb { .. })
 }
 
+priv fn droplet_work_xy(a: Action) -> Option<[i32; 2]> {
+    match a {
+        Action.Walk { x, y } => .Some([x, y])
+        Action.Build { x, y, .. } => .Some([x, y])
+        Action.Bash { x, y, .. } => .Some([x, y])
+        Action.Mine { x, y, .. } => .Some([x, y])
+        Action.Dig { x, y, .. } => .Some([x, y])
+        _ => .None
+    }
+}
+
 priv fn droplet_eligible(d: Droplet, slot: u32) -> bool {
     match slot {
         1 => !d.climber && droplet_pickable(d)
         2 => !d.floater && droplet_pickable(d)
         3 => d.fuse == 0 && droplet_pickable(d) && !(d.action is Action.Spawn { .. })
-        4 => d.action is Action.Walk { .. }
-        5 => d.action is Action.Walk { .. }
-        6 => d.action is Action.Walk { .. }
-        7 => d.action is Action.Walk { .. }
-        8 => d.action is Action.Walk { .. }
+        4 => droplet_work_xy(d.action).is_some()
+        5 => droplet_work_xy(d.action).is_some() && !(d.action is Action.Build { .. })
+        6 => droplet_work_xy(d.action).is_some() && !(d.action is Action.Bash { .. })
+        7 => droplet_work_xy(d.action).is_some() && !(d.action is Action.Mine { .. })
+        8 => droplet_work_xy(d.action).is_some() && !(d.action is Action.Dig { .. })
         _ => false
     }
 }
@@ -211,7 +229,9 @@ pub fn Game.assign_skill(mut game: Game, slot: u32, wx: f32, wy: f32) -> u32 {
         game.skills[skill_idx] -= 1
         return 1
     }
-    if game.droplets[idx].action is Action.Walk { x, y } {
+    if droplet_work_xy(game.droplets[idx].action) is .Some(pos) {
+        let x = pos[0]
+        let y = pos[1]
         game.droplets[idx].step = 0
         if slot == 4 {
             game.droplets[idx].action = Action.Block { x, y }
@@ -300,6 +320,7 @@ pub fn Game.advance(mut game: Game) -> u32 {
             }
         }
     }
+    step_traps(mut game.traps, game.trap_count, mut game.droplets)
     let finished = game.time_remaining == 0 || ((!game.spawning || game.spawned >= game.total_to_spawn) && game.active_count() == 0)
     if finished {
         game.outcome = if game.saved >= game.save_target { Outcome.Won } else { Outcome.Lost }

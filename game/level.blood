@@ -2,7 +2,17 @@ namespace droplets
 
 pub const LEVEL_JUST_DIG: u32 = 0
 pub const LEVEL_ONLY_FLOATERS: u32 = 1
-pub const LEVEL_COUNT: u32 = 2
+pub const LEVEL_TAILOR_MADE: u32 = 2
+pub const LEVEL_NOW_USE_MINERS: u32 = 3
+pub const LEVEL_USE_BASHERS: u32 = 4
+pub const LEVEL_STEP_BY_STEP: u32 = 5
+pub const LEVEL_HOLD_THE_LINE: u32 = 6
+pub const LEVEL_MIND_THE_PRESS: u32 = 7
+pub const LEVEL_IRON_VAULT: u32 = 8
+pub const LEVEL_THE_CHASM: u32 = 9
+pub const LEVEL_CLOCKWORK: u32 = 10
+pub const LEVEL_THE_SPECIMEN: u32 = 11
+pub const LEVEL_COUNT: u32 = 12
 pub const LEVEL_TIME_TICKS: u32 = 18000
 
 @repr(C)
@@ -18,36 +28,117 @@ pub struct Level {
     pub release_rate: i32
     pub time_limit_ticks: u32
     pub skills: [u32; 8]
+    pub traps: [TrapSpec; 8]
+    pub trap_count: u32
+}
+
+pub fn level_title(idx: u32) -> str {
+    match idx {
+        0 => "JUST DIG!"
+        1 => "ONLY FLOATERS"
+        2 => "TAILOR MADE"
+        3 => "NOW USE MINERS"
+        4 => "USE BASHERS"
+        5 => "STEP BY STEP"
+        6 => "HOLD THE LINE"
+        7 => "MIND THE PRESS"
+        8 => "IRON VAULT"
+        9 => "THE CHASM"
+        10 => "CLOCKWORK"
+        11 => "THE SPECIMEN"
+        _ => ""
+    }
+}
+
+priv fn base_level(
+    id: u32,
+    exit_x: i32, exit_y: i32,
+    total: u32, save: u32,
+    rate: i32,
+    time_ticks: u32,
+    skills: [u32; 8],
+) -> Level {
+    Level {
+        id
+        spawn_x: -5900
+        spawn_y: 1600
+        exit_x
+        exit_y
+        total_to_spawn: total
+        save_target: save
+        min_rate: rate
+        release_rate: rate
+        time_limit_ticks: time_ticks
+        skills
+        traps: [NO_TRAP_SPEC; 8]
+        trap_count: 0
+    }
+}
+
+priv fn add_trap(mut lv: Level, kind: TrapKind, x: i32, y: i32) {
+    let idx = lv.trap_count.to_u64()
+    if idx < MAX_TRAPS {
+        lv.traps[idx] = trap_spec(kind, x, y)
+        lv.trap_count += 1
+    }
 }
 
 pub fn level_spec(level: u32) -> Level {
-    if level % LEVEL_COUNT == LEVEL_ONLY_FLOATERS {
-        Level {
-            id: LEVEL_ONLY_FLOATERS
-            spawn_x: -5900
-            spawn_y: 1600
-            exit_x: 5400
-            exit_y: -2770
-            total_to_spawn: 10
-            save_target: 1
-            min_rate: 50
-            release_rate: 50
-            time_limit_ticks: LEVEL_TIME_TICKS
-            skills: [0, 10, 0, 0, 0, 0, 0, 0]
-        }
-    } else {
-        Level {
-            id: LEVEL_JUST_DIG
-            spawn_x: -5900
-            spawn_y: 1600
-            exit_x: 5400
-            exit_y: -1770
-            total_to_spawn: 10
-            save_target: 1
-            min_rate: 50
-            release_rate: 50
-            time_limit_ticks: LEVEL_TIME_TICKS
-            skills: [0, 0, 0, 0, 0, 0, 0, 10]
-        }
+    let id = level % LEVEL_COUNT
+    if id == LEVEL_JUST_DIG {
+        return base_level(id, 5400, -1770, 10, 1, 50, LEVEL_TIME_TICKS, [0, 0, 0, 0, 0, 0, 0, 10])
     }
+    if id == LEVEL_ONLY_FLOATERS {
+        return base_level(id, 5400, -2770, 10, 1, 50, LEVEL_TIME_TICKS, [0, 10, 0, 0, 0, 0, 0, 0])
+    }
+    if id == LEVEL_TAILOR_MADE {
+        let lv = base_level(id, 5400, -1770, 20, 10, 50, LEVEL_TIME_TICKS, [0, 0, 10, 10, 0, 0, 0, 0])
+        add_trap(mut lv, TrapKind.Burner, 2700, 230)
+        return lv
+    }
+    if id == LEVEL_NOW_USE_MINERS {
+        return base_level(id, 5600, -1770, 15, 12, 45, LEVEL_TIME_TICKS, [15, 0, 0, 0, 0, 0, 10, 0])
+    }
+    if id == LEVEL_USE_BASHERS {
+        return base_level(id, 5650, -870, 20, 15, 50, LEVEL_TIME_TICKS, [0, 0, 0, 0, 0, 10, 0, 0])
+    }
+    if id == LEVEL_STEP_BY_STEP {
+        let lv = base_level(id, 5850, -420, 15, 10, 15, LEVEL_TIME_TICKS, [0, 0, 0, 0, 10, 0, 0, 0])
+        add_trap(mut lv, TrapKind.Pins, -1950, -2770)
+        add_trap(mut lv, TrapKind.Pins, 2600, -2770)
+        return lv
+    }
+    if id == LEVEL_HOLD_THE_LINE {
+        let lv = base_level(id, 5650, -1770, 20, 15, 55, LEVEL_TIME_TICKS, [0, 0, 5, 5, 0, 0, 0, 5])
+        add_trap(mut lv, TrapKind.Burner, 2700, 230)
+        return lv
+    }
+    if id == LEVEL_MIND_THE_PRESS {
+        let lv = base_level(id, 5750, -1770, 20, 16, 50, LEVEL_TIME_TICKS, [0, 0, 3, 4, 6, 4, 0, 0])
+        add_trap(mut lv, TrapKind.Press, -1400, -1770)
+        add_trap(mut lv, TrapKind.Press, 2400, -1770)
+        return lv
+    }
+    if id == LEVEL_IRON_VAULT {
+        let lv = base_level(id, 5700, -2870, 20, 16, 45, LEVEL_TIME_TICKS, [20, 4, 2, 2, 6, 2, 4, 2])
+        add_trap(mut lv, TrapKind.Burner, 200, -2970)
+        return lv
+    }
+    if id == LEVEL_THE_CHASM {
+        let lv = base_level(id, 5900, -420, 25, 20, 55, LEVEL_TIME_TICKS, [0, 0, 4, 4, 8, 4, 2, 4])
+        add_trap(mut lv, TrapKind.Burner, -2400, -2970)
+        add_trap(mut lv, TrapKind.Pins, 3250, -2970)
+        return lv
+    }
+    if id == LEVEL_CLOCKWORK {
+        let lv = base_level(id, 5750, -2670, 25, 20, 55, LEVEL_TIME_TICKS, [3, 3, 3, 3, 5, 3, 3, 3])
+        add_trap(mut lv, TrapKind.Press, 2000, 630)
+        add_trap(mut lv, TrapKind.Pins, 1125, -3170)
+        return lv
+    }
+    let lv = base_level(LEVEL_THE_SPECIMEN, 5950, -420, 30, 24, 60, 21600, [4, 4, 4, 4, 8, 4, 4, 4])
+    add_trap(mut lv, TrapKind.Pins, -2550, -2970)
+    add_trap(mut lv, TrapKind.Press, 650, 330)
+    add_trap(mut lv, TrapKind.Burner, 3600, -2970)
+    lv
 }

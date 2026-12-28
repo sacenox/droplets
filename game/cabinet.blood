@@ -728,11 +728,7 @@ pub fn drawer_label_text(cab: CabinetState, idx: u32, mut out: [u8]) -> u32 {
     let local = ((d.index - 1) % 30) + 1
     let d1 = (48 + local / 10).to_u8()
     let d2 = (48 + local % 10).to_u8()
-    let title = match idx {
-        0 => "JUST DIG!"
-        1 => "ONLY FLOATERS"
-        _ => ""
-    }
+    let title = level_title(idx)
     let at: u64 = 0
     let tb = std.bytes.of_str(tier)
     for i in 0u64..tb.len() {

@@ -37,6 +37,11 @@ const NODE_NAMES = [
   'Ampoule1', 'Ampoule2', 'Ampoule3', 'Ampoule4', 'Ampoule5', 'Ampoule6', 'Ampoule7', 'Ampoule8',
   'AmpouleInsert1', 'AmpouleInsert2', 'AmpouleInsert3', 'AmpouleInsert4', 'AmpouleInsert5', 'AmpouleInsert6', 'AmpouleInsert7', 'AmpouleInsert8',
   'CabinetLadder',
+  'TrapPins0', 'TrapPins1', 'TrapPins2', 'TrapPins3',
+  'TrapBurnerFrame0', 'TrapBurnerFrame1', 'TrapBurnerFrame2', 'TrapBurnerFrame3',
+  'TrapBurnerCoils0', 'TrapBurnerCoils1', 'TrapBurnerCoils2', 'TrapBurnerCoils3',
+  'TrapPressFrame0', 'TrapPressFrame1', 'TrapPressFrame2',
+  'TrapPressHammer0', 'TrapPressHammer1', 'TrapPressHammer2',
 ];
 
 const KEY_MAP = {
@@ -194,11 +199,46 @@ async function run() {
   const warmup = Math.max(0, Number(params.get('warmup') ?? 0) || 0);
 
   const fallbacks = createFallbackTextures(gl);
-  const [sceneLoaded, cabinetParts, drawerParts] = await Promise.all([
+  const [sceneLoaded, cabinetParts, drawerParts, trapPinsParts, trapBurnerParts, trapPressParts] = await Promise.all([
     Promise.all(SCENE_ASSETS.map(url => loadGlb(gl, url, fallbacks))),
     loadGlb(gl, 'models/cabinet.glb', fallbacks),
     loadGlb(gl, 'models/cabinet-drawer.glb', fallbacks),
+    loadGlb(gl, 'models/traps-pins.glb', fallbacks),
+    loadGlb(gl, 'models/traps-burner.glb', fallbacks),
+    loadGlb(gl, 'models/traps-press.glb', fallbacks),
   ]);
+
+  function cloneTrapSlots(templateParts, matchName, prefix, count, cloneMaterial) {
+    const out = [];
+    const matched = templateParts.filter(p => p.name === matchName);
+    for (let i = 0; i < count; i++) {
+      for (const src of matched) {
+        const mat = cloneMaterial ? { ...src.material, emissive: src.material.emissive.slice(), baseEmissive: src.material.emissive.slice() } : src.material;
+        out.push({
+          ...src,
+          name: `${prefix}${i}`,
+          model: new Float32Array(src.model),
+          restTranslation: src.restTranslation.slice(),
+          restRotation: src.restRotation.slice(),
+          restScale: src.restScale.slice(),
+          localMin: src.localMin.slice(),
+          localMax: src.localMax.slice(),
+          localCenter: src.localCenter.slice(),
+          material: mat,
+          hidden: true,
+        });
+      }
+    }
+    return out;
+  }
+
+  const trapParts = [
+    ...cloneTrapSlots(trapPinsParts, 'TrapPins', 'TrapPins', 4, false),
+    ...cloneTrapSlots(trapBurnerParts, 'TrapBurnerFrame', 'TrapBurnerFrame', 4, false),
+    ...cloneTrapSlots(trapBurnerParts, 'TrapBurnerCoils', 'TrapBurnerCoils', 4, true),
+    ...cloneTrapSlots(trapPressParts, 'TrapPressFrame', 'TrapPressFrame', 3, false),
+    ...cloneTrapSlots(trapPressParts, 'TrapPressHammer', 'TrapPressHammer', 3, false),
+  ];
 
   const engine = await loadEngine(gl, drawerParts, { initialLevel, startCabinet, warmup });
   for (const part of cabinetParts) {
@@ -206,7 +246,7 @@ async function run() {
     composeTrs(part.restTranslation, part.restRotation, part.restScale, part.model);
   }
 
-  const parts = [...sceneLoaded.flat(), ...cabinetParts];
+  const parts = [...sceneLoaded.flat(), ...cabinetParts, ...trapParts];
   const byName = new Map();
   for (const part of parts) {
     const list = byName.get(part.name) ?? [];
@@ -234,6 +274,7 @@ async function run() {
     if (list.length > 0) engine.registerSlotBulbX(i + 1, list[0].restTranslation[0]);
     return list;
   });
+  const burnerCoilLists = Array.from({ length: 4 }, (_, i) => byName.get(`TrapBurnerCoils${i}`) ?? []);
   const sconceBulbs = byName.get('CabinetSconceBulb') ?? [];
 
   engine.loadProgress(readStoredProgress());
@@ -364,6 +405,16 @@ async function run() {
           bulbs[k].material.emissive[0] = strength;
           bulbs[k].material.emissive[1] = strength * 0.72;
           bulbs[k].material.emissive[2] = strength * 0.34;
+        }
+      }
+      for (let i = 0; i < 4; i++) {
+        const gain = bulbEmissive[8 + i];
+        const coils = burnerCoilLists[i];
+        for (let k = 0; k < coils.length; k++) {
+          const base = coils[k].material.baseEmissive;
+          coils[k].material.emissive[0] = base[0] * gain;
+          coils[k].material.emissive[1] = base[1] * gain;
+          coils[k].material.emissive[2] = base[2] * gain;
         }
       }
       const { camera, lighting, sconcePower } = engine.readFrameUniforms();

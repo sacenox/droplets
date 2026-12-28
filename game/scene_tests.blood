@@ -136,6 +136,8 @@ test "console initializes selected lift and settles spend pulse cleanly" {
             rig
             terrain: Terrain { cells: [0u8; 45360], dirty: [0u8; 189], events: [NO_EVENT; 32], event_count: 0, level: 0, tick: 0, solid_initial: 0, solid_now: 0 }
             droplets: [NOBODY; 100]
+            traps: [NO_TRAP_STATE; 8]
+            trap_count: 0
             level: 0, tick: 0, spawn_x: 0, spawn_y: 0, exit_x: 0, exit_y: 0
             total_to_spawn: 0, save_target: 0, spawned: 0, saved: 0, lost: 0
             spawn_timer: 0, release_rate: 50, min_rate: 50, time_remaining: 0

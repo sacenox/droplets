@@ -62,6 +62,8 @@ priv fn load_test_game(level: u32) -> Game needs { std.sys.Fs } fails { ModelErr
         rig
         terrain: test_terrain(level)
         droplets: [NOBODY; 100]
+        traps: [NO_TRAP_STATE; 8]
+        trap_count: 0
         level: 0
         tick: 0
         spawn_x: 0

@@ -1,0 +1,150 @@
+namespace droplets
+
+pub const MAX_TRAPS: u64 = 8
+pub const TRAP_PINS_SLOTS: u64 = 4
+pub const TRAP_BURNER_SLOTS: u64 = 4
+pub const TRAP_PRESS_SLOTS: u64 = 3
+
+priv const PINS_HALF_X_MILLI: i32 = 960
+priv const PINS_MIN_Y_MILLI: i32 = -120
+priv const PINS_MAX_Y_MILLI: i32 = 420
+
+priv const BURNER_HALF_X_MILLI: i32 = 1040
+priv const BURNER_MIN_Y_MILLI: i32 = -120
+priv const BURNER_MAX_Y_MILLI: i32 = 320
+
+priv const PRESS_TRIGGER_X_MILLI: i32 = 360
+priv const PRESS_CRUSH_X_MILLI: i32 = 440
+priv const PRESS_MIN_Y_MILLI: i32 = -80
+priv const PRESS_MAX_Y_MILLI: i32 = 920
+pub const PRESS_IMPACT_TICK: i32 = 7
+pub const PRESS_HOLD_END_TICK: i32 = 26
+pub const PRESS_RESET_TICK: i32 = 96
+pub const PRESS_STROKE_Y: f32 = 1.08
+
+@repr(C, u8)
+@derive(Copy, Eq)
+pub enum TrapKind {
+    None
+    Pins
+    Burner
+    Press
+}
+
+@repr(C)
+@derive(Copy)
+pub struct TrapSpec {
+    pub kind: TrapKind
+    pub x: i32
+    pub y: i32
+}
+
+pub const NO_TRAP_SPEC: TrapSpec = TrapSpec { kind: TrapKind.None, x: 0, y: 0 }
+
+@repr(C)
+@derive(Copy)
+pub struct TrapState {
+    pub kind: TrapKind
+    pub x: i32
+    pub y: i32
+    pub timer: i32
+}
+
+pub const NO_TRAP_STATE: TrapState = TrapState { kind: TrapKind.None, x: 0, y: 0, timer: 0 }
+
+pub fn trap_spec(kind: TrapKind, x: i32, y: i32) -> TrapSpec {
+    TrapSpec { kind, x, y }
+}
+
+pub fn TrapState.from_spec(spec: TrapSpec) -> TrapState {
+    TrapState { kind: spec.kind, x: spec.x, y: spec.y, timer: 0 }
+}
+
+pub fn TrapState.hammer_offset_y(tr: TrapState) -> f32 {
+    if tr.kind != TrapKind.Press || tr.timer <= 0 { return 0.0 }
+    if tr.timer <= PRESS_IMPACT_TICK {
+        let t = tr.timer.to_f32() / PRESS_IMPACT_TICK.to_f32()
+        return -PRESS_STROKE_Y * t * t
+    }
+    if tr.timer <= PRESS_HOLD_END_TICK {
+        return -PRESS_STROKE_Y
+    }
+    let span = (PRESS_RESET_TICK - PRESS_HOLD_END_TICK).to_f32()
+    let u = std.f32.clamp((tr.timer - PRESS_HOLD_END_TICK).to_f32() / span, 0.0, 1.0)
+    let lift = u * u * (3.0 - 2.0 * u)
+    -PRESS_STROKE_Y * (1.0 - lift)
+}
+
+pub fn burner_pulse_strength(tick: u32, slot: u64) -> f32 {
+    let phase = tick.to_f32() * 0.065 + slot.to_f32() * 1.7
+    1.55 + 0.35 * std.f32.sin(phase) + 0.14 * std.f32.cos(phase * 2.3)
+}
+
+priv fn droplet_trap_foot(d: Droplet) -> Option<[i32; 2]> {
+    match d.action {
+        Action.Walk { x, y } => .Some([x, y])
+        Action.Fall { x, y, .. } => .Some([x, y])
+        Action.Float { x, y } => .Some([x, y])
+        Action.Climb { x, y } => .Some([x, y])
+        Action.Dig { x, y, .. } => .Some([x, y])
+        Action.Bash { x, y, .. } => .Some([x, y])
+        Action.Mine { x, y, .. } => .Some([x, y])
+        Action.Build { x, y, .. } => .Some([x, y])
+        Action.Block { x, y } => .Some([x, y])
+        _ => .None
+    }
+}
+
+priv fn in_box(px: i32, py: i32, tx: i32, ty: i32, half_x: i32, min_y: i32, max_y: i32) -> bool {
+    let dx = if px >= tx { px - tx } else { tx - px }
+    let dy = py - ty
+    dx <= half_x && dy >= min_y && dy <= max_y
+}
+
+pub fn step_traps(mut traps: [TrapState; 8], trap_count: u32, mut droplets: [Droplet; 100]) {
+    let n = std.num.min(trap_count.to_u64(), MAX_TRAPS)
+    for ti in 0u64..n {
+        let tr = traps[ti]
+        if tr.kind == TrapKind.Pins {
+            for di in 0u64..MOST_DROPLETS {
+                let .Some(pos) = droplet_trap_foot(droplets[di]) else { continue }
+                if in_box(pos[0], pos[1], tr.x, tr.y, PINS_HALF_X_MILLI, PINS_MIN_Y_MILLI, PINS_MAX_Y_MILLI) {
+                    droplets[di].action = Action.Splat { x: pos[0], y: tr.y + 80 }
+                    droplets[di].step = 0
+                }
+            }
+        } else if tr.kind == TrapKind.Burner {
+            for di in 0u64..MOST_DROPLETS {
+                let .Some(pos) = droplet_trap_foot(droplets[di]) else { continue }
+                if in_box(pos[0], pos[1], tr.x, tr.y, BURNER_HALF_X_MILLI, BURNER_MIN_Y_MILLI, BURNER_MAX_Y_MILLI) {
+                    droplets[di].action = Action.Splat { x: pos[0], y: tr.y + 120 }
+                    droplets[di].step = 0
+                }
+            }
+        } else if tr.kind == TrapKind.Press {
+            if tr.timer == 0 {
+                let triggered = for di in 0u64..MOST_DROPLETS {
+                    let .Some(pos) = droplet_trap_foot(droplets[di]) else { continue }
+                    if in_box(pos[0], pos[1], tr.x, tr.y, PRESS_TRIGGER_X_MILLI, PRESS_MIN_Y_MILLI, PRESS_MAX_Y_MILLI) {
+                        break true
+                    }
+                } else { false }
+                if triggered {
+                    traps[ti].timer = 1
+                }
+            } else {
+                let next_timer = tr.timer + 1
+                if next_timer == PRESS_IMPACT_TICK {
+                    for di in 0u64..MOST_DROPLETS {
+                        let .Some(pos) = droplet_trap_foot(droplets[di]) else { continue }
+                        if in_box(pos[0], pos[1], tr.x, tr.y, PRESS_CRUSH_X_MILLI, PRESS_MIN_Y_MILLI, PRESS_MAX_Y_MILLI) {
+                            droplets[di].action = Action.Splat { x: pos[0], y: tr.y + 40 }
+                            droplets[di].step = 0
+                        }
+                    }
+                }
+                traps[ti].timer = if next_timer >= PRESS_RESET_TICK { 0 } else { next_timer }
+            }
+        }
+    }
+}

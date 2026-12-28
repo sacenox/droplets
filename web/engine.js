@@ -212,7 +212,7 @@ export async function loadEngine(gl, drawerParts, { initialLevel = 0, startCabin
   const uniformsPtr = reserve(UNIFORM_FLOATS * 4);
   const nodeModelsPtr = reserve(nodeCount * 16 * 4);
   const nodeHiddenPtr = reserve(nodeCount);
-  const bulbEmissivePtr = reserve(8 * 4);
+  const bulbEmissivePtr = reserve(12 * 4);
   const instPtr = reserve(cabinetCount * INST_FLOATS * 4);
   const roomPtr = reserve(ROOM_VERTS * ROOM_FLOATS * 4);
   const strPtr = reserve(STR_BUF_BYTES);
@@ -638,11 +638,11 @@ export async function loadEngine(gl, drawerParts, { initialLevel = 0, startCabin
       return { camera, lighting: { slotLight, drawerLights, cabinetFocus: u[38], lensTarget: u[39] }, sconcePower: u[71] };
     },
     readNodes() {
-      blood.droplets_scene_nodes(scenePtr, nodeModelsPtr, nodeCount * 16, nodeHiddenPtr, nodeCount, bulbEmissivePtr, 8);
+      blood.droplets_scene_nodes(scenePtr, nodeModelsPtr, nodeCount * 16, nodeHiddenPtr, nodeCount, bulbEmissivePtr, 12);
       return {
         models: floatsAt(nodeModelsPtr, nodeCount * 16),
         hidden: bytesAt(nodeHiddenPtr, nodeCount),
-        bulbEmissive: floatsAt(bulbEmissivePtr, 8),
+        bulbEmissive: floatsAt(bulbEmissivePtr, 12),
       };
     },
     readout(which) {

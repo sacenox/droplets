@@ -32,7 +32,12 @@ pub const NODE_BUTTON_AUDIO: u64 = 28
 pub const NODE_AMPOULE_BASE: u64 = 29
 pub const NODE_AMPOULE_INSERT_BASE: u64 = 37
 pub const NODE_CABINET_LADDER: u64 = 45
-pub const SCENE_NODE_COUNT: u64 = 46
+pub const NODE_TRAP_PINS_BASE: u64 = 46
+pub const NODE_TRAP_BURNER_FRAME_BASE: u64 = 50
+pub const NODE_TRAP_BURNER_COILS_BASE: u64 = 54
+pub const NODE_TRAP_PRESS_FRAME_BASE: u64 = 58
+pub const NODE_TRAP_PRESS_HAMMER_BASE: u64 = 61
+pub const SCENE_NODE_COUNT: u64 = 64
 
 pub const FLAG_REDRAW: u32 = 1
 pub const FLAG_STATIC_SHADOWS: u32 = 2
@@ -85,14 +90,17 @@ pub struct Scene {
     pub cabinet: CabinetState
     pub console: ConsoleState
     pub loupe: LoupeState
-    pub node_t: [Vec3; 46]
-    pub node_r: [Quat; 46]
-    pub node_s: [Vec3; 46]
-    pub node_min: [Vec3; 46]
-    pub node_max: [Vec3; 46]
-    pub node_reg: [u8; 46]
-    pub node_model: [Mat4; 46]
-    pub node_hidden: [u8; 46]
+    pub node_t: [Vec3; 64]
+    pub node_r: [Quat; 64]
+    pub node_s: [Vec3; 64]
+    pub node_min: [Vec3; 64]
+    pub node_max: [Vec3; 64]
+    pub node_reg: [u8; 64]
+    pub node_model: [Mat4; 64]
+    pub node_hidden: [u8; 64]
+    pub burner_emissive: [f32; 4]
+    pub last_press_dy: [f32; 3]
+    pub traps_layout_dirty: bool
     pub camera_out: CameraOutput
     pub unspent: f32
     pub aspect: f32
@@ -136,14 +144,17 @@ pub fn Scene.init(
     if start_cabinet { s.cabinet.set_drawer_open(s.cabinet.active_drawer) }
     s.console.init(s.game)
     s.loupe.init()
-    s.node_t = [ZERO; 46]
-    s.node_r = [NO_TURN; 46]
-    s.node_s = [UNIT_SCALE; 46]
-    s.node_min = [ZERO; 46]
-    s.node_max = [ZERO; 46]
-    s.node_reg = [0u8; 46]
-    s.node_model = [IDENTITY_MAT4; 46]
-    s.node_hidden = [0u8; 46]
+    s.node_t = [ZERO; 64]
+    s.node_r = [NO_TURN; 64]
+    s.node_s = [UNIT_SCALE; 64]
+    s.node_min = [ZERO; 64]
+    s.node_max = [ZERO; 64]
+    s.node_reg = [0u8; 64]
+    s.node_model = [IDENTITY_MAT4; 64]
+    s.node_hidden = [0u8; 64]
+    s.burner_emissive = [0.0f32; 4]
+    s.last_press_dy = [0.0f32; 3]
+    s.traps_layout_dirty = true
     s.unspent = 0.0
     s.aspect = HERO_ASPECT
     s.dirty = true
@@ -229,6 +240,7 @@ pub fn Scene.reset_game(mut s: Scene, level: u32, drawer_idx: u32) {
     s.dynamic_shadow_needed = true
     s.terrain_sync_needed = true
     s.terrain_reset_needed = true
+    s.traps_layout_dirty = true
     s.dirty = true
 }
 
@@ -604,7 +616,86 @@ priv fn Scene.apply_props_and_loupe(mut s: Scene, dt: f32) -> (bool, bool, bool)
         s.set_node(NODE_LOUPE_ARM_INNER, arm.head_offset, .Some(arm.arm_rot), .None)
     }
 
-    (static_changed, ls.moved, ls.lens_changed)
+    let (traps_static, traps_dyn, traps_glow) = s.apply_traps()
+    (static_changed || traps_static, ls.moved || traps_dyn, ls.lens_changed || traps_glow)
+}
+
+priv fn Scene.apply_traps(mut s: Scene) -> (bool, bool, bool) {
+    let static_changed = false
+    let dynamic_changed = false
+    let glow_changed = false
+    let n = std.num.min(s.game.trap_count.to_u64(), MAX_TRAPS)
+    if s.traps_layout_dirty {
+        s.traps_layout_dirty = false
+        for i in NODE_TRAP_PINS_BASE..SCENE_NODE_COUNT {
+            s.node_hidden[i] = 1u8
+        }
+        s.burner_emissive = [0.0f32; 4]
+        s.last_press_dy = [0.0f32; 3]
+        let pi: u64 = 0
+        let bi: u64 = 0
+        let ri: u64 = 0
+        for ti in 0u64..n {
+            let tr = s.game.traps[ti]
+            let wx = tr.x.to_f32() / 1000.0
+            let wy = tr.y.to_f32() / 1000.0
+            let base = vec3(wx, wy, PLAY_Z)
+            if tr.kind == TrapKind.Pins && pi < TRAP_PINS_SLOTS {
+                let id = NODE_TRAP_PINS_BASE + pi
+                s.node_hidden[id] = 0u8
+                s.set_node(id, base, .None, .None)
+                pi += 1
+            } else if tr.kind == TrapKind.Burner && bi < TRAP_BURNER_SLOTS {
+                let fid = NODE_TRAP_BURNER_FRAME_BASE + bi
+                let cid = NODE_TRAP_BURNER_COILS_BASE + bi
+                s.node_hidden[fid] = 0u8
+                s.node_hidden[cid] = 0u8
+                s.set_node(fid, base, .None, .None)
+                s.set_node(cid, base, .None, .None)
+                s.burner_emissive[bi] = burner_pulse_strength(s.game.tick, bi)
+                bi += 1
+            } else if tr.kind == TrapKind.Press && ri < TRAP_PRESS_SLOTS {
+                let fid = NODE_TRAP_PRESS_FRAME_BASE + ri
+                let hid = NODE_TRAP_PRESS_HAMMER_BASE + ri
+                let dy = tr.hammer_offset_y()
+                s.node_hidden[fid] = 0u8
+                s.node_hidden[hid] = 0u8
+                s.set_node(fid, base, .None, .None)
+                s.set_node(hid, vec3(wx, wy + dy, PLAY_Z), .None, .None)
+                s.last_press_dy[ri] = dy
+                ri += 1
+            }
+        }
+        static_changed = true
+        dynamic_changed = true
+        glow_changed = true
+        return (static_changed, dynamic_changed, glow_changed)
+    }
+
+    let bi: u64 = 0
+    let ri: u64 = 0
+    for ti in 0u64..n {
+        let tr = s.game.traps[ti]
+        if tr.kind == TrapKind.Burner && bi < TRAP_BURNER_SLOTS {
+            let next_e = burner_pulse_strength(s.game.tick, bi)
+            if std.f32.abs(next_e - s.burner_emissive[bi]) > 0.005 {
+                s.burner_emissive[bi] = next_e
+                glow_changed = true
+            }
+            bi += 1
+        } else if tr.kind == TrapKind.Press && ri < TRAP_PRESS_SLOTS {
+            let dy = tr.hammer_offset_y()
+            if std.f32.abs(dy - s.last_press_dy[ri]) > 0.0005 {
+                s.last_press_dy[ri] = dy
+                let wx = tr.x.to_f32() / 1000.0
+                let wy = tr.y.to_f32() / 1000.0
+                s.set_node(NODE_TRAP_PRESS_HAMMER_BASE + ri, vec3(wx, wy + dy, PLAY_Z), .None, .None)
+                dynamic_changed = true
+            }
+            ri += 1
+        }
+    }
+    (static_changed, dynamic_changed, glow_changed)
 }
 
 pub fn Scene.step(mut s: Scene, raw_dt: f32, aspect: f32) -> u32 {
@@ -766,6 +857,11 @@ pub fn Scene.write_node_models(s: Scene, mut models: [f32], mut hidden: [u8], mu
     if bulb_emissive.len >= 8 {
         for i in 0u64..8u64 {
             bulb_emissive[i] = s.console.slot_bulb_strength[i]
+        }
+    }
+    if bulb_emissive.len >= 12 {
+        for i in 0u64..4u64 {
+            bulb_emissive[8 + i] = s.burner_emissive[i]
         }
     }
 }
