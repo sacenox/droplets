@@ -1,0 +1,311 @@
+namespace droplets
+
+pub const SOURCE_BUBBLE_COUNT: u64 = 12
+
+priv const SOURCE_WALL_BUBBLES: u64 = 8
+priv const SOURCE_BLOOD_HEIGHT: f32 = 2.35
+priv const SOURCE_BUBBLE_BOTTOM_DY: f32 = -1.52
+priv const SOURCE_BUBBLE_TOP_DY: f32 = 0.65
+priv const SOURCE_WALL_RADIUS: f32 = 0.855
+priv const SOURCE_NEEDLE_LIMIT: f32 = 2.15
+
+@repr(C)
+@derive(Copy)
+pub struct SourceBubble {
+    pub phase: f32
+    pub speed: f32
+    pub angle: f32
+    pub radius: f32
+    pub base_scale: f32
+    pub wobble_seed: f32
+    pub kind: u8
+}
+
+pub const EMPTY_SOURCE_BUBBLE: SourceBubble = SourceBubble {
+    phase: 0.0
+    speed: 0.3
+    angle: 0.0
+    radius: 0.85
+    base_scale: 1.0
+    wobble_seed: 0.0
+    kind: 0u8
+}
+
+@repr(C)
+pub struct SourceVialState {
+    pub clock: f32
+    pub liquid_scale: f32
+    pub liquid_vel: f32
+    pub meniscus_tilt_x: f32
+    pub meniscus_tilt_z: f32
+    pub meniscus_vel_x: f32
+    pub meniscus_vel_z: f32
+    pub needle_angle: f32
+    pub needle_vel: f32
+    pub was_spawning: bool
+    pub bubbles: [SourceBubble; 12]
+}
+
+pub const EMPTY_SOURCE_VIAL: SourceVialState = SourceVialState {
+    clock: 0.0
+    liquid_scale: 1.0
+    liquid_vel: 0.0
+    meniscus_tilt_x: 0.0
+    meniscus_tilt_z: 0.0
+    meniscus_vel_x: 0.0
+    meniscus_vel_z: 0.0
+    needle_angle: 0.0
+    needle_vel: 0.0
+    was_spawning: false
+    bubbles: [EMPTY_SOURCE_BUBBLE; 12]
+}
+
+@repr(C)
+pub struct SourceVialPose {
+    pub blood_scale_y: f32
+    pub meniscus_offset: Vec3
+    pub meniscus_rot: Quat
+    pub needle_rot: Quat
+    pub bubble_offset: [Vec3; 12]
+    pub bubble_scale: [Vec3; 12]
+    pub bubble_hidden: [u8; 12]
+}
+
+priv fn wrap_unit(x: f32) -> f32 {
+    let f = x - std.f32.floor(x)
+    if f < 0.0 { f + 1.0 } else { f }
+}
+
+priv fn step_oscillator(pos: f32, vel: f32, target: f32, omega: f32, zeta: f32, dt: f32) -> (f32, f32) {
+    let accel = omega * omega * (target - pos) - 2.0 * zeta * omega * vel
+    let next_vel = vel + accel * dt
+    let next_pos = pos + next_vel * dt
+    (next_pos, next_vel)
+}
+
+priv fn rate_needle_target(rate: i32, paused: bool) -> f32 {
+    if paused { return 0.56 }
+    let norm = std.f32.clamp((rate.to_f32() - 1.0) / 98.0, 0.0, 1.0)
+    0.72 - norm * 2.12
+}
+
+pub fn SourceVialState.init(mut v: SourceVialState, initial_rate: i32) {
+    v.clock = 0.0
+    v.liquid_scale = 1.0
+    v.liquid_vel = 0.0
+    v.meniscus_tilt_x = 0.0
+    v.meniscus_tilt_z = 0.0
+    v.meniscus_vel_x = 0.0
+    v.meniscus_vel_z = 0.0
+    v.needle_angle = rate_needle_target(initial_rate, false)
+    v.needle_vel = 0.0
+    v.was_spawning = false
+
+    let wall_phases: [f32; 8] = [0.06, 0.19, 0.33, 0.46, 0.58, 0.71, 0.82, 0.90]
+    let wall_speeds: [f32; 8] = [0.27, 0.35, 0.23, 0.41, 0.30, 0.38, 0.25, 0.33]
+    let wall_angles: [f32; 8] = [-1.08, -0.42, 0.28, 0.92, -0.76, 0.62, -0.08, 1.18]
+    let wall_scales: [f32; 8] = [0.95, 0.72, 1.15, 0.64, 1.05, 0.80, 0.88, 0.76]
+    for i in 0u64..SOURCE_WALL_BUBBLES {
+        v.bubbles[i] = SourceBubble {
+            phase: wall_phases[i]
+            speed: wall_speeds[i]
+            angle: wall_angles[i]
+            radius: SOURCE_WALL_RADIUS
+            base_scale: wall_scales[i]
+            wobble_seed: i.to_f32() * 1.93 + 0.4
+            kind: 0u8
+        }
+    }
+
+    let surf_phases: [f32; 4] = [0.16, 0.44, 0.68, 0.86]
+    let surf_speeds: [f32; 4] = [0.34, 0.28, 0.40, 0.31]
+    let surf_angles: [f32; 4] = [-0.75, 0.48, -0.15, 1.08]
+    let surf_radii: [f32; 4] = [0.44, 0.56, 0.30, 0.52]
+    let surf_scales: [f32; 4] = [1.18, 0.92, 1.04, 0.86]
+    for k in 0u64..4u64 {
+        v.bubbles[SOURCE_WALL_BUBBLES + k] = SourceBubble {
+            phase: surf_phases[k]
+            speed: surf_speeds[k]
+            angle: surf_angles[k]
+            radius: surf_radii[k]
+            base_scale: surf_scales[k]
+            wobble_seed: (k + 9).to_f32() * 2.17
+            kind: 1u8
+        }
+    }
+}
+
+pub fn SourceVialState.step(mut v: SourceVialState, dt: f32, rate: i32, paused: bool, spawning: bool) -> SourceVialPose {
+    let clamped_dt = std.f32.clamp(dt, 0.0, 0.05)
+    let norm = std.f32.clamp((rate.to_f32() - 1.0) / 98.0, 0.0, 1.0)
+    let activity = if paused { 0.45 } else { 0.72 + norm * 0.78 }
+    v.clock += clamped_dt * (if paused { 0.6 } else { 1.0 })
+
+    if spawning && !v.was_spawning {
+        v.liquid_vel -= 0.13
+        v.needle_vel += 0.95
+        v.meniscus_vel_x += 0.14
+    }
+    v.was_spawning = spawning
+
+    let pop_impulse_x: f32 = 0.0
+    let pop_impulse_z: f32 = 0.0
+    let pop_needle: f32 = 0.0
+    let pop_liquid: f32 = 0.0
+
+    for i in 0u64..SOURCE_BUBBLE_COUNT {
+        let b = v.bubbles[i]
+        let prev = b.phase
+        let next = prev + clamped_dt * b.speed * activity
+        let pop_at: f32 = if b.kind == 0u8 { 0.93 } else { 0.90 }
+        if prev < pop_at && next >= pop_at {
+            let sx = std.f32.sin(b.angle)
+            let cz = std.f32.cos(b.angle)
+            let power = b.base_scale * (if b.kind == 0u8 { 0.11 } else { 0.17 })
+            pop_impulse_x += cz * power
+            pop_impulse_z -= sx * power
+            pop_needle -= (0.45 + 0.35 * b.base_scale) * (if b.kind == 0u8 { 0.65 } else { 1.0 })
+            pop_liquid += 0.032 * b.base_scale
+        }
+        if next >= 1.0 {
+            let wrapped = next - std.f32.floor(next)
+            b.phase = wrapped
+            b.wobble_seed = wrap_unit(b.wobble_seed * 0.15915494 + 0.61803399) * 6.2831853
+            if b.kind == 0u8 {
+                let u = wrap_unit((b.angle + 1.25) / 2.5 + 0.38196601)
+                b.angle = -1.25 + u * 2.5
+                b.base_scale = 0.62 + wrap_unit(b.wobble_seed * 0.37) * 0.56
+            } else {
+                let u = wrap_unit((b.angle + 1.85) / 3.7 + 0.61803399)
+                b.angle = -1.85 + u * 3.7
+                b.radius = 0.24 + wrap_unit(b.wobble_seed * 0.53) * 0.42
+                b.base_scale = 0.80 + wrap_unit(b.wobble_seed * 0.29) * 0.46
+            }
+        } else {
+            b.phase = next
+        }
+        v.bubbles[i] = b
+    }
+
+    let simmer_target = 1.0 + 0.013 * std.f32.sin(v.clock * 1.45) + 0.006 * std.f32.sin(v.clock * 2.83 + 0.9)
+    let (liq_s, liq_v) = step_oscillator(v.liquid_scale, v.liquid_vel + pop_liquid, simmer_target, 5.5, 0.62, clamped_dt)
+    v.liquid_scale = std.f32.clamp(liq_s, 0.93, 1.06)
+    v.liquid_vel = std.f32.clamp(liq_v, -1.0, 1.0)
+
+    let tilt_tx = 0.014 * std.f32.sin(v.clock * 1.9 + 0.3)
+    let tilt_tz = 0.014 * std.f32.cos(v.clock * 1.55 + 1.1)
+    let (mx, mvx) = step_oscillator(v.meniscus_tilt_x, v.meniscus_vel_x + pop_impulse_x, tilt_tx, 7.2, 0.46, clamped_dt)
+    let (mz, mvz) = step_oscillator(v.meniscus_tilt_z, v.meniscus_vel_z + pop_impulse_z, tilt_tz, 7.2, 0.46, clamped_dt)
+    v.meniscus_tilt_x = std.f32.clamp(mx, -0.052, 0.052)
+    v.meniscus_tilt_z = std.f32.clamp(mz, -0.052, 0.052)
+    v.meniscus_vel_x = std.f32.clamp(mvx, -1.5, 1.5)
+    v.meniscus_vel_z = std.f32.clamp(mvz, -1.5, 1.5)
+
+    let flutter = 0.11 * std.f32.sin(v.clock * 1.15)
+        + 0.062 * std.f32.sin(v.clock * 2.73 + 1.4)
+        + 0.032 * std.f32.sin(v.clock * 6.4 + 0.5)
+    let needle_target = std.f32.clamp(rate_needle_target(rate, paused) + flutter * activity, -SOURCE_NEEDLE_LIMIT, SOURCE_NEEDLE_LIMIT)
+    let (na, nv) = step_oscillator(v.needle_angle, v.needle_vel + pop_needle, needle_target, 9.5, 0.48, clamped_dt)
+    v.needle_angle = std.f32.clamp(na, -SOURCE_NEEDLE_LIMIT, SOURCE_NEEDLE_LIMIT)
+    v.needle_vel = std.f32.clamp(nv, -12.0, 12.0)
+
+    let meniscus_dy = SOURCE_BLOOD_HEIGHT * (v.liquid_scale - 1.0)
+    let bubble_top_dy = SOURCE_BUBBLE_TOP_DY + meniscus_dy
+
+    let offsets = [ZERO; 12]
+    let scales = [ZERO; 12]
+    let hidden = [0u8; 12]
+
+    for i in 0u64..SOURCE_BUBBLE_COUNT {
+        let b = v.bubbles[i]
+        if b.kind == 0u8 {
+            if b.phase < 0.78 {
+                let u = b.phase / 0.78
+                let rise = u * (0.62 + 0.38 * u)
+                let dy = std.f32.lerp(SOURCE_BUBBLE_BOTTOM_DY, bubble_top_dy - 0.02, rise)
+                let ang = b.angle + 0.14 * std.f32.sin(u * 5.2 + b.wobble_seed)
+                let dx = b.radius * std.f32.sin(ang)
+                let dz = b.radius * std.f32.cos(ang)
+                let appear = smootherstep(u / 0.11)
+                let grow = appear * (0.55 + 0.50 * u) * b.base_scale
+                let wob = 0.08 * std.f32.sin(v.clock * 7.5 + b.wobble_seed * 2.1)
+                offsets[i] = vec3(dx, dy, dz)
+                scales[i] = vec3(grow * (1.0 + wob), grow * (1.06 - wob), grow * (1.0 + wob))
+                hidden[i] = if grow < 0.02 { 1u8 } else { 0u8 }
+            } else if b.phase < 0.93 {
+                let u = (b.phase - 0.78) / 0.15
+                let ang = b.angle + 0.14 * std.f32.sin(5.2 + b.wobble_seed)
+                let r_surf = std.f32.lerp(b.radius, 0.76, u)
+                let dx = r_surf * std.f32.sin(ang)
+                let dz = r_surf * std.f32.cos(ang)
+                let surf_lift = -dx * v.meniscus_tilt_z + dz * v.meniscus_tilt_x
+                let dy = bubble_top_dy + 0.015 + 0.045 * std.f32.sin(u * std.f32.PI * 0.65) + surf_lift
+                let quiver = 0.12 * u * std.f32.sin(v.clock * 38.0 + b.wobble_seed)
+                let s_base = 1.05 * b.base_scale * (1.0 + 0.24 * u)
+                offsets[i] = vec3(dx, dy, dz)
+                scales[i] = vec3(s_base * (1.12 + quiver), s_base * (0.94 - quiver), s_base * (1.12 + quiver))
+                hidden[i] = 0u8
+            } else {
+                let u = (b.phase - 0.93) / 0.07
+                let ang = b.angle + 0.14 * std.f32.sin(5.2 + b.wobble_seed)
+                let dx = 0.76 * std.f32.sin(ang)
+                let dz = 0.76 * std.f32.cos(ang)
+                let s = std.f32.max(0.0, (1.0 - u) * (1.0 - u)) * 1.15 * b.base_scale
+                offsets[i] = vec3(dx, bubble_top_dy + 0.05, dz)
+                scales[i] = vec3(s * 1.15, s * 0.85, s * 1.15)
+                hidden[i] = if s < 0.03 { 1u8 } else { 0u8 }
+            }
+        } else {
+            if b.phase < 0.16 {
+                hidden[i] = 1u8
+            } else if b.phase < 0.72 {
+                let u = (b.phase - 0.16) / 0.56
+                let inflate = smootherstep(u)
+                let ang = b.angle + 0.08 * std.f32.sin(v.clock * 2.2 + b.wobble_seed)
+                let dx = b.radius * std.f32.sin(ang)
+                let dz = b.radius * std.f32.cos(ang)
+                let surf_lift = -dx * v.meniscus_tilt_z + dz * v.meniscus_tilt_x
+                let dy = bubble_top_dy + 0.008 + 0.042 * inflate + surf_lift
+                let sxz = (0.30 + 1.05 * inflate) * b.base_scale
+                let sy = (0.18 + 0.82 * inflate) * b.base_scale
+                offsets[i] = vec3(dx, dy, dz)
+                scales[i] = vec3(sxz, sy, sxz)
+                hidden[i] = 0u8
+            } else if b.phase < 0.90 {
+                let u = (b.phase - 0.72) / 0.18
+                let ang = b.angle + 0.08 * std.f32.sin(v.clock * 2.2 + b.wobble_seed)
+                let dx = b.radius * std.f32.sin(ang)
+                let dz = b.radius * std.f32.cos(ang)
+                let surf_lift = -dx * v.meniscus_tilt_z + dz * v.meniscus_tilt_x
+                let dy = bubble_top_dy + 0.050 + 0.025 * u + surf_lift
+                let quiver = 0.11 * std.f32.sin(v.clock * 34.0 + b.wobble_seed)
+                let sxz = (1.35 + 0.15 * u) * b.base_scale * (1.0 + quiver)
+                let sy = (1.00 + 0.12 * u) * b.base_scale * (1.0 - quiver)
+                offsets[i] = vec3(dx, dy, dz)
+                scales[i] = vec3(sxz, sy, sxz)
+                hidden[i] = 0u8
+            } else {
+                let u = (b.phase - 0.90) / 0.10
+                let dx = b.radius * std.f32.sin(b.angle)
+                let dz = b.radius * std.f32.cos(b.angle)
+                let s = std.f32.max(0.0, (1.0 - u) * (1.0 - u)) * 1.42 * b.base_scale
+                offsets[i] = vec3(dx, bubble_top_dy + 0.075, dz)
+                scales[i] = vec3(s * 1.2, s * 0.7, s * 1.2)
+                hidden[i] = if s < 0.03 { 1u8 } else { 0u8 }
+            }
+        }
+    }
+
+    SourceVialPose {
+        blood_scale_y: v.liquid_scale
+        meniscus_offset: vec3(0.0, meniscus_dy, 0.0)
+        meniscus_rot: quat_mul(
+            quat_axis_angle(1.0, 0.0, 0.0, v.meniscus_tilt_x),
+            quat_axis_angle(0.0, 0.0, 1.0, v.meniscus_tilt_z),
+        )
+        needle_rot: quat_axis_angle(0.0, 0.0, 1.0, v.needle_angle)
+        bubble_offset: offsets
+        bubble_scale: scales
+        bubble_hidden: hidden
+    }
+}

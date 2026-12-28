@@ -3,9 +3,10 @@ use baku;
 pub fn run(s: baku.Scene) needs { baku.Baku } fails { baku.BaError } {
     let _ = aged_brass(s, "Prop brass", 0.25)?
     let _ = aged_brass(s, "Loupe brass", 0.35)?
-    let _ = blood(s)?
+    let _ = blood(s, "Prop blood", [0.22, 0.01, 0.022], [0.34, 0.012, 0.028])?
     spawner(s)?
     vial(s)?
+    source(s)?
     loupe(s)?
     brick(s)?
     s.save_blend_ex("build/props-parts.blend", baku.SaveBlendOptions { relative_remap: true, autopack: true })?

@@ -224,3 +224,37 @@ test "console initializes selected lift and settles spend pulse cleanly" {
         assert c.rate == min_r
     }
 }
+
+test "source vial bubbles rise, pop, tilt meniscus, and respond to release rate" {
+    let v = EMPTY_SOURCE_VIAL
+    v.init(1)
+    let low_angle = v.needle_angle
+    let saw_wall_pop = false
+    let saw_surf_pop = false
+    for step in 0u32..360u32 {
+        let spawning = step == 40u32
+        let pose = v.step(1.0 / 60.0, 50, false, spawning)
+        assert pose.blood_scale_y >= 0.93 && pose.blood_scale_y <= 1.06
+        for i in 0u64..SOURCE_BUBBLE_COUNT {
+            if pose.bubble_hidden[i] == 0u8 {
+                let off = pose.bubble_offset[i]
+                let rad = std.f32.sqrt(off.x * off.x + off.z * off.z)
+                assert rad <= 0.90
+                assert off.y >= -1.55 && off.y <= 1.05
+            } else if i < 8u64 {
+                saw_wall_pop = true
+            } else {
+                saw_surf_pop = true
+            }
+        }
+    }
+    assert saw_wall_pop
+    assert saw_surf_pop
+    assert std.f32.abs(v.meniscus_tilt_x) > 0.0001 || std.f32.abs(v.meniscus_tilt_z) > 0.0001
+
+    for _ in 0u32..180u32 {
+        let _ = v.step(1.0 / 60.0, 99, false, false)
+    }
+    assert v.needle_angle < low_angle - 0.8
+    assert v.needle_angle >= -2.16 && v.needle_angle <= 2.16
+}

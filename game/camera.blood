@@ -124,10 +124,11 @@ pub fn CameraState.init(mut cam: CameraState, start_cabinet: bool) {
 
 pub fn CameraState.clamp_hero_pan(mut cam: CameraState) {
     let z = cam.hero_zoom.target
+    let min_x = -std.f32.clamp(14.5 - 12.5 * z, 1.5, 11.6)
     let max_x = std.f32.clamp(11.0 - 9.0 * z, 1.5, 9.5)
     let min_y = -std.f32.clamp(4.8 - 4.3 * z, 0.35, 3.8)
     let max_y = std.f32.clamp(5.2 - 4.6 * z, 0.45, 4.2)
-    cam.hero_pan_x.target = std.f32.clamp(cam.hero_pan_x.target, -max_x, max_x)
+    cam.hero_pan_x.target = std.f32.clamp(cam.hero_pan_x.target, min_x, max_x)
     cam.hero_pan_y.target = std.f32.clamp(cam.hero_pan_y.target, min_y, max_y)
 }
 
@@ -325,7 +326,7 @@ pub fn CameraState.wheel(mut cam: CameraState, delta_y: f32, nx: f32, ny: f32, a
         if cam.pointer_ray(nx, ny, aspect) is .Some(ray) {
             if ray_hit_plane_z(ray, PLAY_PLANE_Z) is .Some(hit) {
                 let pull = 1.0 - next / prev
-                let target_x = std.f32.clamp(hit[0], -10.5, 10.5)
+                let target_x = std.f32.clamp(hit[0], -12.0, 10.5)
                 let target_y = std.f32.clamp(hit[1] - HERO_PIVOT_Y, -4.4, 5.2)
                 cam.hero_pan_x.target = std.f32.lerp(cam.hero_pan_x.target, target_x, pull * 0.88)
                 cam.hero_pan_y.target = std.f32.lerp(cam.hero_pan_y.target, target_y, pull * 0.88)

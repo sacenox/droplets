@@ -33,7 +33,7 @@ function drawPart(gl, part) {
 function glassLayer(part) {
   if (part.name.startsWith('DrawerGlass')) return 0;
   if (part.name === 'TankGlass') return 1;
-  if (part.name === 'ExitVialGlass' || part.name === 'SpawnerGlass') return 2;
+  if (part.name === 'ExitVialGlass' || part.name === 'SpawnerGlass' || part.name === 'SourceVialGlass') return 2;
   if (part.name === 'TankLid') return 3;
   if (part.name === 'TankGlassFront') return 4;
   if (part.name === 'LoupeLens') return 5;
@@ -172,7 +172,7 @@ export function createRenderer(gl, parts, dynamicTerrain = null, dropletPass = n
       return ds !== 0 ? ds : materialIds.get(a.material) - materialIds.get(b.material);
     });
   const shadowCasters = opaque.filter(
-    p => p.name !== 'LampBulb' && p.name !== 'CabinetSconceBulb' && !p.name.startsWith('SlotBulb') && !p.name.startsWith('DrawerBulb') && !p.name.startsWith('TrapBurnerCoils'),
+    p => p.name !== 'LampBulb' && p.name !== 'CabinetSconceBulb' && !p.name.startsWith('SlotBulb') && !p.name.startsWith('DrawerBulb') && !p.name.startsWith('TrapBurnerCoils') && p.name !== 'SourceVialMeniscus' && p.name !== 'SourceVialNeedle' && !p.name.startsWith('SourceVialBubble'),
   );
   const staticShadowCasters = shadowCasters.filter(p => !p.name.startsWith('Loupe') && p.name !== 'CabinetLadder' && !p.name.startsWith('TrapPressHammer'));
   const dynamicShadowCasters = shadowCasters.filter(p => p.name.startsWith('Loupe') || p.name === 'CabinetLadder' || p.name.startsWith('TrapPressHammer'));

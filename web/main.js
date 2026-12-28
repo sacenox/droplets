@@ -44,6 +44,10 @@ const NODE_NAMES = [
   'TrapBurnerCoils0', 'TrapBurnerCoils1', 'TrapBurnerCoils2', 'TrapBurnerCoils3',
   'TrapPressFrame0', 'TrapPressFrame1', 'TrapPressFrame2',
   'TrapPressHammer0', 'TrapPressHammer1', 'TrapPressHammer2',
+  'SourceVialBlood', 'SourceVialMeniscus', 'SourceVialNeedle',
+  'SourceVialBubble0', 'SourceVialBubble1', 'SourceVialBubble2', 'SourceVialBubble3',
+  'SourceVialBubble4', 'SourceVialBubble5', 'SourceVialBubble6', 'SourceVialBubble7',
+  'SourceVialBubble8', 'SourceVialBubble9', 'SourceVialBubble10', 'SourceVialBubble11',
 ];
 
 const KEY_MAP = {
@@ -203,8 +207,9 @@ async function run() {
   const warmup = Math.max(0, Number(params.get('warmup') ?? 0) || 0);
 
   const fallbacks = createFallbackTextures(gl);
-  const [sceneLoaded, cabinetParts, drawerParts, trapPinsParts, trapBurnerParts, trapPressParts] = await Promise.all([
+  const [sceneLoaded, sourceParts, cabinetParts, drawerParts, trapPinsParts, trapBurnerParts, trapPressParts] = await Promise.all([
     Promise.all(SCENE_ASSETS.map(url => loadGlb(gl, url, fallbacks))),
+    loadGlb(gl, 'models/props-source.glb', fallbacks),
     loadGlb(gl, 'models/cabinet.glb', fallbacks),
     loadGlb(gl, 'models/cabinet-drawer.glb', fallbacks),
     loadGlb(gl, 'models/traps-pins.glb', fallbacks),
@@ -212,7 +217,7 @@ async function run() {
     loadGlb(gl, 'models/traps-press.glb', fallbacks),
   ]);
 
-  function cloneTrapSlots(templateParts, matchName, prefix, count, cloneMaterial) {
+  function cloneSlots(templateParts, matchName, prefix, count, cloneMaterial, startHidden) {
     const out = [];
     const matched = templateParts.filter(p => p.name === matchName);
     for (let i = 0; i < count; i++) {
@@ -229,19 +234,22 @@ async function run() {
           localMax: src.localMax.slice(),
           localCenter: src.localCenter.slice(),
           material: mat,
-          hidden: true,
+          hidden: startHidden,
         });
       }
     }
     return out;
   }
 
+  const sourceStaticParts = sourceParts.filter(p => p.name !== 'SourceVialBubble');
+  const sourceBubbleParts = cloneSlots(sourceParts, 'SourceVialBubble', 'SourceVialBubble', 12, false, false);
+
   const trapParts = [
-    ...cloneTrapSlots(trapPinsParts, 'TrapPins', 'TrapPins', 4, false),
-    ...cloneTrapSlots(trapBurnerParts, 'TrapBurnerFrame', 'TrapBurnerFrame', 4, false),
-    ...cloneTrapSlots(trapBurnerParts, 'TrapBurnerCoils', 'TrapBurnerCoils', 4, true),
-    ...cloneTrapSlots(trapPressParts, 'TrapPressFrame', 'TrapPressFrame', 3, false),
-    ...cloneTrapSlots(trapPressParts, 'TrapPressHammer', 'TrapPressHammer', 3, false),
+    ...cloneSlots(trapPinsParts, 'TrapPins', 'TrapPins', 4, false, true),
+    ...cloneSlots(trapBurnerParts, 'TrapBurnerFrame', 'TrapBurnerFrame', 4, false, true),
+    ...cloneSlots(trapBurnerParts, 'TrapBurnerCoils', 'TrapBurnerCoils', 4, true, true),
+    ...cloneSlots(trapPressParts, 'TrapPressFrame', 'TrapPressFrame', 3, false, true),
+    ...cloneSlots(trapPressParts, 'TrapPressHammer', 'TrapPressHammer', 3, false, true),
   ];
 
   const engine = await loadEngine(gl, drawerParts, { initialLevel, startCabinet, warmup });
@@ -250,7 +258,7 @@ async function run() {
     composeTrs(part.restTranslation, part.restRotation, part.restScale, part.model);
   }
 
-  const parts = [...sceneLoaded.flat(), ...cabinetParts, ...trapParts];
+  const parts = [...sceneLoaded.flat(), ...sourceStaticParts, ...sourceBubbleParts, ...cabinetParts, ...trapParts];
   const byName = new Map();
   for (const part of parts) {
     const list = byName.get(part.name) ?? [];

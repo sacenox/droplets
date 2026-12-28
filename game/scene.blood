@@ -37,7 +37,11 @@ pub const NODE_TRAP_BURNER_FRAME_BASE: u64 = 50
 pub const NODE_TRAP_BURNER_COILS_BASE: u64 = 54
 pub const NODE_TRAP_PRESS_FRAME_BASE: u64 = 58
 pub const NODE_TRAP_PRESS_HAMMER_BASE: u64 = 61
-pub const SCENE_NODE_COUNT: u64 = 64
+pub const NODE_SOURCE_BLOOD: u64 = 64
+pub const NODE_SOURCE_MENISCUS: u64 = 65
+pub const NODE_SOURCE_NEEDLE: u64 = 66
+pub const NODE_SOURCE_BUBBLE_BASE: u64 = 67
+pub const SCENE_NODE_COUNT: u64 = 79
 
 pub const FLAG_REDRAW: u32 = 1
 pub const FLAG_STATIC_SHADOWS: u32 = 2
@@ -94,14 +98,15 @@ pub struct Scene {
     pub cabinet: CabinetState
     pub console: ConsoleState
     pub loupe: LoupeState
-    pub node_t: [Vec3; 64]
-    pub node_r: [Quat; 64]
-    pub node_s: [Vec3; 64]
-    pub node_min: [Vec3; 64]
-    pub node_max: [Vec3; 64]
-    pub node_reg: [u8; 64]
-    pub node_model: [Mat4; 64]
-    pub node_hidden: [u8; 64]
+    pub source_vial: SourceVialState
+    pub node_t: [Vec3; 79]
+    pub node_r: [Quat; 79]
+    pub node_s: [Vec3; 79]
+    pub node_min: [Vec3; 79]
+    pub node_max: [Vec3; 79]
+    pub node_reg: [u8; 79]
+    pub node_model: [Mat4; 79]
+    pub node_hidden: [u8; 79]
     pub burner_emissive: [f32; 4]
     pub last_press_dy: [f32; 3]
     pub traps_layout_dirty: bool
@@ -153,14 +158,15 @@ pub fn Scene.init(
     if start_cabinet { s.cabinet.set_drawer_open(s.cabinet.active_drawer) }
     s.console.init(s.game)
     s.loupe.init()
-    s.node_t = [ZERO; 64]
-    s.node_r = [NO_TURN; 64]
-    s.node_s = [UNIT_SCALE; 64]
-    s.node_min = [ZERO; 64]
-    s.node_max = [ZERO; 64]
-    s.node_reg = [0u8; 64]
-    s.node_model = [IDENTITY_MAT4; 64]
-    s.node_hidden = [0u8; 64]
+    s.source_vial.init(s.console.rate)
+    s.node_t = [ZERO; 79]
+    s.node_r = [NO_TURN; 79]
+    s.node_s = [UNIT_SCALE; 79]
+    s.node_min = [ZERO; 79]
+    s.node_max = [ZERO; 79]
+    s.node_reg = [0u8; 79]
+    s.node_model = [IDENTITY_MAT4; 79]
+    s.node_hidden = [0u8; 79]
     s.burner_emissive = [0.0f32; 4]
     s.last_press_dy = [0.0f32; 3]
     s.traps_layout_dirty = true
@@ -732,7 +738,24 @@ priv fn Scene.apply_props_and_loupe(mut s: Scene, dt: f32) -> (bool, bool, bool)
     }
 
     let (traps_static, traps_dyn, traps_glow) = s.apply_traps()
-    (static_changed || traps_static, ls.moved || traps_dyn, ls.lens_changed || traps_glow)
+    let vial_moved = s.apply_source_vial(dt)
+    (static_changed || traps_static, ls.moved || traps_dyn, ls.lens_changed || traps_glow || vial_moved)
+}
+
+priv fn Scene.apply_source_vial(mut s: Scene, dt: f32) -> bool {
+    if s.camera.cabinet_active && s.camera.transition >= 0.99 { return false }
+    let pose = s.source_vial.step(dt, s.console.rate, s.console.paused, s.game.has_spawning() != 0)
+    s.set_node(NODE_SOURCE_BLOOD, ZERO, .None, .Some(vec3(1.0, pose.blood_scale_y, 1.0)))
+    s.set_node(NODE_SOURCE_MENISCUS, pose.meniscus_offset, .Some(pose.meniscus_rot), .None)
+    s.set_node(NODE_SOURCE_NEEDLE, ZERO, .Some(pose.needle_rot), .None)
+    for i in 0u64..SOURCE_BUBBLE_COUNT {
+        let id = NODE_SOURCE_BUBBLE_BASE + i
+        s.node_hidden[id] = pose.bubble_hidden[i]
+        if pose.bubble_hidden[i] == 0u8 {
+            s.set_node(id, pose.bubble_offset[i], .None, .Some(pose.bubble_scale[i]))
+        }
+    }
+    true
 }
 
 priv fn Scene.apply_traps(mut s: Scene) -> (bool, bool, bool) {
@@ -742,7 +765,7 @@ priv fn Scene.apply_traps(mut s: Scene) -> (bool, bool, bool) {
     let n = std.num.min(s.game.trap_count.to_u64(), MAX_TRAPS)
     if s.traps_layout_dirty {
         s.traps_layout_dirty = false
-        for i in NODE_TRAP_PINS_BASE..SCENE_NODE_COUNT {
+        for i in NODE_TRAP_PINS_BASE..NODE_SOURCE_BLOOD {
             s.node_hidden[i] = 1u8
         }
         s.burner_emissive = [0.0f32; 4]

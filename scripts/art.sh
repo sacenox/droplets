@@ -71,6 +71,17 @@ cp -a "$repo/docs/concepts" "$stage/docs/concepts"
 chmod -R a-w "$stage/docs/concepts"
 cp -a "$repo/scripts/baku.sh" "$stage/scripts/baku.sh"
 chmod 555 "$stage/scripts/baku.sh"
+if [ -f "$repo/scripts/tool.sh" ]; then
+  cp -a "$repo/scripts/tool.sh" "$stage/scripts/tool.sh"
+  chmod 555 "$stage/scripts/tool.sh"
+fi
+if [ -d "$repo/tools" ]; then
+  cp -a "$repo/tools" "$stage/tools"
+  chmod -R a-w "$stage/tools"
+fi
+for seed in droplets-tool environment-parts.blend lamp-parts.blend clay.blend; do
+  [ -f "$repo/build/$seed" ] && cp -a "$repo/build/$seed" "$stage/build/$seed"
+done
 if [ -d "$repo/art" ]; then
   cp -a "$repo/art/." "$stage/art/"
 fi
@@ -135,8 +146,12 @@ done
 synced_builds=()
 for out in "$stage/build/"*; do
   [ -e "$out" ] || continue
+  base=$(basename "$out")
+  case "$base" in
+    droplets-tool|environment-parts.blend|lamp-parts.blend|clay.blend) continue ;;
+  esac
   cp -a "$out" "$repo/build/"
-  synced_builds+=("build/$(basename "$out")")
+  synced_builds+=("build/$base")
 done
 shopt -u nullglob
 

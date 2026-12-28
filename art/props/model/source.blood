@@ -1,0 +1,160 @@
+use baku;
+
+priv const SOURCE_FOOT: [f32; 3] = [-11.55, -1.5, -5.6]
+priv const GAUGE: [f32; 3] = [0.86, -0.68, 3.65]
+priv const DIAL: f32 = 0.278
+priv const RODS: [f32; 3] = [0.349, 1.5708, 2.7925]
+
+priv fn cradle(mut p: Part) {
+    lathe(mut p, origin(), [
+        [1.04, 0.05], [1.155, 0.05], [1.18, 0.068], [1.18, 0.13], [1.165, 0.15], [1.135, 0.158], [1.125, 0.172], [1.105, 0.2], [1.082, 0.24], [1.075, 0.28], [1.075, 0.43]
+        [1.092, 0.44], [1.104, 0.456], [1.104, 0.52], [1.092, 0.54], [1.066, 0.55], [1.038, 0.542], [1.03, 0.52], [1.03, 0.27], [0.0, 0.27]
+    ], Lathe { segments: 72, scale: 0.9 })
+}
+
+priv fn rod(mut p: Part, angle: f32) {
+    let out: [f32; 3] = [angle.cos(), angle.sin(), 0.0]
+    let f = frame([out[0] * 1.11, out[1] * 1.11, 0.0], UP, RIGHT)
+    lathe(mut p, f, [
+        [0.068, 0.14], [0.068, 0.57], [0.058, 0.584], [0.046, 0.59], [0.046, 0.62], [0.062, 0.634], [0.066, 0.655], [0.062, 0.676], [0.046, 0.69], [0.04, 0.73], [0.036, 0.8]
+    ], Lathe { segments: 18 })
+    lathe(mut p, f, [[0.036, 0.8], [0.04, 2.2], [0.036, 3.6]], Lathe { segments: 18, scale: 0.5 })
+    lathe(mut p, f, [
+        [0.036, 3.6], [0.04, 3.68], [0.046, 3.72], [0.06, 3.734], [0.064, 3.752], [0.06, 3.77], [0.046, 3.784], [0.046, 3.81], [0.062, 3.836], [0.068, 3.87], [0.068, 3.93], [0.062, 3.964]
+        [0.044, 3.984], [0.034, 4.01], [0.04, 4.03], [0.056, 4.06], [0.06, 4.09], [0.054, 4.12], [0.034, 4.145], [0.0, 4.155]
+    ], Lathe { segments: 18 })
+    lathe(mut p, frame([0.0, 0.0, 3.9], out, UP), [
+        [0.082, 0.54], [0.082, 0.59], [0.07, 0.604], [0.044, 0.612], [0.034, 0.64], [0.034, 0.98], [0.044, 1.0], [0.05, 1.02], [0.05, 1.06]
+    ], Lathe { segments: 18 })
+}
+
+priv fn crown(mut p: Part) {
+    lathe(mut p, origin(), [
+        [0.446, 3.75], [0.535, 3.75], [0.553, 3.762], [0.553, 3.786], [0.543, 3.796], [0.556, 3.8], [0.57, 3.812], [0.57, 3.988], [0.556, 4.0], [0.543, 4.004], [0.553, 4.014], [0.553, 4.038], [0.535, 4.05], [0.446, 4.05]
+    ], Lathe { segments: 144, knurl: 0.014 })
+    lathe(mut p, origin(), [
+        [0.0, 4.17], [0.53, 4.17], [0.53, 4.05], [0.61, 4.05], [0.635, 4.064], [0.64, 4.085], [0.64, 4.125], [0.63, 4.144], [0.605, 4.154], [0.59, 4.166], [0.585, 4.184], [0.585, 4.262]
+        [0.592, 4.274], [0.612, 4.282], [0.62, 4.3], [0.612, 4.318], [0.585, 4.328], [0.55, 4.336], [0.5, 4.356], [0.42, 4.376], [0.33, 4.388], [0.26, 4.396], [0.235, 4.41], [0.222, 4.434]
+        [0.222, 4.482], [0.208, 4.5], [0.12, 4.5]
+    ], Lathe { segments: 56 })
+    lathe(mut p, origin(), [
+        [0.15, 4.495], [0.15, 4.528], [0.138, 4.54], [0.1, 4.546], [0.1, 4.556], [0.134, 4.562], [0.134, 4.57], [0.1, 4.602], [0.134, 4.608], [0.134, 4.616], [0.1, 4.644]
+        [0.155, 4.65], [0.162, 4.657], [0.162, 4.674], [0.156, 4.68], [0.096, 4.68], [0.082, 4.73], [0.096, 4.736], [0.07, 4.79], [0.055, 4.8], [0.0, 4.8]
+    ], Lathe { segments: 28 })
+    lathe(mut p, origin(), [[0.022, 0.72], [0.022, 0.65], [0.036, 0.65], [0.036, 4.18]], Lathe { segments: 16, scale: 0.4 })
+}
+
+priv fn stopcock(mut p: Part) {
+    let out: [f32; 3] = [-0.72, -0.694, 0.0]
+    let arm = frame([0.0, 0.0, 3.9], out, UP)
+    lathe(mut p, arm, [
+        [0.092, 0.54], [0.092, 0.59], [0.078, 0.604], [0.046, 0.61], [0.046, 0.68], [0.07, 0.686], [0.076, 0.696], [0.076, 0.74], [0.07, 0.75], [0.05, 0.756], [0.05, 0.94]
+        [0.07, 0.946], [0.076, 0.956], [0.076, 0.984], [0.07, 0.994], [0.044, 1.0], [0.044, 1.07], [0.06, 1.082], [0.06, 1.106], [0.05, 1.114], [0.032, 1.114], [0.032, 1.03], [0.0, 1.03]
+    ], Lathe { segments: 20 })
+    lathe(mut p, frame(place(arm, 0.0, 0.0, 0.85), UP, RIGHT), [
+        [0.0, -0.16], [0.03, -0.156], [0.042, -0.14], [0.042, -0.122], [0.066, -0.112], [0.078, -0.096], [0.09, 0.09], [0.08, 0.108], [0.05, 0.114], [0.034, 0.13], [0.03, 0.17], [0.03, 0.24], [0.0, 0.248]
+    ], Lathe { segments: 24 })
+    lathe(mut p, frame(place(arm, 0.215, 0.0, 0.85), arm.y, UP), [
+        [0.0, -0.182], [0.024, -0.176], [0.035, -0.156], [0.032, -0.13], [0.019, -0.106], [0.019, -0.06], [0.032, -0.036], [0.032, 0.036], [0.019, 0.06], [0.019, 0.106], [0.032, 0.13], [0.035, 0.156], [0.024, 0.176], [0.0, 0.182]
+    ], Lathe { segments: 16 })
+}
+
+priv fn gauge(mut p: Part) {
+    let f = frame(GAUGE, TOWARD, RIGHT)
+    lathe(mut p, f, [
+        [0.0, -0.21], [0.055, -0.205], [0.085, -0.18], [0.092, -0.15], [0.085, -0.115], [0.1, -0.1], [0.2, -0.1], [0.28, -0.078], [0.318, -0.045], [0.33, -0.022], [0.34, -0.014], [0.34, 0.034]
+        [0.334, 0.048], [0.322, 0.056], [0.316, 0.066], [0.302, 0.072], [0.288, 0.066], [0.278, 0.05], [0.274, 0.03], [0.274, -0.004]
+    ], Lathe { segments: 56 })
+    let from: [f32; 3] = [0.392, -0.31, 3.9]
+    let way = add([GAUGE[0], GAUGE[1] + 0.15, GAUGE[2]], from, -1.0)
+    lathe(mut p, frame(from, way, UP), [
+        [0.08, 0.02], [0.08, 0.11], [0.068, 0.122], [0.044, 0.128], [0.044, 0.19], [0.066, 0.196], [0.074, 0.206], [0.074, 0.28], [0.066, 0.29], [0.044, 0.296], [0.044, dot(way, way).sqrt()]
+    ], Lathe { segments: 18 })
+}
+
+priv fn carboy(mut p: Part) {
+    let wall: Vec<[f32; 2]> = [
+        [0.0, 0.31], [0.82, 0.31], [0.88, 0.284], [0.94, 0.28], [0.985, 0.294], [1.01, 0.322], [1.02, 0.36], [1.02, 1.3], [1.02, 2.26], [1.02, 3.22]
+    ]
+    for k in 1u32..13u32 {
+        let t = k.to_f32() / 12.0
+        wall.push([0.73 + 0.29 * ((t + 0.3 * t * (1.0 - t)) * TURN * 0.5).cos(), 3.22 + 0.52 * t])
+    }
+    for q in [
+        [0.44f32, 4.05], [0.462, 4.058], [0.492, 4.074], [0.504, 4.098], [0.5, 4.124], [0.48, 4.143], [0.45, 4.15], [0.415, 4.144], [0.39, 4.122], [0.38, 4.09], [0.38, 3.74]
+    ] { wall.push(q) }
+    lathe(mut p, origin(), wall, Lathe { segments: 72 })
+    dish(mut p, origin(), [[0.94, 0.54], [0.937, 0.47], [0.922, 0.425], [0.885, 0.396], [0.83, 0.388], [0.0, 0.386]], 72, 0.5)
+}
+
+priv fn column(mut p: Part) {
+    lathe(mut p, origin(), [[0.86, 0.0], [0.888, 0.012], [0.9, 0.04], [0.9, 2.342], [0.897, 2.35]], Lathe { segments: 64, scale: 0.6 })
+    dish(mut p, origin(), [[0.0, 0.0], [0.86, 0.0]], 64, 0.3)
+    dish(mut p, origin(), [[0.897, 2.35], [0.88, 2.335], [0.83, 2.322], [0.7, 2.312], [0.4, 2.306], [0.0, 2.305]], 64, 0.5)
+}
+
+priv fn meniscus(mut p: Part) {
+    lathe(mut p, origin(), [[0.89, -0.035], [0.904, -0.029], [0.91, -0.015], [0.91, 0.02], [0.907, 0.031], [0.899, 0.035]], Lathe { segments: 64, scale: 0.6 })
+    dish(mut p, origin(), [[0.0, -0.035], [0.89, -0.035]], 64, 0.3)
+    dish(mut p, origin(), [[0.899, 0.035], [0.888, 0.032], [0.872, 0.022], [0.84, 0.01], [0.78, 0.0], [0.66, -0.007], [0.4, -0.012], [0.0, -0.014]], 64, 0.6)
+}
+
+priv fn bubble(mut p: Part) {
+    let bead: Vec<[f32; 2]> = [[0.0, -0.105]]
+    for k in 1u32..12u32 {
+        let angle = k.to_f32() * TURN / 24.0
+        bead.push([0.12 * angle.sin(), -0.105 * angle.cos()])
+    }
+    bead.push([0.0, 0.105])
+    lathe(mut p, origin(), bead, Lathe { segments: 20 })
+}
+
+priv fn pointer(mut p: Part) {
+    plate(mut p, frame([0.0, 0.004, 0.0], TOWARD, RIGHT), [[-0.013, -0.06], [0.013, -0.06], [0.017, 0.0], [0.0035, 0.224], [0.0, 0.23], [-0.0035, 0.224], [-0.017, 0.0]], 0.008, 0.001)
+}
+
+priv fn hub(mut p: Part) {
+    lathe(mut p, facing(), [[0.0, -0.014], [0.038, -0.014], [0.042, -0.01], [0.042, 0.007], [0.037, 0.013], [0.02, 0.017], [0.0, 0.018]], Lathe { segments: 24, scale: 2.0 })
+}
+
+pub fn source(s: baku.Scene) needs { baku.Baku } fails { baku.BaError } {
+    let p = part(9.4, 6.8)
+    begin(mut p)
+    cradle(mut p)
+    for angle in RODS { rod(mut p, angle) }
+    crown(mut p)
+    stopcock(mut p)
+    gauge(mut p)
+    begin(mut p)
+    lathe(mut p, origin(), [[0.0, 0.0], [1.12, 0.0], [1.135, 0.01], [1.135, 0.045], [1.12, 0.055], [1.0, 0.055]], Lathe { segments: 72, scale: 0.4 })
+    begin(mut p)
+    dish(mut p, frame(GAUGE, TOWARD, RIGHT), [[DIAL, 0.0], [0.0, 0.0]], 56, 3.4)
+    begin(mut p)
+    column(mut p)
+    begin(mut p)
+    meniscus(mut p)
+    begin(mut p)
+    bubble(mut p)
+    begin(mut p)
+    pointer(mut p)
+    begin(mut p)
+    hub(mut p)
+    pack(mut p)
+    let brass = s.find_material("Prop brass")?
+    let pad = finish(s, p, Piece { index: 1, name: "SourcePad", pivot: SOURCE_FOOT })?.mat(s.find_material("Prop rubber")?)?
+    let dial = finish(s, p, Piece { index: 2, name: "SourceDial", pivot: SOURCE_FOOT })?.mat(dial_paper(s, GAUGE, DIAL)?)?
+    let _ = finish(s, p, Piece { index: 0, name: "SourceVialStand", pivot: SOURCE_FOOT })?.mat(brass)?.join([pad, dial])?
+    let x = SOURCE_FOOT[0]
+    let y = SOURCE_FOOT[1]
+    let _ = finish(s, p, Piece { index: 3, name: "SourceVialBlood", pivot: [x, y, -5.2], crease: 80.0 })?.mat(blood(s, "Source blood", [0.085, 0.004, 0.009], [0.2, 0.008, 0.018])?)?
+    let _ = finish(s, p, Piece { index: 4, name: "SourceVialMeniscus", pivot: [x, y, -2.85], crease: 80.0 })?.mat(wet(s, "Source meniscus", [0.44, 0.018, 0.032], 0.06)?)?
+    let _ = finish(s, p, Piece { index: 5, name: "SourceVialBubble", pivot: [x, y, -3.5], crease: 180.0 })?.mat(wet(s, "Source bubble", [0.58, 0.026, 0.044], 0.05)?)?
+    let face: [f32; 3] = [-10.69, -2.202, -1.95]
+    let pin = finish(s, p, Piece { index: 7, name: "SourcePin", pivot: face })?.mat(brass)?
+    let _ = finish(s, p, Piece { index: 6, name: "SourceVialNeedle", pivot: face })?.mat(blackened_steel(s)?)?.join([pin])?
+    let g = part(7.5, 6.0)
+    begin(mut g)
+    carboy(mut g)
+    pack(mut g)
+    let _ = finish(s, g, Piece { index: 0, name: "SourceVialGlass", pivot: SOURCE_FOOT, crease: 80.0 })?.mat(blown_glass(s, "Flask glass", .Some([-0.14, 4.46]))?)?
+}

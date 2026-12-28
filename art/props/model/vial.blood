@@ -50,5 +50,5 @@ pub fn vial(s: baku.Scene) needs { baku.Baku } fails { baku.BaError } {
     begin(mut g)
     jar(mut g)
     pack(mut g)
-    let _ = finish(s, g, Piece { index: 0, name: "ExitVialGlass", pivot: FOOT, crease: 80.0 })?.mat(blown_glass(s, "Vial glass", true)?)?
+    let _ = finish(s, g, Piece { index: 0, name: "ExitVialGlass", pivot: FOOT, crease: 80.0 })?.mat(blown_glass(s, "Vial glass", .Some([0.0, 2.2]))?)?
 }

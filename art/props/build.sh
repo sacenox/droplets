@@ -32,7 +32,7 @@ veil() {
 }
 bake() {
     baku run art/props/game/ --no-qa -- only="$1"
-    case "$1" in dripper | jar | lens) veil "$1"; return ;; esac
+    case "$1" in dripper | jar | flask | lens) veil "$1"; return ;; esac
     magick "build/maps/props-$1-albedo.png" -alpha off -set colorspace RGB -colorspace sRGB -depth 8 -strip -sampling-factor 4:4:4 -quality 90 "build/maps/props-$1-albedo.jpg"
     magick "build/maps/props-$1-normal.png" -alpha off -strip -sampling-factor 4:4:4 -quality 90 "build/maps/props-$1-normal.jpg"
     for map in roughness metallic; do
@@ -46,6 +46,7 @@ export_models() {
     baku run art/props/game/ --session "$session" --no-qa -- only=local
     write spawner '"SpawnerBody","SpawnerGlass","SpawnerTube","SpawnerBlood","SpawnerDrop"'
     write vial '"ExitVialGlass","ExitVialCollar","ExitVialFill"'
+    write source '"SourceVialStand","SourceVialGlass","SourceVialBlood","SourceVialMeniscus","SourceVialBubble","SourceVialNeedle"'
     write loupe '"LoupeMount","LoupeArmOuter","LoupeArmInner","LoupeArmStage1","LoupeArmStage2","LoupeArmStage3","LoupeArmStage4","LoupeArmStage5","LoupeRing","LoupeLens"'
     write brick '"BuilderBrick"'
     baku --session "$session" session.shutdown
@@ -68,10 +69,13 @@ case "${1:-all}" in
         pair "bake spawner" "bake loupe"
         pair "bake vial" "bake brick"
         pair "bake dripper" "bake jar"
+        pair "bake source" "bake flask"
         "$self" bake lens
         export_models
         pair "shot props-hero shot=hero save=true" "shot props-game-hero shot=hero game=true"
         pair "shot props-spawner-close shot=spawner-close" "shot props-vial-brick-close shot=vial-brick-close"
+        pair "shot props-source-close shot=source-close" "shot props-game-source-close shot=source-close game=true"
+        pair "shot props-hose shot=hose" "shot props-game-hose shot=hose game=true"
         pair "shot props-loupe-close shot=loupe-close" "shot props-game-loupe-close shot=loupe-close game=true"
         pair "shot props-loupe-reach shot=loupe-reach x=8.2 z=2.8" "shot props-game-loupe-reach shot=loupe-reach game=true x=8.2 z=2.8"
         pair "shot props-loupe-stages shot=loupe-stages x=8.2 z=2.8" "shot props-game-loupe-stages shot=loupe-stages game=true x=8.2 z=2.8"
