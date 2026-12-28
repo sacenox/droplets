@@ -1,174 +1,118 @@
 use baku;
 
-priv const TRAY_WIDTH: f32 = 11.0
-priv const TRAY_HEIGHT: f32 = 7.8
-priv const WINDOW: Rect = Rect { x0: -1.42, y0: -0.46, x1: 1.42, y1: 0.92 }
-priv const SEAM: f32 = -0.61
+priv const WINDOW: Rect = Rect { x0: -1.17, y0: -0.32, x1: 1.17, y1: 0.7 }
+priv const SEAM: f32 = -0.42
+priv const RAIL_Z: f32 = -0.655
 
-priv fn bezel(mut p: Part, g: f32) {
+priv fn bezel(mut p: Part) {
     let f = facing(0.0, FRONT, 0.0)
     let outer = Rect { x0: -HALF[0], y0: SEAM, x1: HALF[0], y1: HALF[1] }
-    mitred(mut p, f, outer, WINDOW, [
-        [0.0, -0.22], [0.0, -0.018], [0.05, 0.0], [0.56, 0.0], [0.6, -0.012], [0.64, -0.03], [0.7, -0.034], [0.78, -0.045], [0.87, -0.075], [0.92, -0.11], [0.93, -0.125], [1.0, -0.13], [1.0, -0.19]
-    ], Skin { grain: [g, g] })
-    board(mut p, Board { lo: [-HALF[0], FRONT, -HALF[1]], hi: [HALF[0], FRONT + 0.22, SEAM], bevel: 0.018, grain: [g + 60.0, g + 3.0], from: 6, count: 6 })
+    mitred(mut p, f, outer, WINDOW, [[0.0, -0.2], [0.0, -0.014], [0.06, 0.0], [0.56, 0.0], [0.62, -0.03], [0.74, -0.04], [0.92, -0.09], [1.0, -0.1], [1.0, -0.17]], Skin { grain: [500.0, 500.0] })
+    board(mut p, Board { lo: [-HALF[0], FRONT, -HALF[1]], hi: [HALF[0], FRONT + 0.2, SEAM], bevel: 0.014, grain: [560.0, 503.0], from: 6, count: 6 })
 }
 
-priv fn tray(mut p: Part, g: f32) {
-    let joint = FRONT + 0.22
-    let low: f32 = -HALF[1] + 0.03
-    let high: f32 = HALF[1] - 0.09
+priv fn tray(mut p: Part) {
+    let joint = FRONT + 0.2
+    let low: f32 = -0.9
+    let high: f32 = 0.86
     for side in [-1.0f32, 1.0] {
-        let x = side * (HALF[0] - 0.012)
-        let lo = if side < 0.0 { x } else { x - 0.12 }
-        board(mut p, Board { lo: [lo, joint + 0.26, low], hi: [lo + 0.12, BACK, high], axis: 1, scale: 0.6, grain: [g + 90.0, g + 7.0 * side], from: if side < 0.0 { 3 } else { 2 }, count: 5 })
-        let edge = if side < 0.0 { x } else { x - 0.03 }
-        quad(mut p, facing(0.0, joint + 0.26, 0.0), Rect { x0: edge, y0: low, x1: edge + 0.03, y1: high }, Skin { scale: 0.1 })
-        let f = Frame { o: [x, joint, low], x: [0.0, 1.0, 0.0], y: UP, z: [side, 0.0, 0.0] }
-        let count: u32 = 5
-        let pitch = (high - low) / count.to_f32()
-        for n in 0u32..count {
-            let z0 = pitch * n.to_f32()
-            let tail: Vec<[f32; 2]> = [[0.0, z0 + pitch * 0.12], [0.262, z0 + pitch * 0.27], [0.262, z0 + pitch * 0.73], [0.0, z0 + pitch * 0.88]]
-            let pin: Vec<[f32; 2]> = [[0.0, z0 - pitch * 0.12], [0.262, z0 - pitch * 0.27], [0.262, z0 + pitch * 0.27], [0.0, z0 + pitch * 0.12]]
-            peg(mut p, f, tail, side, 0.0, Skin { scale: 0.7, axis: [1.0, 0.0, 0.0], grain: [g + 90.0, g + 7.0 * side] })
-            for q in 0u64..4u64 { pin[q][1] = pin[q][1].max(0.0) }
-            peg(mut p, f, pin, side, -0.012, Skin { scale: 0.7, axis: [0.12, 0.0, 0.0], grain: [g + 120.0, g + n.to_f32()] })
-        }
-        let last = high - low
-        peg(mut p, f, [[0.0, last - pitch * 0.12], [0.262, last - pitch * 0.27], [0.262, last], [0.0, last]], side, -0.012, Skin { scale: 0.7, axis: [0.12, 0.0, 0.0], grain: [g + 120.0, g + 11.0] })
-        board(mut p, Board { lo: [if side < 0.0 { x + 0.02 } else { x - 0.12 }, joint - 0.01, low], hi: [if side < 0.0 { x + 0.12 } else { x - 0.02 }, joint + 0.27, high], axis: 1, scale: 0.2, grain: [g + 90.0, g + 7.0 * side] })
+        let g = 507.0 + 7.0 * side
+        let x = side * 1.383
+        board(mut p, Board { lo: [x.min(x - side * 0.075), joint, low], hi: [x.max(x - side * 0.075), BACK, high], axis: 1, scale: 0.4, grain: [590.0, g], from: 2, count: 6 })
+        let out = x + side * 0.03
+        board(mut p, Board { lo: [x.min(out), joint + 0.02, -0.62], hi: [x.max(out), BACK, -0.5], axis: 1, bevel: 0.008, scale: 0.3, grain: [610.0, g], from: if side < 0.0 { 4 } else { 0 }, count: if side < 0.0 { 5 } else { 5 } })
     }
-    let wide = HALF[0] - 0.13
-    board(mut p, Board { lo: [-wide, BACK - 0.12, low], hi: [wide, BACK, high], scale: 0.08, grain: [g + 140.0, g] })
-    board(mut p, Board { lo: [-wide, joint - 0.01, -0.94], hi: [wide, BACK - 0.12, -0.84], axis: 1, scale: 0.04, grain: [g + 150.0, g] })
+    board(mut p, Board { lo: [-1.31, BACK - 0.08, low], hi: [1.31, BACK, high], scale: 0.12, grain: [640.0, 500.0], count: 6 })
+    quad(mut p, frame([0.0, 0.0, low], DOWN, RIGHT), Rect { x0: -1.383, y0: -BACK, x1: 1.383, y1: -joint }, Skin { scale: 0.1, grain: [650.0, 500.0] })
 }
 
-priv fn peg(mut p: Part, f: Frame, outline: Vec<[f32; 2]>, side: f32, lift: f32, k: Skin) {
-    let rim: Vec<[f32; 2]> = []
-    for n in 0u64..4u64 { rim.push(outline[if side > 0.0 { n } else { 3u64 - n }]) }
-    fan(mut p, moved(f, 0.0, 0.0, lift), rim, k)
-    if lift == 0.0 {
-        let low: Vec<[f32; 3]> = []
-        let high: Vec<[f32; 3]> = []
-        for q in rim {
-            low.push(place(f, q[0], q[1], -0.02))
-            high.push(place(f, q[0], q[1], 0.0))
-        }
-        skin(mut p, [low, high], Skin { closed: true, scale: 0.7 })
-    }
-}
-
-priv fn label(mut p: Part, g: f32) {
-    let f = facing(-0.93, FRONT, -0.905)
+priv fn label(mut p: Part) {
+    let f = facing(-0.79, FRONT, RAIL_Z)
     p.tag = BRASS
-    for side in [-1.0f32, 1.0] {
-        let outline: Vec<[f32; 2]> = [[0.36, -0.1], [0.47, -0.1], [0.52, -0.06], [0.52, 0.06], [0.47, 0.1], [0.36, 0.1]]
-        let rim: Vec<[f32; 2]> = []
-        for n in 0u64..6u64 { rim.push(if side > 0.0 { outline[n] } else { [-outline[5u64 - n][0], outline[5u64 - n][1]] }) }
-        let low: Vec<[f32; 3]> = []
-        let high: Vec<[f32; 3]> = []
-        for q in rim {
-            low.push(place(f, q[0], q[1], -0.004))
-            high.push(place(f, q[0], q[1], 0.016))
-        }
-        skin(mut p, [low, high], Skin { closed: true })
-        fan(mut p, moved(f, 0.0, 0.0, 0.016), rim, Skin {})
-        rivet(mut p, moved(f, side * 0.463, 0.0, 0.016), 0.036)
-    }
-    let outer = Rect { x0: -0.42, y0: -0.2, x1: 0.42, y1: 0.2 }
-    let inner = Rect { x0: -0.355, y0: -0.135, x1: 0.355, y1: 0.135 }
-    mitred(mut p, f, outer, inner, [[0.0, -0.004], [0.0, 0.03], [0.2, 0.046], [0.5, 0.05], [0.82, 0.044], [1.0, 0.03], [1.0, 0.01]], Skin {})
+    slab(mut p, f, [[0.48, -0.09], [0.48, 0.09], [0.44, 0.13], [0.4, 0.135], [0.38, 0.19], [-0.38, 0.19], [-0.4, 0.135], [-0.44, 0.13], [-0.48, 0.09], [-0.48, -0.09], [-0.44, -0.13], [-0.4, -0.135], [-0.38, -0.19], [0.38, -0.19], [0.4, -0.135], [0.44, -0.13]], 0.018, 0.006, BRASS, Skin {})
+    for side in [-1.0f32, 1.0] { rivet(mut p, moved(f, side * 0.428, 0.0, 0.018), 0.032) }
+    let outer = Rect { x0: -0.375, y0: -0.185, x1: 0.375, y1: 0.185 }
+    let inner = Rect { x0: -0.315, y0: -0.13, x1: 0.315, y1: 0.13 }
+    mitred(mut p, f, outer, inner, [[0.0, 0.016], [0.15, 0.044], [0.75, 0.044], [1.0, 0.022]], Skin {})
     p.tag = CARD
-    quad(mut p, moved(f, 0.0, 0.0, 0.011), Rect { x0: -0.357, y0: -0.137, x1: 0.357, y1: 0.137 }, Skin { grain: [g, g] })
+    quad(mut p, moved(f, 0.0, 0.0, 0.022), Rect { x0: -0.317, y0: -0.132, x1: 0.317, y1: 0.132 }, Skin { scale: 1.6, grain: [500.0, 500.0] })
 }
 
 priv fn knob(mut p: Part) {
     p.tag = BRASS
-    lathe(mut p, facing(0.0, FRONT, -0.905), [
-        [0.142, -0.003], [0.142, 0.012], [0.128, 0.024], [0.09, 0.028], [0.068, 0.04], [0.054, 0.07], [0.056, 0.1], [0.078, 0.122], [0.124, 0.14]
-        [0.15, 0.17], [0.153, 0.2], [0.138, 0.232], [0.1, 0.256], [0.05, 0.268], [0.0, 0.271]
+    lathe(mut p, facing(0.0, FRONT, RAIL_Z), [
+        [0.105, -0.003], [0.105, 0.012], [0.058, 0.024], [0.044, 0.06], [0.06, 0.088], [0.106, 0.112], [0.118, 0.142], [0.1, 0.178], [0.052, 0.198], [0.0, 0.203]
     ], 16, 1.0)
 }
 
 priv fn strap(mut p: Part) {
     p.tag = BRASS
     let hub = FRONT - VIAL[1]
-    let f = facing(VIAL[0], FRONT, -0.865)
-    let path: Vec<[f32; 2]> = [[-0.4, 0.0], [-0.262, 0.0], [-0.232, 0.03]]
-    let out: Vec<[f32; 2]> = [[0.0, 1.0], [-0.3, 0.95], [-0.9, 0.44]]
-    for k in 0u32..11u32 {
-        let angle = TURN * (0.55 - 0.06 * k.to_f32())
-        path.push([0.209 * angle.cos(), hub + 0.209 * angle.sin()])
+    let f = facing(VIAL[0], FRONT, RAIL_Z + 0.01)
+    let path: Vec<[f32; 2]> = [[-0.4, 0.0], [-0.26, 0.0]]
+    let out: Vec<[f32; 2]> = [[0.0, 1.0], [-0.5, 0.85]]
+    for k in 0u32..8u32 {
+        let angle = TURN * (0.54 - 0.58 / 7.0 * k.to_f32())
+        path.push([0.206 * angle.cos(), hub + 0.206 * angle.sin()])
         out.push([angle.cos(), angle.sin()])
     }
-    for k in 0u64..3u64 {
-        path.push([-path[2u64 - k][0], path[2u64 - k][1]])
-        out.push([-out[2u64 - k][0], out[2u64 - k][1]])
+    for k in 0u64..2u64 {
+        path.push([-path[1u64 - k][0], path[1u64 - k][1]])
+        out.push([-out[1u64 - k][0], out[1u64 - k][1]])
     }
     let rows: Vec<Vec<[f32; 3]>> = []
-    for q in [[-0.066f32, 0.0], [-0.066, 0.016], [-0.056, 0.024], [0.056, 0.024], [0.066, 0.016], [0.066, 0.0]] {
+    for q in [[-0.06f32, 0.0], [-0.055, 0.022], [0.055, 0.022], [0.06, 0.0]] {
         let row: Vec<[f32; 3]> = []
         for n in 0u64..path.len() { row.push(place(f, path[n][0] + out[n][0] * q[1], q[0], path[n][1] + out[n][1] * q[1])) }
         rows.push(row)
     }
     skin(mut p, rows, Skin {})
-    for side in [-1.0f32, 1.0] {
-        quad(mut p, frame(place(f, side * 0.4, 0.0, 0.0), [side, 0.0, 0.0], TOWARD), Rect { x0: 0.0, y0: -0.066, x1: 0.02, y1: 0.066 }, Skin {})
-        rivet(mut p, moved(f, side * 0.33, 0.0, 0.022), 0.034)
-    }
+    for side in [-1.0f32, 1.0] { rivet(mut p, moved(f, side * 0.33, 0.0, 0.022), 0.032) }
     p.tag = CORK
-    lathe(mut p, frame([VIAL[0], VIAL[1], VIAL[2]], UP, RIGHT), [[0.0, 0.97], [0.096, 0.97], [0.108, 1.09], [0.128, 1.142], [0.137, 1.26], [0.128, 1.28], [0.0, 1.284]], 14, 1.0)
+    lathe(mut p, frame(VIAL, UP, RIGHT), [[0.1, 0.8], [0.106, 0.87], [0.13, 0.89], [0.134, 0.99], [0.12, 1.01], [0.0, 1.015]], 10, 1.0)
 }
 
-priv fn glass(s: baku.Scene, n: u32, at: [f32; 3], pane: baku.Mat, blown: baku.Mat) needs { baku.Baku } fails { baku.BaError } {
-    let p = part(3.4, 3.2)
-    quad(mut p, facing(0.0, FRONT + 0.15, 0.0), Rect { x0: -1.42, y0: -0.46, x1: 1.42, y1: 0.92 }, Skin {})
+priv fn body(s: baku.Scene, mats: Vec<baku.Mat>) needs { baku.Baku } fails { baku.BaError } {
+    let p = part(5.8, 3.3)
+    bezel(mut p)
+    tray(mut p)
+    label(mut p)
+    knob(mut p)
+    strap(mut p)
+    pack(mut p, 0.03)
+    let _ = finish(s, p, "DrawerBody", mats, 40.0)?
+}
+
+priv fn glass(s: baku.Scene) needs { baku.Baku } fails { baku.BaError } {
+    let p = part(3.0, 2.25)
+    quad(mut p, facing(0.0, FRONT + 0.13, 0.0), WINDOW, Skin {})
     p.tag = BRASS
     lathe(mut p, frame(VIAL, UP, RIGHT), [
-        [0.0, 0.03], [0.12, 0.026], [0.165, 0.0], [0.19, 0.012], [0.2, 0.045], [0.2, 0.84], [0.194, 0.89], [0.172, 0.935], [0.142, 0.965], [0.128, 1.0]
-        [0.128, 1.05], [0.138, 1.072], [0.156, 1.084], [0.16, 1.104], [0.152, 1.124], [0.13, 1.13]
-    ], 20, 1.0)
-    let _ = finish(s, p, "DrawerGlass$n", [pane, blown], 60.0)?.at(at[0], at[1], at[2])?
+        [0.0, 0.02], [0.13, 0.014], [0.175, 0.0], [0.197, 0.03], [0.2, 0.06], [0.2, 0.58], [0.186, 0.64], [0.14, 0.695], [0.12, 0.735], [0.12, 0.8]
+        [0.148, 0.815], [0.15, 0.85], [0.125, 0.865]
+    ], 14, 1.0)
+    let _ = finish(s, p, "DrawerGlass", [clear_pane(s)?, blown_glass(s)?], 60.0)?
 }
 
-priv fn fill(s: baku.Scene, n: u32, at: [f32; 3], mat: baku.Mat) needs { baku.Baku } fails { baku.BaError } {
-    let p = part(1.2, 1.4)
-    lathe(mut p, frame([0.0, 0.0, 0.0], UP, RIGHT), [[0.0, 0.0], [0.14, 0.0], [0.168, 0.012], [0.176, 0.04], [0.176, 0.7], [0.164, 0.688], [0.13, 0.68], [0.0, 0.678]], 18, 1.0)
-    let _ = finish(s, p, "DrawerVialFill$n", [mat], 50.0)?.at(at[0] + VIAL[0], at[1] + VIAL[1], at[2] + VIAL[2] + 0.036)?
+priv fn fill(s: baku.Scene) needs { baku.Baku } fails { baku.BaError } {
+    let p = part(1.4, 1.4)
+    lathe(mut p, frame([0.0, 0.0, 0.0], UP, RIGHT), [[0.0, 0.0], [0.15, 0.0], [0.178, 0.03], [0.18, 0.555], [0.165, 0.546], [0.0, 0.542]], 14, 1.0)
+    let _ = finish(s, p, "DrawerVialFill", [blood(s)?], 50.0)?.at(VIAL[0], VIAL[1], VIAL[2] + FILL)?
 }
 
-priv fn bulb(s: baku.Scene, n: u32, at: [f32; 3], brass: baku.Mat) needs { baku.Baku } fails { baku.BaError } {
-    let p = part(2.8, 2.2)
-    let f = frame([0.0, 0.0, 0.0], DOWN, RIGHT)
+priv fn bulb(s: baku.Scene, brass: baku.Mat) needs { baku.Baku } fails { baku.BaError } {
+    let p = part(3.6, 1.8)
+    let f = frame([0.0, 0.0, 0.12], DOWN, RIGHT)
     p.tag = 1u32
-    lathe(mut p, f, [[0.075, -0.05], [0.075, 0.035], [0.064, 0.048], [0.07, 0.06], [0.06, 0.075]], 12, 3.0)
+    lathe(mut p, f, [[0.064, -0.08], [0.064, 0.03], [0.05, 0.05]], 8, 3.0)
     p.tag = 0u32
-    lathe(mut p, f, [[0.052, 0.07], [0.06, 0.095], [0.088, 0.135], [0.1, 0.175], [0.096, 0.215], [0.074, 0.25], [0.04, 0.27], [0.0, 0.276]], 14, 3.0)
-    let _ = finish(s, p, "DrawerBulb$n", [tungsten(s, "Drawer bulb $n")?, brass], 60.0)?.at(at[0] + LAMP[0], at[1] + LAMP[1], at[2] + LAMP[2])?
+    lathe(mut p, f, [[0.042, 0.045], [0.07, 0.1], [0.084, 0.14], [0.078, 0.18], [0.05, 0.215], [0.0, 0.23]], 10, 3.0)
+    let _ = finish(s, p, "DrawerBulb", [tungsten(s, "Drawer bulb")?, brass], 60.0)?.at(LAMP[0], LAMP[1], LAMP[2])?
 }
 
-pub fn drawers(s: baku.Scene, mats: Vec<baku.Mat>) needs { baku.Baku } fails { baku.BaError } {
-    let pane = clear_pane(s)?
-    let blown = blown_glass(s)?
-    let wet = blood(s)?
-    let tops: Vec<f32> = [0.03]
-    for i in 0u32..12u32 {
-        let n = i + 1u32
-        let at = rest(i)
-        let variant = ((i % 4u32 + 2u32 * (i / 4u32)) % 3u32).to_u64()
-        let g = 500.0 + 37.0 * variant.to_f32()
-        let p = part(TRAY_WIDTH, TRAY_HEIGHT)
-        bezel(mut p, g)
-        tray(mut p, g)
-        label(mut p, g)
-        knob(mut p)
-        strap(mut p)
-        pack(mut p, tops[variant])
-        if tops.len() < 4u64 && variant + 1u64 == tops.len() { tops.push(p.y + p.row + 0.04) }
-        let _ = finish(s, p, "DrawerBody$n", mats, 40.0)?.at(at[0], at[1], at[2])?
-        glass(s, n, at, pane, blown)?
-        fill(s, n, at, wet)?
-        bulb(s, n, at, mats[1])?
-    }
+pub fn drawer(s: baku.Scene, mats: Vec<baku.Mat>) needs { baku.Baku } fails { baku.BaError } {
+    body(s, mats)?
+    glass(s)?
+    fill(s)?
+    bulb(s, mats[1])?
 }

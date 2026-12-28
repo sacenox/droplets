@@ -6,62 +6,78 @@ import bpy
 import numpy as np
 import openvdb
 
-LOW_TRIANGLES = 4400
+LOW_TRIANGLES = 400
+LOW_VOXEL = 0.045
 HALF = 1.6
 FRONT = -1.7
 DEPTH = 3.1
 BOTTOM = -0.8
 TOP = 1.0
 LAMP = (0.0, 2.15, 0.6)
+FIT = np.array((0.815, 0.758, 0.739))
+SEAT = np.array((0.0, -1.13, 0.02))
 
 CAVES = (
     dict(
         bores=[(0.05, 0.22, 1.28, 0.56, 0.0, 1.5), (-0.95, 0.24, 0.24, 0.36, 0.8, 2.6), (-0.05, 0.3, 0.52, 0.46, 0.8, 2.9), (0.78, 0.28, 0.26, 0.34, 0.8, 2.7)],
         floor=[(-1.6, -0.12), (-0.6, -0.16), (0.1, -0.02), (0.6, -0.04), (1.6, -0.18)],
         columns=[(-0.62, 1.35, 0.1), (0.46, 1.4, 0.07)],
+        shafts=[(0.0, 1.0, 0.8, 0.5)],
     ),
     dict(
         bores=[(0.0, 0.24, 1.24, 0.58, 0.0, 2.5), (-0.52, 0.16, 0.26, 0.28, 2.0, 3.0), (0.72, 0.42, 0.3, 0.24, 1.8, 2.9)],
         floor=[(-1.6, -0.2), (-0.5, -0.24), (-0.1, -0.16), (0.12, 0.02), (0.6, 0.06), (1.6, 0.1)],
         shelves=[(0.45, 1.3, 0.9, 2.2, -0.4, 0.1), (-1.4, -0.75, 1.1, 2.4, -0.4, 0.04)],
+        shafts=[(-0.35, 1.05, 0.7, 0.5)],
+        columns=[(-0.12, 0.85, 0.08)],
     ),
     dict(
         bores=[(0.0, 0.52, 1.24, 0.31, 0.0, 1.9), (0.1, 0.55, 0.62, 0.27, 1.2, 2.9), (1.0, 0.5, 0.2, 0.22, 1.0, 2.6), (-0.95, 0.5, 0.22, 0.2, 1.0, 2.6), (0.18, -0.12, 0.34, 0.2, 0.0, 2.2)],
         floor=[(-1.6, -0.3), (1.6, -0.3)],
         shelves=[(-1.4, -0.25, 0.25, 2.0, -0.6, 0.2), (0.55, 1.5, 0.25, 2.0, -0.6, 0.24), (-0.4, 0.7, 0.35, 2.0, 0.12, 0.27)],
+        shafts=[(0.2, 1.0, 0.85, 0.45)],
     ),
     dict(
         bores=[(0.0, 0.25, 1.26, 0.6, 0.0, 2.4), (-0.92, 0.12, 0.2, 0.26, 1.4, 2.9), (0.58, 0.34, 0.32, 0.32, 1.9, 3.0), (1.06, 0.18, 0.15, 0.22, 1.2, 2.6)],
         floor=[(-1.6, -0.12), (-0.7, -0.2), (0.0, -0.24), (0.7, -0.16), (1.6, -0.08)],
         cones=[(-0.45, 1.5, 0.3, 0.16), (0.2, 1.9, 0.22, 0.14)],
+        shafts=[(0.1, 1.05, 0.9, 0.5)],
+        columns=[(0.18, 0.85, 0.08)],
     ),
     dict(
         bores=[(0.0, 0.26, 1.24, 0.56, 0.0, 2.4), (-0.98, 0.26, 0.22, 0.27, 1.2, 2.8), (0.66, 0.32, 0.27, 0.29, 1.9, 3.0)],
         floor=[(-1.6, 0.04), (-0.4, 0.0), (-0.22, -0.1), (0.0, -0.22), (0.8, -0.26), (1.6, -0.2)],
         shelves=[(-1.4, -0.35, 0.8, 2.4, -0.5, 0.04), (-1.4, -0.85, 1.4, 2.4, -0.4, 0.2)],
+        shafts=[(-0.2, 1.0, 0.75, 0.52)],
+        columns=[(0.3, 0.85, 0.09)],
     ),
     dict(
         bores=[(0.02, 0.5, 1.2, 0.34, 0.0, 1.8), (-0.42, 0.5, 0.36, 0.28, 1.1, 2.9), (0.4, 0.52, 0.34, 0.26, 1.1, 2.9), (1.0, 0.46, 0.2, 0.24, 1.0, 2.5), (0.05, -0.12, 0.38, 0.2, 0.0, 2.3)],
         floor=[(-1.6, -0.3), (1.6, -0.3)],
         shelves=[(-1.5, -0.3, 0.2, 1.9, -0.6, 0.16), (0.45, 1.5, 0.2, 1.9, -0.6, 0.12), (-0.6, 0.8, 0.3, 1.9, 0.1, 0.24)],
         columns=[(0.0, 1.5, 0.07)],
+        shafts=[(0.1, 0.95, 0.8, 0.45)],
     ),
     dict(
         bores=[(-0.05, 0.24, 1.22, 0.6, 0.0, 2.45), (0.56, 0.32, 0.34, 0.34, 1.9, 3.0), (-0.95, 0.4, 0.2, 0.2, 1.6, 2.9)],
         floor=[(-1.6, -0.22), (1.6, -0.22)],
         shelves=[(-0.35, 1.5, 0.9, 2.5, -0.5, -0.12), (0.0, 1.5, 1.2, 2.5, -0.5, 0.0), (0.95, 1.5, 0.6, 2.4, -0.5, 0.12), (-1.5, -0.8, 1.2, 2.5, -0.5, 0.1)],
+        shafts=[(0.15, 1.05, 0.85, 0.52)],
+        columns=[(-0.5, 0.85, 0.09), (0.36, 1.05, 0.07)],
     ),
     dict(
         bores=[(0.0, 0.22, 1.28, 0.58, 0.0, 1.4), (-0.32, 0.3, 0.78, 0.5, 0.7, 2.9), (0.94, 0.3, 0.25, 0.42, 0.7, 2.7)],
         floor=[(-1.6, -0.1), (-0.6, -0.2), (0.4, -0.16), (0.7, -0.02), (1.6, -0.1)],
         columns=[(0.58, 1.2, 0.1)],
         cones=[(-0.72, 0.75, 0.42, 0.13), (-0.46, 0.7, 0.36, 0.12), (-0.2, 1.6, 0.26, 0.12)],
+        shafts=[(-0.3, 1.05, 0.75, 0.52)],
     ),
     dict(
         bores=[(0.0, 0.22, 1.26, 0.56, 0.0, 1.6), (-0.85, 0.3, 0.3, 0.34, 0.8, 2.7), (0.05, 0.36, 0.44, 0.4, 0.9, 2.95), (0.86, 0.38, 0.26, 0.26, 0.9, 2.6)],
         floor=[(-1.6, -0.24), (-0.9, -0.22), (-0.45, -0.02), (0.2, 0.04), (0.7, -0.08), (1.6, -0.2)],
         columns=[(-0.42, 1.5, 0.08)],
         cones=[(0.95, 0.9, 0.2, 0.18)],
+        shafts=[(0.1, 1.0, 0.8, 0.5)],
     ),
     dict(
         bores=[(0.0, 0.3, 1.24, 0.66, 0.0, 2.55), (0.45, -0.24, 0.3, 0.2, 0.0, 2.0), (-0.95, 0.44, 0.24, 0.24, 1.6, 2.9), (0.9, 0.3, 0.24, 0.28, 1.8, 2.9)],
@@ -74,12 +90,14 @@ CAVES = (
         floor=[(-1.6, -0.1), (-0.8, -0.2), (0.1, -0.26), (0.6, -0.1), (1.6, 0.02)],
         shelves=[(-1.5, -0.6, 0.5, 1.8, -0.6, 0.02), (0.15, 1.5, 1.0, 1.8, -0.6, 0.06)],
         bridges=[(0.62, 0.62, 0.06)],
+        shafts=[(0.2, 1.0, 0.8, 0.5)],
     ),
     dict(
         bores=[(0.0, 0.24, 1.26, 0.6, 0.0, 2.45), (-0.76, 0.28, 0.42, 0.38, 1.6, 3.0), (1.04, 0.24, 0.17, 0.3, 1.2, 2.7)],
         floor=[(-1.6, -0.14), (-0.5, -0.16), (0.1, -0.08), (0.5, -0.02), (1.6, -0.1)],
         columns=[(0.76, 1.1, 0.1)],
         shelves=[(0.15, 0.7, 1.4, 2.4, -0.4, 0.12)],
+        shafts=[(-0.25, 1.05, 0.8, 0.5)],
     ),
 )
 
@@ -224,7 +242,7 @@ def evaluate(cave, seed, x, d, h, detailed, size=16000):
     return out
 
 
-def sculpt(cave, seed, voxel):
+def sculpt(cave, seed, voxel, detailed):
     lower = (-HALF - 3 * voxel, -3 * voxel, BOTTOM - 3 * voxel)
     upper = (HALF + 4 * voxel, DEPTH + 4 * voxel, TOP + 4 * voxel)
     axes = [np.arange(a, b, voxel, dtype=np.float32) for a, b in zip(lower, upper)]
@@ -237,7 +255,7 @@ def sculpt(cave, seed, voxel):
     values = values.ravel()
     x, d, h = (axis.ravel() for axis in np.meshgrid(*axes, indexing="ij"))
     band = np.flatnonzero(np.abs(values) < 0.24)
-    values[band] = evaluate(cave, seed, x[band], d[band], h[band], True)
+    values[band] = evaluate(cave, seed, x[band], d[band], h[band], detailed)
     grid = openvdb.FloatGrid(1.0)
     grid.copyFromArray(np.clip(values, -1, 1).reshape(shape))
     points, _, quads = grid.convertToPolygons(0.0, 0.0)
@@ -272,60 +290,25 @@ def add_mesh(name, points, quads):
     return obj
 
 
-def reduce(high, name):
-    low = high.copy()
-    low.data = high.data.copy()
-    low.name = low.data.name = name
-    bpy.context.collection.objects.link(low)
-    select(low)
+def reduce(low):
+    centers = np.empty(len(low.data.polygons) * 3, np.float32)
+    low.data.polygons.foreach_get("center", centers)
+    x, y, z = centers.reshape(-1, 3).T
+    hidden = (np.abs(x) > HALF - 0.01) | (y > FRONT + DEPTH - 0.01) | (z < BOTTOM + 0.01)
+    bpy.ops.object.mode_set(mode="EDIT")
+    bpy.ops.mesh.select_mode(type="FACE")
+    bpy.ops.mesh.select_all(action="DESELECT")
+    bpy.ops.object.mode_set(mode="OBJECT")
+    low.data.polygons.foreach_set("select", hidden)
+    bpy.ops.object.mode_set(mode="EDIT")
+    bpy.ops.mesh.delete(type="FACE")
+    bpy.ops.object.mode_set(mode="OBJECT")
     modifier = low.modifiers.new("Reduce", "DECIMATE")
-    modifier.ratio = LOW_TRIANGLES / (2 * len(high.data.polygons))
+    modifier.ratio = LOW_TRIANGLES / (2 * len(low.data.polygons))
     modifier.use_collapse_triangulate = True
     bpy.ops.object.modifier_apply(modifier=modifier.name)
-    relax_folds(low)
     low.data.shade_smooth()
-    return low
-
-
-def relax_folds(low, reach=0.06):
-    mesh = low.data
-    count = len(mesh.vertices)
-    edges = np.empty(len(mesh.edges) * 2, np.int32)
-    mesh.edges.foreach_get("vertices", edges)
-    a, b = edges.reshape(-1, 2).T
-    degree = np.bincount(edges, minlength=count)[:, None]
-    corners = np.empty(len(mesh.polygons) * 3, np.int32)
-    mesh.polygons.foreach_get("vertices", corners)
-    corners = corners.reshape(-1, 3)
-    points = np.empty(count * 3, np.float32)
-    mesh.vertices.foreach_get("co", points)
-    points = points.reshape(-1, 3).astype(np.float64)
-    origin = points.copy()
-    x, y, z = origin.T
-    inner = (np.abs(x) < HALF - 0.02) & (y > FRONT + 0.04) & (y < FRONT + DEPTH - 0.02) & (z > BOTTOM + 0.02)
-    for _ in range(40):
-        p = points[corners]
-        cross = np.cross(p[:, 1] - p[:, 0], p[:, 2] - p[:, 0])
-        normals = np.zeros_like(points)
-        for k in range(3):
-            np.add.at(normals, corners[:, k], cross)
-        normals /= np.linalg.norm(normals, axis=1, keepdims=True) + 1e-12
-        cross /= np.linalg.norm(cross, axis=1, keepdims=True) + 1e-12
-        folded = (normals[corners] * cross[:, None]).sum(2).min(1) < 0.3
-        chosen = np.zeros(count, bool)
-        chosen[corners[folded].ravel()] = True
-        chosen &= inner
-        if not chosen.any():
-            break
-        total = np.zeros_like(points)
-        np.add.at(total, a, points[b])
-        np.add.at(total, b, points[a])
-        points[chosen] += 0.5 * (total / degree - points)[chosen]
-        shift = points - origin
-        length = np.linalg.norm(shift, axis=1, keepdims=True)
-        points = origin + shift * np.minimum(1, reach / np.maximum(length, 1e-12))
-    mesh.vertices.foreach_set("co", points.astype(np.float32).ravel())
-    mesh.update()
+    low.data.set_sharp_from_angle(angle=math.radians(50))
 
 
 def charts(mesh):
@@ -346,6 +329,7 @@ def charts(mesh):
     plane = np.where(y > FRONT + DEPTH - 0.02, 2, plane)
     plane = np.where(z < BOTTOM + 0.02, 3, plane)
     plane = np.where((z > TOP - 0.12) & (normals[:, 2] > 0.7), 4, plane)
+    plane = np.where((y < FRONT + 0.1) & (normals[:, 1] < -0.8), 5, plane)
     smooth = normals.copy()
     for _ in range(4):
         total = smooth.copy()
@@ -372,7 +356,7 @@ def charts(mesh):
                     if not seen[other] and label[other] == label[start]:
                         seen[other] = True
                         stack.append(other)
-            if len(piece) < 24:
+            if len(piece) < 4:
                 around = [label[other] for face in piece for other in near[face] if label[other] != label[start] and label[other] >= 10]
                 if around:
                     label[piece] = max(set(around), key=around.count)
@@ -394,7 +378,7 @@ def unwrap(low, index):
     layer = mesh.uv_layers.active.data
     for face, member in zip(mesh.polygons, label):
         for loop in face.loop_indices:
-            layer[loop].uv *= 0.05 if member < 4 else 0.5 if member == 4 else 1.0
+            layer[loop].uv *= {1: 0.05, 2: 0.05, 3: 0.05, 4: 0.6, 5: 1.4}.get(member, 1.0)
     bpy.ops.object.mode_set(mode="EDIT")
     bpy.ops.mesh.select_all(action="SELECT")
     bpy.ops.uv.pack_islands(margin=0.005, rotate=True, shape_method="CONCAVE")
@@ -412,9 +396,16 @@ def main():
     number, output, voxel = sys.argv[sys.argv.index("--") + 1:]
     index = int(number) - 1
     bpy.ops.wm.read_factory_settings(use_empty=True)
-    high = add_mesh(f"PlasterHigh{number}", *sculpt(CAVES[index], 100 + index * 7, float(voxel)))
-    low = reduce(high, f"DrawerPlaster{number}")
+    high = add_mesh(f"PlasterHigh{number}", *sculpt(CAVES[index], 100 + index * 7, float(voxel), True))
+    low = add_mesh(f"DrawerPlaster{number}", *sculpt(CAVES[index], 100 + index * 7, LOW_VOXEL, False))
+    reduce(low)
     unwrap(low, index)
+    for mesh in (high.data, low.data):
+        points = np.empty(len(mesh.vertices) * 3, np.float32)
+        mesh.vertices.foreach_get("co", points)
+        points = (points.reshape(-1, 3) - (0.0, FRONT, 0.0)) * FIT + SEAT
+        mesh.vertices.foreach_set("co", points.astype(np.float32).ravel())
+        mesh.update()
     print("cave", number, "high", 2 * len(high.data.polygons), "low", len(low.data.polygons))
     bpy.ops.wm.save_as_mainfile(filepath=bpy.path.abspath(output), compress=False)
 

@@ -7,10 +7,13 @@ priv struct Finish { pub name: str, pub metal: f32 }
 priv fn finishes() -> Vec<Finish> {
     [
         Finish { name: "Cabinet walnut", metal: 0.0 }
+        Finish { name: "Ladder walnut", metal: 0.0 }
         Finish { name: "Aged brass", metal: 1.0 }
+        Finish { name: "Polished brass", metal: 1.0 }
+        Finish { name: "Engraved brass", metal: 1.0 }
         Finish { name: "Cream card", metal: 0.0 }
         Finish { name: "Cork", metal: 0.0 }
-        Finish { name: "Drawer bulb 1", metal: 0.0 }
+        Finish { name: "Drawer bulb", metal: 0.0 }
         Finish { name: "Sconce bulb", metal: 0.0 }
         Finish { name: "Bone plaster", metal: 0.0 }
     ]
@@ -20,7 +23,7 @@ priv fn bake(s: baku.Scene, o: baku.Obj, a: Atlas, kind: baku.BakeType, map: str
     let key = a.key
     let opts = baku.BakeOptions {
         kind: kind, pass_filter: [.Color], uv_layer: "UVMap", width: a.width, height: a.height, samples: samples, device: "GPU"
-        margin: a.margin, format: format, path: "build/maps/cabinet-$key-$map.png", cage_extrusion: 0.1, max_ray_distance: 0.3
+        margin: a.margin, format: format, path: "build/maps/cabinet-$key-$map.png", cage_extrusion: 0.12, max_ray_distance: 0.23
     }
     if a.high == "" { let _ = s.bake_object(o, opts)? } else { let _ = s.bake_selected_to_active(o, [s.object(a.high)?], opts)? }
 }
@@ -28,9 +31,9 @@ priv fn bake(s: baku.Scene, o: baku.Obj, a: Atlas, kind: baku.BakeType, map: str
 priv fn maps(s: baku.Scene, o: baku.Obj, a: Atlas) needs { baku.Baku } fails { baku.BaError } {
     bake(s, o, a, baku.BakeType.Normal, "normal", 8u32, baku.BakeFormat.Png8)?
     if a.key == "glow" {
-        for name in ["Drawer bulb 1", "Sconce bulb"] { let _ = s.find_material(name)?.graph().bsdf().float("emission_strength", 1.0)? }
+        for name in ["Drawer bulb", "Sconce bulb"] { let _ = s.find_material(name)?.graph().bsdf().float("emission_strength", 1.0)? }
         bake(s, o, a, baku.BakeType.Emit, "emission", 8u32, baku.BakeFormat.Png16)?
-        for name in ["Drawer bulb 1", "Sconce bulb"] { let _ = s.find_material(name)?.graph().bsdf().float("emission_strength", 0.0)? }
+        for name in ["Drawer bulb", "Sconce bulb"] { let _ = s.find_material(name)?.graph().bsdf().float("emission_strength", 0.0)? }
     }
     if a.high == "" {
         for f in finishes() { let _ = s.find_material(f.name)?.graph().bsdf().float("metallic", 1.0)? }
@@ -42,19 +45,24 @@ priv fn maps(s: baku.Scene, o: baku.Obj, a: Atlas) needs { baku.Baku } fails { b
     bake(s, o, a, baku.BakeType.Diffuse, "albedo", if a.high == "" { 24u32 } else { 6u32 }, baku.BakeFormat.Png16)?
 }
 
-priv fn gather(s: baku.Scene, prefix: str) -> baku.Obj needs { baku.Baku } fails { baku.BaError } {
+priv fn gather(s: baku.Scene, names: Vec<str>) -> baku.Obj needs { baku.Baku } fails { baku.BaError } {
     let rest: Vec<baku.Obj> = []
-    for n in 2u32..13u32 { rest.push(s.object("$prefix$n")?) }
-    let first: u32 = 1
-    s.object("$prefix$first")?.join(rest)?
+    for n in 1u64..names.len() { rest.push(s.object(names[n].clone())?) }
+    s.object(names[0].clone())?.join(rest)?
+}
+
+priv fn numbered(prefix: str) -> Vec<str> {
+    let names: Vec<str> = []
+    for n in 1u32..13u32 { names.push("$prefix$n") }
+    names
 }
 
 priv fn shade(s: baku.Scene) -> baku.Mat needs { baku.Baku } fails { baku.BaError } {
     let g = s.graph("Cave shade")?
-    let wide = g.ao(0.9, 12)?
-    let near = g.ao(0.12, 6)?
+    let wide = g.ao(0.72, 12)?
+    let near = g.ao(0.1, 6)?
     let both = g.math("MULTIPLY_ADD")?.input("Value", near, "ao")?.float("Value_001", 0.35)?.input("Value_002", wide, "ao")?
-    let level = g.map_range(0.08, 0.85, 0.0, 1.0, true)?.input("value", both, "value")?
+    let level = g.map_range(0.08, 0.85, 0.05, 1.0, true)?.input("value", both, "value")?
     let _ = g.output("surface", g.emission([1.0, 1.0, 1.0], 1.0)?.input("Color", level, "result")?, "Emission")?
     g.mat
 }
@@ -82,8 +90,8 @@ priv fn pane_veil(s: baku.Scene) -> baku.Mat needs { baku.Baku } fails { baku.Ba
     let g = s.graph("Pane veil")?
     let at = g.node("separate_xyz")?.input("vector", g.tex_coord()?, "object")?
     let slant = g.math("MULTIPLY_ADD")?.input("Value", at, "z")?.float("Value_001", -0.55)?.input("Value_002", at, "x")?
-    let base = g.math("MULTIPLY")?.float("Value", 1.0)?.float("Value_001", 0.022)?
-    emit(g, sum(g, base, "value", [band(g, slant, "value", [-1.2, -1.05, -0.62, -0.5], 0.05)?, band(g, slant, "value", [-0.42, -0.36, -0.28, -0.22], 0.035)?])?)?
+    let base = g.math("MULTIPLY")?.float("Value", 1.0)?.float("Value_001", 0.018)?
+    emit(g, sum(g, base, "value", [band(g, slant, "value", [-0.98, -0.86, -0.5, -0.4], 0.045)?, band(g, slant, "value", [-0.34, -0.29, -0.23, -0.18], 0.03)?])?)?
 }
 
 priv fn vial_veil(s: baku.Scene) -> baku.Mat needs { baku.Baku } fails { baku.BaError } {
@@ -91,13 +99,13 @@ priv fn vial_veil(s: baku.Scene) -> baku.Mat needs { baku.Baku } fails { baku.Ba
     let side = g.node("separate_xyz")?.input("vector", g.geometry()?, "normal")?
     let at = g.node("separate_xyz")?.input("vector", g.tex_coord()?, "object")?
     let away = g.math("ABSOLUTE")?.input("Value", side, "x")?
-    let edge = g.color_ramp([stop(0.0, 0.012), stop(0.6, 0.022), stop(0.86, 0.1), stop(1.0, 0.42)])?.input("fac", away, "value")?
+    let edge = g.color_ramp([stop(0.0, 0.015), stop(0.55, 0.03), stop(0.84, 0.13), stop(1.0, 0.46)])?.input("fac", away, "value")?
     let zones: Vec<baku.ShaderNode> = [
-        band(g, side, "x", [-0.72, -0.66, -0.6, -0.54], 0.16)?
-        band(g, at, "z", [-1.17, -1.165, -1.14, -1.1], 0.14)?
-        band(g, at, "z", [-0.3, -0.25, -0.2, -0.16], 0.16)?
-        band(g, at, "z", [-0.34, -0.28, -0.05, -0.03], 0.09)?
-        band(g, at, "z", [-0.1, -0.085, -0.06, -0.035], 0.26)?
+        band(g, side, "x", [-0.74, -0.66, -0.58, -0.5], 0.2)?
+        band(g, at, "z", [-0.905, -0.9, -0.87, -0.83], 0.18)?
+        band(g, at, "z", [-0.3, -0.26, -0.21, -0.17], 0.17)?
+        band(g, at, "z", [-0.32, -0.28, -0.05, -0.03], 0.09)?
+        band(g, at, "z", [-0.105, -0.09, -0.05, -0.035], 0.28)?
     ]
     emit(g, sum(g, edge, "color", zones)?)?
 }
@@ -116,6 +124,23 @@ priv fn dress(s: baku.Scene, name: str, mat: baku.Mat) needs { baku.Baku } fails
     let _ = s.object(name)?.clear_materials()?.mat(mat)?
 }
 
+priv fn dress_all(s: baku.Scene) needs { baku.Baku } fails { baku.BaError } {
+    for name in numbered("PlasterHigh") { let _ = s.object(name)?.delete()? }
+    dress(s, "CabinetCarcase", baked(s, "Game cabinet carcase", "carcase", 0.0)?)?
+    let fittings = baked(s, "Game cabinet fittings", "fittings", 0.0)?
+    for name in ["CabinetPlaques", "CabinetRail", "CabinetSconce", "CabinetLadder"] { dress(s, name, fittings)? }
+    dress(s, "CabinetSconceBulb", baked(s, "Game sconce bulb", "glow", 0.004)?)?
+    dress(s, "DrawerBody", baked(s, "Game cabinet drawer", "drawer", 0.0)?)?
+    dress(s, "DrawerBulb", baked(s, "Game drawer bulb", "glow", 0.004)?)?
+    dress(s, "DrawerGlass", s.material("Game cabinet glass", baku.Pbr { base_color: [1.0, 1.0, 1.0], roughness: 0.05 })?.albedo_map("build/maps/cabinet-glass.png")?.set_alpha(0.98)?)?
+    dress(s, "DrawerVialFill", s.material("Game vial blood", baku.Pbr { base_color: [0.075, 0.0007, 0.0022], roughness: 0.1 })?)?
+    let chalk = s.material("Game cabinet plaster", baku.Pbr { base_color: [1.0, 1.0, 1.0], roughness: 0.91 })?
+        .albedo_map("build/maps/cabinet-plaster-albedo.jpg")?
+        .normal_map("build/maps/cabinet-plaster-normal.jpg", 1.0)?
+    for name in numbered("DrawerPlaster") { dress(s, name, chalk)? }
+    for name in ["Cabinet*", "DrawerB*", "DrawerG*", "DrawerV*"] { for o in s.objects(name)? { let _ = o.uv_remove("Grain")? } }
+}
+
 pub fn run(s: baku.Scene) needs { baku.Baku } fails { baku.BaError } {
     let only = baku.arg_str("only", "")
     if only == "local" {
@@ -123,50 +148,27 @@ pub fn run(s: baku.Scene) needs { baku.Baku } fails { baku.BaError } {
         return
     }
     let _ = s.import_asset("build/cabinet-parts.blend")?
-    if only == "frame" {
-        let whole = s.object("CabinetBase")?.join([s.object("CabinetSection")?, s.object("CabinetCornice")?, s.object("CabinetSconce")?])?
-        maps(s, whole, Atlas { key: "frame", width: 2560, height: 2798 })?
+    if only == "carcase" { maps(s, s.object("CabinetCarcase")?, Atlas { key: "carcase", width: 2048, height: 2048 })? }
+    if only == "fittings" {
+        let _ = s.object("CabinetLadder")?.move_by(60.0, 0.0, 0.0)?
+        maps(s, gather(s, ["CabinetPlaques", "CabinetRail", "CabinetSconce", "CabinetLadder"])?, Atlas { key: "fittings", width: 2048, height: 2048 })?
     }
-    if only == "drawer" {
-        let whole = s.object("DrawerBody1")?.join([s.object("DrawerBody2")?, s.object("DrawerBody3")?])?
-        maps(s, whole, Atlas { key: "drawer", width: 3072, height: 2178 })?
-    }
-    if only == "glow" {
-        let whole = s.object("DrawerBulb1")?.join([s.object("CabinetSconceBulb")?])?
-        maps(s, whole, Atlas { key: "glow", width: 512, height: 402 })?
-    }
+    if only == "drawer" { maps(s, s.object("DrawerBody")?, Atlas { key: "drawer", width: 2048, height: 1024 })? }
+    if only == "glow" { maps(s, gather(s, ["DrawerBulb", "CabinetSconceBulb"])?, Atlas { key: "glow", width: 512, height: 256 })? }
     if only == "plaster" || only == "shade" {
-        let high = gather(s, "PlasterHigh")?
-        let low = gather(s, "DrawerPlaster")?
-        let a = Atlas { key: "plaster", width: 3072, height: 2304, high: "PlasterHigh1", margin: 12 }
+        for prefix in ["PlasterHigh", "DrawerPlaster"] { for n in 1u32..13u32 { let _ = s.object("$prefix$n")?.at(5.0 * n.to_f32(), 0.0, 40.0)? } }
+        let high = gather(s, numbered("PlasterHigh"))?
+        let low = gather(s, numbered("DrawerPlaster"))?
+        let a = Atlas { key: "plaster", width: 2048, height: 2048, high: "PlasterHigh1", margin: 10 }
         if only == "plaster" { return maps(s, low, a)? }
         let _ = high.mat(shade(s)?)?
         bake(s, low, a, baku.BakeType.Emit, "shade", 6u32, baku.BakeFormat.Png16)?
     }
     if only == "glass" {
-        let o = s.object("DrawerGlass1")?
+        let o = s.object("DrawerGlass")?
         let _ = o.set_material_slot(0, pane_veil(s)?)?
         let _ = o.set_material_slot(1, vial_veil(s)?)?
-        bake(s, o, Atlas { key: "glass", width: 1088, height: 1024 }, baku.BakeType.Emit, "veil", 8u32, baku.BakeFormat.Png16)?
+        bake(s, o, Atlas { key: "glass", width: 1024, height: 1024 }, baku.BakeType.Emit, "veil", 8u32, baku.BakeFormat.Png16)?
     }
-    if only == "" {
-        for n in 1u32..13u32 { let _ = s.object("PlasterHigh$n")?.delete()? }
-        let frame = baked(s, "Game cabinet frame", "frame", 0.0)?
-        for name in ["CabinetBase", "CabinetSection", "CabinetCornice", "CabinetSconce"] { dress(s, name, frame)? }
-        dress(s, "CabinetSconceBulb", baked(s, "Game sconce bulb", "glow", 0.004)?)?
-        let body = baked(s, "Game cabinet drawer", "drawer", 0.0)?
-        let glass = s.material("Game cabinet glass", baku.Pbr { base_color: [1.0, 1.0, 1.0], roughness: 0.05 })?.albedo_map("build/maps/cabinet-glass.png")?.set_alpha(0.98)?
-        let wet = s.material("Game vial blood", baku.Pbr { base_color: [0.058, 0.0005, 0.0017], roughness: 0.1 })?
-        let chalk = s.material("Game cabinet plaster", baku.Pbr { base_color: [1.0, 1.0, 1.0], roughness: 0.91 })?
-            .albedo_map("build/maps/cabinet-plaster-albedo.jpg")?
-            .normal_map("build/maps/cabinet-plaster-normal.jpg", 1.0)?
-        for n in 1u32..13u32 {
-            dress(s, "DrawerBody$n", body)?
-            dress(s, "DrawerGlass$n", glass)?
-            dress(s, "DrawerVialFill$n", wet)?
-            dress(s, "DrawerPlaster$n", chalk)?
-            dress(s, "DrawerBulb$n", baked(s, "Game drawer bulb $n", "glow", 0.004)?)?
-        }
-        for name in ["CabinetB*", "CabinetC*", "CabinetS*", "DrawerB*", "DrawerG*", "DrawerV*"] { for o in s.objects(name)? { let _ = o.uv_remove("Grain")? } }
-    }
+    if only == "" { dress_all(s)? }
 }

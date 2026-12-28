@@ -1,15 +1,37 @@
-pub const LEFT: f32 = 0.85
-pub const RIGHT_SIDE: f32 = 16.35
-pub const FACE: f32 = 14.6
 pub const WALL: f32 = 18.8
-pub const COLUMNS: [f32; 4] = [2.9825, 6.7275, 10.4725, 14.2175]
-pub const ROWS: [f32; 3] = [1.74, -0.9, -3.54]
-pub const CELL: [f32; 2] = [1.7725, 1.22]
-pub const HALF: [f32; 2] = [1.7425, 1.19]
-pub const MIDDLE: f32 = 16.54
-pub const FRONT: f32 = -1.92
-pub const BACK: f32 = 1.92
-pub const VIAL: [f32; 3] = [1.07, -2.155, -1.165]
-pub const LAMP: [f32; 3] = [0.0, 0.45, 0.76]
+pub const FACE: f32 = 16.0
+pub const SIDE: f32 = 20.0
+pub const FLOOR: f32 = -10.3
+pub const FOOT: f32 = -9.55
+pub const HEAD: f32 = 10.05
+pub const CROWN: f32 = 11.6
+pub const BAY: f32 = 9.75
+pub const BAY_WIDTH: f32 = 8.75
+pub const FIRST_BAY: f32 = -14.625
+pub const PITCH: [f32; 2] = [2.9166667, 1.96]
+pub const CELL: [f32; 2] = [1.42, 0.945]
 
-pub fn rest(i: u32) -> [f32; 3] { [COLUMNS[(i % 4u32).to_u64()], MIDDLE, ROWS[(i / 4u32).to_u64()]] }
+pub const RAIL: [f32; 2] = [15.62, 10.22]
+pub const RAIL_RADIUS: f32 = 0.085
+pub const LADDER_X: f32 = 15.0
+pub const HOOD: [f32; 2] = [15.1, 13.55]
+pub const PLAQUE_Z: f32 = 10.98
+
+pub const MIDDLE: f32 = 17.3
+pub const SLIDE: f32 = 2.0
+pub const HALF: [f32; 2] = [1.395, 0.925]
+pub const FRONT: f32 = -1.3
+pub const BACK: f32 = 1.3
+pub const VIAL: [f32; 3] = [0.87, -1.525, -0.9]
+pub const FILL: f32 = 0.026
+pub const LAMP: [f32; 3] = [0.0, 0.5, 0.48]
+
+pub fn bay_center(bay: u32) -> f32 { FIRST_BAY + BAY * bay.to_f32() }
+
+pub fn slot(i: u32) -> [f32; 3] {
+    let column = (i % 3u32).to_f32() - 1.0
+    let row = ((i % 30u32) / 3u32).to_f32() + 0.5
+    [bay_center(i / 30u32) + column * PITCH[0], MIDDLE, HEAD - row * PITCH[1]]
+}
+
+pub fn variant(i: u32) -> u32 { ((i / 30u32 * 3u32 + i % 3u32) * 5u32 + (i % 30u32) / 3u32 * 2u32) % 12u32 + 1u32 }

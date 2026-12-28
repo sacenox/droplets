@@ -1,16 +1,20 @@
 use baku;
 
 pub fn run(s: baku.Scene) needs { baku.Baku } fails { baku.BaError } {
-    let chalk = plaster(s)?
-    let mats: Vec<baku.Mat> = [wood(s, "Cabinet walnut", [0.021, 0.0098, 0.0048], [0.142, 0.069, 0.031], 0.44)?, aged_brass(s)?, card(s)?, cork(s)?]
-    for i in 0u32..12u32 {
-        let n = i + 1u32
-        let at = rest(i)
-        let cave = s.import_blend("build/cabinet-plaster-$n.blend")?
-        for name in ["DrawerPlaster$n", "PlasterHigh$n"] { let _ = cave.part(name)?.mat(chalk)?.at(at[0], at[1], at[2])? }
+    let stage = baku.arg_str("stage", "parts")
+    if stage != "parts" { return assemble(s, stage)? }
+    let mats: Vec<baku.Mat> = [wood(s, "Cabinet walnut", [0.022, 0.0092, 0.0044], [0.155, 0.069, 0.029], 0.42)?, aged_brass(s)?, card(s)?, cork(s)?]
+    let rubbed: Vec<baku.Mat> = [wood(s, "Ladder walnut", [0.034, 0.0145, 0.007], [0.225, 0.105, 0.046], 0.38)?, polished_brass(s)?, mats[2], mats[3], engraved_brass(s)?]
+    if baku.arg_bool("caves", true) {
+        let chalk = plaster(s)?
+        for n in 1u32..13u32 {
+            let cave = s.import_blend("build/cabinet-plaster-$n.blend")?
+            for name in ["DrawerPlaster$n", "PlasterHigh$n"] { let _ = cave.part(name)?.mat(chalk)? }
+        }
     }
     carcase(s, mats)?
-    drawers(s, mats)?
+    fittings(s, mats[1], rubbed)?
+    drawer(s, mats)?
     sconce_bulb(s, diffuser(s)?)?
     s.save_blend_ex("build/cabinet-parts.blend", baku.SaveBlendOptions { relative_remap: true, autopack: true })?
 }

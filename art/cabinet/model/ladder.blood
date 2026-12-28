@@ -1,0 +1,122 @@
+use baku;
+
+priv const STILE: f32 = 1.5
+priv const LEAN: f32 = 0.0468
+priv const FOOT_Y: f32 = 14.45
+
+pub fn rail(mut p: Part) {
+    p.tag = BRASS
+    let rows: Vec<Vec<[f32; 3]>> = []
+    for c in 0u32..13u32 {
+        let angle = -c.to_f32() * TURN / 12.0
+        let y = RAIL_RADIUS * angle.cos()
+        let z = RAIL_RADIUS * angle.sin()
+        rows.push([[-SIDE + 0.5, RAIL[0] + y, RAIL[1] + z], [-SIDE + 0.5 + BAY, RAIL[0] + y, RAIL[1] + z]])
+    }
+    skin(mut p, rows, Skin { scale: 0.8 })
+}
+
+pub fn rail_ends(mut p: Part) {
+    p.tag = BRASS
+    for side in [-1.0f32, 1.0] {
+        lathe(mut p, frame([side * 19.5, RAIL[0], RAIL[1]], [side, 0.0, 0.0], UP), [
+            [RAIL_RADIUS, 0.0], [RAIL_RADIUS, 0.1], [0.11, 0.105], [0.118, 0.13], [0.118, 0.165], [0.095, 0.19], [0.0, 0.2]
+        ], 12, 0.8)
+    }
+}
+
+pub fn bracket(mut p: Part) {
+    p.tag = BRASS
+    let x = -SIDE + 0.5
+    let f = facing(x, FACE, RAIL[1])
+    slab(mut p, f, [[0.1, -0.33], [0.15, -0.28], [0.15, -0.14], [0.1, -0.1], [0.1, 0.1], [0.15, 0.14], [0.15, 0.28], [0.1, 0.33], [-0.1, 0.33], [-0.15, 0.28], [-0.15, 0.14], [-0.1, 0.1], [-0.1, -0.1], [-0.15, -0.14], [-0.15, -0.28], [-0.1, -0.33]], 0.045, 0.012, BRASS, Skin {})
+    for side in [-1.0f32, 1.0] { rivet(mut p, moved(f, 0.0, side * 0.225, 0.045), 0.042) }
+    lathe(mut p, f, [[0.095, 0.04], [0.06, 0.075], [0.055, 0.3]], 10, 1.0)
+    lathe(mut p, frame([x, RAIL[0], RAIL[1]], RIGHT, UP), [[RAIL_RADIUS, -0.075], [0.13, -0.075], [0.14, -0.05], [0.14, 0.05], [0.13, 0.075], [RAIL_RADIUS, 0.075]], 12, 1.0)
+}
+
+pub fn stiles(mut p: Part) {
+    p.tag = WOOD
+    for side in [-1.0f32, 1.0] {
+        let x = LADDER_X + side * STILE
+        let g = 461.0 + 9.0 * side
+        board(mut p, Board { lo: [x - 0.15, -0.11, -10.26], hi: [x + 0.15, 0.11, 10.44], axis: 2, bevel: 0.03, scale: 0.38, grain: [g, g] })
+        let rings: Vec<Vec<[f32; 3]>> = []
+        for q in [[0.15f32, 0.11, 10.43], [0.135, 0.105, 10.5], [0.09, 0.085, 10.555], [0.0, 0.0, 10.575]] {
+            let f = frame([x, 0.0, q[2]], UP, RIGHT)
+            if q[0] == 0.0 {
+                rings.push([f.o])
+            } else {
+                let e: f32 = 0.03
+                rings.push([
+                    place(f, -q[0], -q[1] + e, 0.0), place(f, -q[0] + e, -q[1], 0.0), place(f, q[0] - e, -q[1], 0.0), place(f, q[0], -q[1] + e, 0.0)
+                    place(f, q[0], q[1] - e, 0.0), place(f, q[0] - e, q[1], 0.0), place(f, -q[0] + e, q[1], 0.0), place(f, -q[0], q[1] - e, 0.0)
+                ])
+            }
+        }
+        skin(mut p, rings, Skin { closed: true, scale: 0.6, grain: [g, g] })
+    }
+}
+
+pub fn rung(mut p: Part, k: u32) {
+    p.tag = WOOD
+    let z = HEAD - PITCH[1] * (k.to_f32() + 1.0)
+    board(mut p, Board { lo: [LADDER_X - STILE + 0.14, -0.095, z - 0.09], hi: [LADDER_X + STILE - 0.14, 0.105, z + 0.09], bevel: 0.03, scale: 0.7, grain: [k.to_f32() * 13.0, 491.0 + k.to_f32() * 7.0], count: 8 })
+}
+
+pub fn lean(mut p: Part, from: Mark, to: Mark) {
+    let top = RAIL[0] - 0.21
+    for i in from.points..to.points { p.xyz[i * 3u64 + 1u64] = p.xyz[i * 3u64 + 1u64] + top + (p.xyz[i * 3u64 + 2u64] - RAIL[1]) * LEAN }
+}
+
+priv fn hook(mut p: Part, side: f32) {
+    let line: Vec<[f32; 4]> = [[-0.24, -0.6, -1.0, 0.0], [-0.215, -0.08, -1.0, 0.0], [-0.19, 0.03, -0.96, 0.25], [-0.13, 0.105, -0.7, 0.7]]
+    for step in 0u32..6u32 {
+        let angle = 2.0 - step.to_f32() * 0.4
+        line.push([0.105 * angle.cos(), 0.115 * angle.sin() + 0.012, angle.cos(), angle.sin()])
+    }
+    line.push([0.105, -0.075, 1.0, 0.0])
+    let a = LADDER_X + side * (STILE + 0.145)
+    let b = a + side * 0.085
+    let near = if side > 0.0 { a } else { b }
+    let far = if side > 0.0 { b } else { a }
+    let rings: Vec<Vec<[f32; 3]>> = []
+    for q in line {
+        let y = RAIL[0] + q[0]
+        let z = RAIL[1] + q[1]
+        let t: f32 = if q[1] < -0.5 { 0.1 } else { 0.036 }
+        rings.push([[far, y, z], [near, y, z], [near, y + q[2] * t, z + q[3] * t], [far, y + q[2] * t, z + q[3] * t]])
+    }
+    skin(mut p, rings, Skin { closed: true })
+    let last = rings[rings.len() - 1u64]
+    let tip = frame(last[1], DOWN, RIGHT)
+    quad(mut p, tip, Rect { x0: 0.0, y0: -0.036, x1: 0.085, y1: 0.0 }, Skin {})
+}
+
+priv fn wheel(mut p: Part, side: f32) {
+    let x = LADDER_X + side * (STILE + 0.4)
+    let turn = facing(x, FOOT_Y, FLOOR + 0.21)
+    lathe(mut p, turn, [[0.0, -0.06], [0.18, -0.06], [0.21, -0.04], [0.21, 0.04], [0.18, 0.06], [0.0, 0.06]], 16, 0.8)
+    lathe(mut p, turn, [[0.06, 0.1], [0.06, 0.16], [0.04, 0.18], [0.0, 0.185]], 8, 1.0)
+    for face in [-1.0f32, 1.0] {
+        let f = frame([LADDER_X + side * (STILE + 0.14), FOOT_Y - face * 0.085, FLOOR], [0.0, -face, 0.0], [face, 0.0, 0.0])
+        let flip = side * face
+        let shape: [[f32; 2]; 7] = [[0.0, 0.17], [0.42, 0.17], [0.52, 0.26], [0.51, 0.38], [0.44, 0.46], [0.1, 0.8], [0.0, 0.8]]
+        let outline: Vec<[f32; 2]> = []
+        for n in 0u64..7u64 {
+            let q = shape[if flip > 0.0 { n } else { 6u64 - n }]
+            outline.push([q[0] * flip, q[1]])
+        }
+        slab(mut p, f, outline, 0.035, 0.01, BRASS, Skin {})
+        if face > 0.0 { for z in [0.32f32, 0.68] { rivet(mut p, moved(f, flip * 0.075, z, 0.035), 0.036) } }
+    }
+}
+
+pub fn irons(mut p: Part) {
+    p.tag = BRASS
+    for side in [-1.0f32, 1.0] {
+        hook(mut p, side)
+        wheel(mut p, side)
+        for z in [-0.5f32, -0.32] { rivet(mut p, frame([LADDER_X + side * (STILE + 0.23), RAIL[0] - 0.28, RAIL[1] + z], [side, 0.0, 0.0], UP), 0.03) }
+    }
+}

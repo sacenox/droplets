@@ -1,0 +1,50 @@
+use baku;
+
+priv const START: Mark = Mark { charts: 0, points: 0, corners: 0 }
+
+pub fn fittings(s: baku.Scene, aged: baku.Mat, mats: Vec<baku.Mat>) needs { baku.Baku } fails { baku.BaError } {
+    let top: f32 = 0.03
+    for name in ["CabinetPlaques", "CabinetRail", "CabinetSconce", "CabinetLadder"] {
+        let p = part(8.0, 10.5)
+        if name == "CabinetPlaques" {
+            plaques(mut p)
+            pack(mut p, top)
+            top = p.y + p.row + 0.04
+            seat(s, mut p, name, mats, [0.0, FACE + 0.06, PLAQUE_Z])?
+        }
+        if name == "CabinetRail" {
+            rail(mut p)
+            let rod = mark(p)
+            bracket(mut p)
+            let arm = mark(p)
+            rail_ends(mut p)
+            pack(mut p, top)
+            top = p.y + p.row + 0.04
+            for n in 1u32..4u32 { repeat(mut p, START, rod, [BAY * n.to_f32(), 0.0, 0.0]) }
+            for n in 1u32..5u32 { repeat(mut p, rod, arm, [BAY * n.to_f32(), 0.0, 0.0]) }
+            seat(s, mut p, name, mats, [0.0, RAIL[0], RAIL[1]])?
+        }
+        if name == "CabinetSconce" {
+            sconce(mut p)
+            pack(mut p, top)
+            top = p.y + p.row + 0.04
+            let one = mark(p)
+            for bay in 1u32..4u32 { repeat(mut p, START, one, [BAY * bay.to_f32(), 0.0, 0.0]) }
+            seat(s, mut p, name, [mats[0], aged], [0.0, HOOD[0], HOOD[1]])?
+        }
+        if name == "CabinetLadder" {
+            stiles(mut p)
+            let frame_end = mark(p)
+            for k in 0u32..3u32 { rung(mut p, k) }
+            let wood_end = mark(p)
+            irons(mut p)
+            pack(mut p, top)
+            let whole = mark(p)
+            for n in 1u32..3u32 { repeat(mut p, frame_end, wood_end, [0.0, 0.0, -3.0 * PITCH[1] * n.to_f32()]) }
+            lean(mut p, START, wood_end)
+            let all = mark(p)
+            lean(mut p, whole, all)
+            seat(s, mut p, name, mats, [LADDER_X, RAIL[0], RAIL[1]])?
+        }
+    }
+}

@@ -1,89 +1,112 @@
 use baku;
 
-priv const LIT: [u32; 5] = [2, 4, 5, 7, 12]
+priv const FLOOR: f32 = -10.3
+
+priv fn slate(s: baku.Scene) -> baku.Mat needs { baku.Baku } fails { baku.BaError } {
+    let g = s.graph("Slate wall")?
+    let at = g.tex_coord()?
+    let mottle = g.noise(0.09, 6.0, 0.62)?.input("vector", at, "object")?
+    let trowel = g.noise(0.7, 7.0, 0.6)?.input("vector", at, "object")?
+    let ramp = g.color_ramp([
+        baku.RampStop { pos: 0.3, color: [0.03, 0.058, 0.092, 1.0] }
+        baku.RampStop { pos: 0.72, color: [0.05, 0.09, 0.14, 1.0] }
+    ])?.input("fac", mottle, "fac")?
+    let bump = g.bump(0.25, 0.12)?.input("height", trowel, "fac")?
+    let _ = g.bsdf().input("base_color", ramp, "color")?.float("roughness", 0.95)?.input("normal", bump, "normal")?
+    g.mat
+}
+
+priv fn planks(s: baku.Scene) -> baku.Mat needs { baku.Baku } fails { baku.BaError } {
+    let g = s.graph("Floor boards")?
+    let map = g.mapping([0.0, 0.0, 0.0], [0.0, 0.0, 0.0], [0.12, 1.6, 1.0])?.input("vector", g.tex_coord()?, "object")?
+    let figure = g.noise(1.0, 7.0, 0.62)?.input("vector", map, "vector")?
+    let ramp = g.color_ramp([
+        baku.RampStop { pos: 0.3, color: [0.01, 0.006, 0.0045, 1.0] }
+        baku.RampStop { pos: 0.72, color: [0.05, 0.029, 0.02, 1.0] }
+    ])?.input("fac", figure, "fac")?
+    let _ = g.bsdf().input("base_color", ramp, "color")?.float("roughness", 0.55)?
+    g.mat
+}
 
 priv fn room(s: baku.Scene) needs { baku.Baku } fails { baku.BaError } {
-    let g = s.graph("Slate wall")?
-    let mottle = g.noise(0.09, 6.0, 0.62)?.input("vector", g.tex_coord()?, "object")?
-    let ramp = g.color_ramp([
-        baku.RampStop { pos: 0.3, color: [0.032, 0.058, 0.082, 1.0] }
-        baku.RampStop { pos: 0.72, color: [0.052, 0.09, 0.124, 1.0] }
-    ])?.input("fac", mottle, "fac")?
-    let _ = g.bsdf().input("base_color", ramp, "color")?.float("roughness", 0.95)?
-    let _ = s.box("StudioWall", 160.0, 0.4, 90.0)?.at(0.0, 19.0, 10.0)?.mat(g.mat)?
+    let _ = s.box("StudioWall", 160.0, 0.4, 90.0)?.at(0.0, 19.0, 10.0)?.mat(slate(s)?)?
+    let boards = planks(s)?
+    for k in 0u32..16u32 { let _ = s.box("Floor board $k", 160.0, 2.36, 0.4)?.at(0.0, 17.6 - 2.4 * k.to_f32(), FLOOR - 0.2)?.bevel(0.03, 2)?.mat(boards)? }
+    let _ = s.box("Skirting", 160.0, 0.35, 1.5)?.at(0.0, 18.63, FLOOR + 0.75)?.bevel(0.08, 3)?.mat(boards)?
     s.sky(0.034, 0.03, 0.026)?
 }
 
 priv fn desk_light(s: baku.Scene) needs { baku.Baku } fails { baku.BaError } {
-    let _ = s.light(baku.area(11600.0, 5.0).at(-22.0, -20.0, 17.0).look_at(-0.5, 0.0, 0.2).temperature(3200.0))?.hide_from_camera()?
+    let _ = s.light(baku.area(9000.0, 5.0).at(-22.0, -20.0, 17.0).look_at(-0.5, 0.0, 0.2).temperature(3200.0))?.hide_from_camera()?
     let _ = s.light(baku.area(1900.0, 6.0).at(14.0, -34.0, 3.0).look_at(1.0, 0.0, -0.5).temperature(3900.0))?.ray_visibility(50u32)?
-    let _ = s.light(baku.area(900.0, 5.0).at(-19.0, 9.0, 13.0).look_at(-12.0, 19.0, 6.0).temperature(4600.0))?.ray_visibility(50u32)?
     let _ = s.light(baku.area(900.0, 8.0).at(15.0, 12.0, 15.0).look_at(2.0, 0.0, 5.0).temperature(4600.0))?.ray_visibility(50u32)?
     let _ = s.light(baku.point(50.0, 0.08).at(-10.42, 0.18, 5.15).temperature(3000.0))?.hide_from_camera()?
 }
 
-priv fn cabinet_light(s: baku.Scene, sconce: str) needs { baku.Baku } fails { baku.BaError } {
-    let _ = s.light(baku.area(6800.0, 4.0).at(-7.0, -13.0, 16.0).look_at(8.0, 14.6, -0.8).temperature(3000.0))?.hide_from_camera()?
-    let _ = s.light(baku.area(1700.0, 26.0).at(14.0, -32.0, 6.0).look_at(8.6, 14.6, -0.5).temperature(4600.0))?.hide_from_camera()?
-    let _ = s.light(baku.area(2000.0, 3.0).at(25.0, 3.0, 4.0).look_at(8.6, 13.0, -3.0).temperature(4800.0))?.hide_from_camera()?
-    let _ = s.light(baku.area(50.0, 1.2).at(3.7, 15.75, 4.48).look_at(3.7, 15.0, 2.0).temperature(2600.0))?.hide_from_camera()?
-    let _ = s.find_material(sconce)?.graph().bsdf().float("emission_strength", 1.2)?
-}
-
-priv fn glow(s: baku.Scene, n: u32, game: bool, watts: f32) needs { baku.Baku } fails { baku.BaError } {
-    let i = n - 1u32
-    let out: f32 = if n == 10u32 { 2.8 } else { 0.0 }
-    let at: [f32; 3] = [2.9825 + 3.745 * (i % 4u32).to_f32(), 16.8 - out, 2.31 - 2.64 * (i / 4u32).to_f32()]
-    let name = if game { "Game drawer bulb $n" } else { "Drawer bulb $n" }
-    let _ = s.find_material(name)?.graph().bsdf().float("emission_strength", 5.0)?
-    let _ = s.light(baku.point(watts, 0.09).at(at[0], at[1], at[2]).temperature(2050.0))?.hide_from_camera()?
+priv fn cabinet_light(s: baku.Scene, key: f32) needs { baku.Baku } fails { baku.BaError } {
+    let _ = s.light(baku.area(11500.0 * key, 9.0).at(-22.0, -16.0, 19.0).look_at(-3.0, 16.0, 1.5).temperature(3300.0))?.hide_from_camera()?
+    let _ = s.light(baku.area(3200.0 * key, 30.0).at(4.0, -44.0, 6.0).look_at(0.0, 16.0, 1.0).temperature(4100.0))?.hide_from_camera()?
+    for bay in 0u32..4u32 {
+        let x = 9.75 * bay.to_f32() - 14.625
+        let _ = s.light(baku.area(90.0, 1.4).at(x, 15.1, 13.2).look_at(x, 15.9, 11.0).temperature(2500.0))?.hide_from_camera()?
+    }
 }
 
 priv fn view(name: str) -> baku.Camera {
     if name == "hero" {
-        baku.camera(65.0).at(0.0, -48.95, 11.8).look_at(0.0, 0.0, 5.79).dof(47.3, 2.8)
+        baku.camera(85.0).at(0.0, -105.0, 11.0).look_at(0.0, 16.0, 2.6).dof(108.0, 5.6)
     } else if name == "front" {
-        baku.camera(62.0).at(8.6, -21.0, -0.42).look_at(8.6, 14.6, -0.42).dof(35.2, 11.0)
-    } else if name == "side" {
-        baku.camera(85.0).at(16.0, 1.0, 0.5).look_at(8.4, 14.2, -3.4).dof(16.0, 11.0)
+        baku.camera(85.0).at(0.0, -99.0, 3.6).look_at(0.0, 16.0, 2.05).dof(115.0, 8.0)
+    } else if name == "ladder" {
+        baku.camera(85.0).at(9.0, -9.0, 14.0).look_at(14.2, 16.0, 10.2).dof(26.0, 11.0)
     } else if name == "sconce" {
-        baku.camera(85.0).at(1.5, 0.0, 3.4).look_at(3.9, 16.0, 4.6).dof(16.0, 11.0)
+        baku.camera(85.0).at(-18.0, -4.0, 14.0).look_at(-14.8, 16.0, 11.9).dof(20.6, 11.0)
+    } else if name == "foot" {
+        baku.camera(85.0).at(10.0, -6.0, -5.0).look_at(15.4, 15.0, -8.4).dof(22.0, 11.0)
     } else {
-        baku.camera(85.0).at(11.2, -3.6, 0.9).look_at(8.05, 13.0, -3.0).dof(16.4, 11.0)
+        baku.camera(75.0).at(-11.0, -4.2, 8.9).look_at(-15.35, 15.0, 8.3).dof(18.9, 11.0)
     }
+}
+
+priv fn swing(s: baku.Scene, n: u32, by: f32) needs { baku.Baku } fails { baku.BaError } {
+    for name in ["Body $n", "Glass $n", "Fill $n", "Bulb $n", "Plaster $n variant *"] { for o in s.objects(name)? { let _ = o.move_by(0.0, by, 0.0)? } }
+}
+
+priv fn present(s: baku.Scene) needs { baku.Baku } fails { baku.BaError } {
+    swing(s, 23u32, 2.0)?
+    swing(s, 5u32, -2.0)?
+    let lit = s.object("Bulb 23")?
+    let dark = s.object("Bulb 5")?
+    let here = lit.pos()?
+    let there = dark.pos()?
+    let _ = lit.at(there[0], there[1], there[2])?
+    let _ = dark.at(here[0], here[1], here[2])?
+    let _ = s.object("CabinetLadder")?.move_by(-33.0, 0.0, 0.0)?
 }
 
 pub fn run(s: baku.Scene) needs { baku.Baku } fails { baku.BaError } {
     let shot = baku.arg_str("shot", "front")
     let game = baku.arg_bool("game", false)
     let hero = shot == "hero"
-    let _ = s.import_asset(if game { "web/models/cabinet.glb" } else { "build/cabinet-parts.blend" })?
-    if !game { for n in 1u32..13u32 { let _ = s.object("DrawerPlaster$n")?.hide()? } }
+    let _ = s.import_asset(if game { "build/cabinet-game-assembly.blend" } else { "build/cabinet-assembly.blend" })?
     room(s)?
-    if game {
-        for n in 1u32..13u32 { let _ = s.find_material("Game drawer bulb $n")?.graph().bsdf().float("emission_strength", 0.0)? }
-        let _ = s.find_material("Game sconce bulb")?.graph().bsdf().float("emission_strength", 0.0)?
-    }
     if hero {
         for name in ["environment", "lamp", "console", "props"] { let _ = s.import_asset("build/$name-parts.blend")? }
         for name in ["Clay", "BuilderBrick", "BrickHigh"] { let _ = s.object(name)?.hide()? }
         let _ = s.object("ExitVialFill")?.scale(1.0, 1.0, 0.55)?
         desk_light(s)?
-    } else {
-        for name in ["DrawerBody10", "DrawerGlass10", "DrawerVialFill10", "DrawerBulb10", if game { "DrawerPlaster10" } else { "PlasterHigh10" }] { let _ = s.object(name)?.move_by(0.0, -2.8, 0.0)? }
-        for n in 1u32..13u32 {
-            let lit = false
-            for k in LIT { if k == n { lit = true } }
-            if lit { glow(s, n, game, 11.0)? } else { let _ = s.object("DrawerVialFill$n")?.scale(1.0, 1.0, 0.02)? }
-        }
-        glow(s, 10u32, game, 13.0)?
-        cabinet_light(s, if game { "Game sconce bulb" } else { "Sconce bulb" })?
     }
-    let film = baku.Film { width: if hero { 1280 } else { 1920 }, height: if hero { 720 } else { 1080 }, samples: baku.arg_u32("spp", 64u32), device: "GPU", shutter: 0.0, denoise: true }
+    cabinet_light(s, if hero { 0.36 } else if shot == "close" { 0.7 } else { 1.0 })?
+    if shot == "close" { present(s)? }
+    for name in ["Bulb 23", "Bulb 37"] {
+        let at = s.object(name)?.pos()?
+        let _ = s.light(baku.point(9.0, 0.05).at(at[0], at[1] - 0.05, at[2] - 0.2).color(1.0, 0.34, 0.04))?.hide_from_camera()?
+    }
+    let _ = s.find_material(if game { "Game sconce bulb" } else { "Sconce bulb" })?.graph().bsdf().float("emission_strength", 3.0)?
+    let film = baku.Film { width: 1920, height: 1080, samples: baku.arg_u32("spp", 64u32), device: "GPU", shutter: 0.0, denoise: true }
     s.color_config(baku.ColorConfig { view_transform: "AgX", look: "AgX - Medium High Contrast", exposure: baku.arg_f32("exposure", 0.0), gamma: 1.0, curves: .Some(baku.CurveMapping { white_level: [1.32, 0.935, 0.535] }) })?
     s.render_settings(baku.RenderSettings { glossy_bounces: 12, max_bounces: 24, transmission_bounces: 16 })?
     s.shot(baku.Shot { frame: 0, name: shot.clone(), camera: view(shot.clone()) })?
-    if hero { s.camera_ex(baku.CameraEx { shift_y: -0.2507 })? }
     s.render(film, baku.arg_str("out", "build/cabinet-$shot.png"), 0u32)?
     if baku.arg_bool("save", false) { s.save_blend_ex("build/cabinet.blend", baku.SaveBlendOptions { relative_remap: true, autopack: true })? }
 }

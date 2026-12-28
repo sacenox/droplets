@@ -2,16 +2,18 @@ import json
 import struct
 import sys
 
-model, inspection = sys.argv[1:]
-with open(inspection) as source:
-    pivots = {row["name"]: row.get("location", (0.0, 0.0, 0.0)) for row in json.load(source)["objects"]}
+model, *inspections = sys.argv[1:]
+pivots = {}
+for inspection in inspections:
+    with open(inspection) as source:
+        pivots.update((row["name"], row.get("location", (0.0, 0.0, 0.0))) for row in json.load(source)["objects"])
 with open(model, "rb") as source:
     data = source.read()
 size = struct.unpack_from("<I", data, 12)[0]
 document = json.loads(data[20:20 + size])
 rest = data[20 + size:]
 for node in document["nodes"]:
-    x, y, z = pivots[node["name"]]
+    x, y, z = pivots.get(node["name"], (0.0, 0.0, 0.0))
     node["translation"] = [x, z, -y]
 start = 8
 packed = bytearray()

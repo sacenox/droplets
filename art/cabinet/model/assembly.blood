@@ -1,0 +1,46 @@
+use baku;
+
+priv const OPEN: u32 = 23
+priv const LOADED: u32 = 37
+priv const DONE: [[u32; 2]; 20] = [
+    [1, 100], [2, 84], [3, 100], [4, 92], [5, 70], [6, 100], [7, 78], [8, 100], [9, 88], [10, 64]
+    [12, 100], [13, 90], [31, 100], [32, 74], [34, 96], [35, 58], [37, 100], [61, 86], [63, 100], [91, 80]
+]
+
+pub fn assemble(s: baku.Scene, stage: str) needs { baku.Baku } fails { baku.BaError } {
+    let game = stage != "master"
+    if game {
+        for name in ["cabinet", "cabinet-drawer"] { let _ = s.import_asset("web/models/$name.glb")? }
+    } else {
+        let _ = s.import_asset("build/cabinet-parts.blend")?
+        for n in 1u32..13u32 { let _ = s.object("DrawerPlaster$n")?.delete()? }
+    }
+    let cave = if game { "DrawerPlaster" } else { "PlasterHigh" }
+    let glow = s.object("DrawerBulb")?.duplicate("BulbLit")?
+    if game {
+        let _ = s.find_material("Game drawer bulb")?.graph().bsdf().float("emission_strength", 0.0)?
+        let _ = glow.clear_materials()?.mat(s.material("Lit drawer bulb", baku.Pbr { base_color: [0.3, 0.21, 0.12], roughness: 0.2, emission: [1.0, 0.5, 0.13], emission_strength: 7.0 })?)?
+    } else {
+        let lit = tungsten(s, "Lit drawer bulb")?
+        let _ = lit.graph().bsdf().float("emission_strength", 9.0)?
+        let _ = glow.set_material_slot(0, lit)?
+    }
+    for i in 0u32..120u32 {
+        let n = i + 1u32
+        let at = slot(i)
+        if n == OPEN && stage != "rest" { at[1] = at[1] - SLIDE }
+        let fill: f32 = 0.0
+        for entry in DONE { if entry[0] == n { fill = entry[1].to_f32() / 100.0 } }
+        let kind = variant(i)
+        let _ = s.object("DrawerBody")?.instance("Body $n")?.at(at[0], at[1], at[2])?
+        let _ = s.object("DrawerGlass")?.instance("Glass $n")?.at(at[0], at[1], at[2])?
+        let _ = s.object("$cave$kind")?.instance("Plaster $n variant $kind")?.at(at[0], at[1], at[2])?
+        let lamp = if n == OPEN || n == LOADED { "BulbLit" } else { "DrawerBulb" }
+        let _ = s.object(lamp)?.instance("Bulb $n")?.at(at[0] + LAMP[0], at[1] + LAMP[1], at[2] + LAMP[2])?
+        if fill > 0.0 { let _ = s.object("DrawerVialFill")?.instance("Fill $n")?.at(at[0] + VIAL[0], at[1] + VIAL[1], at[2] + VIAL[2] + FILL)?.scale(1.0, 1.0, fill)? }
+    }
+    for name in ["DrawerBody", "DrawerGlass", "DrawerVialFill", "DrawerBulb", "BulbLit"] { let _ = s.object(name)?.delete()? }
+    for n in 1u32..13u32 { let _ = s.object("$cave$n")?.delete()? }
+    if stage == "rest" { return }
+    s.save_blend_ex(if game { "build/cabinet-game-assembly.blend" } else { "build/cabinet-assembly.blend" }, baku.SaveBlendOptions { relative_remap: true, autopack: true })?
+}

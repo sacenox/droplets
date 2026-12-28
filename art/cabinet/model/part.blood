@@ -10,10 +10,14 @@ pub const WOOD: u32 = 0
 pub const BRASS: u32 = 1
 pub const CARD: u32 = 2
 pub const CORK: u32 = 3
+pub const PLAQUE: u32 = 4
 
 pub struct Chart { pub x: f32, pub y: f32, pub w: f32, pub h: f32, pub start: u64, pub tag: u32 }
 
 pub struct Part { pub xyz: Vec<f32>, pub tris: Vec<u32>, pub uv: Vec<f32>, pub grain: Vec<f32>, pub charts: Vec<Chart>, pub width: f32, pub height: f32, pub x: f32, pub y: f32, pub row: f32, pub tag: u32 }
+
+@derive(Copy)
+pub struct Mark { pub charts: u64, pub points: u64, pub corners: u64 }
 
 @derive(Copy)
 pub struct Frame { pub o: [f32; 3], pub x: [f32; 3], pub y: [f32; 3], pub z: [f32; 3] }
@@ -247,8 +251,8 @@ pub fn tube(mut p: Part, path: Vec<[f32; 3]>, radius: f32, segments: u32, scale:
     for i in 0u64..last {
         let a = if i == 0u64 { path[0] } else { path[i - 1u64] }
         let d = if i + 1u64 == last { path[last] } else { path[i + 2u64] }
-        for step in 0u32..4u32 {
-            let t = step.to_f32() / 4.0
+        for step in 0u32..3u32 {
+            let t = step.to_f32() / 3.0
             let q: [f32; 3] = [0.0, 0.0, 0.0]
             for n in 0u64..3u64 {
                 let b = path[i][n]
@@ -275,7 +279,70 @@ pub fn tube(mut p: Part, path: Vec<[f32; 3]>, radius: f32, segments: u32, scale:
 }
 
 pub fn rivet(mut p: Part, f: Frame, radius: f32) {
-    lathe(mut p, f, [[radius, -0.004], [radius * 0.94, radius * 0.3], [radius * 0.55, radius * 0.66], [0.0, radius * 0.78]], 10, 1.0)
+    lathe(mut p, f, [[radius, -0.004], [radius * 0.8, radius * 0.5], [0.0, radius * 0.75]], 7, 1.0)
+}
+
+priv fn inset(outline: Vec<[f32; 2]>, edge: f32) -> Vec<[f32; 2]> {
+    let out: Vec<[f32; 2]> = []
+    let n = outline.len()
+    for i in 0u64..n {
+        let q = outline[i]
+        let a = outline[(i + n - 1u64) % n]
+        let b = outline[(i + 1u64) % n]
+        let la = ((q[0] - a[0]) * (q[0] - a[0]) + (q[1] - a[1]) * (q[1] - a[1])).sqrt()
+        let lb = ((b[0] - q[0]) * (b[0] - q[0]) + (b[1] - q[1]) * (b[1] - q[1])).sqrt()
+        let na: [f32; 2] = [(a[1] - q[1]) / la, (q[0] - a[0]) / la]
+        let nb: [f32; 2] = [(q[1] - b[1]) / lb, (b[0] - q[0]) / lb]
+        let k = edge / (1.0 + na[0] * nb[0] + na[1] * nb[1]).max(0.4)
+        out.push([q[0] + (na[0] + nb[0]) * k, q[1] + (na[1] + nb[1]) * k])
+    }
+    out
+}
+
+pub fn slab(mut p: Part, f: Frame, outline: Vec<[f32; 2]>, depth: f32, edge: f32, tag: u32, k: Skin) {
+    let rings: Vec<Vec<[f32; 3]>> = []
+    let rim = inset(outline.clone(), edge)
+    for level in 0u32..3u32 {
+        let ring: Vec<[f32; 3]> = []
+        for q in (if level == 2u32 { rim.clone() } else { outline.clone() }) {
+            ring.push(place(f, q[0], q[1], if level == 0u32 { -0.004 } else if level == 1u32 { depth - edge } else { depth }))
+        }
+        rings.push(ring)
+    }
+    skin(mut p, rings, Skin { closed: true, scale: k.scale * 0.6 })
+    let middle: [f32; 2] = [0.0, 0.0]
+    let count = rim.len()
+    for q in rim { for n in 0u64..2u64 { middle[n] = middle[n] + q[n] / count.to_f32() } }
+    let tris: Vec<u32> = []
+    for i in 0u32..count.to_u32() { for value in [i, (i + 1u32) % count.to_u32(), count.to_u32()] { tris.push(value) } }
+    rim.push(middle)
+    let before = p.tag
+    p.tag = tag
+    sheet(mut p, moved(f, 0.0, 0.0, depth), rim, tris, k)
+    p.tag = before
+}
+
+pub fn mark(p: Part) -> Mark { Mark { charts: p.charts.len(), points: p.xyz.len() / 3u64, corners: p.tris.len() } }
+
+pub fn repeat(mut p: Part, from: Mark, to: Mark, by: [f32; 3]) {
+    let here = mark(p)
+    for c in from.charts..to.charts {
+        let old = p.charts[c]
+        p.charts.push(Chart { x: old.x, y: old.y, w: old.w, h: old.h, start: old.start - from.corners + here.corners, tag: old.tag })
+    }
+    for i in from.points..to.points { for n in 0u64..3u64 { p.xyz.push(p.xyz[i * 3u64 + n] + by[n]) } }
+    for k in from.corners..to.corners {
+        p.tris.push(p.tris[k] - from.points.to_u32() + here.points.to_u32())
+        for n in 0u64..2u64 {
+            p.uv.push(p.uv[k * 2u64 + n])
+            p.grain.push(p.grain[k * 2u64 + n])
+        }
+    }
+}
+
+pub fn seat(s: baku.Scene, mut p: Part, name: str, mats: Vec<baku.Mat>, at: [f32; 3]) needs { baku.Baku } fails { baku.BaError } {
+    for i in 0u64..(p.xyz.len() / 3u64) { for k in 0u64..3u64 { p.xyz[i * 3u64 + k] = p.xyz[i * 3u64 + k] - at[k] } }
+    let _ = finish(s, p, name, mats, 40.0)?.at(at[0], at[1], at[2])?
 }
 
 pub fn pack(mut p: Part, top: f32) {
