@@ -251,33 +251,33 @@ pub fn Terrain.carve_dig_slice(mut t: Terrain, cx: i32, cy: i32) -> u32 {
 
 pub fn Terrain.carve_bash_stroke(mut t: Terrain, cx: i32, cy: i32, dir: i32) -> u32 {
     let removed: u32 = 0
-    let h: i32 = 17
+    let h: i32 = 22
     for dy in 0..h {
         let trim = if dy <= 1 { 2 - dy } else if dy >= h - 3 { dy - (h - 4) } else { 0 }
-        for step in -2..=(4 - trim) {
+        for step in -2..=(6 - trim) {
             let x = cx + dir * step
             let y = cy + dy
             if t.carve_cell(x, y) { removed += 1 }
         }
     }
-    if removed > 0 { push_event(mut t, cx + dir * 2, cy + 7, 2.45, 0.85) }
+    if removed > 0 { push_event(mut t, cx + dir * 2, cy + 9, 2.45, 0.85) }
     removed
 }
 
 pub fn Terrain.carve_mine_stroke(mut t: Terrain, cx: i32, cy: i32, dir: i32) -> u32 {
     let removed: u32 = 0
     let rx: i32 = 7
-    let ry: i32 = 8
-    for dy in -2..=(ry * 2) {
-        let rel_y = dy - ry + 1
-        for dx in -rx..=rx {
-            let tilt = dx * dir - rel_y / 2
-            if tilt * tilt * 64 + rel_y * rel_y * 49 <= 49 * 64 {
-                if t.carve_cell(cx + dx, cy + dy) { removed += 1 }
+    for dy in 0i32..=24 {
+        let rel_y = dy - 12
+        let shift = dy / 4
+        for dx in -rx..=(rx + shift) {
+            let lx = dx - shift
+            if lx * lx * 169 + rel_y * rel_y * 49 <= 49 * 169 {
+                if t.carve_cell(cx + dx * dir, cy + dy) { removed += 1 }
             }
         }
     }
-    if removed > 0 { push_event(mut t, cx + dir * 2, cy + 4, 2.45, 0.85) }
+    if removed > 0 { push_event(mut t, cx + dir * 2, cy + 6, 2.45, 0.85) }
     removed
 }
 

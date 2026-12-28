@@ -350,7 +350,7 @@ test "level 12 the specimen combines bridges, miner under press, and all traps" 
         let freed = false
         for _ in 0..9600 {
             let _ = g.advance()
-            if !br1 { br1 = assign_walker_in_band(mut g, 5, -4500, -4150, -1000, -700, .Some(Heading.Right)) }
+            if !br1 { br1 = assign_walker_in_band(mut g, 5, -4850, -4550, -1000, -700, .Some(Heading.Right)) }
             if br1 && !blocked { blocked = assign_walker_in_band(mut g, 4, -5600, -5100, -1000, -700, .Some(Heading.Right)) }
             if br1 && !mined { mined = assign_walker_in_band(mut g, 7, -1200, 150, 200, 500, .Some(Heading.Right)) }
             if mined && !br2 { br2 = assign_walker_in_band(mut g, 5, 2050, 2400, -900, -600, .Some(Heading.Right)) }

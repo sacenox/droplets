@@ -269,7 +269,7 @@ test "climber scales vertical wall and steps onto top ledge" {
     let y0 = cell_top_milli_y(20)
     let wall_cx = milli_to_cell_x(400)
     for cy in 21i32..=46 {
-        for cx in wall_cx..(wall_cx + 40) {
+        for cx in wall_cx..(wall_cx + 55) {
             let _ = t.set_cell(cx, cy, Cell.Plaster, false)
         }
     }
@@ -426,4 +426,141 @@ test "game blockers reverse walkers and write poses" {
         let buf: [f32; 440] = [0.0; 440]
         assert write_poses(game, 0.0, mut buf) == 2u32
     }
+}
+
+test "walker stops full body radius before walls on both sides" {
+    let t = flat_terrain(40)
+    let y0 = cell_top_milli_y(40)
+    let rwall_cx = milli_to_cell_x(400)
+    let lwall_cx = milli_to_cell_x(-400)
+    for cy in 41i32..=70 {
+        let _ = t.set_cell(rwall_cx, cy, Cell.Plaster, false)
+        let _ = t.set_cell(lwall_cx, cy, Cell.Plaster, false)
+    }
+    let rwall_x = ORIGIN_X_MILLI + rwall_cx * CELL_MILLI
+    let lwall_right = ORIGIN_X_MILLI + (lwall_cx + 1) * CELL_MILLI
+    let d = walker_at(0, y0, Heading.Right)
+    let turned_left = false
+    let turned_right = false
+    for _ in 0..200 {
+        let _ = d.step_terrain(mut t)
+        if d.action is Action.Walk { x, y } {
+            assert y == y0
+            assert x + BODY_RADIUS_MILLI <= rwall_x
+            assert x - BODY_RADIUS_MILLI >= lwall_right
+        }
+        if d.heading == Heading.Left { turned_left = true }
+        if turned_left && d.heading == Heading.Right { turned_right = true }
+    }
+    assert turned_left
+    assert turned_right
+}
+
+test "walker enforces full 21-cell headroom and refuses curved overhangs" {
+    let t = flat_terrain(40)
+    let y0 = cell_top_milli_y(40)
+    let foot_cy = milli_to_cell_y(y0)
+    let bar_cx = milli_to_cell_x(500)
+    for cx in bar_cx..(bar_cx + 6) {
+        let _ = t.set_cell(cx, foot_cy + BODY_HEIGHT_CELLS - 1, Cell.Plaster, false)
+    }
+    let d_low = walker_at(0, y0, Heading.Right)
+    let reversed = false
+    for _ in 0..80 {
+        let _ = d_low.step_terrain(mut t)
+        if d_low.action is Action.Walk { x, .. } {
+            assert x + BODY_RADIUS_MILLI <= ORIGIN_X_MILLI + bar_cx * CELL_MILLI
+        }
+        if d_low.heading == Heading.Left { reversed = true }
+    }
+    assert reversed
+
+    let t_pass = flat_terrain(40)
+    for cx in bar_cx..(bar_cx + 6) {
+        let _ = t_pass.set_cell(cx, foot_cy + BODY_HEIGHT_CELLS, Cell.Plaster, false)
+    }
+    let d_pass = walker_at(0, y0, Heading.Right)
+    for _ in 0..80 { let _ = d_pass.step_terrain(mut t_pass) }
+    assert d_pass.heading == Heading.Right
+    assert d_pass.action is Action.Walk { x, .. } && x > 700
+
+    let t_curve = flat_terrain(40)
+    for cx in bar_cx..(bar_cx + 10) {
+        for cy in 41i32..=43 { let _ = t_curve.set_cell(cx, cy, Cell.Plaster, false) }
+        for cy in 55i32..=65 { let _ = t_curve.set_cell(cx, cy, Cell.Plaster, false) }
+    }
+    let d_curve = walker_at(0, y0, Heading.Right)
+    let curve_turned = false
+    for _ in 0..80 {
+        let _ = d_curve.step_terrain(mut t_curve)
+        if d_curve.action is Action.Walk { x, y } {
+            assert y == y0
+            assert x + BODY_RADIUS_MILLI <= ORIGIN_X_MILLI + bar_cx * CELL_MILLI
+        }
+        if d_curve.heading == Heading.Left { curve_turned = true }
+    }
+    assert curve_turned
+}
+
+test "fall clears cliff walls and lands on gaps narrower than body width" {
+    let t = flat_terrain(20)
+    let cliff_cx = milli_to_cell_x(0)
+    for cy in 21i32..=60 {
+        for cx in 0i32..=cliff_cx { let _ = t.set_cell(cx, cy, Cell.Plaster, false) }
+    }
+    let cliff_right = ORIGIN_X_MILLI + (cliff_cx + 1) * CELL_MILLI
+    let d = walker_at(-150, cell_top_milli_y(60), Heading.Right)
+    for _ in 0..90 { let _ = d.step_terrain(mut t) }
+    assert d.action is Action.Walk { x, y } && y == cell_top_milli_y(20) && x >= cliff_right + BODY_RADIUS_MILLI
+
+    let t_slit = flat_terrain(20)
+    let mid_cx = milli_to_cell_x(0)
+    for cx in 0i32..TERRAIN_W.to_i32() {
+        if cx < mid_cx - 2 || cx > mid_cx + 2 {
+            let _ = t_slit.set_cell(cx, 35, Cell.Plaster, false)
+        }
+    }
+    let drop = Droplet {
+        action: Action.Fall { x: 0, y: cell_top_milli_y(35) + 400, fallen: 0 }
+        heading: Heading.Right
+        step: 0
+        climber: false
+        floater: false
+        fuse: 0
+    }
+    for _ in 0..25 { let _ = drop.step_terrain(mut t_slit) }
+    assert drop.action is Action.Walk { y, .. } && y == cell_top_milli_y(35)
+}
+
+test "floater keeps 0.72m bubble clearance from cliff wall and pops above floor" {
+    let t = flat_terrain(10)
+    let cliff_cx = milli_to_cell_x(0)
+    for cy in 11i32..=80 {
+        for cx in 0i32..=cliff_cx { let _ = t.set_cell(cx, cy, Cell.Plaster, false) }
+    }
+    let cliff_right = ORIGIN_X_MILLI + (cliff_cx + 1) * CELL_MILLI
+    let low_y = cell_top_milli_y(10)
+    let d = Droplet {
+        action: Action.Walk { x: -150, y: cell_top_milli_y(80) }
+        heading: Heading.Right
+        step: 0
+        climber: false
+        floater: true
+        fuse: 0
+    }
+    let max_float_x: i32 = -10000
+    let min_float_y: i32 = 10000
+    let saw_float = false
+    for _ in 0..420 {
+        let _ = d.step_terrain(mut t)
+        if d.action is Action.Float { x, y } {
+            saw_float = true
+            if x > max_float_x { max_float_x = x }
+            if y < min_float_y { min_float_y = y }
+        }
+    }
+    assert saw_float
+    assert max_float_x >= cliff_right + BUBBLE_RADIUS_MILLI
+    assert min_float_y >= low_y + BUBBLE_RADIUS_MILLI - BUBBLE_CENTER_Y_MILLI - CELL_MILLI
+    assert d.action is Action.Walk { y, .. } && y == low_y
 }

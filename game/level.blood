@@ -103,7 +103,7 @@ pub fn level_spec(level: u32) -> Level {
         return base_level(id, 5650, -870, 20, 15, 50, LEVEL_TIME_TICKS, [0, 0, 0, 0, 0, 10, 0, 0])
     }
     if id == LEVEL_STEP_BY_STEP {
-        let lv = base_level(id, 5850, -420, 15, 10, 15, LEVEL_TIME_TICKS, [0, 0, 0, 0, 10, 0, 0, 0])
+        let lv = base_level(id, 5600, -420, 15, 10, 15, LEVEL_TIME_TICKS, [0, 0, 0, 0, 10, 0, 0, 0])
         add_trap(mut lv, TrapKind.Pins, -1950, -2770)
         add_trap(mut lv, TrapKind.Pins, 2600, -2770)
         return lv
@@ -125,7 +125,7 @@ pub fn level_spec(level: u32) -> Level {
         return lv
     }
     if id == LEVEL_THE_CHASM {
-        let lv = base_level(id, 5900, -420, 25, 20, 55, LEVEL_TIME_TICKS, [0, 0, 4, 4, 8, 4, 2, 4])
+        let lv = base_level(id, 5650, -420, 25, 20, 55, LEVEL_TIME_TICKS, [0, 0, 4, 4, 8, 4, 2, 4])
         add_trap(mut lv, TrapKind.Burner, -2400, -2970)
         add_trap(mut lv, TrapKind.Pins, 3250, -2970)
         return lv
@@ -136,7 +136,7 @@ pub fn level_spec(level: u32) -> Level {
         add_trap(mut lv, TrapKind.Pins, 1125, -3170)
         return lv
     }
-    let lv = base_level(LEVEL_THE_SPECIMEN, 5950, -420, 30, 24, 60, 21600, [4, 4, 4, 4, 8, 4, 4, 4])
+    let lv = base_level(LEVEL_THE_SPECIMEN, 5650, -420, 30, 24, 60, 21600, [4, 4, 4, 4, 8, 4, 4, 4])
     add_trap(mut lv, TrapKind.Pins, -2550, -2970)
     add_trap(mut lv, TrapKind.Press, 650, 330)
     add_trap(mut lv, TrapKind.Burner, 3600, -2970)
