@@ -23,6 +23,8 @@ pub struct Rig {
     pub walk_left: Clip
     pub climb_right: Clip
     pub climb_left: Clip
+    pub hoist_right: Clip
+    pub hoist_left: Clip
     pub float_right: Clip
     pub float_left: Clip
     pub bomb: Clip
@@ -153,6 +155,8 @@ pub fn Rig.read(bytes: [u8]) -> Rig fails { ModelError, std.json.Bad } {
         walk_left: read_clip(glb, bytes, doc, "walk.left", joint_of, body)?
         climb_right: read_clip(glb, bytes, doc, "climb.right", joint_of, body)?
         climb_left: read_clip(glb, bytes, doc, "climb.left", joint_of, body)?
+        hoist_right: read_clip(glb, bytes, doc, "hoist.right", joint_of, body)?
+        hoist_left: read_clip(glb, bytes, doc, "hoist.left", joint_of, body)?
         float_right: read_clip(glb, bytes, doc, "float.right", joint_of, body)?
         float_left: read_clip(glb, bytes, doc, "float.left", joint_of, body)?
         bomb: read_clip(glb, bytes, doc, "bomb", joint_of, body)?
@@ -172,6 +176,16 @@ pub fn Rig.read(bytes: [u8]) -> Rig fails { ModelError, std.json.Bad } {
     }
 }
 
+priv fn sample_key(clip: Clip, before: u64, blend: f32, j: u64) -> Key {
+    let a = clip.keys[before * JOINTS + j]
+    let b = clip.keys[(before + 1) * JOINTS + j]
+    Key {
+        turn: a.turn.mix(b.turn, blend)
+        offset: a.offset.mix(b.offset, blend)
+        scale: a.scale.mix(b.scale, blend)
+    }
+}
+
 pub fn Rig.pose(rig: Rig, clip: Clip, phase: f32, place: Vec3) -> Pose {
     let at = phase * (KEYS - 1).to_f32()
     let before = std.num.min(std.f32.floor(at).to_u64(), KEYS - 2)
@@ -179,11 +193,9 @@ pub fn Rig.pose(rig: Rig, clip: Clip, phase: f32, place: Vec3) -> Pose {
     let world: [Affine; 7] = [IDENTITY; 7]
     let skin: [Affine; 7] = [IDENTITY; 7]
     for j in 0..JOINTS {
-        let a = clip.keys[before * JOINTS + j]
-        let b = clip.keys[(before + 1) * JOINTS + j]
-        let placed = Affine.placed(a.turn.mix(b.turn, blend), a.offset.mix(b.offset, blend))
-        let s = a.scale.mix(b.scale, blend)
-        let own = Affine { x: placed.x.times(s.x), y: placed.y.times(s.y), z: placed.z.times(s.z), origin: placed.origin }
+        let k = sample_key(clip, before, blend, j)
+        let placed = Affine.placed(k.turn, k.offset)
+        let own = Affine { x: placed.x.times(k.scale.x), y: placed.y.times(k.scale.y), z: placed.z.times(k.scale.z), origin: placed.origin }
         let parent = rig.joints[j].parent
         world[j] = if parent == NO_PARENT { Affine { origin: own.origin.plus(place), ..own } } else { world[parent].after(own) }
         skin[j] = world[j].after(rig.joints[j].unbind)
@@ -194,5 +206,41 @@ pub fn Rig.pose(rig: Rig, clip: Clip, phase: f32, place: Vec3) -> Pose {
         joints: skin
         squash: from + (clip.squash[before + 1] - from) * blend
         swell: swell_from + (clip.swell[before + 1] - swell_from) * blend
+    }
+}
+
+pub fn Rig.pose_blend(rig: Rig, from: Clip, from_phase: f32, from_place: Vec3, to: Clip, to_phase: f32, to_place: Vec3, weight: f32) -> Pose {
+    if weight <= 0.0 { return rig.pose(from, from_phase, from_place) }
+    if weight >= 1.0 { return rig.pose(to, to_phase, to_place) }
+    let at_a = from_phase * (KEYS - 1).to_f32()
+    let before_a = std.num.min(std.f32.floor(at_a).to_u64(), KEYS - 2)
+    let blend_a = at_a - before_a.to_f32()
+    let at_b = to_phase * (KEYS - 1).to_f32()
+    let before_b = std.num.min(std.f32.floor(at_b).to_u64(), KEYS - 2)
+    let blend_b = at_b - before_b.to_f32()
+    let world: [Affine; 7] = [IDENTITY; 7]
+    let skin: [Affine; 7] = [IDENTITY; 7]
+    for j in 0..JOINTS {
+        let ka = sample_key(from, before_a, blend_a, j)
+        let kb = sample_key(to, before_b, blend_b, j)
+        let parent = rig.joints[j].parent
+        let off_a = if parent == NO_PARENT { ka.offset.plus(from_place) } else { ka.offset }
+        let off_b = if parent == NO_PARENT { kb.offset.plus(to_place) } else { kb.offset }
+        let turn = ka.turn.mix(kb.turn, weight)
+        let offset = off_a.mix(off_b, weight)
+        let s = ka.scale.mix(kb.scale, weight)
+        let placed = Affine.placed(turn, offset)
+        let own = Affine { x: placed.x.times(s.x), y: placed.y.times(s.y), z: placed.z.times(s.z), origin: placed.origin }
+        world[j] = if parent == NO_PARENT { own } else { world[parent].after(own) }
+        skin[j] = world[j].after(rig.joints[j].unbind)
+    }
+    let sq_a = from.squash[before_a] + (from.squash[before_a + 1] - from.squash[before_a]) * blend_a
+    let sq_b = to.squash[before_b] + (to.squash[before_b + 1] - to.squash[before_b]) * blend_b
+    let sw_a = from.swell[before_a] + (from.swell[before_a + 1] - from.swell[before_a]) * blend_a
+    let sw_b = to.swell[before_b] + (to.swell[before_b + 1] - to.swell[before_b]) * blend_b
+    Pose {
+        joints: skin
+        squash: sq_a + (sq_b - sq_a) * weight
+        swell: sw_a + (sw_b - sw_a) * weight
     }
 }

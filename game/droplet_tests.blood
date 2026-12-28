@@ -298,11 +298,14 @@ test "climber scales vertical wall and steps onto top ledge" {
         fuse: 0
     }
     let climbed = false
-    for _ in 0..300 {
+    let hoisted: i32 = 0
+    for _ in 0..340 {
         let _ = step_drop(mut d, mut t)
         if d.action is Action.Climb { .. } { climbed = true }
+        if d.action is Action.Hoist { .. } { hoisted += 1 }
     }
     assert climbed
+    assert hoisted == HOIST_STEPS
     assert d.action is Action.Walk { y, .. } && y >= cell_top_milli_y(45)
 }
 

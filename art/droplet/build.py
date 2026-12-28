@@ -166,7 +166,24 @@ VIAL_LIP = 2.16
 VIAL_OUTER = ((0.0, 0.56), (1.69, 0.56), (1.80, 0.482), (2.04, 0.482), (2.05, 0.432), (2.13, 0.49), (2.16, 0.49))
 VIAL_INNER = ((0.0, 0.50), (1.62, 0.50), (1.80, 0.38), (2.16, 0.38))
 VIAL_CLAMP = Vector((0.66, 0.21, 0.0))
-FILM_START = {"climb.right": 32, "climb.left": 64, "float.right": 96, "float.left": 128, BOMB: 160, BLOCK: 192, "build.right": 224, "build.left": 256, "bash.right": 288, "bash.left": 320, "mine.right": 352, "mine.left": 384, DIG: 416, FALL: 448, SPLAT: 480, "exit.right": 512, "exit.left": 544, SPAWN: 576}
+HOISTING = {"hoist.right": 1, "hoist.left": -1}
+HOIST_DROP = Vector((0.0, 0.0, -0.40))
+HOIST_ADVANCE = Vector((0.20, 0.0, 0.0))
+HOIST_JOINTS = {"body": (Vector((0, 0, 0.2)), Vector((0, 0, 0.42))), "foot.L": (Vector((FOOT_X, 0, ANKLE_Z)),) * 2, "foot.R": (Vector((-FOOT_X, 0, ANKLE_Z)),) * 2}
+HOIST_YAW = math.radians(44)
+HOIST_ENTER = (0, 3)
+HOIST_LEAVE = (11, 16)
+HOIST_X = ((0, -0.33), (3, -0.355), (5, -0.31), (7, -0.17), (9, 0.03), (11, 0.12), (13, 0.145), (16, 0.20))
+HOIST_Z = ((0, -0.09), (2.5, -0.135), (5, 0.10), (7, 0.30), (9, 0.38), (11, 0.375), (13, 0.40), (16, 0.42))
+HOIST_LEAN = ((0, -21), (2.5, -17), (5, 14), (7, 36), (9, 22), (11, 9), (13, 3), (16, 6))
+HOIST_SQUASH = ((0, 0.2), (2.5, 0.72), (5, -0.50), (7, -0.32), (9, 0.0), (11, 0.55), (13.5, -0.10), (16, -0.2))
+HOIST_WHIP = (0.55, 0.8, 1.1)
+HOIST_PLANT = 10
+HOIST_LEAD = (4.5, HOIST_PLANT, 0.07, 0.07, 0.10)
+HOIST_STEP = (0.5, 5.5, 0.09)
+HOIST_BRACE = Vector((0.0, 0.0, 0.37))
+HOIST_TRAIL = (7, 14.5, 0.04, 0.03, 0.0)
+FILM_START = {"climb.right": 32, "climb.left": 64, "float.right": 96, "float.left": 128, BOMB: 160, BLOCK: 192, "build.right": 224, "build.left": 256, "bash.right": 288, "bash.left": 320, "mine.right": 352, "mine.left": 384, DIG: 416, FALL: 448, SPLAT: 480, "exit.right": 512, "exit.left": 544, SPAWN: 576, "hoist.right": 608, "hoist.left": 640}
 TRIANGLES = {"film": 40000, "game": 2600}
 VOXEL = 0.011
 
@@ -832,6 +849,72 @@ def spawn_pose(progress):
     return pose, squash + (falling_squash - squash) * blend
 
 
+def hoist_place(pose, shift):
+    turn, root = pose["root"]
+    return {
+        name: (turn @ pose[name][0], root + shift + turn @ (joint + pose[name][1] + pose[name][0] @ (anchor - joint)))
+        for name, (joint, anchor) in HOIST_JOINTS.items()
+    }
+
+
+def hoist_reach(start, end, frame, swing):
+    lift, land, peel, hop, flare = swing
+    t = min(max((frame - lift) / (land - lift), 0.0), 1.0)
+    (facing, a), (level, b) = start, end
+    over, up = smoothstep(0.25, 0.95, t), smoothstep(0.0, 0.60, t)
+    arc = Vector((-peel * math.sin(math.pi * min(t / 0.7, 1.0)) ** 2, flare * math.sin(math.pi * t) ** 2, hop * math.sin(math.pi * t) ** 2))
+    return facing.slerp(level, smoothstep(0.1, 0.7, t)), Vector((a.x + (b.x - a.x) * over, a.y + (b.y - a.y) * over, a.z + (b.z - a.z) * up)) + arc
+
+
+def hoist_pose(progress):
+    frame = progress * CYCLE
+    right = Vector((1, 0, 0))
+    climb, climb_squash = climb_pose(progress % 1)
+    walk, walk_squash = walk_pose((progress + 0.25) % 1, 1)
+    climbed = HOIST_DROP + Vector((0, 0, 2 * CLIMB_STRIDE * progress))
+    walked = HOIST_ADVANCE + Vector((2 * STRIDE * (progress - 1), 0, 0))
+    wall, ledge = hoist_place(climb, climbed), hoist_place(walk, walked)
+    grip = hoist_place(climb_pose(0.0)[0], HOIST_DROP)
+    stand = hoist_place(walk_pose(0.25, 1)[0], HOIST_ADVANCE)
+    enter, leave = smoothstep(*HOIST_ENTER, frame), smoothstep(*HOIST_LEAVE, frame)
+
+    def lean(delay):
+        return eased(HOIST_LEAN, frame - delay)
+
+    facing = tilt(right, lean(0)) @ Quaternion((0, 0, 1), HOIST_YAW)
+    facing = wall["body"][0].slerp(facing, enter).slerp(ledge["body"][0], leave)
+    belly = Vector((eased(HOIST_X, frame), 0, eased(HOIST_Z, frame)))
+    belly = wall["body"][1].lerp(belly, enter).lerp(ledge["body"][1], leave)
+    squash = climb_squash + (eased(HOIST_SQUASH, frame) - climb_squash) * enter
+    squash += (walk_squash - squash) * leave
+    lift, land, peel = HOIST_STEP
+    step = min(max((frame - lift) / (land - lift), 0.0), 1.0)
+    sole, ankle = grip["foot.R"]
+    flex = tilt(right, -35 * math.sin(math.pi * step) ** 2)
+    brace = (flex @ sole, ankle + HOIST_BRACE * smoothstep(0, 1, step) - right * (peel * math.sin(math.pi * step) ** 2))
+    placed = {
+        "body": (facing, belly),
+        "foot.L": hoist_reach(grip["foot.L"], stand["foot.L"], frame, HOIST_LEAD),
+        "foot.R": hoist_reach(brace, ledge["foot.R"], frame, HOIST_TRAIL),
+    }
+    settle = smoothstep(0, CYCLE, frame)
+    turn = climb["root"][0].slerp(walk["root"][0], settle)
+    root = (climb["root"][1] + climbed).lerp(walk["root"][1] + walked, settle)
+    into = turn.inverted()
+    pose = {"root": (turn, root)}
+    for name, (joint, anchor) in HOIST_JOINTS.items():
+        local = into @ placed[name][0]
+        pose[name] = (local, into @ (placed[name][1] - root) - joint - local @ (anchor - joint))
+    travel = facing.inverted() @ right
+    travel = Vector((travel.x, travel.y, 0)).normalized()
+    loose = smoothstep(0, 3, frame) * (1 - smoothstep(13, CYCLE, frame))
+    for i, whip in enumerate(HOIST_WHIP):
+        drag = whip * loose * (lean(0.9 * (i + 1)) - lean(0.9 * i))
+        tip = f"tip{i + 1}"
+        pose[tip] = (tilt(travel, drag) @ climb[tip][0].slerp(walk[tip][0], settle), Vector())
+    return pose, squash
+
+
 def mirrored(pose):
     swap = {"foot.L": "foot.R", "foot.R": "foot.L"}
     return {
@@ -853,6 +936,9 @@ def clip_pose(name, progress):
         return (pose if EXITING[name] > 0 else mirrored(pose)), squash, 0.0
     if name == SPAWN:
         return *spawn_pose(progress), 0.0
+    if name in HOISTING:
+        pose, squash = hoist_pose(progress)
+        return (pose if HOISTING[name] > 0 else mirrored(pose)), squash, 0.0
     phase = progress % 1
     if name == FALL:
         return *fall_pose(phase), 0.0
@@ -882,7 +968,7 @@ def play(armature, meshes, name):
 
 
 def animate(armature, meshes, starts):
-    clips = (*FACING, *CLIMBING, *FLOATING, BOMB, BLOCK, *BUILDING, *BASHING, *MINING, DIG, FALL, SPLAT, *EXITING, SPAWN)
+    clips = (*FACING, *CLIMBING, *FLOATING, BOMB, BLOCK, *BUILDING, *BASHING, *MINING, DIG, FALL, SPLAT, *EXITING, SPAWN, *HOISTING)
     for name in clips:
         action = bpy.data.actions.new(name)
         action.use_fake_user = True
@@ -1448,6 +1534,61 @@ def check_spawn(armature, meshes):
     play(armature, meshes, "walk.right")
 
 
+def check_hoist(armature, meshes):
+    body, eyes = meshes
+
+    def shot(clip, frame):
+        play(armature, meshes, clip)
+        bpy.context.scene.frame_set(frame)
+        bones = [armature.matrix_world @ bone.matrix for bone in armature.pose.bones]
+        return posed(body) + posed(eyes), bones, body.data.shape_keys.key_blocks["Squash"].value
+
+    for name, heading in HOISTING.items():
+        side = "right" if heading > 0 else "left"
+        advance = Vector((heading * HOIST_ADVANCE.x, 0, 0))
+        seams = {}
+        for frame, clip, source, shift in ((0, f"climb.{side}", 0, HOIST_DROP), (CYCLE, f"walk.{side}", 4 if heading > 0 else 12, advance)):
+            (points, bones, squash), (targets, joints, press) = shot(name, frame), shot(clip, source)
+            skin = max((p - q - shift).length for p, q in zip(points, targets, strict=True))
+            frames = max(abs(a[i][k] - b[i][k] - (shift[i] if k == 3 else 0.0)) for a, b in zip(bones, joints, strict=True) for i in range(3) for k in range(4))
+            seams[clip] = max(skin, frames, abs(squash - press))
+        play(armature, meshes, name)
+        worst = max(slide(body, heading, Vector(), HOIST_PLANT, CYCLE - HOIST_PLANT)[1], slide(body, heading, Vector(), 0, 4)[1])
+        soles = [v.index for v in body.data.vertices if v.co.z < 0.004 and v.co.x * heading > 0]
+        cut, planted, contacts, swells = (-math.inf, 0), [], [], []
+        for step in range(4 * CYCLE + 1):
+            frame, part = divmod(step, 4)
+            bpy.context.scene.frame_set(frame, subframe=part / 4)
+            skin = posed(body)
+            cut = max(cut, (max(min(p.x * heading, -p.z) for p in skin + posed(eyes)), step / 4))
+            contacts.append(eye_contact(body, eyes))
+            swells.append(swell_of(meshes))
+            if frame >= HOIST_PLANT:
+                planted += [skin[i] for i in soles]
+        proud, sunk = min(c[0] for c in contacts), max(c[1] for c in contacts)
+        low, high, edge = min(p.z for p in planted), max(p.z for p in planted), min(p.x * heading for p in planted)
+        print(
+            f"{name}: " + ", ".join(f"{clip} seam delta {delta:.6f}" for clip, delta in seams.items()) + f", planted lead foot slides {worst:.4f}, "
+            f"lead sole {low:.4f} to {high:.4f} and {edge:.4f} past the lip from frame {HOIST_PLANT}, deepest plaster clip {cut[0]:.4f} at frame {cut[1]:.2f}, "
+            f"eye beads stand {proud:.4f} proud, bead backs sit {-sunk:.4f} under the skin, peak swell {max(swells):.4f}"
+        )
+        if max(seams.values()) > 0.002:
+            raise RuntimeError(f"{name} jumps {max(seams.values()):.4f} units at a seam: {seams}. Match hoist_pose to climb_pose and walk_pose at frames 0 and {CYCLE}.")
+        if cut[0] > 0.015:
+            raise RuntimeError(f"{name} cuts {cut[0]:.4f} units into the ledge at frame {cut[1]:.2f}. Move HOIST_X, HOIST_Z, or the foot swing away from the corner.")
+        if worst > 0.01:
+            raise RuntimeError(f"{name} planted lead foot slides {worst:.4f} units. Hold HOIST_LEAD still outside its swing.")
+        if low < -0.008 or high > 0.012 or edge <= 0.0:
+            raise RuntimeError(f"{name} lead sole spans {low:.4f} to {high:.4f}, {edge:.4f} past the lip. Plant HOIST_LEAD on the ledge top.")
+        if proud < 0.008:
+            raise RuntimeError(f"{name} eye stands only {proud:.4f} units proud of the belly. Reduce HOIST_WHIP.")
+        if sunk > 0.002:
+            raise RuntimeError(f"{name} eye floats {sunk:.4f} units off the belly. Reduce HOIST_WHIP.")
+        if max(swells) > 0.0:
+            raise RuntimeError(f"{name} swells to {max(swells):.4f}. Return 0.0 swell for HOISTING in clip_pose.")
+    play(armature, meshes, "walk.right")
+
+
 def drop_rest_scale(path):
     with open(path, "rb") as file:
         data = file.read()
@@ -1561,6 +1702,7 @@ def main():
     check_splat(armature, meshes)
     check_exit(armature, meshes)
     check_spawn(armature, meshes)
+    check_hoist(armature, meshes)
     for owner in owners(armature, meshes):
         owner.animation_data.use_nla = True
     scene.frame_set(0)

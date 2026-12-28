@@ -20,6 +20,8 @@ priv const SPLAT: u32 = 480
 priv const EXIT_RIGHT: u32 = 512
 priv const EXIT_LEFT: u32 = 544
 priv const SPAWN: u32 = 576
+priv const HOIST_RIGHT: u32 = 608
+priv const HOIST_LEFT: u32 = 640
 priv const DIG_LIFT: f32 = 0.04
 priv const DIG_RIM_Z: f32 = 0.34
 priv const DIG_SHAFT_RADIUS: f32 = 0.38
@@ -1243,6 +1245,40 @@ priv fn spawner(s: baku.Scene, shot: str, offset: u32) needs { baku.Baku } fails
     s.shot(baku.Shot { frame: 0, name: shot.clone(), camera })?
 }
 
+priv fn hoister(s: baku.Scene, shot: str, offset: u32) needs { baku.Baku } fails { baku.BaError } {
+    let actor = s.import_blend("build/droplet-film.blend")?
+    let body = actor.part("Body")?
+    let eyes = actor.part("Eyes")?
+    let skin = gloss(s, "Hoister", 9.0)?
+    let plaster = chalk(s, CAST.round)?
+    let hero = shot == "hoist_hero"
+    let top: f32 = if hero { 0.84 } else { 0.72 }
+    if hero {
+        stage(s, body, eyes, skin, "0", HOIST_RIGHT + offset, 0.0, top)?
+        block(s, "Ledge 0", [0.92, 0.94, top], [0.46, 0.1, top * 0.5 - 0.004], CAST, plaster)?
+    } else {
+        let steps: [u32; 8] = [0u32, 3u32, 5u32, 7u32, 9u32, 11u32, 13u32, 16u32]
+        for i in 0u32..8u32 {
+            let heading: f32 = if i < 4u32 { 1.0 } else { -1.0 }
+            let x = (i.to_f32() - 3.5) * 1.36 - heading * 0.12
+            stage(s, body, eyes, skin, "$i", (if i < 4u32 { HOIST_RIGHT } else { HOIST_LEFT }) + steps[i.to_u64()], x, top)?
+            block(s, "Ledge $i", [0.62, 0.72, top], [x + heading * 0.31, 0.08, top * 0.5 - 0.004], CAST, plaster)?
+        }
+    }
+    body.hide()?
+    eyes.hide()?
+    studio(s)?
+    s.color_config(baku.ColorConfig { view_transform: "AgX", look: "AgX - Medium High Contrast", exposure: if hero { 0.0 } else { 0.25 }, gamma: 1.0 })?
+    let camera = if hero {
+        let _ = s.light(baku.area(620.0, 2.6).at(-4.2, -3.2, 4.8).look_at(0.0, 0.0, 0.9).temperature(5600.0))?.hide_from_camera()?.ray_visibility(4u32)?
+        baku.camera(100.0).at(-1.3, -5.7, 2.35).look_at(0.17, 0.0, 0.89)
+    } else {
+        let _ = s.light(baku.area(26000.0, 14.0).at(-29.0, -22.0, 28.0).look_at(0.0, 0.0, 0.8).temperature(5600.0))?.hide_from_camera()?.ray_visibility(4u32)?
+        baku.camera(85.0).at(0.0, -26.6, 6.6).look_at(0.0, 0.0, 0.86)
+    }
+    s.shot(baku.Shot { frame: 0, name: shot.clone(), camera })?
+}
+
 priv fn room(s: baku.Scene) needs { baku.Baku } fails { baku.BaError } {
     let plaster = s.material("Plaster", baku.Pbr { base_color: baku.srgb(0.88, 0.86, 0.82), roughness: 0.9 }.noise(14.0, 0.05))?
     let _ = s.rounded_box("Ledge", 40.0, 3.0, 9.0, 0.06, 5)?.at(0.0, 0.7, -4.5)?.mat(plaster)?
@@ -1266,6 +1302,7 @@ pub fn run(s: baku.Scene) needs { baku.Baku } fails { baku.BaError } {
     if shot == "splat_hero" || shot == "splat_strip" { return splatter(s, shot, baku.arg_u32("frame", 16u32))? }
     if shot == "exit_hero" || shot == "exit_strip" { return leaver(s, shot, baku.arg_u32("frame", 9u32))? }
     if shot == "spawn_hero" || shot == "spawn_strip" { return spawner(s, shot, baku.arg_u32("frame", 9u32))? }
+    if shot == "hoist_hero" || shot == "hoist_strip" { return hoister(s, shot, baku.arg_u32("frame", 9u32))? }
     let actor = s.import_blend("build/droplet-film.blend")?
     let body = actor.part("Body")?
     let eyes = actor.part("Eyes")?

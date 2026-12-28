@@ -7,13 +7,15 @@ build() {
 }
 build film build/droplet-film.blend
 build game web/models/droplet.glb
-for shot in hero strip crowd climb_hero climb_strip float_hero float_strip bomb_hero bomb_strip block_hero block_strip build_hero build_strip bash_hero bash_strip mine_hero mine_strip dig_hero dig_strip fall_hero fall_strip splat_hero splat_strip exit_hero exit_strip spawn_hero spawn_strip; do
+for shot in hero strip crowd climb_hero climb_strip hoist_hero hoist_strip float_hero float_strip bomb_hero bomb_strip block_hero block_strip build_hero build_strip bash_hero bash_strip mine_hero mine_strip dig_hero dig_strip fall_hero fall_strip splat_hero splat_strip exit_hero exit_strip spawn_hero spawn_strip; do
   case $shot in
     hero) size=720x720 out=hero ;;
     strip) size=1600x320 out=strip ;;
     crowd) size=1280x720 out=crowd ;;
     climb_hero) size=720x720 out=climb-hero ;;
     climb_strip) size=1600x480 out=climb-strip ;;
+    hoist_hero) size=720x720 out=hoist-hero ;;
+    hoist_strip) size=1600x480 out=hoist-strip ;;
     float_hero) size=720x720 out=float-hero ;;
     float_strip) size=1600x480 out=float-strip ;;
     bomb_hero) size=720x720 out=bomb-hero ;;

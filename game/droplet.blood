@@ -5,6 +5,11 @@ pub const EXIT_Z: f32 = 1.85
 pub const STEPS_PER_SECOND: i32 = 60
 pub const STEPS_PER_CYCLE: i32 = 40
 pub const CLIMB_STEPS_PER_CYCLE: i32 = 60
+pub const HOIST_STEPS: i32 = 32
+pub const HOIST_BLEND_STEPS: i32 = 6
+pub const HOIST_DROP_MILLI: i32 = 400
+pub const HOIST_ADVANCE_MILLI: i32 = 200
+pub const HOIST_PLANT_STEP: i32 = 20
 pub const FLOAT_STEPS_PER_CYCLE: i32 = 64
 pub const FLOAT_OPEN_STEPS: i32 = 14
 pub const BOMB_COUNTDOWN_STEPS: i32 = STEPS_PER_SECOND * 5
@@ -83,6 +88,7 @@ pub enum Action {
     Fall { x: i32, y: i32, fallen: i32 }
     Float { x: i32, y: i32, open: i32 }
     Climb { x: i32, y: i32 }
+    Hoist { x: i32, y: i32, ledge_x: i32, ledge_y: i32, climb_step: i32 }
     Dig { x: i32, y: i32 }
     Bash { x: i32, y: i32 }
     Mine { x: i32, y: i32 }
@@ -176,6 +182,10 @@ pub fn Droplet.center_milli(d: Droplet) -> [i32; 2] {
         Action.Fall { x, y, .. } => [x, y + 450]
         Action.Float { x, y, .. } => [x, y + 450]
         Action.Climb { x, y } => [x, y + 450]
+        Action.Hoist { x, y, ledge_x, ledge_y, .. } => {
+            let u = std.f32.min(d.step.to_f32() / HOIST_STEPS.to_f32(), 1.0)
+            [x + ((ledge_x - x).to_f32() * u).to_i32(), y + ((ledge_y - y).to_f32() * u).to_i32() + 450]
+        }
         Action.Dig { x, y } => [x, y + 450]
         Action.Bash { x, y } => [x, y + 450]
         Action.Mine { x, y } => [x, y + 450]
@@ -645,7 +655,7 @@ priv fn step_climb(mut d: Droplet, t: Terrain, x: i32, y: i32, mut audio: SoundQ
             return
         }
         let ledge_y = cell_top_milli_y(top_cy - 1)
-        let ledge_x = x + dir * 200
+        let ledge_x = x + dir * HOIST_ADVANCE_MILLI
         let ledge_head_cy = top_cy + BODY_HEIGHT_CELLS - 1
         let ledge_ok = ledge_x >= TANK_MIN_X_MILLI
             && ledge_x <= TANK_MAX_X_MILLI
@@ -658,7 +668,8 @@ priv fn step_climb(mut d: Droplet, t: Terrain, x: i32, y: i32, mut audio: SoundQ
             d.step = 0
             return
         }
-        d.action = Action.Walk { x: ledge_x, y: ledge_y }
+        let climb_step = d.step
+        d.action = Action.Hoist { x, y: next_y, ledge_x, ledge_y, climb_step }
         d.step = 0
         return
     }
@@ -666,6 +677,20 @@ priv fn step_climb(mut d: Droplet, t: Terrain, x: i32, y: i32, mut audio: SoundQ
         audio.push_world(SoundId.ClimbGrip, x, 1.0, 0.45)
     }
     d.action = Action.Climb { x, y: next_y }
+}
+
+priv fn step_hoist(mut d: Droplet, ledge_x: i32, ledge_y: i32, mut audio: SoundQueue) {
+    d.step += 1
+    if d.step == HOIST_PLANT_STEP {
+        audio.push_world(SoundId.DropLand, ledge_x, 1.08, 0.38)
+    }
+    if d.step >= HOIST_STEPS {
+        d.action = Action.Walk { x: ledge_x, y: ledge_y }
+        d.step = match d.heading {
+            Heading.Right => STEPS_PER_CYCLE / 4
+            Heading.Left => (STEPS_PER_CYCLE * 3) / 4
+        }
+    }
 }
 
 pub fn can_dig_at(t: Terrain, x: i32, y: i32) -> bool {
@@ -965,6 +990,16 @@ priv fn trigger_fuse_bomb(mut d: Droplet, mut t: Terrain, mut audio: SoundQueue)
             audio.push_world(SoundId.BombBurst, x, 1.0, 1.0)
             true
         }
+        Action.Hoist { x, y, ledge_x, ledge_y, .. } => {
+            let u = std.f32.min(d.step.to_f32() / HOIST_STEPS.to_f32(), 1.0)
+            let bx = x + ((ledge_x - x).to_f32() * u).to_i32()
+            let by = y + ((ledge_y - y).to_f32() * u).to_i32()
+            let _ = t.carve_bomb_crater(milli_to_cell_x(bx), milli_to_cell_y(by) + 6)
+            d.action = Action.Bomb { x: bx, y: by, blocking: false }
+            d.step = BOMB_SWELL_STEPS
+            audio.push_world(SoundId.BombBurst, bx, 1.0, 1.0)
+            true
+        }
         Action.Splat { x, y } => {
             let _ = t.carve_bomb_crater(milli_to_cell_x(x), milli_to_cell_y(y) + 6)
             d.action = Action.Bomb { x, y, blocking: false }
@@ -1064,6 +1099,10 @@ pub fn Droplet.step_terrain(mut d: Droplet, mut t: Terrain, mut audio: SoundQueu
         Action.Climb { x, y } => {
             d.step = (d.step + 1) % CLIMB_STEPS_PER_CYCLE
             step_climb(mut d, t, x, y, mut audio)
+            StepOutcome.Alive
+        }
+        Action.Hoist { ledge_x, ledge_y, .. } => {
+            step_hoist(mut d, ledge_x, ledge_y, mut audio)
             StepOutcome.Alive
         }
         Action.Dig { x, y } => {
@@ -1181,6 +1220,11 @@ pub fn Droplet.place(d: Droplet, ahead: f32) -> Vec3 {
             (y.to_f32() + CLIMB_MILLI_PER_STEP.to_f32() * ahead) / 1000.0
             PLAY_Z
         )
+        Action.Hoist { x, ledge_y, .. } => vec3(
+            x.to_f32() / 1000.0
+            ledge_y.to_f32() / 1000.0
+            PLAY_Z
+        )
         Action.Dig { x, y } => vec3(x.to_f32() / 1000.0, y.to_f32() / 1000.0, PLAY_Z)
         Action.Bash { x, y } => {
             let adv = if d.step >= BASH_STEP_START { (d.heading.sign() * BASH_ADVANCE_PER_STEP).to_f32() * ahead } else { 0.0 }
@@ -1208,6 +1252,7 @@ pub fn Droplet.phase(d: Droplet, ahead: f32) -> f32 {
         Action.Fall { .. } => std.f32.min((d.step.to_f32() + ahead) / FALL_STEPS_PER_CYCLE.to_f32(), 1.0)
         Action.Float { .. } => std.f32.min((d.step.to_f32() + ahead) / FLOAT_STEPS_PER_CYCLE.to_f32(), 1.0)
         Action.Climb { .. } => std.f32.min((d.step.to_f32() + ahead) / CLIMB_STEPS_PER_CYCLE.to_f32(), 1.0)
+        Action.Hoist { .. } => std.f32.min((d.step.to_f32() + ahead) / HOIST_STEPS.to_f32(), 1.0)
         Action.Dig { .. } => std.f32.min((d.step.to_f32() + ahead) / DIG_STEPS_PER_CYCLE.to_f32(), 1.0)
         Action.Bash { .. } => std.f32.min((d.step.to_f32() + ahead) / BASH_STEPS_PER_CYCLE.to_f32(), 1.0)
         Action.Mine { .. } => std.f32.min((d.step.to_f32() + ahead) / MINE_STEPS_PER_CYCLE.to_f32(), 1.0)
@@ -1221,6 +1266,27 @@ pub fn Droplet.phase(d: Droplet, ahead: f32) -> f32 {
 }
 
 pub fn Droplet.pose(d: Droplet, rig: Rig, ahead: f32) -> Pose {
+    if d.action is Action.Hoist { x, y, ledge_y, climb_step, .. } {
+        let hoist_clip = match d.heading {
+            Heading.Right => rig.hoist_right
+            Heading.Left => rig.hoist_left
+        }
+        let hoist_phase = d.phase(ahead)
+        let hoist_place = vec3(x.to_f32() / 1000.0, ledge_y.to_f32() / 1000.0, PLAY_Z)
+        let t_blend = (d.step.to_f32() + ahead) / HOIST_BLEND_STEPS.to_f32()
+        if t_blend >= 1.0 {
+            return rig.pose(hoist_clip, hoist_phase, hoist_place)
+        }
+        let climb_clip = match d.heading {
+            Heading.Right => rig.climb_right
+            Heading.Left => rig.climb_left
+        }
+        let climb_phase = climb_step.to_f32() / CLIMB_STEPS_PER_CYCLE.to_f32()
+        let climb_place = vec3(x.to_f32() / 1000.0, y.to_f32() / 1000.0, PLAY_Z)
+        let u = std.f32.clamp(t_blend, 0.0, 1.0)
+        let weight = u * u * (3.0 - 2.0 * u)
+        return rig.pose_blend(climb_clip, climb_phase, climb_place, hoist_clip, hoist_phase, hoist_place, weight)
+    }
     let clip = match d.action {
         Action.Gone => rig.walk_right
         Action.Spawn { .. } => rig.spawn
@@ -1236,6 +1302,10 @@ pub fn Droplet.pose(d: Droplet, rig: Rig, ahead: f32) -> Pose {
         Action.Climb { .. } => match d.heading {
             Heading.Right => rig.climb_right
             Heading.Left => rig.climb_left
+        }
+        Action.Hoist { .. } => match d.heading {
+            Heading.Right => rig.hoist_right
+            Heading.Left => rig.hoist_left
         }
         Action.Dig { .. } => rig.dig
         Action.Bash { .. } => match d.heading {

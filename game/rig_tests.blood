@@ -372,6 +372,52 @@ test "the tip trails behind the walk" {
     }
 }
 
+priv fn pose_gap(a: Pose, b: Pose) -> f32 {
+    let worst: f32 = std.f32.abs(a.squash - b.squash)
+    for j in 0..JOINTS {
+        let d = a.joints[j].origin.minus(b.joints[j].origin)
+        worst = std.f32.max(worst, std.f32.sqrt(d.dot(d)))
+    }
+    worst
+}
+
+test "hoist seams match climb and walk in both directions and blend smoothly" {
+    provide { std.sys.Host } {
+        let rig = Rig.read(std.sys.Fs.read("../web/models/droplet.glb")?)?
+        let hr0 = rig.pose(rig.hoist_right, 0.0, ZERO)
+        let cr0 = rig.pose(rig.climb_right, 0.0, vec3(0.0, -0.40, 0.0))
+        assert hr0.swell == 0.0
+        assert pose_gap(hr0, cr0) < 0.005
+
+        let hl0 = rig.pose(rig.hoist_left, 0.0, ZERO)
+        let cl0 = rig.pose(rig.climb_left, 0.0, vec3(0.0, -0.40, 0.0))
+        assert hl0.swell == 0.0
+        assert pose_gap(hl0, cl0) < 0.005
+
+        let hr1 = rig.pose(rig.hoist_right, 1.0, ZERO)
+        let wr = rig.pose(rig.walk_right, 0.25, vec3(0.20, 0.0, 0.0))
+        assert hr1.swell == 0.0
+        assert pose_gap(hr1, wr) < 0.005
+
+        let hl1 = rig.pose(rig.hoist_left, 1.0, ZERO)
+        let wl = rig.pose(rig.walk_left, 0.75, vec3(-0.20, 0.0, 0.0))
+        assert hl1.swell == 0.0
+        assert pose_gap(hl1, wl) < 0.005
+
+        let mid_climb = Droplet { action: Action.Climb { x: 1000, y: 600 }, heading: Heading.Right, step: 23, climber: true, floater: false, nuked: false, fuse: 0 }
+        let start_hoist = Droplet { action: Action.Hoist { x: 1000, y: 600 + CLIMB_MILLI_PER_STEP, ledge_x: 1200, ledge_y: 960, climb_step: 24 }, heading: Heading.Right, step: 0, climber: true, floater: false, nuked: false, fuse: 0 }
+        assert pose_gap(mid_climb.pose(rig, 1.0), start_hoist.pose(rig, 0.0)) < 0.005
+
+        let end_hoist_r = Droplet { action: Action.Hoist { x: 1000, y: 600, ledge_x: 1200, ledge_y: 1000, climb_step: 0 }, heading: Heading.Right, step: HOIST_STEPS - 1, climber: true, floater: false, nuked: false, fuse: 0 }
+        let start_walk_r = Droplet { action: Action.Walk { x: 1200, y: 1000 }, heading: Heading.Right, step: STEPS_PER_CYCLE / 4, climber: true, floater: false, nuked: false, fuse: 0 }
+        assert pose_gap(end_hoist_r.pose(rig, 1.0), start_walk_r.pose(rig, 0.0)) < 0.005
+
+        let end_hoist_l = Droplet { action: Action.Hoist { x: 1000, y: 600, ledge_x: 800, ledge_y: 1000, climb_step: 0 }, heading: Heading.Left, step: HOIST_STEPS - 1, climber: true, floater: false, nuked: false, fuse: 0 }
+        let start_walk_l = Droplet { action: Action.Walk { x: 800, y: 1000 }, heading: Heading.Left, step: (STEPS_PER_CYCLE * 3) / 4, climber: true, floater: false, nuked: false, fuse: 0 }
+        assert pose_gap(end_hoist_l.pose(rig, 1.0), start_walk_l.pose(rig, 0.0)) < 0.005
+    }
+}
+
 test "a file without a GLB header names the fix" {
     let bytes: Vec<u8> = Vec.filled(64, 0u8)
     let message = try {
