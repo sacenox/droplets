@@ -143,6 +143,7 @@ pub fn ConsoleState.init(mut c: ConsoleState, game: Game) {
     c.level_end_timer = 0.0
     c.initialized = false
     c.selected = default_skill_slot(game)
+    if c.selected > 0 { c.lifts[(c.selected - 1).to_u64()] = 1.0 }
 }
 
 pub fn default_skill_slot(game: Game) -> u32 {
@@ -234,6 +235,7 @@ pub fn ConsoleState.step(mut c: ConsoleState, game: Game, dt: f32, cabinet_activ
         c.nuke_armed = std.f32.max(0.0, c.nuke_armed - dt)
         moving = true
     }
+    let had_spend_pulse = c.spend_pulse > 0.0
     if c.spend_pulse > 0.0 {
         c.spend_pulse = std.f32.max(0.0, c.spend_pulse - dt * 7.0)
         moving = true
@@ -327,7 +329,7 @@ pub fn ConsoleState.step(mut c: ConsoleState, game: Game, dt: f32, cabinet_activ
     if !c.initialized { buttons_changed = true }
 
     let lift_blend = std.f32.min(1.0, dt * 10.0)
-    let lifts_changed = !c.initialized || c.spend_pulse > 0.0
+    let lifts_changed = !c.initialized || had_spend_pulse
     for i in 0u64..8u64 {
         let count = game.skill_count((i + 1).to_u32())
         let count_changed = count != c.skill_counts[i]
@@ -346,7 +348,7 @@ pub fn ConsoleState.step(mut c: ConsoleState, game: Game, dt: f32, cabinet_activ
             }
             c.lifts[i] = next
         }
-        if !c.initialized || next != prev || count_changed || (is_selected && c.spend_pulse > 0.0) {
+        if !c.initialized || next != prev || count_changed || (is_selected && had_spend_pulse) {
             lifts_changed = true
             let pulse: f32 = if is_selected { c.spend_pulse * 2.2 } else { 0.0 }
             c.slot_bulb_strength[i] = if count == 0 { 0.0 } else { 0.42 + next * 8.1 + pulse }

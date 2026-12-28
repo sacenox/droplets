@@ -84,8 +84,13 @@ function createReadoutDisplay(gl, partsList) {
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
   gl.bindTexture(gl.TEXTURE_2D, null);
   for (const part of partsList) part.material.baseMap = tex;
+  let lastText = null;
+  let lastTone = null;
   return {
     set(text, tone) {
+      if (text === lastText && tone === lastTone) return;
+      lastText = text;
+      lastTone = tone;
       const grad = ctx.createLinearGradient(0, 0, 0, READOUT_H);
       grad.addColorStop(0, '#1c1814');
       grad.addColorStop(1, '#0b0908');
@@ -211,7 +216,17 @@ async function run() {
 
   const nodePartLists = NODE_NAMES.map((name, id) => {
     const list = byName.get(name) ?? [];
-    if (list.length > 0) engine.registerNode(id, list[0]);
+    if (list.length > 0) {
+      const lo = list[0].localMin.slice();
+      const hi = list[0].localMax.slice();
+      for (let k = 1; k < list.length; k++) {
+        for (let a = 0; a < 3; a++) {
+          if (list[k].localMin[a] < lo[a]) lo[a] = list[k].localMin[a];
+          if (list[k].localMax[a] > hi[a]) hi[a] = list[k].localMax[a];
+        }
+      }
+      engine.registerNode(id, { ...list[0], localMin: lo, localMax: hi });
+    }
     return list;
   });
   const slotBulbLists = Array.from({ length: 8 }, (_, i) => {
@@ -273,6 +288,7 @@ async function run() {
   canvas.addEventListener('dblclick', () => engine.dblclick());
 
   window.addEventListener('keydown', e => {
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
     const code = KEY_MAP[e.key];
     if (!code) return;
     if (e.key === 'Tab') e.preventDefault();
@@ -282,7 +298,10 @@ async function run() {
     const code = KEY_MAP[e.key];
     if (code) engine.key(code, false);
   });
-  window.addEventListener('blur', () => engine.blur());
+  window.addEventListener('blur', () => {
+    capturedPointer = null;
+    engine.blur();
+  });
 
   window.__droplets = {
     get state() { return engine.debugState(); },

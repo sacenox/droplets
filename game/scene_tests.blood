@@ -122,5 +122,46 @@ test "cabinet loads real layout, dodges ladder, and roundtrips progress" {
         let _ = cab.step(0.05, 1.0)
         assert cab.slides[0] > 0.0
         assert cab.drawer_light_count >= 1
+
+        cab.apply_progress_spec(std.bytes.of_str("999999999999999:1,2:0.5"))
+        assert cab.completed_count() == 3
+    }
+}
+
+test "console initializes selected lift and settles spend pulse cleanly" {
+    provide { std.sys.Host } {
+        let model = std.sys.Fs.read("../web/models/droplet.glb")?
+        let rig = Rig.read(model)?
+        let g = Game {
+            rig
+            terrain: Terrain { cells: [0u8; 45360], dirty: [0u8; 189], events: [NO_EVENT; 32], event_count: 0, level: 0, tick: 0, solid_initial: 0, solid_now: 0 }
+            droplets: [NOBODY; 100]
+            level: 0, tick: 0, spawn_x: 0, spawn_y: 0, exit_x: 0, exit_y: 0
+            total_to_spawn: 0, save_target: 0, spawned: 0, saved: 0, lost: 0
+            spawn_timer: 0, release_rate: 50, min_rate: 50, time_remaining: 0
+            skills: [0u32; 8], spawning: false, outcome: Outcome.Playing
+        }
+        g.reset(0)
+        let c = ConsoleState {
+            selected: 0, min_rate: 0, rate: 0, last_min_rate: 0, last_rate: 0
+            paused: false, nuked: false, nuke_armed: 0.0, spend_pulse: 0.0
+            fast_forward: false, restart_pulse: 0.0, muted: false
+            knob_down_angle: 0.0, knob_down_target: 0.0, knob_up_angle: 0.0, knob_up_target: 0.0
+            presses: [0.0f32; 6], lifts: [0.0f32; 8], skill_counts: [0u32; 8]
+            slot_bulb_x: [0.0f32; 8], slot_bulb_strength: [0.0f32; 8]
+            slot_light_pos: ZERO, slot_light_col: ZERO
+            readout_out: EMPTY_READOUT, readout_in: EMPTY_READOUT, readout_time: EMPTY_READOUT
+            last_outcome: Outcome.Playing, level_end_timer: 0.0, initialized: false
+        }
+        c.init(g)
+        assert c.selected == 8
+        assert c.lifts[7] == 1.0
+        let _ = c.step(g, 0.016, false)
+        let rest_strength = c.slot_bulb_strength[7]
+        c.spend_pulse = 0.05
+        let res = c.step(g, 0.05, false)
+        assert c.spend_pulse == 0.0
+        assert res.lifts_changed
+        assert std.f32.abs(c.slot_bulb_strength[7] - rest_strength) < 0.001
     }
 }

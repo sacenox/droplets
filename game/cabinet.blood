@@ -219,6 +219,7 @@ priv fn parse_u32_slice(bytes: [u8], start: u64, end: u64) -> Option<u32> {
     for i in start..end {
         let b = bytes[i]
         if b < 48 || b > 57 { return .None }
+        if acc > 1000 { return .None }
         acc = acc * 10 + (b - 48).to_u32()
     }
     .Some(acc)

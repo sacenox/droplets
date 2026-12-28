@@ -97,7 +97,7 @@ pub struct Scene {
     pub unspent: f32
     pub aspect: f32
     pub dirty: bool
-    pub props_dirty: bool
+    pub dynamic_shadow_needed: bool
     pub terrain_sync_needed: bool
     pub terrain_reset_needed: bool
     pub last_spawn_x: f32
@@ -147,7 +147,7 @@ pub fn Scene.init(
     s.unspent = 0.0
     s.aspect = HERO_ASPECT
     s.dirty = true
-    s.props_dirty = true
+    s.dynamic_shadow_needed = true
     s.terrain_sync_needed = true
     s.terrain_reset_needed = true
     s.last_spawn_x = -9999.0
@@ -226,7 +226,7 @@ pub fn Scene.reset_game(mut s: Scene, level: u32, drawer_idx: u32) {
     s.cabinet.set_active_drawer(active_drawer)
     s.console.reset_for_level(s.game)
     s.unspent = 0.0
-    s.props_dirty = true
+    s.dynamic_shadow_needed = true
     s.terrain_sync_needed = true
     s.terrain_reset_needed = true
     s.dirty = true
@@ -242,7 +242,7 @@ pub fn Scene.set_cabinet_view(mut s: Scene, active: bool) {
     } else {
         let _ = s.cabinet.set_hover(.None, false)
     }
-    s.props_dirty = true
+    s.dynamic_shadow_needed = true
     s.dirty = true
 }
 
@@ -355,7 +355,7 @@ priv fn Scene.handle_click(mut s: Scene, nx: f32, ny: f32) {
                 if s.console.selected > 0 && s.game.assign_skill(s.console.selected, hit[0], hit[1]) != 0 {
                     s.console.spend_pulse = 1.0
                     s.console.reconcile_skill(s.game)
-                    s.props_dirty = true
+                    s.dynamic_shadow_needed = true
                     s.dirty = true
                 }
                 return
@@ -635,7 +635,10 @@ pub fn Scene.step(mut s: Scene, raw_dt: f32, aspect: f32) -> u32 {
         }
         let had_crumbs = s.crumbs.count > 0
         crumbs_moving = s.crumbs.step(dt)
-        if crumbs_moving || had_crumbs { flags = flags | FLAG_CRUMBS }
+        if crumbs_moving || had_crumbs {
+            flags = flags | FLAG_CRUMBS
+            s.dirty = true
+        }
 
         let outcome = s.game.outcome
         if outcome != s.console.last_outcome {
@@ -676,11 +679,13 @@ pub fn Scene.step(mut s: Scene, raw_dt: f32, aspect: f32) -> u32 {
         s.terrain_sync_needed = false
         flags = flags | FLAG_TERRAIN_SYNC | FLAG_STATIC_SHADOWS
     }
-    if con_res.moving || props_static || cab_res.shadow_changed {
+    let con_changed = con_res.moving || con_res.counters_changed || con_res.knobs_changed || con_res.buttons_changed || con_res.lifts_changed
+    if con_changed || props_static || cab_res.shadow_changed || s.cabinet.vials_dirty {
         flags = flags | FLAG_STATIC_SHADOWS
         s.dirty = true
     }
-    if sim_moved || loupe_moved || cab_res.ladder_moved {
+    if sim_moved || loupe_moved || cab_res.ladder_moved || s.dynamic_shadow_needed {
+        s.dynamic_shadow_needed = false
         flags = flags | FLAG_DYNAMIC_SHADOWS
         s.dirty = true
     }
@@ -702,7 +707,7 @@ pub fn Scene.step(mut s: Scene, raw_dt: f32, aspect: f32) -> u32 {
     }
 
     let active_droplets = s.game.active_count() > 0
-    if cam_res.moved || lens_changed || cab_res.moving || cab_res.sconce_changed || crumbs_moving || (!s.console.paused && !s.camera.cabinet_active && active_droplets) {
+    if cam_res.moved || lens_changed || cab_res.moving || cab_res.instances_dirty || cab_res.sconce_changed || crumbs_moving || (!s.console.paused && !s.camera.cabinet_active && active_droplets) {
         s.dirty = true
     }
 
