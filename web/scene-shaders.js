@@ -1042,7 +1042,7 @@ void main() {
   float leg = 1.0 - smoothstep(0.10, 0.22, p.y);
   girth = mix(length(p.xz), 0.07, leg);
   isEye = eye;
-  heat = clamp(m.w, 0.0, 1.2);
+  heat = m.w >= 0.0 ? clamp(m.w, 0.0, 1.2) : clamp(-m.w - 1.0, 0.0, 1.0);
   crust = clamp(-m.w, 0.0, 1.0);
   gl_Position = view * vec4(world, 1.0);
 }`,
@@ -1146,7 +1146,8 @@ void main() {
     float matteSpec = pow(max(dot(bn, hVec), 0.0), 4.5) * 0.010 * sun * (1.0 - split);
     float dryRim = pow(1.0 - clamp(dot(bn, v), 0.0, 1.0), 3.0) * 0.012 * (1.0 - split);
     vec3 solid = albedo * (KEY_COLOR * 0.42 * sun + FILL_COLOR * max(dot(bn, FILL_DIR), 0.0) + sky * 1.1) * ao + KEY_COLOR * matteSpec + vec3(0.15, 0.12, 0.10) * dryRim;
-    color = vec4(display(solid), 1.0);
+    vec3 crackGlow = vec3(1.15, 0.06, 0.03) * heat * (split * 1.85 + rim * 0.45);
+    color = vec4(display(solid + crackGlow), 1.0);
     return;
   }
 

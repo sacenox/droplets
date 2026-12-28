@@ -412,6 +412,7 @@ export async function loadEngine(gl, drawerParts, { initialLevel = 0, startCabin
       const swell = data[row + 3];
       let strength = 0;
       if (swell > 0.02) strength = swell;
+      else if (swell < -1.02) strength = -swell - 1.0;
       else if (shell < 0 && -shell < 0.35) strength = (1 + shell / 0.35) * 1.45;
       if (strength <= 0) continue;
       glows[slot * 4] = data[row + 7];

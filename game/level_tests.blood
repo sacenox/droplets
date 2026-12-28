@@ -140,7 +140,7 @@ test "traps kill walkers on pins and burner and crush on press cycle" {
     traps[2] = TrapState.from_spec(trap_spec(TrapKind.Press, 6000, 0))
 
     let drops = [NOBODY; 100]
-    drops[0] = Droplet { action: Action.Float { x: 100, y: 120 }, heading: Heading.Right, step: 0, climber: false, floater: true, nuked: false, fuse: 0 }
+    drops[0] = Droplet { action: Action.Float { x: 100, y: 120, open: FLOAT_OPEN_STEPS }, heading: Heading.Right, step: 0, climber: false, floater: true, nuked: false, fuse: 0 }
     drops[1] = Droplet { action: Action.Walk { x: 3100, y: 0 }, heading: Heading.Right, step: 0, climber: false, floater: false, nuked: false, fuse: 0 }
     drops[2] = Droplet { action: Action.Walk { x: 6000, y: 0 }, heading: Heading.Right, step: 0, climber: false, floater: false, nuked: false, fuse: 0 }
 
@@ -170,14 +170,14 @@ test "pins and burner hitboxes align with mesh dimensions" {
 
     let drops = [NOBODY; 100]
     drops[0] = Droplet { action: Action.Walk { x: 1050, y: 0 }, heading: Heading.Right, step: 0, climber: false, floater: false, nuked: false, fuse: 0 }
-    drops[1] = Droplet { action: Action.Float { x: -1050, y: 560 }, heading: Heading.Right, step: 0, climber: false, floater: true, nuked: false, fuse: 0 }
+    drops[1] = Droplet { action: Action.Float { x: -1050, y: 560, open: FLOAT_OPEN_STEPS }, heading: Heading.Right, step: 0, climber: false, floater: true, nuked: false, fuse: 0 }
     drops[2] = Droplet { action: Action.Walk { x: 1060, y: 0 }, heading: Heading.Right, step: 0, climber: false, floater: false, nuked: false, fuse: 0 }
-    drops[3] = Droplet { action: Action.Float { x: 0, y: 570 }, heading: Heading.Right, step: 0, climber: false, floater: true, nuked: false, fuse: 0 }
+    drops[3] = Droplet { action: Action.Float { x: 0, y: 570, open: FLOAT_OPEN_STEPS }, heading: Heading.Right, step: 0, climber: false, floater: true, nuked: false, fuse: 0 }
 
     drops[4] = Droplet { action: Action.Walk { x: 4000 + 1150, y: 0 }, heading: Heading.Right, step: 0, climber: false, floater: false, nuked: false, fuse: 0 }
-    drops[5] = Droplet { action: Action.Float { x: 4000 - 1150, y: 340 }, heading: Heading.Right, step: 0, climber: false, floater: true, nuked: false, fuse: 0 }
+    drops[5] = Droplet { action: Action.Float { x: 4000 - 1150, y: 340, open: FLOAT_OPEN_STEPS }, heading: Heading.Right, step: 0, climber: false, floater: true, nuked: false, fuse: 0 }
     drops[6] = Droplet { action: Action.Walk { x: 4000 + 1160, y: 0 }, heading: Heading.Right, step: 0, climber: false, floater: false, nuked: false, fuse: 0 }
-    drops[7] = Droplet { action: Action.Float { x: 4000, y: 350 }, heading: Heading.Right, step: 0, climber: false, floater: true, nuked: false, fuse: 0 }
+    drops[7] = Droplet { action: Action.Float { x: 4000, y: 350, open: FLOAT_OPEN_STEPS }, heading: Heading.Right, step: 0, climber: false, floater: true, nuked: false, fuse: 0 }
 
     step_traps(mut traps, 2, mut drops)
     assert drops[0].action is Action.Splat { .. }
@@ -290,7 +290,7 @@ test "left-facing basher stops on steel and left-facing builder stops on walls" 
         for cx in (wall_cx - 8)..=wall_cx { let _ = t.set_cell(cx, cy, Cell.Steel, false) }
     }
     let y0 = cell_top_milli_y(20)
-    let basher = Droplet { action: Action.Bash { x: -400, y: y0, wait: 0, dry: 0 }, heading: Heading.Left, step: 0, climber: false, floater: false, nuked: false, fuse: 0 }
+    let basher = Droplet { action: Action.Bash { x: -400, y: y0 }, heading: Heading.Left, step: BASH_CARVE_STEP - 1, climber: false, floater: false, nuked: false, fuse: 0 }
     let _ = basher.step_terrain(mut t)
     assert basher.action is Action.Walk { .. }
     assert basher.heading == Heading.Left

@@ -32,10 +32,10 @@ priv fn climb_slide(rig: Rig, heading: Heading, joint: u64, side: f32, start_ste
     }
     let first = ZERO
     let worst: f32 = 0.0
-    for i in 0..STEPS_PER_CYCLE / 2 {
-        let step = (start_step + i) % STEPS_PER_CYCLE
+    for i in 0..CLIMB_STEPS_PER_CYCLE / 2 {
+        let step = (start_step + i) % CLIMB_STEPS_PER_CYCLE
         let y = (i * CLIMB_MILLI_PER_STEP).to_f32() / 1000.0
-        let phase = step.to_f32() / STEPS_PER_CYCLE.to_f32()
+        let phase = step.to_f32() / CLIMB_STEPS_PER_CYCLE.to_f32()
         let foot = rig.pose(clip, phase, vec3(0.0, y, PLAY_Z)).joints[joint]
         let sole = foot.direction(vec3(side * 0.111, 0.0, 0.040)).plus(foot.origin)
         if i == 0 { first = sole }
@@ -73,9 +73,9 @@ test "planted feet stay put in both climbs" {
     provide { std.sys.Host } {
         let rig = Rig.read(std.sys.Fs.read("../web/models/droplet.glb")?)?
         assert climb_slide(rig, Heading.Right, LEFT_FOOT, 1.0, 0) < 0.005
-        assert climb_slide(rig, Heading.Right, RIGHT_FOOT, -1.0, STEPS_PER_CYCLE / 2) < 0.005
+        assert climb_slide(rig, Heading.Right, RIGHT_FOOT, -1.0, CLIMB_STEPS_PER_CYCLE / 2) < 0.005
         assert climb_slide(rig, Heading.Left, RIGHT_FOOT, -1.0, 0) < 0.005
-        assert climb_slide(rig, Heading.Left, LEFT_FOOT, 1.0, STEPS_PER_CYCLE / 2) < 0.005
+        assert climb_slide(rig, Heading.Left, LEFT_FOOT, 1.0, CLIMB_STEPS_PER_CYCLE / 2) < 0.005
     }
 }
 
