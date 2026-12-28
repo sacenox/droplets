@@ -1,4 +1,3 @@
-import { transformPoint } from './glb.js';
 import * as shaders from './scene-shaders.js';
 
 const SHADOW_SIZE = 2048;
@@ -42,20 +41,26 @@ function glassLayer(part) {
   return 7;
 }
 
-function projectUv(viewProj, point) {
-  const x = viewProj[0] * point[0] + viewProj[4] * point[1] + viewProj[8] * point[2] + viewProj[12];
-  const y = viewProj[1] * point[0] + viewProj[5] * point[1] + viewProj[9] * point[2] + viewProj[13];
-  const w = viewProj[3] * point[0] + viewProj[7] * point[1] + viewProj[11] * point[2] + viewProj[15];
+function projectUv(viewProj, m, lc, out) {
+  const px = m[0] * lc[0] + m[4] * lc[1] + m[8] * lc[2] + m[12];
+  const py = m[1] * lc[0] + m[5] * lc[1] + m[9] * lc[2] + m[13];
+  const pz = m[2] * lc[0] + m[6] * lc[1] + m[10] * lc[2] + m[14];
+  const x = viewProj[0] * px + viewProj[4] * py + viewProj[8] * pz + viewProj[12];
+  const y = viewProj[1] * px + viewProj[5] * py + viewProj[9] * pz + viewProj[13];
+  const w = viewProj[3] * px + viewProj[7] * py + viewProj[11] * pz + viewProj[15];
   const inv = Math.abs(w) > 1e-6 ? 1 / w : 1;
-  return [(x * inv) * 0.5 + 0.5, (y * inv) * 0.5 + 0.5];
+  out[0] = (x * inv) * 0.5 + 0.5;
+  out[1] = (y * inv) * 0.5 + 0.5;
 }
 
-function projectBounds(viewProj, parts, w, h) {
+function projectBounds(viewProj, parts, w, h, out) {
   let minX = w;
   let minY = h;
   let maxX = 0;
   let maxY = 0;
-  for (const part of parts) {
+  for (let pi = 0; pi < parts.length; pi++) {
+    const part = parts[pi];
+    const m = part.model;
     const lo = part.localMin;
     const hi = part.localMax;
     for (let ix = 0; ix < 2; ix++) {
@@ -63,12 +68,21 @@ function projectBounds(viewProj, parts, w, h) {
       for (let iy = 0; iy < 2; iy++) {
         const ly = iy ? hi[1] : lo[1];
         for (let iz = 0; iz < 2; iz++) {
-          const p = transformPoint(part.model, [lx, ly, iz ? hi[2] : lo[2]]);
-          const cw = viewProj[3] * p[0] + viewProj[7] * p[1] + viewProj[11] * p[2] + viewProj[15];
-          if (cw <= 0.001) return [0, 0, w, h];
+          const lz = iz ? hi[2] : lo[2];
+          const px = m[0] * lx + m[4] * ly + m[8] * lz + m[12];
+          const py = m[1] * lx + m[5] * ly + m[9] * lz + m[13];
+          const pz = m[2] * lx + m[6] * ly + m[10] * lz + m[14];
+          const cw = viewProj[3] * px + viewProj[7] * py + viewProj[11] * pz + viewProj[15];
+          if (cw <= 0.001) {
+            out[0] = 0;
+            out[1] = 0;
+            out[2] = w;
+            out[3] = h;
+            return;
+          }
           const inv = 1 / cw;
-          const cx = ((viewProj[0] * p[0] + viewProj[4] * p[1] + viewProj[8] * p[2] + viewProj[12]) * inv * 0.5 + 0.5) * w;
-          const cy = ((viewProj[1] * p[0] + viewProj[5] * p[1] + viewProj[9] * p[2] + viewProj[13]) * inv * 0.5 + 0.5) * h;
+          const cx = ((viewProj[0] * px + viewProj[4] * py + viewProj[8] * pz + viewProj[12]) * inv * 0.5 + 0.5) * w;
+          const cy = ((viewProj[1] * px + viewProj[5] * py + viewProj[9] * pz + viewProj[13]) * inv * 0.5 + 0.5) * h;
           if (cx < minX) minX = cx;
           if (cx > maxX) maxX = cx;
           if (cy < minY) minY = cy;
@@ -78,12 +92,14 @@ function projectBounds(viewProj, parts, w, h) {
     }
   }
   const pad = 4;
-  return [
-    Math.max(0, Math.floor(minX) - pad),
-    Math.max(0, Math.floor(minY) - pad),
-    Math.min(w, Math.ceil(maxX) + pad),
-    Math.min(h, Math.ceil(maxY) + pad),
-  ];
+  out[0] = Math.max(0, Math.floor(minX) - pad);
+  out[1] = Math.max(0, Math.floor(minY) - pad);
+  out[2] = Math.min(w, Math.ceil(maxX) + pad);
+  out[3] = Math.min(h, Math.ceil(maxY) + pad);
+}
+
+function compareGlass(a, b) {
+  return Math.abs(b.depth - a.depth) > 0.12 ? b.depth - a.depth : a.layer - b.layer;
 }
 
 export function createRenderer(gl, parts, dynamicTerrain = null, dropletPass = null) {
@@ -143,7 +159,23 @@ export function createRenderer(gl, parts, dynamicTerrain = null, dropletPass = n
   const staticShadowCasters = shadowCasters.filter(p => !p.name.startsWith('Loupe'));
   const dynamicShadowCasters = shadowCasters.filter(p => p.name.startsWith('Loupe'));
   const loupeLenses = parts.filter(p => p.name === 'LoupeLens');
-  const transparent = parts.filter(p => p.material.alphaMode === 'BLEND' && p.name !== 'LoupeLens');
+  const transparentItems = parts
+    .filter(p => p.material.alphaMode === 'BLEND' && p.name !== 'LoupeLens')
+    .map(part => ({
+      part,
+      layer: glassLayer(part),
+      isAmpoule: part.name.startsWith('Ampoule'),
+      isTankFront: part.name === 'TankGlassFront',
+      depth: 0,
+    }));
+  const sortedItems = [];
+  const visibleLenses = [];
+  const tankInterior = [];
+  const tankFront = [];
+  const afterLens = [];
+  const lensBounds = [0, 0, 0, 0];
+  const lensUv = [0, 0];
+  const msaaAttachments = [gl.COLOR_ATTACHMENT0, gl.DEPTH_ATTACHMENT];
   const emptyVao = gl.createVertexArray();
   const samples = Math.min(2, gl.getParameter(gl.MAX_SAMPLES) || 1);
 
@@ -466,32 +498,46 @@ export function createRenderer(gl, parts, dynamicTerrain = null, dropletPass = n
 
     const cam = camera.position;
     const fwd = camera.forward;
-    const sorted = transparent.filter(part => !part.hidden).map(part => {
-      const c = transformPoint(part.model, part.localCenter);
-      const depth = (c[0] - cam[0]) * fwd[0] + (c[1] - cam[1]) * fwd[1] + (c[2] - cam[2]) * fwd[2];
-      return { part, depth, layer: glassLayer(part) };
-    }).sort((a, b) => (Math.abs(b.depth - a.depth) > 0.12 ? b.depth - a.depth : a.layer - b.layer));
+    sortedItems.length = 0;
+    for (let i = 0; i < transparentItems.length; i++) {
+      const item = transparentItems[i];
+      const part = item.part;
+      if (part.hidden) continue;
+      const m = part.model;
+      const lc = part.localCenter;
+      const cx = m[0] * lc[0] + m[4] * lc[1] + m[8] * lc[2] + m[12];
+      const cy = m[1] * lc[0] + m[5] * lc[1] + m[9] * lc[2] + m[13];
+      const cz = m[2] * lc[0] + m[6] * lc[1] + m[10] * lc[2] + m[14];
+      item.depth = (cx - cam[0]) * fwd[0] + (cy - cam[1]) * fwd[1] + (cz - cam[2]) * fwd[2];
+      sortedItems.push(item);
+    }
+    sortedItems.sort(compareGlass);
 
-    const visibleLenses = loupeLenses.filter(part => !part.hidden);
+    visibleLenses.length = 0;
+    for (let i = 0; i < loupeLenses.length; i++) {
+      if (!loupeLenses[i].hidden) visibleLenses.push(loupeLenses[i]);
+    }
+    tankInterior.length = 0;
+    tankFront.length = 0;
+    afterLens.length = 0;
+
     if (visibleLenses.length > 0) {
       const frontHemisphere = fwd[2] < 0;
-      const tankInterior = [];
-      const tankFront = [];
-      const afterLens = [];
-      for (const item of sorted) {
-        if (item.part.name.startsWith('Ampoule') === frontHemisphere) afterLens.push(item);
-        else if (item.part.name === 'TankGlassFront') tankFront.push(item);
+      for (let i = 0; i < sortedItems.length; i++) {
+        const item = sortedItems[i];
+        if (item.isAmpoule === frontHemisphere) afterLens.push(item);
+        else if (item.isTankFront) tankFront.push(item);
         else tankInterior.push(item);
       }
       drawGlass(tankInterior);
       drawBubbles();
       drawGlass(tankFront);
 
-      const [bx0, by0, bx1, by1] = projectBounds(camera.viewProj, visibleLenses, w, h);
-      if (bx1 > bx0 && by1 > by0) {
+      projectBounds(camera.viewProj, visibleLenses, w, h, lensBounds);
+      if (lensBounds[2] > lensBounds[0] && lensBounds[3] > lensBounds[1]) {
         gl.bindFramebuffer(gl.READ_FRAMEBUFFER, msaaFbo);
         gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, sceneFbo);
-        gl.blitFramebuffer(bx0, by0, bx1, by1, bx0, by0, bx1, by1, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+        gl.blitFramebuffer(lensBounds[0], lensBounds[1], lensBounds[2], lensBounds[3], lensBounds[0], lensBounds[1], lensBounds[2], lensBounds[3], gl.COLOR_BUFFER_BIT, gl.NEAREST);
       }
 
       gl.bindFramebuffer(gl.FRAMEBUFFER, msaaFbo);
@@ -508,20 +554,23 @@ export function createRenderer(gl, parts, dynamicTerrain = null, dropletPass = n
       gl.uniform2f(lensLoc.resolution, w, h);
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D, sceneTex);
-      for (const part of visibleLenses) {
-        const centerWorld = transformPoint(part.model, part.localCenter);
-        const centerUv = projectUv(camera.viewProj, centerWorld);
+      for (let i = 0; i < visibleLenses.length; i++) {
+        const part = visibleLenses[i];
+        projectUv(camera.viewProj, part.model, part.localCenter, lensUv);
         gl.activeTexture(gl.TEXTURE1);
         gl.bindTexture(gl.TEXTURE_2D, part.material.baseMap);
         gl.uniformMatrix4fv(lensLoc.model, false, part.model);
-        gl.uniform2f(lensLoc.lensCenterUv, centerUv[0], centerUv[1]);
+        gl.uniform2f(lensLoc.lensCenterUv, lensUv[0], lensUv[1]);
         gl.uniform1f(lensLoc.roughnessFactor, part.material.roughness);
         drawPart(gl, part);
       }
       drawGlass(afterLens);
     } else {
-      const tankInterior = sorted.filter(item => item.part.name !== 'TankGlassFront');
-      const tankFront = sorted.filter(item => item.part.name === 'TankGlassFront');
+      for (let i = 0; i < sortedItems.length; i++) {
+        const item = sortedItems[i];
+        if (item.isTankFront) tankFront.push(item);
+        else tankInterior.push(item);
+      }
       drawGlass(tankInterior);
       drawBubbles();
       drawGlass(tankFront);
@@ -530,7 +579,7 @@ export function createRenderer(gl, parts, dynamicTerrain = null, dropletPass = n
     gl.bindFramebuffer(gl.READ_FRAMEBUFFER, msaaFbo);
     gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, null);
     gl.blitFramebuffer(0, 0, w, h, 0, 0, w, h, gl.COLOR_BUFFER_BIT, gl.NEAREST);
-    gl.invalidateFramebuffer(gl.READ_FRAMEBUFFER, [gl.COLOR_ATTACHMENT0, gl.DEPTH_ATTACHMENT]);
+    gl.invalidateFramebuffer(gl.READ_FRAMEBUFFER, msaaAttachments);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
 
     gl.depthMask(true);

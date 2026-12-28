@@ -273,41 +273,64 @@ try {
     colors: new Float32Array(12 * 3),
   };
 
+  const scratchT = [0, 0, 0];
+  const scratchS = [1, 1, 1];
+
   function setNode(name, offset, rotLocal, scaleLocal) {
     const list = byName.get(name);
     if (!list) return;
     for (const p of list) {
       const r = rotLocal ? quatMul(p.restRotation, rotLocal) : p.restRotation;
-      const t = offset
-        ? [p.restTranslation[0] + offset[0], p.restTranslation[1] + offset[1], p.restTranslation[2] + offset[2]]
-        : p.restTranslation;
-      const s = scaleLocal
-        ? [p.restScale[0] * scaleLocal[0], p.restScale[1] * scaleLocal[1], p.restScale[2] * scaleLocal[2]]
-        : p.restScale;
-      p.model = composeTrs(t, r, s);
+      let t = p.restTranslation;
+      if (offset) {
+        scratchT[0] = t[0] + offset[0];
+        scratchT[1] = t[1] + offset[1];
+        scratchT[2] = t[2] + offset[2];
+        t = scratchT;
+      }
+      let s = p.restScale;
+      if (scaleLocal) {
+        scratchS[0] = s[0] * scaleLocal[0];
+        scratchS[1] = s[1] * scaleLocal[1];
+        scratchS[2] = s[2] * scaleLocal[2];
+        s = scratchS;
+      }
+      composeTrs(t, r, s, p.model);
     }
   }
 
-  let lastVialKey = '';
+  let lastExitX = NaN;
+  let lastExitY = NaN;
+  let lastVialFill = NaN;
   let lastHideDrop = null;
   let loupeInitialized = false;
+  let propsDirty = true;
+  let cachedSaved = 0;
+  let cachedHasSpawning = false;
+  const propsStatus = { loupeMoved: false, staticChanged: false };
 
-  function applyProps(dt) {
+  function applyProps(dt, simMoved) {
     let staticChanged = false;
+    if (simMoved || propsDirty) {
+      propsDirty = false;
+      cachedSaved = engine.savedCount();
+      cachedHasSpawning = engine.hasSpawning();
+    }
     const total = Math.max(1, engine.totalToSpawn());
-    const vialFill = Math.max(0.08, Math.min(1.0, 0.08 + (engine.savedCount() / total) * 0.92));
+    const vialFill = Math.max(0.08, Math.min(1.0, 0.08 + (cachedSaved / total) * 0.92));
     const exitX = engine.exitX();
     const exitY = engine.exitY();
-    const vialKey = `${exitX},${exitY},${vialFill}`;
-    if (vialKey !== lastVialKey) {
-      lastVialKey = vialKey;
+    if (exitX !== lastExitX || exitY !== lastExitY || vialFill !== lastVialFill) {
+      lastExitX = exitX;
+      lastExitY = exitY;
+      lastVialFill = vialFill;
       const vialOffset = [exitX - VIAL_REST_X, exitY - VIAL_REST_Y, 0];
       setNode('ExitVialGlass', vialOffset, null, null);
       setNode('ExitVialCollar', vialOffset, null, null);
       setNode('ExitVialFill', vialOffset, null, [1, vialFill, 1]);
       staticChanged = true;
     }
-    const hideDrop = cabinetState.active || engine.hasSpawning();
+    const hideDrop = cabinetState.active || cachedHasSpawning;
     if (hideDrop !== lastHideDrop) {
       lastHideDrop = hideDrop;
       const drops = byName.get('SpawnerDrop');
@@ -363,16 +386,37 @@ try {
       setNode('LoupeLens', loupeOffset, null, null);
       setNode('LoupeArmInner', loupeOffset, armRot, null);
     }
-    return { loupeMoved, staticChanged };
+    propsStatus.loupeMoved = loupeMoved;
+    propsStatus.staticChanged = staticChanged;
+    return propsStatus;
   }
 
-  let lastCounters = '';
+  let consoleInitialized = false;
+  let lastMinRate = -1;
+  let lastRate = -1;
+  const knobSpecs = [
+    ['KnobRateDown', 'knobDownAngle', 'knobDownTarget'],
+    ['KnobRateUp', 'knobUpAngle', 'knobUpTarget'],
+  ];
+  const ampouleNames = Array.from({ length: 8 }, (_, i) => `Ampoule${i + 1}`);
+  const ampouleInsertNames = Array.from({ length: 8 }, (_, i) => `AmpouleInsert${i + 1}`);
+  const slotBulbLists = Array.from({ length: 8 }, (_, i) => byName.get(`SlotBulb${i + 1}`) ?? null);
+  const scratchOffset = [0, 0, 0];
+
+  function buttonTarget(name) {
+    if (name === 'ButtonPause') return consoleState.paused ? 1 : 0;
+    if (name === 'ButtonNuke') return consoleState.nuked ? 1 : 0;
+    if (name === 'ButtonCabinet') return cabinetState.active ? 1 : 0;
+    if (name === 'ButtonFastForward') return consoleState.fastForward ? 1 : 0;
+    if (name === 'ButtonRestart') return consoleState.restartPulse > 0 ? 1 : 0;
+    return consoleState.muted ? 1 : 0;
+  }
 
   function applyConsole(dt) {
     let moving = false;
-    const counters = `${consoleState.minRate},${consoleState.rate}`;
-    if (counters !== lastCounters) {
-      lastCounters = counters;
+    if (consoleState.minRate !== lastMinRate || consoleState.rate !== lastRate) {
+      lastMinRate = consoleState.minRate;
+      lastRate = consoleState.rate;
       setNode('CounterMinTens', null, quatAxisAngle(1, 0, 0, Math.floor(consoleState.minRate / 10) * DIGIT_STEP));
       setNode('CounterMinOnes', null, quatAxisAngle(1, 0, 0, (consoleState.minRate % 10) * DIGIT_STEP));
       setNode('CounterRateTens', null, quatAxisAngle(1, 0, 0, Math.floor(consoleState.rate / 10) * DIGIT_STEP));
@@ -380,18 +424,25 @@ try {
       moving = true;
     }
 
-    for (const [name, angleKey, targetKey] of [
-      ['KnobRateDown', 'knobDownAngle', 'knobDownTarget'],
-      ['KnobRateUp', 'knobUpAngle', 'knobUpTarget'],
-    ]) {
-      const next = consoleState[angleKey] + (consoleState[targetKey] - consoleState[angleKey]) * Math.min(1, dt * 16);
-      if (Math.abs(next - consoleState[targetKey]) > 0.002) {
+    const knobBlend = Math.min(1, dt * 16);
+    for (let i = 0; i < knobSpecs.length; i++) {
+      const [name, angleKey, targetKey] = knobSpecs[i];
+      const prev = consoleState[angleKey];
+      const target = consoleState[targetKey];
+      let next = prev;
+      if (prev !== target) {
+        const cand = prev + (target - prev) * knobBlend;
+        if (Math.abs(cand - target) > 0.002) {
+          next = cand;
+          moving = true;
+        } else {
+          next = target;
+        }
         consoleState[angleKey] = next;
-        moving = true;
-      } else {
-        consoleState[angleKey] = consoleState[targetKey];
       }
-      setNode(name, null, quatAxisAngle(0, 1, 0, consoleState[angleKey]));
+      if (!consoleInitialized || next !== prev) {
+        setNode(name, null, quatAxisAngle(0, 1, 0, next));
+      }
     }
 
     if (consoleState.restartPulse > 0) {
@@ -399,120 +450,227 @@ try {
       moving = true;
     }
 
-    const buttonTargets = {
-      ButtonPause: consoleState.paused ? 1 : 0,
-      ButtonNuke: consoleState.nuked ? 1 : 0,
-      ButtonCabinet: cabinetState.active ? 1 : 0,
-      ButtonFastForward: consoleState.fastForward ? 1 : 0,
-      ButtonRestart: consoleState.restartPulse > 0 ? 1 : 0,
-      ButtonAudio: consoleState.muted ? 1 : 0,
-    };
-    for (const name of CONSOLE_BUTTONS) {
-      const target = buttonTargets[name];
-      const cur = consoleState.presses[name];
-      const next = cur + (target - cur) * Math.min(1, dt * 18);
-      if (Math.abs(next - target) > 0.002) {
+    const btnBlend = Math.min(1, dt * 18);
+    for (let i = 0; i < CONSOLE_BUTTONS.length; i++) {
+      const name = CONSOLE_BUTTONS[i];
+      const target = buttonTarget(name);
+      const prev = consoleState.presses[name];
+      let next = prev;
+      if (prev !== target) {
+        const cand = prev + (target - prev) * btnBlend;
+        if (Math.abs(cand - target) > 0.002) {
+          next = cand;
+          moving = true;
+        } else {
+          next = target;
+        }
         consoleState.presses[name] = next;
-        moving = true;
-      } else {
-        consoleState.presses[name] = target;
       }
-      const p = consoleState.presses[name];
-      setNode(name, p > 0.001 ? [BUTTON_PRESS[0] * p, BUTTON_PRESS[1] * p, BUTTON_PRESS[2] * p] : null, null);
+      if (!consoleInitialized || next !== prev) {
+        if (next > 0.001) {
+          scratchOffset[0] = BUTTON_PRESS[0] * next;
+          scratchOffset[1] = BUTTON_PRESS[1] * next;
+          scratchOffset[2] = BUTTON_PRESS[2] * next;
+          setNode(name, scratchOffset, null);
+        } else {
+          setNode(name, null, null);
+        }
+      }
     }
 
-    let maxGlow = 0;
-    let glowX = -3.5;
+    const liftBlend = Math.min(1, dt * 10);
+    let liftsChanged = !consoleInitialized;
     for (let i = 0; i < 8; i++) {
       const target = consoleState.selected === i + 1 ? 1 : 0;
-      const cur = consoleState.lifts[i];
-      const next = cur + (target - cur) * Math.min(1, dt * 10);
-      if (Math.abs(next - target) > 0.002) {
+      const prev = consoleState.lifts[i];
+      let next = prev;
+      if (prev !== target) {
+        const cand = prev + (target - prev) * liftBlend;
+        if (Math.abs(cand - target) > 0.002) {
+          next = cand;
+          moving = true;
+        } else {
+          next = target;
+        }
         consoleState.lifts[i] = next;
-        moving = true;
-      } else {
-        consoleState.lifts[i] = target;
       }
-      const lift = consoleState.lifts[i];
-      const dy = [0, lift * LIFT_HEIGHT, 0];
-      setNode(`Ampoule${i + 1}`, dy, null);
-      setNode(`AmpouleInsert${i + 1}`, dy, null);
-      const bulbs = byName.get(`SlotBulb${i + 1}`);
-      if (bulbs) {
-        const strength = 0.04 + lift * 8.5;
-        for (const b of bulbs) b.material.emissive = [strength, strength * 0.72, strength * 0.34];
-        if (lift > maxGlow) {
+      if (!consoleInitialized || next !== prev) {
+        liftsChanged = true;
+        scratchOffset[0] = 0;
+        scratchOffset[1] = next * LIFT_HEIGHT;
+        scratchOffset[2] = 0;
+        setNode(ampouleNames[i], scratchOffset, null);
+        setNode(ampouleInsertNames[i], scratchOffset, null);
+        const bulbs = slotBulbLists[i];
+        if (bulbs) {
+          const strength = 0.04 + next * 8.5;
+          for (const b of bulbs) {
+            b.material.emissive[0] = strength;
+            b.material.emissive[1] = strength * 0.72;
+            b.material.emissive[2] = strength * 0.34;
+          }
+        }
+      }
+    }
+    if (liftsChanged) {
+      let maxGlow = 0;
+      let glowX = -3.5;
+      for (let i = 0; i < 8; i++) {
+        const lift = consoleState.lifts[i];
+        const bulbs = slotBulbLists[i];
+        if (bulbs && lift > maxGlow) {
           maxGlow = lift;
           glowX = bulbs[0].restTranslation[0];
         }
       }
+      slotLight.position[0] = glowX;
+      slotLight.position[1] = -4.72;
+      slotLight.position[2] = 5.65;
+      slotLight.color[0] = maxGlow * 4.5;
+      slotLight.color[1] = maxGlow * 2.5;
+      slotLight.color[2] = maxGlow * 0.85;
     }
-    slotLight.position.set([glowX, -4.72, 5.65]);
-    slotLight.color.set([maxGlow * 4.5, maxGlow * 2.5, maxGlow * 0.85]);
+    consoleInitialized = true;
     return moving;
   }
 
+  let cabinetInitialized = false;
+  let cabinetSettled = false;
   let lastCabinetFocus = null;
   let lastHeroCull = null;
+  let lastCompletedSize = -1;
+  const sconceBulbs = byName.get('CabinetSconceBulb') ?? null;
+  const drawerNodeNames = Array.from({ length: 12 }, (_, i) => DRAWER_NODES.map(prefix => `${prefix}${i + 1}`));
+  const drawerNodeLists = drawerNodeNames.map(names => names.map(name => byName.get(name) ?? null));
+  const drawerBulbLists = Array.from({ length: 12 }, (_, i) => byName.get(`DrawerBulb${i + 1}`) ?? null);
+  const cabinetStatus = { moving: false, shadowChanged: false };
 
   function applyCabinet(dt) {
-    let moving = false;
     const focus = cabinetState.active;
     const heroCull = !focus && !cameraState.custom;
-    let shadowChanged = focus !== lastCabinetFocus || heroCull !== lastHeroCull;
+    const focusChanged = focus !== lastCabinetFocus;
+    const heroCullChanged = heroCull !== lastHeroCull;
+    const completedChanged = cabinetState.completed.size !== lastCompletedSize;
+    if (cabinetInitialized && cabinetSettled && !focus && !focusChanged && !heroCullChanged && !completedChanged) {
+      cabinetStatus.moving = false;
+      cabinetStatus.shadowChanged = false;
+      return cabinetStatus;
+    }
+
+    let moving = false;
+    let shadowChanged = focusChanged || heroCullChanged;
     lastCabinetFocus = focus;
     lastHeroCull = heroCull;
-    engine.terrain.hidden = focus;
-    engine.droplets.hidden = focus;
-    for (const part of foregroundParts) part.hidden = focus;
-    const sconceBulbs = byName.get('CabinetSconceBulb');
-    if (sconceBulbs) {
-      const s = focus ? 3.8 : 0.01;
-      for (const b of sconceBulbs) b.material.emissive = [s, s * 0.72, s * 0.36];
+    lastCompletedSize = cabinetState.completed.size;
+
+    if (!cabinetInitialized || focusChanged) {
+      engine.terrain.hidden = focus;
+      engine.droplets.hidden = focus;
+      for (let i = 0; i < foregroundParts.length; i++) foregroundParts[i].hidden = focus;
+      if (sconceBulbs) {
+        const s = focus ? 3.8 : 0.01;
+        for (const b of sconceBulbs) {
+          b.material.emissive[0] = s;
+          b.material.emissive[1] = s * 0.72;
+          b.material.emissive[2] = s * 0.36;
+        }
+      }
     }
-    let lightCount = 0;
+
+    const slideBlend = Math.min(1, dt * 10);
+    const glowBlend = Math.min(1, dt * 8);
+    const visibilityDirty = !cabinetInitialized || focusChanged || heroCullChanged || completedChanged;
+    let lightsDirty = !cabinetInitialized || focusChanged;
+    let anyActiveDrawer = false;
+
     for (let i = 0; i < 12; i++) {
       const n = i + 1;
       const done = cabinetState.completed.has(n);
       const isOpen = focus && cabinetState.openDrawer === n;
       const slideTarget = isOpen ? 1 : 0;
       const prevSlide = cabinetState.slides[i];
-      const nextSlide = prevSlide + (slideTarget - prevSlide) * Math.min(1, dt * 10);
-      if (Math.abs(nextSlide - slideTarget) > 0.002) {
+      let nextSlide = prevSlide;
+      if (prevSlide !== slideTarget) {
+        const cand = prevSlide + (slideTarget - prevSlide) * slideBlend;
+        if (Math.abs(cand - slideTarget) > 0.002) {
+          nextSlide = cand;
+          moving = true;
+        } else {
+          nextSlide = slideTarget;
+        }
         cabinetState.slides[i] = nextSlide;
-        moving = true;
-      } else {
-        cabinetState.slides[i] = slideTarget;
       }
-      if (cabinetState.slides[i] !== prevSlide) shadowChanged = true;
-      const dz = cabinetState.slides[i] * CABINET_DRAWER_SLIDE;
-      const offset = dz > 0.0005 ? [0, 0, dz] : null;
-      const occluded = heroCull && HERO_OCCLUDED_DRAWERS.has(n);
-      for (const prefix of DRAWER_NODES) {
-        const nodeName = `${prefix}${n}`;
-        setNode(nodeName, offset, null, null);
-        const list = byName.get(nodeName);
-        if (!list) continue;
-        const hide = occluded
-          || (prefix === 'DrawerVialFill' && !done)
-          || (prefix === 'DrawerBulb' && heroCull);
-        for (const p of list) p.hidden = hide;
+      const slideChanged = nextSlide !== prevSlide;
+      if (slideChanged) {
+        shadowChanged = true;
+        lightsDirty = true;
       }
+      if (nextSlide > 0) anyActiveDrawer = true;
+
+      const dz = nextSlide * CABINET_DRAWER_SLIDE;
+      if (!cabinetInitialized || slideChanged) {
+        let offset = null;
+        if (dz > 0.0005) {
+          scratchOffset[0] = 0;
+          scratchOffset[1] = 0;
+          scratchOffset[2] = dz;
+          offset = scratchOffset;
+        }
+        const names = drawerNodeNames[i];
+        for (let pIdx = 0; pIdx < names.length; pIdx++) {
+          setNode(names[pIdx], offset, null, null);
+        }
+      }
+      if (visibilityDirty) {
+        const occluded = heroCull && HERO_OCCLUDED_DRAWERS.has(n);
+        const lists = drawerNodeLists[i];
+        for (let pIdx = 0; pIdx < DRAWER_NODES.length; pIdx++) {
+          const list = lists[pIdx];
+          if (!list) continue;
+          const prefix = DRAWER_NODES[pIdx];
+          const hide = occluded
+            || (prefix === 'DrawerVialFill' && !done)
+            || (prefix === 'DrawerBulb' && heroCull);
+          for (const p of list) p.hidden = hide;
+        }
+      }
+
       const glowTarget = focus && (done || isOpen) ? (isOpen ? 1.15 : 0.9) : 0;
-      const nextGlow = cabinetState.glows[i] + (glowTarget - cabinetState.glows[i]) * Math.min(1, dt * 8);
-      if (Math.abs(nextGlow - glowTarget) > 0.002) {
+      const prevGlow = cabinetState.glows[i];
+      let nextGlow = prevGlow;
+      if (prevGlow !== glowTarget) {
+        const cand = prevGlow + (glowTarget - prevGlow) * glowBlend;
+        if (Math.abs(cand - glowTarget) > 0.002) {
+          nextGlow = cand;
+          moving = true;
+        } else {
+          nextGlow = glowTarget;
+        }
         cabinetState.glows[i] = nextGlow;
-        moving = true;
-      } else {
-        cabinetState.glows[i] = glowTarget;
       }
-      const g = cabinetState.glows[i];
-      const bulbs = byName.get(`DrawerBulb${n}`);
-      if (bulbs) {
-        const strength = 0.004 + g * 8.5;
-        for (const b of bulbs) b.material.emissive = [strength, strength * 0.68, strength * 0.28];
-        if (g > 0.01) {
+      if (nextGlow > 0) anyActiveDrawer = true;
+      if (!cabinetInitialized || nextGlow !== prevGlow) {
+        lightsDirty = true;
+        const bulbs = drawerBulbLists[i];
+        if (bulbs) {
+          const strength = 0.004 + nextGlow * 8.5;
+          for (const b of bulbs) {
+            b.material.emissive[0] = strength;
+            b.material.emissive[1] = strength * 0.68;
+            b.material.emissive[2] = strength * 0.28;
+          }
+        }
+      }
+    }
+
+    if (lightsDirty) {
+      let lightCount = 0;
+      for (let i = 0; i < 12; i++) {
+        const g = cabinetState.glows[i];
+        const bulbs = drawerBulbLists[i];
+        if (bulbs && g > 0.01) {
           const b0 = bulbs[0];
+          const dz = cabinetState.slides[i] * CABINET_DRAWER_SLIDE;
           const k = lightCount * 3;
           drawerLights.positions[k] = b0.restTranslation[0];
           drawerLights.positions[k + 1] = b0.restTranslation[1] - 0.19;
@@ -523,9 +681,14 @@ try {
           lightCount++;
         }
       }
+      drawerLights.count = lightCount;
     }
-    drawerLights.count = lightCount;
-    return { moving, shadowChanged };
+
+    cabinetInitialized = true;
+    cabinetSettled = !focus && !moving && !anyActiveDrawer;
+    cabinetStatus.moving = moving;
+    cabinetStatus.shadowChanged = shadowChanged;
+    return cabinetStatus;
   }
 
   const cameraState = { yaw: 0, pitch: 0.122, zoom: 1, panX: 0, panY: 0, custom: false };
@@ -546,9 +709,10 @@ try {
     engine.advance();
     engine.stepCrumbs(STEP_SECONDS);
   }
+  engine.syncTerrain();
   engine.updatePoses(0);
   applyConsole(1);
-  applyProps(1);
+  applyProps(1, true);
   applyCabinet(1);
 
   function resetCamera() {
@@ -561,6 +725,7 @@ try {
   function setCabinetView(active) {
     if (cabinetState.active === active) return;
     cabinetState.active = active;
+    propsDirty = true;
     Object.assign(cameraState, { yaw: 0, pitch: 0, zoom: 1, panX: 0, panY: 0, custom: false });
     draw.invalidateStaticShadows();
     dirty = true;
@@ -626,6 +791,7 @@ try {
     consoleState.nuked = false;
     consoleState.fastForward = false;
     consoleState.restartPulse = 0.18;
+    propsDirty = true;
     draw.invalidateStaticShadows();
     dirty = true;
   }
@@ -834,17 +1000,53 @@ try {
   });
   window.addEventListener('resize', () => { dirty = true; });
 
+  let cachedCamera = null;
+  let cachedCamAspect = NaN;
+  let cachedCamCabinet = null;
+  let cachedCamCustom = null;
+  let cachedCamYaw = NaN;
+  let cachedCamPitch = NaN;
+  let cachedCamZoom = NaN;
+  let cachedCamPanX = NaN;
+  let cachedCamPanY = NaN;
+
   function computeCamera(aspect) {
+    if (
+      cachedCamera
+      && aspect === cachedCamAspect
+      && cabinetState.active === cachedCamCabinet
+      && cameraState.custom === cachedCamCustom
+      && (!cameraState.custom || (
+        cameraState.yaw === cachedCamYaw
+        && cameraState.pitch === cachedCamPitch
+        && cameraState.zoom === cachedCamZoom
+        && cameraState.panX === cachedCamPanX
+        && cameraState.panY === cachedCamPanY
+      ))
+    ) {
+      return cachedCamera;
+    }
+    cachedCamAspect = aspect;
+    cachedCamCabinet = cabinetState.active;
+    cachedCamCustom = cameraState.custom;
+    cachedCamYaw = cameraState.yaw;
+    cachedCamPitch = cameraState.pitch;
+    cachedCamZoom = cameraState.zoom;
+    cachedCamPanX = cameraState.panX;
+    cachedCamPanY = cameraState.panY;
+
     const lampView = cabinetState.active ? cabinetLampView : heroLampView;
     if (!cameraState.custom) {
       if (cabinetState.active) {
         const proj = perspective(aspect, 0, 1.0, 220.0, CABINET_FOCAL);
         const view = lookAt(CABINET_EYE, CABINET_TARGET);
-        return { viewProj: multiplyMat4(proj, view), lampView, position: new Float32Array(CABINET_EYE), forward: norm(sub(CABINET_TARGET, CABINET_EYE)) };
+        cachedCamera = { viewProj: multiplyMat4(proj, view), lampView, position: new Float32Array(CABINET_EYE), forward: norm(sub(CABINET_TARGET, CABINET_EYE)) };
+        return cachedCamera;
       }
       const proj = perspective(aspect, HERO_SHIFT_Y, 1.0, 220.0, HERO_FOCAL);
       const view = lookAt(HERO_EYE, HERO_TARGET);
-      return { viewProj: multiplyMat4(proj, view), lampView, position: new Float32Array(HERO_EYE), forward: norm(sub(HERO_TARGET, HERO_EYE)) };
+      cachedCamera = { viewProj: multiplyMat4(proj, view), lampView, position: new Float32Array(HERO_EYE), forward: norm(sub(HERO_TARGET, HERO_EYE)) };
+      return cachedCamera;
     }
     const baseDist = cabinetState.active ? 36.5 : 49.3;
     const pivot = cabinetState.active ? CABINET_ORBIT_PIVOT : ORBIT_PIVOT;
@@ -858,7 +1060,8 @@ try {
     ];
     const proj = perspective(aspect, 0, 1.0, 220.0, cabinetState.active ? CABINET_FOCAL : HERO_FOCAL);
     const view = lookAt(eye, target);
-    return { viewProj: multiplyMat4(proj, view), lampView, position: new Float32Array(eye), forward: norm(sub(target, eye)) };
+    cachedCamera = { viewProj: multiplyMat4(proj, view), lampView, position: new Float32Array(eye), forward: norm(sub(target, eye)) };
+    return cachedCamera;
   }
 
   let last = performance.now();
@@ -882,25 +1085,26 @@ try {
       unspent += dt * (consoleState.fastForward ? 3 : 1);
       while (unspent >= STEP_SECONDS) {
         unspent -= STEP_SECONDS;
-        terrainRebuilt += engine.advance();
+        engine.advance();
         simMoved = true;
       }
+      terrainRebuilt = engine.syncTerrain();
       engine.updatePoses(unspent / STEP_SECONDS);
     }
     const crumbsMoving = engine.stepCrumbs(dt);
     const consoleMoved = applyConsole(dt);
-    const propsStatus = applyProps(dt);
-    const cabinetStatus = applyCabinet(dt);
+    const currentProps = applyProps(dt, simMoved);
+    const currentCabinet = applyCabinet(dt);
 
-    if (terrainRebuilt > 0 || consoleMoved || propsStatus.staticChanged || cabinetStatus.shadowChanged) {
+    if (terrainRebuilt > 0 || consoleMoved || currentProps.staticChanged || currentCabinet.shadowChanged) {
       draw.invalidateStaticShadows();
       dirty = true;
     }
-    if (simMoved || propsStatus.loupeMoved) {
+    if (simMoved || currentProps.loupeMoved) {
       draw.invalidateDynamicShadows();
       dirty = true;
     }
-    if (cabinetStatus.moving || crumbsMoving || (!consoleState.paused && engine.droplets.count > 0)) dirty = true;
+    if (currentCabinet.moving || crumbsMoving || (!consoleState.paused && engine.droplets.count > 0)) dirty = true;
 
     if (dirty) {
       dirty = false;

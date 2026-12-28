@@ -135,24 +135,49 @@ export async function loadEngine(gl, initialLevel = 0) {
   const poseBufPtr = reserve(poseFloats * 4);
   const poseTexture = gl.createTexture();
   gl.bindTexture(gl.TEXTURE_2D, poseTexture);
+  gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA32F, ROW_FLOATS / 4, MOST_DROPLETS);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
   gl.bindTexture(gl.TEXTURE_2D, null);
 
+  let cachedMemBuf = null;
+  let cachedPoseView = null;
+  let cachedEventsView = null;
+  let cachedCountsView = null;
+
   const glows = new Float32Array(MAX_GLOWS * 4);
   let activePoseRows = 0;
   let hasBursts = false;
   let hasBubbles = false;
+  let posesDirty = false;
+
+  const chunkCount = blood.droplets_terrain_chunk_count();
+  const vertBufPtr = reserve(BACK_MAX_VERTS * TERRAIN_FLOATS * 4);
+  const idxBufPtr = reserve(BACK_MAX_INDICES * 4);
+  const countsPtr = reserve(8);
+  const eventsPtr = reserve(MAX_EVENTS * 4 * 4);
+
+  function refreshViews() {
+    if (cachedMemBuf === blood.memory.buffer) return;
+    cachedMemBuf = blood.memory.buffer;
+    cachedPoseView = new Float32Array(cachedMemBuf, poseBufPtr, poseFloats);
+    cachedEventsView = new Float32Array(cachedMemBuf, eventsPtr, MAX_EVENTS * 4);
+    cachedCountsView = new Uint32Array(cachedMemBuf, countsPtr, 2);
+  }
 
   function updatePoses(ahead) {
     activePoseRows = blood.droplets_poses(gamePtr, ahead, poseBufPtr, poseFloats);
     glows.fill(0);
     hasBursts = false;
     hasBubbles = false;
-    if (activePoseRows <= 0) return 0;
-    const data = floats(poseBufPtr, activePoseRows * ROW_FLOATS);
+    if (activePoseRows <= 0) {
+      posesDirty = false;
+      return 0;
+    }
+    refreshViews();
+    const data = cachedPoseView;
     let slot = 0;
     for (let i = 0; i < activePoseRows; i++) {
       const row = i * ROW_FLOATS;
@@ -171,14 +196,9 @@ export async function loadEngine(gl, initialLevel = 0) {
       glows[slot * 4 + 3] = strength;
       slot++;
     }
+    posesDirty = true;
     return activePoseRows;
   }
-
-  const chunkCount = blood.droplets_terrain_chunk_count();
-  const vertBufPtr = reserve(BACK_MAX_VERTS * TERRAIN_FLOATS * 4);
-  const idxBufPtr = reserve(BACK_MAX_INDICES * 4);
-  const countsPtr = reserve(8);
-  const eventsPtr = reserve(MAX_EVENTS * 4 * 4);
 
   const terrainSlot = createTerrainSlot(gl);
   let backVerts = null;
@@ -188,6 +208,20 @@ export async function loadEngine(gl, initialLevel = 0) {
   let mergedVerts = new Float32Array(0);
   let mergedIdxs = new Uint32Array(0);
   let terrainDirty = false;
+  let terrainSyncNeeded = false;
+  let levelMeta = null;
+
+  function refreshLevelMeta() {
+    levelMeta = {
+      spawnX: blood.droplets_spawn_x(gamePtr),
+      spawnY: blood.droplets_spawn_y(gamePtr),
+      exitX: blood.droplets_exit_x(gamePtr),
+      exitY: blood.droplets_exit_y(gamePtr),
+      totalToSpawn: blood.droplets_total_to_spawn(gamePtr),
+      saveTarget: blood.droplets_save_target(gamePtr),
+      minRate: blood.droplets_min_rate(gamePtr),
+    };
+  }
   const crumbSlot = createTerrainSlot(gl);
   const crumbVerts = new Float32Array(MAX_CRUMBS * CRUMB_BOX_VERTS * TERRAIN_FLOATS);
   const crumbIdxs = new Uint32Array(MAX_CRUMBS * CRUMB_BOX_INDICES);
@@ -240,7 +274,8 @@ export async function loadEngine(gl, initialLevel = 0) {
   function drainEvents() {
     const n = blood.droplets_terrain_events(gamePtr, eventsPtr, MAX_EVENTS * 4);
     if (n <= 0) return false;
-    const ev = floats(eventsPtr, n * 4);
+    refreshViews();
+    const ev = cachedEventsView;
     for (let i = 0; i < n; i++) {
       spawnCrumbs(ev[i * 4], ev[i * 4 + 1], ev[i * 4 + 2], ev[i * 4 + 3]);
     }
@@ -368,7 +403,8 @@ export async function loadEngine(gl, initialLevel = 0) {
 
   function rebuildBackwall() {
     blood.droplets_terrain_build_backwall(gamePtr, vertBufPtr, BACK_MAX_VERTS * TERRAIN_FLOATS, idxBufPtr, BACK_MAX_INDICES, countsPtr, 2);
-    const counts = wholes(countsPtr, 2);
+    refreshViews();
+    const counts = cachedCountsView;
     if (counts[0] > 0 && counts[1] > 0) {
       backVerts = floats(vertBufPtr, counts[0] * TERRAIN_FLOATS).slice();
       backIdxs = wholes(idxBufPtr, counts[1]).slice();
@@ -384,7 +420,8 @@ export async function loadEngine(gl, initialLevel = 0) {
     for (let ch = 0; ch < chunkCount; ch++) {
       if (!blood.droplets_terrain_chunk_dirty(gamePtr, ch)) continue;
       blood.droplets_terrain_build_chunk(gamePtr, ch, vertBufPtr, CHUNK_MAX_VERTS * TERRAIN_FLOATS, idxBufPtr, CHUNK_MAX_INDICES, countsPtr, 2);
-      const counts = wholes(countsPtr, 2);
+      refreshViews();
+      const counts = cachedCountsView;
       if (counts[0] > 0 && counts[1] > 0) {
         chunkVerts[ch] = floats(vertBufPtr, counts[0] * TERRAIN_FLOATS).slice();
         chunkIdxs[ch] = wholes(idxBufPtr, counts[1]).slice();
@@ -404,12 +441,15 @@ export async function loadEngine(gl, initialLevel = 0) {
     crumbSlot.count = 0;
     chunkVerts.fill(null);
     chunkIdxs.fill(null);
+    terrainSyncNeeded = false;
     blood.droplets_reset(gamePtr, currentLevel);
+    refreshLevelMeta();
     rebuildBackwall();
     syncDirtyChunks();
     updatePoses(0);
   }
 
+  refreshLevelMeta();
   rebuildBackwall();
   syncDirtyChunks();
   updatePoses(0);
@@ -435,19 +475,21 @@ export async function loadEngine(gl, initialLevel = 0) {
     get hasBursts() { return hasBursts; },
     get hasBubbles() { return hasBubbles; },
     uploadPoses(glCtx) {
-      if (activePoseRows <= 0) return;
+      if (activePoseRows <= 0 || !posesDirty) return;
+      posesDirty = false;
+      refreshViews();
       glCtx.activeTexture(glCtx.TEXTURE5);
       glCtx.bindTexture(glCtx.TEXTURE_2D, poseTexture);
-      glCtx.texImage2D(
+      glCtx.texSubImage2D(
         glCtx.TEXTURE_2D,
         0,
-        glCtx.RGBA32F,
+        0,
+        0,
         ROW_FLOATS / 4,
         activePoseRows,
-        0,
         glCtx.RGBA,
         glCtx.FLOAT,
-        floats(poseBufPtr, activePoseRows * ROW_FLOATS),
+        cachedPoseView.subarray(0, activePoseRows * ROW_FLOATS),
       );
     },
     drawDroplets(glCtx) {
@@ -477,8 +519,14 @@ export async function loadEngine(gl, initialLevel = 0) {
     get level() { return currentLevel; },
     reset,
     advance() {
-      blood.droplets_advance(gamePtr);
+      const dirtyChunks = blood.droplets_advance(gamePtr);
+      if (dirtyChunks > 0) terrainSyncNeeded = true;
       drainEvents();
+      return dirtyChunks;
+    },
+    syncTerrain() {
+      if (!terrainSyncNeeded) return 0;
+      terrainSyncNeeded = false;
       return syncDirtyChunks();
     },
     updatePoses,
@@ -493,25 +541,25 @@ export async function loadEngine(gl, initialLevel = 0) {
       return blood.droplets_set_rate(gamePtr, rate);
     },
     spawnX() {
-      return blood.droplets_spawn_x(gamePtr);
+      return levelMeta.spawnX;
     },
     spawnY() {
-      return blood.droplets_spawn_y(gamePtr);
+      return levelMeta.spawnY;
     },
     exitX() {
-      return blood.droplets_exit_x(gamePtr);
+      return levelMeta.exitX;
     },
     exitY() {
-      return blood.droplets_exit_y(gamePtr);
+      return levelMeta.exitY;
     },
     totalToSpawn() {
-      return blood.droplets_total_to_spawn(gamePtr);
+      return levelMeta.totalToSpawn;
     },
     saveTarget() {
-      return blood.droplets_save_target(gamePtr);
+      return levelMeta.saveTarget;
     },
     minRate() {
-      return blood.droplets_min_rate(gamePtr);
+      return levelMeta.minRate;
     },
     releaseRate() {
       return blood.droplets_release_rate(gamePtr);
