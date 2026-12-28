@@ -512,19 +512,23 @@ priv fn step_walk(mut d: Droplet, t: Terrain, x: i32, y: i32) {
     d.step = 0
 }
 
-priv fn land_from_fall(mut d: Droplet, t: Terrain, x: i32, cy: i32, fallen: i32) {
+priv fn land_from_fall(mut d: Droplet, t: Terrain, x: i32, cy: i32, fallen: i32, mut audio: SoundQueue) {
     let land_y = cell_top_milli_y(cy)
     let land_x = push_x_clear(t, x, land_y, false, BODY_RADIUS_MILLI)
     let final_x = if body_hits_floor(t, land_x, cy) { land_x } else { x }
     if fallen >= FATAL_FALL_MILLI {
         d.action = Action.Splat { x: final_x, y: land_y }
+        audio.push_world(SoundId.Splat, final_x, 1.0, 0.95)
     } else {
         d.action = Action.Walk { x: final_x, y: land_y }
+        if fallen >= 250 {
+            audio.push_world(SoundId.DropLand, final_x, 1.0, 0.55)
+        }
     }
     d.step = 0
 }
 
-priv fn step_fall(mut d: Droplet, t: Terrain, x: i32, y: i32, fallen: i32) -> StepOutcome {
+priv fn step_fall(mut d: Droplet, t: Terrain, x: i32, y: i32, fallen: i32, mut audio: SoundQueue) -> StepOutcome {
     let next_y = y - FALL_MILLI_PER_STEP
     let next_fallen = fallen + FALL_MILLI_PER_STEP
     if next_y < ORIGIN_Y_MILLI {
@@ -533,18 +537,19 @@ priv fn step_fall(mut d: Droplet, t: Terrain, x: i32, y: i32, fallen: i32) -> St
     }
     let cy = milli_to_cell_y(next_y)
     if body_hits_floor(t, x, cy) {
-        land_from_fall(mut d, t, x, cy, next_fallen)
+        land_from_fall(mut d, t, x, cy, next_fallen, mut audio)
         return StepOutcome.Alive
     }
     let adj_x = push_x_clear(t, x, next_y, false, FALL_PUSH_MILLI)
     if body_hits_floor(t, adj_x, cy) {
-        land_from_fall(mut d, t, adj_x, cy, next_fallen)
+        land_from_fall(mut d, t, adj_x, cy, next_fallen, mut audio)
         return StepOutcome.Alive
     }
     if d.floater && next_fallen >= FLOAT_OPEN_MILLI {
         let float_x = push_x_clear(t, adj_x, next_y, true, FLOAT_PUSH_MILLI)
         d.action = Action.Float { x: float_x, y: next_y, open: 0 }
         d.step = 0
+        audio.push_world(SoundId.FloatOpen, float_x, 1.0, 0.85)
         return StepOutcome.Alive
     }
     d.action = Action.Fall { x: adj_x, y: next_y, fallen: next_fallen }
@@ -559,7 +564,7 @@ priv fn float_fall_milli(open: i32) -> i32 {
     FLOAT_MILLI_PER_STEP
 }
 
-priv fn step_float(mut d: Droplet, t: Terrain, x: i32, y: i32, open: i32) -> StepOutcome {
+priv fn step_float(mut d: Droplet, t: Terrain, x: i32, y: i32, open: i32, mut audio: SoundQueue) -> StepOutcome {
     let drop = float_fall_milli(open)
     let next_open = if open < FLOAT_OPEN_STEPS { open + 1 } else { FLOAT_OPEN_STEPS }
     let next_y = y - drop
@@ -569,12 +574,12 @@ priv fn step_float(mut d: Droplet, t: Terrain, x: i32, y: i32, open: i32) -> Ste
     }
     let cy = milli_to_cell_y(next_y)
     if body_hits_floor(t, x, cy) {
-        land_from_fall(mut d, t, x, cy, 0)
+        land_from_fall(mut d, t, x, cy, 0, mut audio)
         return StepOutcome.Alive
     }
     let adj_x = push_x_clear(t, x, next_y, true, FLOAT_PUSH_MILLI)
     if body_hits_floor(t, adj_x, cy) {
-        land_from_fall(mut d, t, adj_x, cy, 0)
+        land_from_fall(mut d, t, adj_x, cy, 0, mut audio)
         return StepOutcome.Alive
     }
     let bot_cy = milli_to_cell_y(next_y + BUBBLE_CENTER_Y_MILLI - BUBBLE_RADIUS_MILLI)
@@ -607,7 +612,7 @@ pub fn safe_horizontal_push(t: Terrain, x: i32, y: i32, target_x: i32, require_f
     cur
 }
 
-priv fn step_climb(mut d: Droplet, t: Terrain, x: i32, y: i32) {
+priv fn step_climb(mut d: Droplet, t: Terrain, x: i32, y: i32, mut audio: SoundQueue) {
     let dir = d.heading.sign()
     let next_y = y + CLIMB_MILLI_PER_STEP
     let cx = milli_to_cell_x(x)
@@ -657,6 +662,9 @@ priv fn step_climb(mut d: Droplet, t: Terrain, x: i32, y: i32) {
         d.step = 0
         return
     }
+    if d.step == 15 || d.step == 45 {
+        audio.push_world(SoundId.ClimbGrip, x, 1.0, 0.45)
+    }
     d.action = Action.Climb { x, y: next_y }
 }
 
@@ -692,7 +700,7 @@ priv fn can_bash_ahead(t: Terrain, cx: i32, fcy: i32, dir: i32) -> bool {
     false
 }
 
-priv fn step_dig(mut d: Droplet, mut t: Terrain, x: i32, y: i32) {
+priv fn step_dig(mut d: Droplet, mut t: Terrain, x: i32, y: i32, mut audio: SoundQueue) {
     let cx = milli_to_cell_x(x)
     let cy = milli_to_cell_y(y)
     if cy <= 1 {
@@ -713,9 +721,13 @@ priv fn step_dig(mut d: Droplet, mut t: Terrain, x: i32, y: i32) {
     }
     let removed = t.carve_dig_slice(cx, cy - 1)
     if t.hits_steel_box(cx - 6, cy - 1, cx + 6, cy) {
+        audio.push_world(SoundId.SteelClink, x, 1.0, 0.95)
         d.action = Action.Walk { x, y }
         d.step = 0
         return
+    }
+    if removed > 0 {
+        audio.push_world(SoundId.DigCarve, x, 1.0, 0.80)
     }
     let next_y = y - CELL_MILLI
     let below = t.has_solid_box(cx - 6, cy - 2, cx + 6, cy - 2)
@@ -732,7 +744,7 @@ priv fn step_dig(mut d: Droplet, mut t: Terrain, x: i32, y: i32) {
     d.action = Action.Dig { x, y: next_y }
 }
 
-priv fn step_bash(mut d: Droplet, mut t: Terrain, x: i32, y: i32) {
+priv fn step_bash(mut d: Droplet, mut t: Terrain, x: i32, y: i32, mut audio: SoundQueue) {
     let dir = d.heading.sign()
     let cx = milli_to_cell_x(x)
     let cy = milli_to_cell_y(y)
@@ -757,13 +769,17 @@ priv fn step_bash(mut d: Droplet, mut t: Terrain, x: i32, y: i32) {
         return
     }
     if d.step == BASH_CARVE_STEP {
-        let _ = t.carve_bash_stroke(cx, fcy, dir)
+        let removed = t.carve_bash_stroke(cx, fcy, dir)
         let sx0 = std.num.min(cx + dir, cx + dir * 8)
         let sx1 = std.num.max(cx + dir, cx + dir * 8)
         if t.hits_steel_box(sx0, fcy, sx1, fcy + BODY_HEIGHT_CELLS - 1) {
+            audio.push_world(SoundId.SteelClink, x, 1.0, 0.95)
             d.action = Action.Walk { x, y: floor_y }
             d.step = 0
             return
+        }
+        if removed > 0 {
+            audio.push_world(SoundId.BashCarve, x, 1.0, 0.85)
         }
         if !can_bash_ahead(t, cx, fcy, dir) {
             d.action = Action.Walk { x, y: floor_y }
@@ -790,7 +806,7 @@ priv fn step_bash(mut d: Droplet, mut t: Terrain, x: i32, y: i32) {
     d.action = Action.Bash { x, y: floor_y }
 }
 
-priv fn step_mine(mut d: Droplet, mut t: Terrain, x: i32, y: i32) {
+priv fn step_mine(mut d: Droplet, mut t: Terrain, x: i32, y: i32, mut audio: SoundQueue) {
     let dir = d.heading.sign()
     let cx = milli_to_cell_x(x)
     let cy = milli_to_cell_y(y)
@@ -806,13 +822,17 @@ priv fn step_mine(mut d: Droplet, mut t: Terrain, x: i32, y: i32) {
         }
         return
     }
-    let _ = t.carve_mine_stroke(cx, cy, dir)
+    let removed = t.carve_mine_stroke(cx, cy, dir)
     let sx0 = std.num.min(cx - dir * 2, cx + dir * 5)
     let sx1 = std.num.max(cx - dir * 2, cx + dir * 5)
     if t.hits_steel_box(sx0, cy - 1, sx1, cy + 16) {
+        audio.push_world(SoundId.SteelClink, x, 1.0, 0.95)
         d.action = Action.Walk { x, y }
         d.step = 0
         return
+    }
+    if removed > 0 {
+        audio.push_world(SoundId.MineCarve, x, 1.0, 0.85)
     }
     let next_x = x + dir * CELL_MILLI
     let next_y = if d.step == MINE_KICK_2_STEP { y - CELL_MILLI } else { y }
@@ -847,7 +867,7 @@ priv fn build_step_blocked(t: Terrain, x: i32, y: i32, dir: i32) -> i32 {
     0
 }
 
-priv fn step_build(mut d: Droplet, mut t: Terrain, x: i32, y: i32, laid: i32) {
+priv fn step_build(mut d: Droplet, mut t: Terrain, x: i32, y: i32, laid: i32, mut audio: SoundQueue) {
     if !body_hits_floor(t, x, milli_to_cell_y(y) - 1) {
         d.action = Action.Fall { x, y, fallen: 0 }
         d.step = 0
@@ -864,6 +884,12 @@ priv fn step_build(mut d: Droplet, mut t: Terrain, x: i32, y: i32, laid: i32) {
         }
         if d.step == BUILD_LAY_STEP {
             let _ = t.stamp_brick(x, y, dir)
+            if laid >= BUILD_WARN_BRICKS {
+                let p = 0.96 + (laid - BUILD_WARN_BRICKS).to_f32() * 0.085
+                audio.push_world(SoundId.BrickWarn, x, p, 0.92)
+            } else {
+                audio.push_world(SoundId.BrickLay, x, 1.0, 0.82)
+            }
         }
     }
     if d.step == 0 {
@@ -898,88 +924,110 @@ priv fn step_build_end(mut d: Droplet, t: Terrain, x: i32, y: i32) {
     }
 }
 
-priv fn trigger_fuse_bomb(mut d: Droplet, mut t: Terrain) -> bool {
+priv fn trigger_fuse_bomb(mut d: Droplet, mut t: Terrain, mut audio: SoundQueue) -> bool {
     if d.fuse <= 0 { return false }
     d.fuse -= 1
-    if d.fuse > 0 { return false }
+    if d.fuse > 0 {
+        if d.fuse % STEPS_PER_SECOND == 0 {
+            let secs = d.fuse / STEPS_PER_SECOND
+            let c = d.center_milli()
+            audio.push_world(SoundId.BombTick, c[0], 0.92 + (5 - secs).to_f32() * 0.06, 0.72)
+        }
+        return false
+    }
     match d.action {
         Action.Spawn { x, nozzle_y } => {
             let y = nozzle_y - spawn_foot_drop_milli(d.step)
             let _ = t.carve_bomb_crater(milli_to_cell_x(x), milli_to_cell_y(y) + 6)
             d.action = Action.Bomb { x, y, blocking: false }
             d.step = BOMB_SWELL_STEPS
+            audio.push_world(SoundId.BombBurst, x, 1.0, 1.0)
             true
         }
         Action.Fall { x, y, .. } => {
             let _ = t.carve_bomb_crater(milli_to_cell_x(x), milli_to_cell_y(y) + 6)
             d.action = Action.Bomb { x, y, blocking: false }
             d.step = BOMB_SWELL_STEPS
+            audio.push_world(SoundId.BombBurst, x, 1.0, 1.0)
             true
         }
         Action.Float { x, y, .. } => {
             let _ = t.carve_bomb_crater(milli_to_cell_x(x), milli_to_cell_y(y) + 6)
             d.action = Action.Bomb { x, y, blocking: false }
             d.step = BOMB_SWELL_STEPS
+            audio.push_world(SoundId.BombBurst, x, 1.0, 1.0)
             true
         }
         Action.Climb { x, y } => {
             let _ = t.carve_bomb_crater(milli_to_cell_x(x), milli_to_cell_y(y) + 6)
             d.action = Action.Bomb { x, y, blocking: false }
             d.step = BOMB_SWELL_STEPS
+            audio.push_world(SoundId.BombBurst, x, 1.0, 1.0)
             true
         }
         Action.Splat { x, y } => {
             let _ = t.carve_bomb_crater(milli_to_cell_x(x), milli_to_cell_y(y) + 6)
             d.action = Action.Bomb { x, y, blocking: false }
             d.step = BOMB_SWELL_STEPS
+            audio.push_world(SoundId.BombBurst, x, 1.0, 1.0)
             true
         }
         Action.Walk { x, y } => {
             d.action = Action.Bomb { x, y, blocking: false }
             d.step = 0
+            audio.push_world(SoundId.BombSwell, x, 1.0, 0.85)
             true
         }
         Action.Dig { x, y } => {
             d.action = Action.Bomb { x, y, blocking: false }
             d.step = 0
+            audio.push_world(SoundId.BombSwell, x, 1.0, 0.85)
             true
         }
         Action.Bash { x, y } => {
             d.action = Action.Bomb { x, y, blocking: false }
             d.step = 0
+            audio.push_world(SoundId.BombSwell, x, 1.0, 0.85)
             true
         }
         Action.Mine { x, y } => {
             d.action = Action.Bomb { x, y, blocking: false }
             d.step = 0
+            audio.push_world(SoundId.BombSwell, x, 1.0, 0.85)
             true
         }
         Action.Build { x, y, .. } => {
             d.action = Action.Bomb { x, y, blocking: false }
             d.step = 0
+            audio.push_world(SoundId.BombSwell, x, 1.0, 0.85)
             true
         }
         Action.BuildEnd { x, y } => {
             d.action = Action.Bomb { x, y, blocking: false }
             d.step = 0
+            audio.push_world(SoundId.BombSwell, x, 1.0, 0.85)
             true
         }
         Action.Block { x, y } => {
             d.action = Action.Bomb { x, y, blocking: true }
             d.step = 0
+            audio.push_world(SoundId.BombSwell, x, 1.0, 0.85)
             true
         }
         _ => false
     }
 }
 
-pub fn Droplet.step_terrain(mut d: Droplet, mut t: Terrain) -> StepOutcome {
+pub fn Droplet.step_terrain(mut d: Droplet, mut t: Terrain, mut audio: SoundQueue) -> StepOutcome {
     if d.action is Action.Gone { return StepOutcome.Alive }
-    if trigger_fuse_bomb(mut d, mut t) { return StepOutcome.Alive }
+    if trigger_fuse_bomb(mut d, mut t, mut audio) { return StepOutcome.Alive }
     match d.action {
         Action.Gone => StepOutcome.Alive
         Action.Spawn { x, nozzle_y } => {
             d.step += 1
+            if d.step == SPAWN_SNAP_STEP {
+                audio.push_world(SoundId.DripSpawn, x, 1.0, 0.80)
+            }
             if d.step >= SPAWN_SNAP_STEP {
                 let foot_y = nozzle_y - spawn_foot_drop_milli(d.step)
                 let cy = milli_to_cell_y(foot_y)
@@ -989,6 +1037,7 @@ pub fn Droplet.step_terrain(mut d: Droplet, mut t: Terrain) -> StepOutcome {
                     }
                     d.action = Action.Walk { x, y: cell_top_milli_y(cy) }
                     d.step = 0
+                    audio.push_world(SoundId.DropLand, x, 1.0, 0.50)
                     return StepOutcome.Alive
                 }
             }
@@ -1006,35 +1055,35 @@ pub fn Droplet.step_terrain(mut d: Droplet, mut t: Terrain) -> StepOutcome {
         }
         Action.Fall { x, y, fallen } => {
             d.step = (d.step + 1) % FALL_STEPS_PER_CYCLE
-            step_fall(mut d, t, x, y, fallen)
+            step_fall(mut d, t, x, y, fallen, mut audio)
         }
         Action.Float { x, y, open } => {
             d.step = (d.step + 1) % FLOAT_STEPS_PER_CYCLE
-            step_float(mut d, t, x, y, open)
+            step_float(mut d, t, x, y, open, mut audio)
         }
         Action.Climb { x, y } => {
             d.step = (d.step + 1) % CLIMB_STEPS_PER_CYCLE
-            step_climb(mut d, t, x, y)
+            step_climb(mut d, t, x, y, mut audio)
             StepOutcome.Alive
         }
         Action.Dig { x, y } => {
             d.step = (d.step + 1) % DIG_STEPS_PER_CYCLE
-            step_dig(mut d, mut t, x, y)
+            step_dig(mut d, mut t, x, y, mut audio)
             StepOutcome.Alive
         }
         Action.Bash { x, y } => {
             d.step = (d.step + 1) % BASH_STEPS_PER_CYCLE
-            step_bash(mut d, mut t, x, y)
+            step_bash(mut d, mut t, x, y, mut audio)
             StepOutcome.Alive
         }
         Action.Mine { x, y } => {
             d.step = (d.step + 1) % MINE_STEPS_PER_CYCLE
-            step_mine(mut d, mut t, x, y)
+            step_mine(mut d, mut t, x, y, mut audio)
             StepOutcome.Alive
         }
         Action.Build { x, y, laid } => {
             d.step = (d.step + 1) % BUILD_STEPS_PER_CYCLE
-            step_build(mut d, mut t, x, y, laid)
+            step_build(mut d, mut t, x, y, laid, mut audio)
             StepOutcome.Alive
         }
         Action.BuildEnd { x, y } => {
@@ -1071,9 +1120,13 @@ pub fn Droplet.step_terrain(mut d: Droplet, mut t: Terrain) -> StepOutcome {
                 }
             }
             d.step += 1
+            if d.step == 20 || d.step == 36 || d.step == 48 {
+                audio.push_world(SoundId.BombSwell, x, 1.0 + d.step.to_f32() * 0.009, 0.85 + d.step.to_f32() * 0.004)
+            }
             if d.step == BOMB_SWELL_STEPS {
                 cur_blocking = false
                 let _ = t.carve_bomb_crater(milli_to_cell_x(x), milli_to_cell_y(cur_y) + 6)
+                audio.push_world(SoundId.BombBurst, x, 1.0, 1.0)
             }
             if d.step >= BOMB_TOTAL_STEPS {
                 d.action = Action.Gone
@@ -1090,8 +1143,11 @@ pub fn Droplet.step_terrain(mut d: Droplet, mut t: Terrain) -> StepOutcome {
             }
             StepOutcome.Alive
         }
-        Action.Exit { .. } => {
+        Action.Exit { x, .. } => {
             d.step += 1
+            if d.step == 24 {
+                audio.push_world(SoundId.ExitVial, x, 1.0, 0.92)
+            }
             if d.step >= EXIT_LEAP_STEPS {
                 d.action = Action.Gone
                 return StepOutcome.Saved

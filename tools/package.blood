@@ -4,4 +4,8 @@ Package {
     entry: "tools.main"
     caps: [.Fs, .Env, .Process, .Stdio]
     test_caps: [.Fs, .Env, .Process, .Stdio]
+    deps: [
+        Dep { name: "audio", source: .Blood, caps: [.Fs] }
+        Dep { name: "audio.sfx", source: .Blood, caps: [.Fs] }
+    ]
 }

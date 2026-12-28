@@ -62,6 +62,7 @@ priv fn load_test_game(level: u32) -> Game needs { std.sys.Fs } fails { ModelErr
     let game = Game {
         rig
         terrain: test_terrain(level)
+        audio: EMPTY_SOUND_QUEUE
         droplets: [NOBODY; 100]
         traps: [NO_TRAP_STATE; 8]
         trap_count: 0
@@ -89,12 +90,17 @@ priv fn load_test_game(level: u32) -> Game needs { std.sys.Fs } fails { ModelErr
     game
 }
 
+priv fn step_drop(mut d: Droplet, mut t: Terrain) -> StepOutcome {
+    let aq = EMPTY_SOUND_QUEUE
+    d.step_terrain(mut t, mut aq)
+}
+
 test "spawn drips from nozzle and lands walking cleanly on upper ledge" {
     let spec = level_spec(LEVEL_JUST_DIG)
     let t = test_terrain(LEVEL_JUST_DIG)
     let d = Droplet.spawned(spec.spawn_x, spec.spawn_y)
     for _ in 0..SPAWN_DRIP_STEPS {
-        let _ = d.step_terrain(mut t)
+        let _ = step_drop(mut d, mut t)
     }
     assert d.action is Action.Walk { x, y } && x > spec.spawn_x && y == 630
 }
@@ -116,7 +122,7 @@ test "walker steps up small ledges and reverses at vertical walls" {
     let climbed = false
     let turned = false
     for _ in 0..160 {
-        let _ = d.step_terrain(mut t)
+        let _ = step_drop(mut d, mut t)
         if d.action is Action.Walk { y, .. } && y == cell_top_milli_y(44) { climbed = true }
         if d.heading == Heading.Left { turned = true }
     }
@@ -139,7 +145,7 @@ test "walker steps off cliff, survives short drop, and splats on fatal drop" {
         nuked: false
         fuse: 0
     }
-    for _ in 0..60 { let _ = safe.step_terrain(mut t) }
+    for _ in 0..60 { let _ = step_drop(mut safe, mut t) }
     assert safe.action is Action.Walk { y, .. } && y == low_y
 
     let doomed = Droplet {
@@ -155,7 +161,7 @@ test "walker steps off cliff, survives short drop, and splats on fatal drop" {
     let saw_splash = false
     let outcome = StepOutcome.Alive
     for _ in 0..260 {
-        let o = doomed.step_terrain(mut t)
+        let o = step_drop(mut doomed, mut t)
         if doomed.action is Action.Splat { .. } {
             saw_splat = true
             if doomed.splash(0.0) > 0.0 { saw_splash = true }
@@ -183,7 +189,7 @@ test "floater opens bubble mid-fall and lands safely from fatal height" {
     }
     let floated = false
     for _ in 0..420 {
-        let _ = d.step_terrain(mut t)
+        let _ = step_drop(mut d, mut t)
         if d.action is Action.Float { .. } && d.bubble() == BUBBLE_RADIUS { floated = true }
     }
     assert floated
@@ -207,7 +213,7 @@ test "digger carves through upper ledge and falls into lower chamber" {
     }
     let broke_through = false
     for _ in 0..720 {
-        let _ = d.step_terrain(mut t)
+        let _ = step_drop(mut d, mut t)
         if d.action is Action.Fall { .. } { broke_through = true }
     }
     assert broke_through
@@ -233,7 +239,7 @@ test "digger stops when hitting steel" {
         nuked: false
         fuse: 0
     }
-    for _ in 0..20 { let _ = d.step_terrain(mut t) }
+    for _ in 0..20 { let _ = step_drop(mut d, mut t) }
     assert d.action is Action.Walk { .. }
     assert t.cell_at(cx, 28) == Cell.Steel
 }
@@ -250,7 +256,7 @@ test "builder lays bricks into terrain and bomber craters them" {
         nuked: false
         fuse: 0
     }
-    for _ in 0..(BUILD_STEPS_PER_CYCLE * 2) { let _ = d.step_terrain(mut t) }
+    for _ in 0..(BUILD_STEPS_PER_CYCLE * 2) { let _ = step_drop(mut d, mut t) }
     let bcx = milli_to_cell_x(0) + 4
     let bcy = milli_to_cell_y(y0) + 1
     assert t.cell_at(bcx, bcy) == Cell.Brick
@@ -265,7 +271,7 @@ test "builder lays bricks into terrain and bomber craters them" {
     }
     let outcome = StepOutcome.Alive
     for _ in 0..(BOMB_TOTAL_STEPS + 2) {
-        let o = b.step_terrain(mut t)
+        let o = step_drop(mut b, mut t)
         if o != StepOutcome.Alive { outcome = o }
     }
     assert outcome == StepOutcome.Lost
@@ -293,7 +299,7 @@ test "climber scales vertical wall and steps onto top ledge" {
     }
     let climbed = false
     for _ in 0..300 {
-        let _ = d.step_terrain(mut t)
+        let _ = step_drop(mut d, mut t)
         if d.action is Action.Climb { .. } { climbed = true }
     }
     assert climbed
@@ -509,7 +515,7 @@ test "walker stops full body radius before walls on both sides" {
     let turned_left = false
     let turned_right = false
     for _ in 0..200 {
-        let _ = d.step_terrain(mut t)
+        let _ = step_drop(mut d, mut t)
         if d.action is Action.Walk { x, y } {
             assert y == y0
             assert x + BODY_RADIUS_MILLI <= rwall_x
@@ -533,7 +539,7 @@ test "walker enforces full 21-cell headroom and refuses curved overhangs" {
     let d_low = walker_at(0, y0, Heading.Right)
     let reversed = false
     for _ in 0..80 {
-        let _ = d_low.step_terrain(mut t)
+        let _ = step_drop(mut d_low, mut t)
         if d_low.action is Action.Walk { x, .. } {
             assert x + BODY_RADIUS_MILLI <= ORIGIN_X_MILLI + bar_cx * CELL_MILLI
         }
@@ -546,7 +552,7 @@ test "walker enforces full 21-cell headroom and refuses curved overhangs" {
         let _ = t_pass.set_cell(cx, foot_cy + BODY_HEIGHT_CELLS, Cell.Plaster, false)
     }
     let d_pass = walker_at(0, y0, Heading.Right)
-    for _ in 0..80 { let _ = d_pass.step_terrain(mut t_pass) }
+    for _ in 0..80 { let _ = step_drop(mut d_pass, mut t_pass) }
     assert d_pass.heading == Heading.Right
     assert d_pass.action is Action.Walk { x, .. } && x > 700
 
@@ -558,7 +564,7 @@ test "walker enforces full 21-cell headroom and refuses curved overhangs" {
     let d_curve = walker_at(0, y0, Heading.Right)
     let curve_turned = false
     for _ in 0..80 {
-        let _ = d_curve.step_terrain(mut t_curve)
+        let _ = step_drop(mut d_curve, mut t_curve)
         if d_curve.action is Action.Walk { x, y } {
             assert y == y0
             assert x + BODY_RADIUS_MILLI <= ORIGIN_X_MILLI + bar_cx * CELL_MILLI
@@ -576,7 +582,7 @@ test "fall clears cliff walls and lands on gaps narrower than body width" {
     }
     let cliff_right = ORIGIN_X_MILLI + (cliff_cx + 1) * CELL_MILLI
     let d = walker_at(-150, cell_top_milli_y(60), Heading.Right)
-    for _ in 0..90 { let _ = d.step_terrain(mut t) }
+    for _ in 0..90 { let _ = step_drop(mut d, mut t) }
     assert d.action is Action.Walk { x, y } && y == cell_top_milli_y(20) && x >= cliff_right + BODY_RADIUS_MILLI
 
     let t_slit = flat_terrain(20)
@@ -595,7 +601,7 @@ test "fall clears cliff walls and lands on gaps narrower than body width" {
         nuked: false
         fuse: 0
     }
-    for _ in 0..25 { let _ = drop.step_terrain(mut t_slit) }
+    for _ in 0..25 { let _ = step_drop(mut drop, mut t_slit) }
     assert drop.action is Action.Walk { y, .. } && y == cell_top_milli_y(35)
 }
 
@@ -620,7 +626,7 @@ test "floater keeps 0.72m bubble clearance from cliff wall and pops above floor"
     let min_float_y: i32 = 10000
     let saw_float = false
     for _ in 0..420 {
-        let _ = d.step_terrain(mut t)
+        let _ = step_drop(mut d, mut t)
         if d.action is Action.Float { x, y, .. } {
             saw_float = true
             if x > max_float_x { max_float_x = x }
@@ -655,9 +661,9 @@ test "basher carves full walker clearance with forward stroke reach in both dire
         fuse: 0
     }
     let before_solid = t.solid_now
-    let _ = basher.step_terrain(mut t)
+    let _ = step_drop(mut basher, mut t)
     assert t.solid_now < before_solid
-    for _ in 0..520 { let _ = basher.step_terrain(mut t) }
+    for _ in 0..520 { let _ = step_drop(mut basher, mut t) }
     assert basher.action is Action.Walk { x, .. } && x > ORIGIN_X_MILLI + wall_x1 * CELL_MILLI
 
     for cx in wall_x0..wall_x1 {
@@ -665,12 +671,12 @@ test "basher carves full walker clearance with forward stroke reach in both dire
     }
 
     let w_right = walker_at(start_x - 200, y0, Heading.Right)
-    for _ in 0..200 { let _ = w_right.step_terrain(mut t) }
+    for _ in 0..200 { let _ = step_drop(mut w_right, mut t) }
     assert w_right.heading == Heading.Right
     assert w_right.action is Action.Walk { x, .. } && x > ORIGIN_X_MILLI + wall_x1 * CELL_MILLI + 200
 
     let w_left = walker_at(ORIGIN_X_MILLI + wall_x1 * CELL_MILLI + 500, y0, Heading.Left)
-    for _ in 0..200 { let _ = w_left.step_terrain(mut t) }
+    for _ in 0..200 { let _ = step_drop(mut w_left, mut t) }
     assert w_left.heading == Heading.Left
     assert w_left.action is Action.Walk { x, .. } && x < start_x - 100
 
@@ -691,9 +697,9 @@ test "basher carves full walker clearance with forward stroke reach in both dire
         fuse: 0
     }
     let before_left = t_left.solid_now
-    let _ = lbash.step_terrain(mut t_left)
+    let _ = step_drop(mut lbash, mut t_left)
     assert t_left.solid_now < before_left
-    for _ in 0..520 { let _ = lbash.step_terrain(mut t_left) }
+    for _ in 0..520 { let _ = step_drop(mut lbash, mut t_left) }
     assert lbash.action is Action.Walk { x, .. } && x < ORIGIN_X_MILLI + wall_x0 * CELL_MILLI
     for cx in wall_x0..wall_x1 {
         assert !t_left.has_solid_box(cx, foot_cy, cx, foot_cy + BODY_HEIGHT_CELLS - 1)
@@ -726,7 +732,7 @@ test "miner aligns cut floor to foot height and carves full walker clearance" {
     }
     let checked_floors: u32 = 0
     for _ in 0..1400 {
-        let _ = miner.step_terrain(mut t)
+        let _ = step_drop(mut miner, mut t)
         if miner.action is Action.Mine { x, y } {
             let cx = milli_to_cell_x(x)
             let cy = milli_to_cell_y(y)
@@ -740,7 +746,7 @@ test "miner aligns cut floor to foot height and carves full walker clearance" {
     assert checked_floors > 20
 
     let down_walker = walker_at(-300, y0, Heading.Right)
-    for _ in 0..220 { let _ = down_walker.step_terrain(mut t) }
+    for _ in 0..220 { let _ = step_drop(mut down_walker, mut t) }
     assert down_walker.heading == Heading.Right
     assert down_walker.action is Action.Walk { x, .. } && x > ORIGIN_X_MILLI + wall_x1 * CELL_MILLI + 200
 
@@ -748,7 +754,7 @@ test "miner aligns cut floor to foot height and carves full walker clearance" {
     let up_floor = find_floor(t, up_cx, 65, 30)
     assert up_floor > 0
     let up_walker = walker_at(ORIGIN_X_MILLI + up_cx * CELL_MILLI, cell_top_milli_y(up_floor - 1), Heading.Left)
-    for _ in 0..220 { let _ = up_walker.step_terrain(mut t) }
+    for _ in 0..220 { let _ = step_drop(mut up_walker, mut t) }
     assert up_walker.heading == Heading.Left
     assert up_walker.action is Action.Walk { x, y } && x < -100 && y == y0
 
@@ -774,9 +780,9 @@ test "miner aligns cut floor to foot height and carves full walker clearance" {
         nuked: false
         fuse: 0
     }
-    for _ in 0..1400 { let _ = lminer.step_terrain(mut tl) }
+    for _ in 0..1400 { let _ = step_drop(mut lminer, mut tl) }
     let lwalk = walker_at(300, y0, Heading.Left)
-    for _ in 0..220 { let _ = lwalk.step_terrain(mut tl) }
+    for _ in 0..220 { let _ = step_drop(mut lwalk, mut tl) }
     assert lwalk.heading == Heading.Left
     assert lwalk.action is Action.Walk { x, .. } && x < ORIGIN_X_MILLI + lw_x0 * CELL_MILLI - 200
 }
@@ -796,7 +802,7 @@ test "digger aligns cut floor to foot height and widens shaft for visual clearan
     let cx = milli_to_cell_x(0)
     let strokes: u32 = 0
     for _ in 0..260 {
-        let _ = d.step_terrain(mut t)
+        let _ = step_drop(mut d, mut t)
         if d.action is Action.Dig { y, .. } {
             let cy = milli_to_cell_y(y)
             assert !t.is_solid(cx, cy)
@@ -864,7 +870,7 @@ test "builder stamps bricks symmetrically at BUILD_RISER_X and stops before ceil
         fuse: 0
     }
     for _ in 0..BUILD_STEPS_PER_CYCLE {
-        let _ = blocked_builder.step_terrain(mut tc)
+        let _ = step_drop(mut blocked_builder, mut tc)
         if blocked_builder.action is Action.Walk { y, .. } { assert y == y0 }
         if blocked_builder.action is Action.Build { y, .. } { assert y == y0 }
     }
@@ -887,7 +893,7 @@ test "builder stamps bricks symmetrically at BUILD_RISER_X and stops before ceil
     }
     let stopped_y: i32 = -1
     for _ in 0..(BUILD_STEPS_PER_CYCLE * 5) {
-        let _ = multi.step_terrain(mut tc2)
+        let _ = step_drop(mut multi, mut tc2)
         if multi.action is Action.Walk { y, .. } {
             stopped_y = y
             break
@@ -916,7 +922,7 @@ test "climber handles thin walls, rear walls, overhangs, and low ledge ceilings"
     let climb_ticks: u32 = 0
     let crossed_top = false
     for _ in 0..340 {
-        let _ = c_thin.step_terrain(mut t_thin)
+        let _ = step_drop(mut c_thin, mut t_thin)
         if c_thin.action is Action.Climb { .. } { climb_ticks += 1 }
         if c_thin.action is Action.Walk { x, y } && x > ORIGIN_X_MILLI + (wall_cx + 1) * CELL_MILLI && y >= cell_top_milli_y(40) {
             crossed_top = true
@@ -942,7 +948,7 @@ test "climber handles thin walls, rear walls, overhangs, and low ledge ceilings"
     let lclimb_ticks: u32 = 0
     let lcrossed = false
     for _ in 0..340 {
-        let _ = c_thin_l.step_terrain(mut t_thin_l)
+        let _ = step_drop(mut c_thin_l, mut t_thin_l)
         if c_thin_l.action is Action.Climb { .. } { lclimb_ticks += 1 }
         if c_thin_l.action is Action.Walk { x, y } && x < ORIGIN_X_MILLI + lwall_cx * CELL_MILLI && y >= cell_top_milli_y(40) {
             lcrossed = true
@@ -971,7 +977,7 @@ test "climber handles thin walls, rear walls, overhangs, and low ledge ceilings"
     }
     let dropped = false
     for _ in 0..320 {
-        let _ = c_over.step_terrain(mut t_over)
+        let _ = step_drop(mut c_over, mut t_over)
         if c_over.action is Action.Fall { x, y, .. } {
             dropped = true
             assert c_over.heading == Heading.Left
@@ -1002,7 +1008,7 @@ test "climber handles thin walls, rear walls, overhangs, and low ledge ceilings"
     let rear_climbed = false
     let rear_dropped = false
     for _ in 0..300 {
-        let _ = c_rear.step_terrain(mut t_rear)
+        let _ = step_drop(mut c_rear, mut t_rear)
         if c_rear.action is Action.Climb { y, .. } {
             rear_climbed = true
             assert milli_to_cell_y(y) + BODY_HEIGHT_CELLS - 1 < 44
@@ -1032,7 +1038,7 @@ test "climber handles thin walls, rear walls, overhangs, and low ledge ceilings"
     }
     let low_dropped = false
     for _ in 0..300 {
-        let _ = c_low.step_terrain(mut t_low)
+        let _ = step_drop(mut c_low, mut t_low)
         if c_low.action is Action.Fall { .. } { low_dropped = true }
         if c_low.action is Action.Walk { y, .. } {
             assert y == y0
@@ -1124,11 +1130,11 @@ test "bomber counts down 5 seconds on ground and detonates instantly in air" {
     }
     assert grounded.fuse_seconds() == 5
     for _ in 0..(BOMB_COUNTDOWN_STEPS - 1) {
-        let _ = grounded.step_terrain(mut t)
+        let _ = step_drop(mut grounded, mut t)
         assert grounded.action is Action.Walk { .. }
     }
     assert grounded.fuse_seconds() == 1
-    let _ = grounded.step_terrain(mut t)
+    let _ = step_drop(mut grounded, mut t)
     assert grounded.action is Action.Bomb { blocking, .. } && !blocking
     assert grounded.step == 0
 
@@ -1142,7 +1148,7 @@ test "bomber counts down 5 seconds on ground and detonates instantly in air" {
         nuked: false
         fuse: 1
     }
-    let _ = faller.step_terrain(mut t_air)
+    let _ = step_drop(mut faller, mut t_air)
     assert faller.action is Action.Bomb { .. }
     assert faller.step == BOMB_SWELL_STEPS
 
@@ -1163,7 +1169,7 @@ test "bomber counts down 5 seconds on ground and detonates instantly in air" {
         fuse: 1
     }
     let before = t_climber.solid_now
-    let _ = climber.step_terrain(mut t_climber)
+    let _ = step_drop(mut climber, mut t_climber)
     assert climber.action is Action.Bomb { .. }
     assert climber.step == BOMB_SWELL_STEPS
     assert t_climber.solid_now < before
@@ -1262,7 +1268,7 @@ test "builder turns on ceiling, pauses in BuildEnd after 12 bricks, and chains n
             nuked: false
             fuse: 0
         }
-        for _ in 0..BUILD_STEPS_PER_CYCLE { let _ = b_ceil.step_terrain(mut tc) }
+        for _ in 0..BUILD_STEPS_PER_CYCLE { let _ = step_drop(mut b_ceil, mut tc) }
         assert b_ceil.action is Action.Walk { .. }
         assert b_ceil.heading == Heading.Left
 
@@ -1325,7 +1331,7 @@ test "exit captures working droplets, climber scales steel after bash, and nuke 
         }
         let climbed = false
         for _ in 0..160 {
-            let _ = c_bash.step_terrain(mut t_steel)
+            let _ = step_drop(mut c_bash, mut t_steel)
             if c_bash.action is Action.Climb { .. } { climbed = true }
         }
         assert climbed
@@ -1353,14 +1359,14 @@ test "digger, basher, and miner carve on exact animation impact steps" {
     let y0 = cell_top_milli_y(40)
     let digger = Droplet { action: Action.Dig { x: 0, y: y0 }, heading: Heading.Right, step: DIG_CARVE_STEP_A - 1, climber: false, floater: false, nuked: false, fuse: 0 }
     let solid0 = t_dig.solid_now
-    let _ = digger.step_terrain(mut t_dig)
+    let _ = step_drop(mut digger, mut t_dig)
     assert t_dig.solid_now < solid0
     let solid1 = t_dig.solid_now
     for _ in 0..(DIG_CARVE_STEP_B - DIG_CARVE_STEP_A - 1) {
-        let _ = digger.step_terrain(mut t_dig)
+        let _ = step_drop(mut digger, mut t_dig)
         assert t_dig.solid_now == solid1
     }
-    let _ = digger.step_terrain(mut t_dig)
+    let _ = step_drop(mut digger, mut t_dig)
     assert t_dig.solid_now < solid1
 
     let t_bash = flat_terrain(20)
@@ -1372,20 +1378,20 @@ test "digger, basher, and miner carve on exact animation impact steps" {
     let basher = Droplet { action: Action.Bash { x: 0, y: by0 }, heading: Heading.Right, step: BASH_START_STEP, climber: false, floater: false, nuked: false, fuse: 0 }
     let bsolid0 = t_bash.solid_now
     for _ in 0..(BASH_CARVE_STEP - BASH_START_STEP - 1) {
-        let _ = basher.step_terrain(mut t_bash)
+        let _ = step_drop(mut basher, mut t_bash)
         assert t_bash.solid_now == bsolid0
         assert basher.action is Action.Bash { x, .. } && x == 0
     }
-    let _ = basher.step_terrain(mut t_bash)
+    let _ = step_drop(mut basher, mut t_bash)
     assert t_bash.solid_now < bsolid0
     for _ in 0..(BASH_STEPS_PER_CYCLE - BASH_CARVE_STEP) {
-        let _ = basher.step_terrain(mut t_bash)
+        let _ = step_drop(mut basher, mut t_bash)
     }
     assert basher.action is Action.Bash { x, .. } && x > 200
 
     let t_air = flat_terrain(20)
     let air_basher = Droplet { action: Action.Bash { x: 0, y: by0 }, heading: Heading.Right, step: BASH_CARVE_STEP - 1, climber: false, floater: false, nuked: false, fuse: 0 }
-    let _ = air_basher.step_terrain(mut t_air)
+    let _ = step_drop(mut air_basher, mut t_air)
     assert air_basher.action is Action.Walk { .. }
 
     let t_mine = flat_terrain(60)
@@ -1393,14 +1399,14 @@ test "digger, basher, and miner carve on exact animation impact steps" {
     let miner = Droplet { action: Action.Mine { x: 0, y: my0 }, heading: Heading.Right, step: MINE_START_STEP, climber: false, floater: false, nuked: false, fuse: 0 }
     let msolid0 = t_mine.solid_now
     for _ in 0..(MINE_KICK_1_STEP - MINE_START_STEP - 1) {
-        let _ = miner.step_terrain(mut t_mine)
+        let _ = step_drop(mut miner, mut t_mine)
         assert t_mine.solid_now == msolid0
     }
-    let _ = miner.step_terrain(mut t_mine)
+    let _ = step_drop(mut miner, mut t_mine)
     assert t_mine.solid_now < msolid0
     assert miner.action is Action.Mine { x, y } && x == CELL_MILLI && y == my0
     for _ in 0..(MINE_KICK_2_STEP - MINE_KICK_1_STEP) {
-        let _ = miner.step_terrain(mut t_mine)
+        let _ = step_drop(mut miner, mut t_mine)
     }
     assert miner.action is Action.Mine { x, y } && x == CELL_MILLI * 2 && y == my0 - CELL_MILLI
 }
@@ -1409,16 +1415,16 @@ test "floater inflates bubble smoothly, build_end animates, fused blocker glows,
     provide { std.sys.Host } {
         let t = flat_terrain(10)
         let f = Droplet { action: Action.Fall { x: 0, y: cell_top_milli_y(10) + 3200, fallen: FLOAT_OPEN_MILLI }, heading: Heading.Right, step: 0, climber: false, floater: true, nuked: false, fuse: 0 }
-        let _ = f.step_terrain(mut t)
+        let _ = step_drop(mut f, mut t)
         assert f.action is Action.Float { open, .. } && open == 0
         let r0 = f.bubble()
         assert r0 > 0.0 && r0 < BUBBLE_RADIUS
-        for _ in 0..FLOAT_OPEN_STEPS { let _ = f.step_terrain(mut t) }
+        for _ in 0..FLOAT_OPEN_STEPS { let _ = step_drop(mut f, mut t) }
         assert f.bubble() == BUBBLE_RADIUS
 
         let be = Droplet { action: Action.BuildEnd { x: 0, y: cell_top_milli_y(10) }, heading: Heading.Right, step: 0, climber: false, floater: false, nuked: false, fuse: 0 }
         let p0 = be.phase(0.0)
-        for _ in 0..(BUILD_END_STEPS / 2) { let _ = be.step_terrain(mut t) }
+        for _ in 0..(BUILD_END_STEPS / 2) { let _ = step_drop(mut be, mut t) }
         let p1 = be.phase(0.0)
         assert p1 > p0 && p1 < 1.0
 

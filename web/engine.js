@@ -21,6 +21,8 @@ const ROOM_VERTS = 24;
 const ROOM_FLOATS = 7;
 const UNIFORM_FLOATS = 76;
 const STR_BUF_BYTES = 2048;
+const MAX_AUDIO_EVENTS = 32;
+const AUDIO_EVENT_FLOATS = 4;
 
 export const FLAG_REDRAW = 1;
 export const FLAG_STATIC_SHADOWS = 2;
@@ -35,6 +37,7 @@ export const FLAG_CABINET_VIAL = 512;
 export const FLAG_PROGRESS_SAVE = 1024;
 export const FLAG_CRUMBS = 2048;
 export const FLAG_TERRAIN_RESET = 4096;
+export const FLAG_AUDIO = 8192;
 
 const decoder = new TextDecoder();
 const encoder = new TextEncoder();
@@ -217,6 +220,7 @@ export async function loadEngine(gl, drawerParts, { initialLevel = 0, startCabin
   const roomPtr = reserve(ROOM_VERTS * ROOM_FLOATS * 4);
   const strPtr = reserve(STR_BUF_BYTES);
   const debugPtr = reserve(12 * 4);
+  const audioEventsPtr = reserve(MAX_AUDIO_EVENTS * AUDIO_EVENT_FLOATS * 4);
 
   const poseTexture = gl.createTexture();
   gl.bindTexture(gl.TEXTURE_2D, poseTexture);
@@ -655,6 +659,13 @@ export async function loadEngine(gl, drawerParts, { initialLevel = 0, startCabin
     drawerLabel(index) {
       const len = blood.droplets_cabinet_label(scenePtr, index, strPtr, 64);
       return decoder.decode(bytesAt(strPtr, len));
+    },
+    drainAudioEvents() {
+      const count = blood.droplets_scene_audio_events(scenePtr, audioEventsPtr, MAX_AUDIO_EVENTS * AUDIO_EVENT_FLOATS);
+      return { count, data: floatsAt(audioEventsPtr, count * AUDIO_EVENT_FLOATS) };
+    },
+    audioMuted() {
+      return blood.droplets_scene_audio_muted(scenePtr) !== 0;
     },
     syncTerrain,
     syncCrumbs,

@@ -1,0 +1,245 @@
+namespace droplets
+
+priv fn queue_has(q: SoundQueue, id: SoundId) -> bool {
+    for i in 0u64..q.count.to_u64() {
+        if q.events[i].id == id { return true }
+    }
+    false
+}
+
+priv fn queue_count(q: SoundQueue, id: SoundId) -> u32 {
+    let n: u32 = 0
+    for i in 0u64..q.count.to_u64() {
+        if q.events[i].id == id { n += 1 }
+    }
+    n
+}
+
+priv fn make_flat_plaster(top_cy: i32) -> Terrain {
+    let t = Terrain {
+        cells: [0u8; 45360]
+        dirty: [0u8; 189]
+        events: [NO_EVENT; 32]
+        event_count: 0
+        level: 0
+        tick: 0
+        solid_initial: 0
+        solid_now: 0
+    }
+    for cy in 0i32..=top_cy {
+        for cx in 0i32..TERRAIN_W.to_i32() {
+            let _ = t.set_cell(cx, cy, Cell.Plaster, false)
+        }
+    }
+    t
+}
+
+test "sound queue enforces cooldowns, pan bounds, and write_out drain" {
+    let q = EMPTY_SOUND_QUEUE
+    q.push_world(SoundId.DripSpawn, -9000, 1.0, 0.8)
+    assert q.count == 1
+    assert q.events[0].pan <= -0.80
+    q.push_world(SoundId.DripSpawn, 9000, 1.0, 0.8)
+    assert q.count == 1
+    q.advance(0.1)
+    q.push_world(SoundId.DripSpawn, 9000, 1.0, 0.8)
+    assert q.count == 2
+    assert q.events[1].pan >= 0.80
+
+    let buf = [0.0f32; 16]
+    let n = q.write_out(mut buf)
+    assert n == 2
+    assert q.count == 0
+    assert buf[0] == SoundId.DripSpawn.to_u32().to_f32()
+    assert buf[4] == SoundId.DripSpawn.to_u32().to_f32()
+}
+
+test "droplet lifecycle emits spawn, float, splat, steel, builder warn, bomber, and exit cues" {
+    let t = make_flat_plaster(25)
+    let aq = EMPTY_SOUND_QUEUE
+
+    let sp = Droplet.spawned(0, cell_top_milli_y(25) + 2200)
+    for _ in 0..SPAWN_DRIP_STEPS {
+        aq.advance(1.0 / 60.0)
+        let _ = sp.step_terrain(mut t, mut aq)
+    }
+    assert queue_has(aq, SoundId.DripSpawn)
+
+    aq.clear()
+    let fl = Droplet { action: Action.Fall { x: 0, y: cell_top_milli_y(25) + 1800, fallen: 0 }, heading: Heading.Right, step: 0, climber: false, floater: true, nuked: false, fuse: 0 }
+    for _ in 0..40 {
+        aq.advance(1.0 / 60.0)
+        let _ = fl.step_terrain(mut t, mut aq)
+    }
+    assert queue_has(aq, SoundId.FloatOpen)
+
+    aq.clear()
+    let doom = Droplet { action: Action.Fall { x: 0, y: cell_top_milli_y(25) + 200, fallen: FATAL_FALL_MILLI }, heading: Heading.Right, step: 0, climber: false, floater: false, nuked: false, fuse: 0 }
+    for _ in 0..10 {
+        aq.advance(1.0 / 60.0)
+        let _ = doom.step_terrain(mut t, mut aq)
+    }
+    assert queue_has(aq, SoundId.Splat)
+
+    aq.clear()
+    let y0 = cell_top_milli_y(25)
+    let dig = Droplet { action: Action.Dig { x: 0, y: y0 }, heading: Heading.Right, step: DIG_CARVE_STEP_A - 1, climber: false, floater: false, nuked: false, fuse: 0 }
+    let _ = dig.step_terrain(mut t, mut aq)
+    assert queue_has(aq, SoundId.DigCarve)
+
+    aq.clear()
+    let scx = milli_to_cell_x(1000)
+    for cx in (scx - 6)..=(scx + 6) {
+        let _ = t.set_cell(cx, 25, Cell.Steel, false)
+    }
+    let dig_steel = Droplet { action: Action.Dig { x: 1000, y: y0 }, heading: Heading.Right, step: DIG_CARVE_STEP_A - 1, climber: false, floater: false, nuked: false, fuse: 0 }
+    let _ = dig_steel.step_terrain(mut t, mut aq)
+    assert queue_has(aq, SoundId.SteelClink)
+
+    aq.clear()
+    let b0 = Droplet { action: Action.Build { x: -2000, y: y0, laid: 0 }, heading: Heading.Right, step: BUILD_LAY_STEP - 1, climber: false, floater: false, nuked: false, fuse: 0 }
+    let _ = b0.step_terrain(mut t, mut aq)
+    assert queue_has(aq, SoundId.BrickLay)
+
+    aq.clear()
+    let b9 = Droplet { action: Action.Build { x: -1000, y: y0, laid: BUILD_WARN_BRICKS }, heading: Heading.Right, step: BUILD_LAY_STEP - 1, climber: false, floater: false, nuked: false, fuse: 0 }
+    let _ = b9.step_terrain(mut t, mut aq)
+    assert queue_has(aq, SoundId.BrickWarn)
+
+    aq.clear()
+    let bomb = Droplet { action: Action.Walk { x: -3000, y: y0 }, heading: Heading.Right, step: 0, climber: false, floater: false, nuked: false, fuse: STEPS_PER_SECOND + 1 }
+    for _ in 0..(STEPS_PER_SECOND + BOMB_SWELL_STEPS + 5) {
+        aq.advance(1.0 / 60.0)
+        let _ = bomb.step_terrain(mut t, mut aq)
+    }
+    assert queue_has(aq, SoundId.BombTick)
+    assert queue_count(aq, SoundId.BombSwell) == 4
+    assert queue_has(aq, SoundId.BombBurst)
+
+    aq.clear()
+    let ex = Droplet { action: Action.Exit { x: 4000, y: y0 }, heading: Heading.Right, step: 0, climber: false, floater: false, nuked: false, fuse: 0 }
+    for _ in 0..EXIT_LEAP_STEPS {
+        aq.advance(1.0 / 60.0)
+        let _ = ex.step_terrain(mut t, mut aq)
+    }
+    assert queue_has(aq, SoundId.ExitVial)
+}
+
+test "traps emit pins, burner, press slam, and press lift cues" {
+    let traps = [NO_TRAP_STATE; 8]
+    traps[0] = TrapState.from_spec(trap_spec(TrapKind.Pins, 0, 0))
+    traps[1] = TrapState.from_spec(trap_spec(TrapKind.Burner, 3000, 0))
+    traps[2] = TrapState.from_spec(trap_spec(TrapKind.Press, 6000, 0))
+    let drops = [NOBODY; 100]
+    drops[0] = Droplet { action: Action.Walk { x: 0, y: 0 }, heading: Heading.Right, step: 0, climber: false, floater: false, nuked: false, fuse: 0 }
+    drops[1] = Droplet { action: Action.Walk { x: 3000, y: 0 }, heading: Heading.Right, step: 0, climber: false, floater: false, nuked: false, fuse: 0 }
+    drops[2] = Droplet { action: Action.Walk { x: 6000, y: 0 }, heading: Heading.Right, step: 0, climber: false, floater: false, nuked: false, fuse: 0 }
+    let aq = EMPTY_SOUND_QUEUE
+    for _ in 0..PRESS_RESET_TICK {
+        aq.advance(1.0 / 60.0)
+        step_traps(mut traps, 3, mut drops, mut aq)
+    }
+    assert queue_has(aq, SoundId.TrapPins)
+    assert queue_has(aq, SoundId.TrapBurner)
+    assert queue_has(aq, SoundId.TrapPressSlam)
+    assert queue_count(aq, SoundId.TrapPressLift) == 3
+    assert queue_has(aq, SoundId.Splat)
+}
+
+test "scene audio handles console clicks, mute suppression, cabinet, and win chime" {
+    provide { std.sys.Host } {
+        let model = std.sys.Fs.read("../web/models/droplet.glb")?
+        let layout = std.sys.Fs.read("../web/models/cabinet-layout.json")?
+        let s = Scene {
+            game: Game {
+                rig: Rig.read(model)?
+                terrain: make_flat_plaster(10)
+                audio: EMPTY_SOUND_QUEUE
+                droplets: [NOBODY; 100]
+                traps: [NO_TRAP_STATE; 8]
+                trap_count: 0, level: 0, tick: 0, spawn_x: 0, spawn_y: 0, exit_x: 0, exit_y: 0
+                total_to_spawn: 0, save_target: 0, spawned: 0, saved: 0, lost: 0
+                spawn_timer: 0, release_rate: 50, min_rate: 50, time_remaining: 0
+                skills: [0u32; 8], spawning: false, nuked: false, outcome: Outcome.Playing
+            }
+            audio: EMPTY_SOUND_QUEUE
+            crumbs: CrumbSystem { items: [EMPTY_CRUMB; 180], count: 0, rng: 1 }
+            camera: CameraState {
+                cabinet_active: false, transition: 0.0, shadow_mode: 0
+                hero_pan_x: 0.0, hero_pan_x_target: 0.0, hero_zoom: 1.0, hero_zoom_target: 1.0
+                hero_yaw: 0.0, hero_yaw_target: 0.0, hero_pitch: 0.0, hero_pitch_target: 0.0
+                cab_pan_x: 0.0, cab_pan_x_target: 0.0, cab_pan_y: 0.0, cab_pan_y_target: 0.0
+                cab_zoom: 1.0, cab_zoom_target: 1.0, cab_yaw: 0.0, cab_yaw_target: 0.0
+                cab_pitch: 0.0, cab_pitch_target: 0.0, focused_bay: 0
+                hero_lamp_view: IDENTITY_MAT4, cabinet_lamp_view: IDENTITY_MAT4
+            }
+            cabinet: CabinetState {
+                loaded: false, drawers: [EMPTY_DRAWER; 120], bays: [EMPTY_BAY; 4], row_centers_y: [0.0f32; 10]
+                vial_off: ZERO, bulb_off: ZERO, label_rect: [0.0f32; 4]
+                front_z: 0.0, wall_z: 0.0, floor_y: 0.0, slide_dist: 2.0, half_w: 1.0, half_h: 1.0
+                ladder_rest_x: 0.0, ladder_min_x: -10.0, ladder_max_x: 10.0
+                active_drawer: 1, hovered_drawer: 0, open_drawer: 0, has_hover_x: false, hover_world_x: 0.0
+                ladder_x: 0.0, ladder_target_x: 0.0, ladder_vel: 0.0, sconce_power: 0.0
+                slides: [0.0f32; 120], glows: [0.0f32; 120], completed: [0.0f32; 120]
+                drawer_light_count: 0, drawer_light_pos: [0.0f32; 12], drawer_light_col: [0.0f32; 12]
+                body_dirty: false, glass_dirty: false, bulb_dirty: false, plaster_dirty: false, vials_dirty: false, progress_dirty: false, initialized: false
+            }
+            console: ConsoleState {
+                selected: 0, min_rate: 0, rate: 0, last_min_rate: 0, last_rate: 0
+                paused: false, nuked: false, nuke_armed: 0.0, spend_pulse: 0.0
+                fast_forward: false, restart_pulse: 0.0, muted: false
+                knob_down_angle: 0.0, knob_down_target: 0.0, knob_up_angle: 0.0, knob_up_target: 0.0
+                rate_down_dbl: 0.0, rate_up_dbl: 0.0
+                presses: [0.0f32; 6], lifts: [0.0f32; 8], skill_counts: [0u32; 8]
+                slot_bulb_x: [0.0f32; 8], slot_bulb_strength: [0.0f32; 8]
+                slot_light_pos: ZERO, slot_light_col: ZERO
+                readout_out: EMPTY_READOUT, readout_in: EMPTY_READOUT, readout_time: EMPTY_READOUT
+                last_outcome: Outcome.Playing, level_end_timer: 0.0, initialized: false
+            }
+            loupe: LoupeState {
+                pos_x: 0.0, pos_y: 0.0, target_x: 0.0, target_y: 0.0, mount_y: 0.0
+                locked: false, has_play_hover: false, play_hover_x: 0.0, play_hover_y: 0.0
+                lens_target: 0.0, initialized: false
+            }
+            node_t: [ZERO; 64], node_r: [NO_TURN; 64], node_s: [vec3(1.0, 1.0, 1.0); 64]
+            node_min: [ZERO; 64], node_max: [ZERO; 64], node_reg: [0u8; 64]
+            node_model: [IDENTITY_MAT4; 64], node_hidden: [0u8; 64]
+            burner_emissive: [0.0f32; 4], last_press_dy: [0.0f32; 3], traps_layout_dirty: false
+            camera_out: CameraOutput { view_proj: IDENTITY_MAT4, lamp_view: IDENTITY_MAT4, position: ZERO, forward: ZERO, cabinet_focus: 0.0 }
+            unspent: 0.0, aspect: 1.77, dirty: false, dynamic_shadow_needed: false, terrain_sync_needed: false, terrain_reset_needed: false
+            last_spawn_x: 0.0, last_spawn_y: 0.0, last_exit_x: 0.0, last_exit_y: 0.0, last_vial_fill: 0.0, last_hide_drop: 0
+            move_left: false, move_right: false, move_up: false, move_down: false
+            rate_hold_dir: 0, rate_hold_timer: 0.0, dragging: false, drag_moved: false, drag_orbit: false
+            drag_start_x: 0.0, drag_start_y: 0.0, drag_x: 0.0, drag_y: 0.0, frame_count: 0
+        }
+        s.init(model, layout, 0, false, 60)?
+        assert s.audio.count == 0
+
+        s.key_event(KEY_RATE_UP, true)
+        s.key_event(KEY_RATE_UP, false)
+        assert queue_has(s.audio, SoundId.ConsoleKnob)
+        assert !s.console.muted
+
+        s.audio.clear()
+        s.key_event(KEY_MUTE, true)
+        assert s.console.muted
+        assert s.audio.count == 0
+
+        s.key_event(KEY_PAUSE, true)
+        assert s.audio.count == 0
+        s.key_event(KEY_MUTE, true)
+        assert !s.console.muted
+        assert queue_has(s.audio, SoundId.ConsoleButton)
+
+        s.audio.clear()
+        s.key_event(KEY_NUKE, true)
+        assert queue_has(s.audio, SoundId.NukeArm)
+        s.audio.advance(0.1)
+        s.key_event(KEY_NUKE, true)
+        assert queue_has(s.audio, SoundId.NukeFire)
+
+        s.audio.clear()
+        s.key_event(KEY_CABINET, true)
+        assert queue_has(s.audio, SoundId.CabinetView)
+    }
+}

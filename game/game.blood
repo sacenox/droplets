@@ -27,6 +27,7 @@ pub fn Outcome.to_u32(o: Outcome) -> u32 {
 pub struct Game {
     pub rig: Rig
     pub terrain: Terrain
+    pub audio: SoundQueue
     pub droplets: [Droplet; 100]
     pub traps: [TrapState; 8]
     pub trap_count: u32
@@ -60,6 +61,7 @@ pub fn Game.reset(mut game: Game, level: u32) {
     let spec = level_spec(level)
     game.level = spec.id
     game.terrain.init(spec.id)
+    game.audio.init()
     for i in 0..MOST_DROPLETS { game.droplets[i] = NOBODY }
     for i in 0..MAX_TRAPS { game.traps[i] = NO_TRAP_STATE }
     game.trap_count = spec.trap_count
@@ -239,19 +241,24 @@ pub fn Game.assign_skill(mut game: Game, slot: u32, wx: f32, wy: f32) -> u32 {
     let best = find_pick_target(game, slot, wx, wy, true)
     if best < 0 { return 0 }
     let idx = best.to_u64()
+    let c = game.droplets[idx].center_milli()
+    let assign_pitch = 0.94 + slot.to_f32() * 0.015
     if slot == 1 {
         game.droplets[idx].climber = true
         game.skills[skill_idx] -= 1
+        game.audio.push_world(SoundId.SkillAssign, c[0], assign_pitch, 0.85)
         return 1
     }
     if slot == 2 {
         game.droplets[idx].floater = true
         game.skills[skill_idx] -= 1
+        game.audio.push_world(SoundId.SkillAssign, c[0], assign_pitch, 0.85)
         return 1
     }
     if slot == 3 {
         game.droplets[idx].fuse = BOMB_COUNTDOWN_STEPS
         game.skills[skill_idx] -= 1
+        game.audio.push_world(SoundId.SkillAssign, c[0], assign_pitch, 0.85)
         return 1
     }
     if droplet_work_xy(game.droplets[idx].action) is .Some(pos) {
@@ -261,29 +268,34 @@ pub fn Game.assign_skill(mut game: Game, slot: u32, wx: f32, wy: f32) -> u32 {
         if slot == 4 {
             game.droplets[idx].action = Action.Block { x, y }
             game.skills[skill_idx] -= 1
+            game.audio.push_world(SoundId.BlockHarden, x, 1.0, 0.90)
             return 1
         }
         if slot == 5 {
             game.droplets[idx].action = Action.Build { x, y, laid: 0 }
             game.skills[skill_idx] -= 1
+            game.audio.push_world(SoundId.SkillAssign, x, assign_pitch, 0.85)
             return 1
         }
         if slot == 6 {
             game.droplets[idx].action = Action.Bash { x, y }
             game.droplets[idx].step = BASH_START_STEP
             game.skills[skill_idx] -= 1
+            game.audio.push_world(SoundId.SkillAssign, x, assign_pitch, 0.85)
             return 1
         }
         if slot == 7 {
             game.droplets[idx].action = Action.Mine { x, y }
             game.droplets[idx].step = MINE_START_STEP
             game.skills[skill_idx] -= 1
+            game.audio.push_world(SoundId.SkillAssign, x, assign_pitch, 0.85)
             return 1
         }
         if slot == 8 {
             game.droplets[idx].action = Action.Dig { x, y }
             game.droplets[idx].step = DIG_CARVE_STEP_A - 1
             game.skills[skill_idx] -= 1
+            game.audio.push_world(SoundId.SkillAssign, x, assign_pitch, 0.85)
             return 1
         }
     }
@@ -453,6 +465,7 @@ pub fn Game.advance(mut game: Game) -> u32 {
     }
     game.tick += 1
     game.terrain.tick = game.tick
+    game.audio.advance(1.0 / 60.0)
     if game.time_remaining > 0 {
         game.time_remaining -= 1
     }
@@ -530,7 +543,7 @@ pub fn Game.advance(mut game: Game) -> u32 {
                 }
             }
         }
-        let outcome = game.droplets[i].step_terrain(mut game.terrain)
+        let outcome = game.droplets[i].step_terrain(mut game.terrain, mut game.audio)
         if outcome == StepOutcome.Saved {
             game.saved += 1
         } else if outcome == StepOutcome.Lost {
@@ -559,7 +572,7 @@ pub fn Game.advance(mut game: Game) -> u32 {
             _ => {}
         }
     }
-    step_traps(mut game.traps, game.trap_count, mut game.droplets)
+    step_traps(mut game.traps, game.trap_count, mut game.droplets, mut game.audio)
     for i in 0..MOST_DROPLETS {
         if !game.droplets[i].is_active() { continue }
         match game.droplets[i].action {

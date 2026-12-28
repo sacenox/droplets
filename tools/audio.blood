@@ -1,0 +1,545 @@
+namespace tools
+
+pub const SFX_COUNT: u64 = 30
+
+pub struct SfxSpec {
+    pub name: str
+    pub stereo: bool
+}
+
+pub fn sfx_catalog() -> Vec<SfxSpec> {
+    let out: Vec<SfxSpec> = []
+    out.push(SfxSpec { name: "drip_spawn", stereo: false })
+    out.push(SfxSpec { name: "drop_land", stereo: false })
+    out.push(SfxSpec { name: "splat", stereo: false })
+    out.push(SfxSpec { name: "exit_vial", stereo: false })
+    out.push(SfxSpec { name: "float_open", stereo: false })
+    out.push(SfxSpec { name: "climb_grip", stereo: false })
+    out.push(SfxSpec { name: "skill_assign", stereo: false })
+    out.push(SfxSpec { name: "dig_carve", stereo: false })
+    out.push(SfxSpec { name: "bash_carve", stereo: false })
+    out.push(SfxSpec { name: "mine_carve", stereo: false })
+    out.push(SfxSpec { name: "steel_clink", stereo: false })
+    out.push(SfxSpec { name: "brick_lay", stereo: false })
+    out.push(SfxSpec { name: "brick_warn", stereo: false })
+    out.push(SfxSpec { name: "block_harden", stereo: false })
+    out.push(SfxSpec { name: "bomb_tick", stereo: false })
+    out.push(SfxSpec { name: "bomb_swell", stereo: false })
+    out.push(SfxSpec { name: "bomb_burst", stereo: false })
+    out.push(SfxSpec { name: "trap_pins", stereo: false })
+    out.push(SfxSpec { name: "trap_burner", stereo: false })
+    out.push(SfxSpec { name: "trap_press_slam", stereo: false })
+    out.push(SfxSpec { name: "trap_press_lift", stereo: false })
+    out.push(SfxSpec { name: "console_ampoule", stereo: false })
+    out.push(SfxSpec { name: "console_knob", stereo: false })
+    out.push(SfxSpec { name: "console_button", stereo: false })
+    out.push(SfxSpec { name: "nuke_arm", stereo: false })
+    out.push(SfxSpec { name: "nuke_fire", stereo: false })
+    out.push(SfxSpec { name: "drawer_slide", stereo: false })
+    out.push(SfxSpec { name: "cabinet_view", stereo: true })
+    out.push(SfxSpec { name: "level_win", stereo: true })
+    out.push(SfxSpec { name: "level_lose", stereo: true })
+    out
+}
+
+priv fn mix_sample(mut tr: audio.sfx.Track, fi: u64, l: f64, r: f64) {
+    let total = tr.frames()
+    if fi >= total { return }
+    let idx = fi * 2
+    tr.samples[idx] = (tr.samples[idx].to_f64() + l).to_f32()
+    tr.samples[idx + 1] = (tr.samples[idx + 1].to_f64() + r).to_f32()
+}
+
+priv fn pan_gains(pan: f32) -> (f64, f64) {
+    let p = std.num.clamp(pan.to_f64(), -1.0, 1.0)
+    let a = (p + 1.0) * 0.25 * std.f64.PI
+    (std.f64.cos(a), std.f64.sin(a))
+}
+
+priv fn add_liquid_bloop(
+    mut tr: audio.sfx.Track,
+    at_ms: f64,
+    f0: f64,
+    f1: f64,
+    dur_ms: f64,
+    harm2: f64,
+    pan: f32,
+    gain: f64,
+) {
+    let sr = tr.sample_rate.to_f64()
+    let start = audio.ns_to_frame(audio.ms_to_ns(at_ms), tr.sample_rate)
+    let want = (dur_ms * 0.001 * sr + 0.5).to_u64()
+    if want == 0 || start >= tr.frames() { return }
+    let len = std.num.min(want, tr.frames() - start)
+    let (gl, gr) = pan_gains(pan)
+    let phase: f64 = 0.0
+    let inv_w = 1.0 / want.to_f64()
+    let ratio = f1 / f0
+    for i in 0u64..len {
+        let u = i.to_f64() * inv_w
+        let curve = 1.0 - std.f64.exp(-u * 4.8)
+        let f = f0 * std.f64.pow(ratio, curve)
+        phase += std.f64.TAU * f / sr
+        let att = if u < 0.07 { 0.5 - 0.5 * std.f64.cos(std.f64.PI * (u / 0.07)) } else { 1.0 }
+        let dec = std.f64.exp(-u * 4.6) * (1.0 - u)
+        let env = att * dec * gain
+        let sig = (std.f64.sin(phase) + harm2 * std.f64.sin(phase * 2.02)) * env
+        mix_sample(mut tr, start + i, sig * gl, sig * gr)
+    }
+}
+
+priv fn add_wet_spatter(
+    mut tr: audio.sfx.Track,
+    at_ms: f64,
+    count: u64,
+    span_ms: f64,
+    base_hz: f64,
+    gain: f64,
+) {
+    for k in 0u64..count {
+        let u = if count <= 1 { 0.0 } else { k.to_f64() / (count - 1).to_f64() }
+        let jitter = tr.white_noise()
+        let t_ms = at_ms + span_ms * (u * u * 0.85 + 0.15 * u) + std.f64.abs(jitter) * 5.0
+        let f0 = base_hz * (0.75 + 0.55 * std.f64.abs(tr.white_noise()))
+        let f1 = f0 * (1.65 + 0.45 * std.f64.abs(tr.white_noise()))
+        let dur = 18.0 + 24.0 * (1.0 - u * 0.5)
+        let g = gain * (0.85 - 0.45 * u)
+        add_liquid_bloop(mut tr, t_ms, f0, f1, dur, 0.12, 0.0, g)
+    }
+}
+
+priv fn add_plaster_grains(
+    mut tr: audio.sfx.Track,
+    at_ms: f64,
+    count: u64,
+    span_ms: f64,
+    gain: f64,
+) {
+    for k in 0u64..count {
+        let u = if count <= 1 { 0.0 } else { k.to_f64() / (count - 1).to_f64() }
+        let off = at_ms + span_ms * u + std.f64.abs(tr.white_noise()) * 8.0
+        let hz = 420.0 + 780.0 * std.f64.abs(tr.white_noise())
+        let dur = 12.0 + 18.0 * std.f64.abs(tr.white_noise())
+        let mat = if (k & 1u64) == 0u64 { audio.sfx.ModalMaterial.Wood } else { audio.sfx.ModalMaterial.Felt }
+        tr.strike(audio.ms_to_ns(off), mat, hz, dur, 0.55, 0.0, gain * (0.9 - 0.4 * u))
+    }
+}
+
+priv fn add_plaster_crunch(
+    mut tr: audio.sfx.Track,
+    at_ms: f64,
+    dur_ms: f64,
+    body_hz: f64,
+    gain: f64,
+) {
+    let sr = tr.sample_rate.to_f64()
+    let start = audio.ns_to_frame(audio.ms_to_ns(at_ms), tr.sample_rate)
+    let want = (dur_ms * 0.001 * sr + 0.5).to_u64()
+    if want == 0 || start >= tr.frames() { return }
+    let len = std.num.min(want, tr.frames() - start)
+    let inv_w = 1.0 / want.to_f64()
+    let body = audio.CytomicSvf.new(body_hz.to_f32(), 1.1)
+    let grit = audio.CytomicSvf.new((body_hz * 2.7).to_f32(), 1.6)
+    let grain_decay = std.f64.exp(-1.0 / (0.0022 * sr))
+    let grain: f64 = 0.0
+    for i in 0u64..len {
+        let u = i.to_f64() * inv_w
+        let grains_per_second = 760.0 - 560.0 * u
+        if std.f64.abs(tr.white_noise()) < grains_per_second / sr {
+            grain = 0.35 + 0.65 * std.f64.abs(tr.white_noise())
+        }
+        grain *= grain_decay
+        let raw = (tr.white_noise() * (grain + 0.06)).to_f32()
+        let crumble = body.step(audio.SvfMode.BandPass, raw) + grit.step(audio.SvfMode.BandPass, raw) * 0.38
+        let att = if u < 0.05 { u / 0.05 } else { 1.0 }
+        let val = crumble.to_f64() * att * std.f64.exp(-u * 2.6) * (1.0 - u) * gain
+        mix_sample(mut tr, start + i, val, val)
+    }
+}
+
+priv fn add_sizzle_burst(mut tr: audio.sfx.Track, at_ms: f64, dur_ms: f64, gain: f64) {
+    let sr = tr.sample_rate.to_f64()
+    let start = audio.ns_to_frame(audio.ms_to_ns(at_ms), tr.sample_rate)
+    let want = (dur_ms * 0.001 * sr + 0.5).to_u64()
+    if want == 0 || start >= tr.frames() { return }
+    let len = std.num.min(want, tr.frames() - start)
+    let inv_w = 1.0 / want.to_f64()
+    let bp1 = audio.CytomicSvf.new(5400.0, 1.4)
+    let bp2 = audio.CytomicSvf.new(8600.0, 2.2)
+    let hp = audio.CytomicSvf.new(2600.0, 0.8)
+    for i in 0u64..len {
+        let u = i.to_f64() * inv_w
+        let n = tr.white_noise().to_f32()
+        let spark_r = tr.white_noise()
+        let pop: f32 = if spark_r > 0.986 { 2.8 } else if spark_r < -0.986 { -2.8 } else { 0.0 }
+        let raw = n * 0.65 + pop * (1.0 - u.to_f32()) * 0.6
+        let s1 = bp1.step(audio.SvfMode.BandPass, raw)
+        let s2 = bp2.step(audio.SvfMode.BandPass, raw) * 0.55
+        let sh = hp.step(audio.SvfMode.HighPass, s1 + s2)
+        let att = if u < 0.03 { u / 0.03 } else { 1.0 }
+        let dec = std.f64.exp(-u * 3.1) * (1.0 - u)
+        let val = sh.to_f64() * att * dec * gain
+        mix_sample(mut tr, start + i, val, val)
+    }
+}
+
+priv fn finalize_oneshot(move tr: audio.sfx.Track, target_peak_db: f32) -> audio.Buffer {
+    let buf = audio.sfx.Track.to_buffer(move tr)
+    let frames = buf.frames()
+    if frames == 0 { return buf }
+    let sr = buf.sample_rate.to_f64()
+    let fade_in = std.num.min(frames / 8, (0.0012 * sr).to_u64())
+    let fade_out = std.num.min(frames / 4, (0.006 * sr).to_u64())
+    let mean_l: f64 = 0.0
+    let mean_r: f64 = 0.0
+    for fi in 0u64..frames {
+        mean_l += buf.samples[fi * 2].to_f64()
+        mean_r += buf.samples[fi * 2 + 1].to_f64()
+    }
+    mean_l /= frames.to_f64()
+    mean_r /= frames.to_f64()
+    let peak: f64 = 0.0
+    for fi in 0u64..frames {
+        let env_in = if fade_in > 0 && fi < fade_in {
+            0.5 - 0.5 * std.f64.cos(std.f64.PI * fi.to_f64() / fade_in.to_f64())
+        } else {
+            1.0
+        }
+        let rem = frames - 1 - fi
+        let env_out = if fade_out > 0 && rem < fade_out {
+            0.5 - 0.5 * std.f64.cos(std.f64.PI * rem.to_f64() / fade_out.to_f64())
+        } else {
+            1.0
+        }
+        let env = env_in * env_out
+        let l = (buf.samples[fi * 2].to_f64() - mean_l) * env
+        let r = (buf.samples[fi * 2 + 1].to_f64() - mean_r) * env
+        buf.samples[fi * 2] = l.to_f32()
+        buf.samples[fi * 2 + 1] = r.to_f32()
+        if std.f64.abs(l) > peak { peak = std.f64.abs(l) }
+        if std.f64.abs(r) > peak { peak = std.f64.abs(r) }
+    }
+    if peak > 1.0e-6 {
+        let target = audio.db_to_lin(target_peak_db).to_f64()
+        let scale = target / peak
+        let peak_after: f64 = 0.0
+        for i in 0u64..(frames * 2) {
+            let x = std.f64.tanh(buf.samples[i].to_f64() * scale * 1.15)
+            buf.samples[i] = x.to_f32()
+            if std.f64.abs(x) > peak_after { peak_after = std.f64.abs(x) }
+        }
+        if peak_after > 1.0e-6 {
+            let norm = target / peak_after
+            for i in 0u64..(frames * 2) {
+                buf.samples[i] = to_f32_clamped(buf.samples[i].to_f64() * norm)
+            }
+        }
+    }
+    buf
+}
+
+priv fn to_f32_clamped(x: f64) -> f32 {
+    std.num.clamp(x, -0.96, 0.96).to_f32()
+}
+
+pub fn synth_cue(name: str) -> audio.Buffer fails { ToolError } {
+    if name == "drip_spawn" {
+        let tr = audio.sfx.Track.new(audio.ms_to_ns(135.0), audio.SR)
+        tr.rng = 0x101u64
+        tr.strike(0u64, audio.sfx.ModalMaterial.Glass, 1860.0, 32.0, 0.42, 0.0, 0.16)
+        add_liquid_bloop(mut tr, 4.0, 330.0, 790.0, 82.0, 0.14, 0.0, 0.65)
+        add_liquid_bloop(mut tr, 28.0, 620.0, 1080.0, 42.0, 0.08, 0.0, 0.24)
+        return finalize_oneshot(move tr, -5.5)
+    }
+    if name == "drop_land" {
+        let tr = audio.sfx.Track.new(audio.ms_to_ns(95.0), audio.SR)
+        tr.rng = 0x102u64
+        tr.tap(0u64, 215.0, 0.56, 52.0, 0.12, 0.0, 0.55)
+        tr.strike(0u64, audio.sfx.ModalMaterial.Felt, 160.0, 38.0, 0.30, 0.0, 0.35)
+        add_liquid_bloop(mut tr, 8.0, 240.0, 410.0, 38.0, 0.10, 0.0, 0.28)
+        return finalize_oneshot(move tr, -7.0)
+    }
+    if name == "splat" {
+        let tr = audio.sfx.Track.new(audio.ms_to_ns(240.0), audio.SR)
+        tr.rng = 0x103u64
+        tr.sub_lock(0u64, 165.0, 62.0, 76.0, 0.48)
+        tr.strike(0u64, audio.sfx.ModalMaterial.Felt, 185.0, 56.0, 0.52, 0.0, 0.65)
+        tr.brush(audio.ms_to_ns(2.0), 68.0, 1650.0, 0.0, 0.55)
+        add_wet_spatter(mut tr, 10.0, 6u64, 120.0, 520.0, 0.38)
+        return finalize_oneshot(move tr, -2.8)
+    }
+    if name == "exit_vial" {
+        let tr = audio.sfx.Track.new(audio.ms_to_ns(380.0), audio.SR)
+        tr.rng = 0x104u64
+        add_liquid_bloop(mut tr, 0.0, 410.0, 960.0, 96.0, 0.16, 0.0, 0.55)
+        tr.strike(audio.ms_to_ns(12.0), audio.sfx.ModalMaterial.Glass, 1318.51, 210.0, 0.72, 0.0, 0.42)
+        tr.chime(audio.ms_to_ns(36.0), 1975.53, 290.0, 0.10, 0.0, 0.34)
+        return finalize_oneshot(move tr, -6.5)
+    }
+    if name == "float_open" {
+        let tr = audio.sfx.Track.new(audio.ms_to_ns(210.0), audio.SR)
+        tr.rng = 0x105u64
+        tr.sweep(0u64, 95.0, 480.0, 2400.0, 2.0, 0.0, 0.0, 0.28)
+        add_liquid_bloop(mut tr, 12.0, 310.0, 1040.0, 118.0, 0.22, 0.0, 0.60)
+        tr.chime(audio.ms_to_ns(44.0), 1760.0, 140.0, 0.08, 0.0, 0.18)
+        return finalize_oneshot(move tr, -5.2)
+    }
+    if name == "climb_grip" {
+        let tr = audio.sfx.Track.new(audio.ms_to_ns(72.0), audio.SR)
+        tr.rng = 0x106u64
+        tr.tap(0u64, 340.0, 0.68, 28.0, 0.22, 0.0, 0.38)
+        add_liquid_bloop(mut tr, 6.0, 420.0, 640.0, 32.0, 0.06, 0.0, 0.28)
+        return finalize_oneshot(move tr, -10.5)
+    }
+    if name == "skill_assign" {
+        let tr = audio.sfx.Track.new(audio.ms_to_ns(150.0), audio.SR)
+        tr.rng = 0x107u64
+        tr.strike(0u64, audio.sfx.ModalMaterial.Glass, 1480.0, 74.0, 0.68, 0.0, 0.44)
+        add_liquid_bloop(mut tr, 4.0, 520.0, 920.0, 64.0, 0.10, 0.0, 0.46)
+        tr.strike(audio.ms_to_ns(2.0), audio.sfx.ModalMaterial.Metal, 2360.0, 26.0, 0.78, 0.0, 0.22)
+        return finalize_oneshot(move tr, -4.5)
+    }
+    if name == "dig_carve" {
+        let tr = audio.sfx.Track.new(audio.ms_to_ns(165.0), audio.SR)
+        tr.rng = 0x108u64
+        tr.strike(0u64, audio.sfx.ModalMaterial.Felt, 220.0, 48.0, 0.45, 0.0, 0.48)
+        add_plaster_crunch(mut tr, 4.0, 150.0, 980.0, 1.5)
+        add_plaster_grains(mut tr, 18.0, 5u64, 88.0, 0.26)
+        return finalize_oneshot(move tr, -5.0)
+    }
+    if name == "bash_carve" {
+        let tr = audio.sfx.Track.new(audio.ms_to_ns(175.0), audio.SR)
+        tr.rng = 0x109u64
+        tr.tap(0u64, 195.0, 0.52, 46.0, 0.34, 0.0, 0.58)
+        tr.strike(audio.ms_to_ns(2.0), audio.sfx.ModalMaterial.Wood, 340.0, 44.0, 0.60, 0.0, 0.42)
+        add_plaster_crunch(mut tr, 8.0, 160.0, 1240.0, 1.4)
+        add_plaster_grains(mut tr, 22.0, 4u64, 92.0, 0.24)
+        return finalize_oneshot(move tr, -4.5)
+    }
+    if name == "mine_carve" {
+        let tr = audio.sfx.Track.new(audio.ms_to_ns(155.0), audio.SR)
+        tr.rng = 0x10Au64
+        tr.strike(0u64, audio.sfx.ModalMaterial.Wood, 640.0, 32.0, 0.85, 0.0, 0.56)
+        tr.strike(audio.ms_to_ns(3.0), audio.sfx.ModalMaterial.Metal, 1540.0, 24.0, 0.64, 0.0, 0.22)
+        add_plaster_crunch(mut tr, 10.0, 140.0, 1480.0, 1.3)
+        add_plaster_grains(mut tr, 18.0, 4u64, 78.0, 0.28)
+        return finalize_oneshot(move tr, -4.5)
+    }
+    if name == "steel_clink" {
+        let tr = audio.sfx.Track.new(audio.ms_to_ns(260.0), audio.SR)
+        tr.rng = 0x10Bu64
+        tr.strike(0u64, audio.sfx.ModalMaterial.Metal, 2140.0, 175.0, 1.05, 0.0, 0.68)
+        tr.strike(audio.ms_to_ns(2.0), audio.sfx.ModalMaterial.Bell, 3380.0, 145.0, 0.92, 0.0, 0.36)
+        return finalize_oneshot(move tr, -2.5)
+    }
+    if name == "brick_lay" {
+        let tr = audio.sfx.Track.new(audio.ms_to_ns(110.0), audio.SR)
+        tr.rng = 0x10Cu64
+        tr.strike(0u64, audio.sfx.ModalMaterial.Wood, 560.0, 38.0, 0.78, 0.0, 0.62)
+        tr.strike(audio.ms_to_ns(3.0), audio.sfx.ModalMaterial.Glass, 1380.0, 28.0, 0.52, 0.0, 0.24)
+        tr.brush(audio.ms_to_ns(5.0), 32.0, 1800.0, 0.0, 0.16)
+        return finalize_oneshot(move tr, -5.0)
+    }
+    if name == "brick_warn" {
+        let tr = audio.sfx.Track.new(audio.ms_to_ns(195.0), audio.SR)
+        tr.rng = 0x10Du64
+        tr.strike(0u64, audio.sfx.ModalMaterial.Glass, 1318.51, 135.0, 0.92, 0.0, 0.60)
+        tr.strike(audio.ms_to_ns(14.0), audio.sfx.ModalMaterial.Metal, 2637.02, 110.0, 0.85, 0.0, 0.34)
+        return finalize_oneshot(move tr, -3.5)
+    }
+    if name == "block_harden" {
+        let tr = audio.sfx.Track.new(audio.ms_to_ns(215.0), audio.SR)
+        tr.rng = 0x10Eu64
+        tr.sub_lock(0u64, 150.0, 68.0, 95.0, 0.42)
+        tr.strike(0u64, audio.sfx.ModalMaterial.Wood, 310.0, 74.0, 0.64, 0.0, 0.54)
+        tr.strike(audio.ms_to_ns(18.0), audio.sfx.ModalMaterial.Glass, 1680.0, 44.0, 0.88, 0.0, 0.32)
+        tr.strike(audio.ms_to_ns(44.0), audio.sfx.ModalMaterial.Glass, 2240.0, 36.0, 0.82, 0.0, 0.24)
+        return finalize_oneshot(move tr, -4.0)
+    }
+    if name == "bomb_tick" {
+        let tr = audio.sfx.Track.new(audio.ms_to_ns(95.0), audio.SR)
+        tr.rng = 0x10Fu64
+        tr.strike(0u64, audio.sfx.ModalMaterial.Metal, 1920.0, 26.0, 0.92, 0.0, 0.56)
+        tr.tap(audio.ms_to_ns(2.0), 420.0, 0.65, 34.0, 0.25, 0.0, 0.36)
+        return finalize_oneshot(move tr, -5.5)
+    }
+    if name == "bomb_swell" {
+        let tr = audio.sfx.Track.new(audio.ms_to_ns(300.0), audio.SR)
+        tr.rng = 0x110u64
+        tr.glide_tone(0u64, 285.0, 190.0, 430.0, 0.0, 0.0, 0.42)
+        add_liquid_bloop(mut tr, 30.0, 260.0, 560.0, 190.0, 0.20, 0.0, 0.30)
+        tr.strike(audio.ms_to_ns(70.0), audio.sfx.ModalMaterial.Glass, 1780.0, 32.0, 0.72, 0.0, 0.16)
+        tr.strike(audio.ms_to_ns(165.0), audio.sfx.ModalMaterial.Glass, 2360.0, 28.0, 0.80, 0.0, 0.20)
+        return finalize_oneshot(move tr, -9.0)
+    }
+    if name == "bomb_burst" {
+        let tr = audio.sfx.Track.new(audio.ms_to_ns(360.0), audio.SR)
+        tr.rng = 0x111u64
+        tr.sub_lock(0u64, 190.0, 44.0, 180.0, 0.88)
+        tr.strike(0u64, audio.sfx.ModalMaterial.Felt, 175.0, 82.0, 0.58, 0.0, 0.64)
+        tr.brush(audio.ms_to_ns(3.0), 115.0, 1450.0, 0.0, 0.56)
+        add_wet_spatter(mut tr, 8.0, 7u64, 155.0, 460.0, 0.36)
+        add_plaster_grains(mut tr, 20.0, 7u64, 175.0, 0.30)
+        return finalize_oneshot(move tr, -1.8)
+    }
+    if name == "trap_pins" {
+        let tr = audio.sfx.Track.new(audio.ms_to_ns(210.0), audio.SR)
+        tr.rng = 0x112u64
+        tr.strike(0u64, audio.sfx.ModalMaterial.Metal, 3480.0, 62.0, 1.10, 0.0, 0.58)
+        tr.strike(audio.ms_to_ns(8.0), audio.sfx.ModalMaterial.Metal, 4120.0, 46.0, 1.00, 0.0, 0.34)
+        add_wet_spatter(mut tr, 10.0, 5u64, 105.0, 580.0, 0.40)
+        return finalize_oneshot(move tr, -3.0)
+    }
+    if name == "trap_burner" {
+        let tr = audio.sfx.Track.new(audio.ms_to_ns(340.0), audio.SR)
+        tr.rng = 0x113u64
+        add_sizzle_burst(mut tr, 0.0, 310.0, 0.82)
+        add_liquid_bloop(mut tr, 8.0, 680.0, 1420.0, 48.0, 0.12, 0.0, 0.24)
+        add_liquid_bloop(mut tr, 54.0, 820.0, 1680.0, 36.0, 0.10, 0.0, 0.18)
+        return finalize_oneshot(move tr, -3.2)
+    }
+    if name == "trap_press_slam" {
+        let tr = audio.sfx.Track.new(audio.ms_to_ns(310.0), audio.SR)
+        tr.rng = 0x114u64
+        tr.sub_lock(0u64, 140.0, 46.0, 165.0, 0.82)
+        tr.strike(0u64, audio.sfx.ModalMaterial.Metal, 480.0, 125.0, 0.88, 0.0, 0.72)
+        tr.strike(audio.ms_to_ns(3.0), audio.sfx.ModalMaterial.Bell, 1180.0, 140.0, 0.78, 0.0, 0.38)
+        tr.strike(audio.ms_to_ns(16.0), audio.sfx.ModalMaterial.Wood, 280.0, 55.0, 0.50, 0.0, 0.42)
+        return finalize_oneshot(move tr, -2.0)
+    }
+    if name == "trap_press_lift" {
+        let tr = audio.sfx.Track.new(audio.ms_to_ns(240.0), audio.SR)
+        tr.rng = 0x115u64
+        tr.clack(0u64, 5u32, 130.0, 0.0, 0.34)
+        tr.friction(audio.ms_to_ns(10.0), 185.0, 620.0, 1480.0, 0.0, 0.0, 0.24)
+        return finalize_oneshot(move tr, -8.5)
+    }
+    if name == "console_ampoule" {
+        let tr = audio.sfx.Track.new(audio.ms_to_ns(145.0), audio.SR)
+        tr.rng = 0x116u64
+        tr.strike(0u64, audio.sfx.ModalMaterial.Glass, 1640.0, 92.0, 0.84, 0.0, 0.56)
+        tr.strike(audio.ms_to_ns(5.0), audio.sfx.ModalMaterial.Metal, 820.0, 42.0, 0.62, 0.0, 0.36)
+        tr.friction(0u64, 48.0, 1400.0, 2600.0, 0.0, 0.0, 0.06)
+        return finalize_oneshot(move tr, -4.8)
+    }
+    if name == "console_knob" {
+        let tr = audio.sfx.Track.new(audio.ms_to_ns(62.0), audio.SR)
+        tr.rng = 0x117u64
+        tr.strike(0u64, audio.sfx.ModalMaterial.Metal, 1860.0, 18.0, 0.94, 0.0, 0.58)
+        tr.strike(0u64, audio.sfx.ModalMaterial.Wood, 540.0, 16.0, 0.72, 0.0, 0.46)
+        return finalize_oneshot(move tr, -6.5)
+    }
+    if name == "console_button" {
+        let tr = audio.sfx.Track.new(audio.ms_to_ns(115.0), audio.SR)
+        tr.rng = 0x118u64
+        tr.strike(0u64, audio.sfx.ModalMaterial.Metal, 1080.0, 28.0, 0.74, 0.0, 0.56)
+        tr.strike(0u64, audio.sfx.ModalMaterial.Wood, 410.0, 32.0, 0.58, 0.0, 0.52)
+        tr.strike(audio.ms_to_ns(46.0), audio.sfx.ModalMaterial.Metal, 1460.0, 22.0, 0.70, 0.0, 0.34)
+        return finalize_oneshot(move tr, -5.2)
+    }
+    if name == "nuke_arm" {
+        let tr = audio.sfx.Track.new(audio.ms_to_ns(190.0), audio.SR)
+        tr.rng = 0x119u64
+        tr.strike(0u64, audio.sfx.ModalMaterial.Metal, 1340.0, 34.0, 0.92, 0.0, 0.54)
+        tr.strike(audio.ms_to_ns(42.0), audio.sfx.ModalMaterial.Bell, 1046.5, 135.0, 0.74, 0.0, 0.48)
+        return finalize_oneshot(move tr, -3.8)
+    }
+    if name == "nuke_fire" {
+        let tr = audio.sfx.Track.new(audio.ms_to_ns(460.0), audio.SR)
+        tr.rng = 0x11Au64
+        tr.sub_lock(0u64, 135.0, 42.0, 260.0, 0.78)
+        tr.strike(0u64, audio.sfx.ModalMaterial.Metal, 920.0, 120.0, 0.92, 0.0, 0.62)
+        tr.strike(audio.ms_to_ns(48.0), audio.sfx.ModalMaterial.Bell, 740.0, 340.0, 0.80, 0.0, 0.52)
+        tr.strike(audio.ms_to_ns(96.0), audio.sfx.ModalMaterial.Bell, 554.37, 320.0, 0.75, 0.0, 0.46)
+        return finalize_oneshot(move tr, -2.2)
+    }
+    if name == "drawer_slide" {
+        let tr = audio.sfx.Track.new(audio.ms_to_ns(260.0), audio.SR)
+        tr.rng = 0x11Bu64
+        tr.strike(0u64, audio.sfx.ModalMaterial.Wood, 285.0, 42.0, 0.54, 0.0, 0.42)
+        tr.friction(audio.ms_to_ns(12.0), 195.0, 380.0, 1180.0, 0.0, 0.0, 0.58)
+        tr.strike(audio.ms_to_ns(185.0), audio.sfx.ModalMaterial.Wood, 240.0, 56.0, 0.58, 0.0, 0.48)
+        tr.strike(audio.ms_to_ns(192.0), audio.sfx.ModalMaterial.Metal, 1420.0, 36.0, 0.64, 0.0, 0.22)
+        return finalize_oneshot(move tr, -5.0)
+    }
+    if name == "cabinet_view" {
+        let tr = audio.sfx.Track.new(audio.ms_to_ns(320.0), audio.SR)
+        tr.rng = 0x11Cu64
+        tr.friction(0u64, 240.0, 320.0, 960.0, -0.35, 0.35, 0.46)
+        tr.strike(audio.ms_to_ns(14.0), audio.sfx.ModalMaterial.Wood, 290.0, 74.0, 0.52, -0.22, 0.44)
+        tr.strike(audio.ms_to_ns(185.0), audio.sfx.ModalMaterial.Metal, 1120.0, 82.0, 0.72, 0.22, 0.34)
+        tr.add_early_reflections(0.18)
+        return finalize_oneshot(move tr, -5.8)
+    }
+    if name == "level_win" {
+        let tr = audio.sfx.Track.new(audio.ms_to_ns(1250.0), audio.SR)
+        tr.rng = 0x11Du64
+        tr.strike(audio.ms_to_ns(0.0), audio.sfx.ModalMaterial.Glass, 523.25, 420.0, 0.68, -0.28, 0.44)
+        tr.chime(audio.ms_to_ns(0.0), 523.25, 480.0, 0.12, -0.28, 0.34)
+        tr.strike(audio.ms_to_ns(95.0), audio.sfx.ModalMaterial.Glass, 659.25, 450.0, 0.72, -0.10, 0.46)
+        tr.chime(audio.ms_to_ns(95.0), 659.25, 520.0, 0.10, -0.10, 0.36)
+        tr.strike(audio.ms_to_ns(195.0), audio.sfx.ModalMaterial.Glass, 783.99, 520.0, 0.76, 0.10, 0.50)
+        tr.chime(audio.ms_to_ns(195.0), 783.99, 620.0, 0.10, 0.10, 0.38)
+        tr.strike(audio.ms_to_ns(310.0), audio.sfx.ModalMaterial.Bell, 1046.50, 780.0, 0.82, 0.28, 0.52)
+        tr.chime(audio.ms_to_ns(310.0), 1046.50, 860.0, 0.08, 0.28, 0.42)
+        tr.add_early_reflections(0.28)
+        return finalize_oneshot(move tr, -8.0)
+    }
+    if name == "level_lose" {
+        let tr = audio.sfx.Track.new(audio.ms_to_ns(920.0), audio.SR)
+        tr.rng = 0x11Eu64
+        tr.strike(audio.ms_to_ns(0.0), audio.sfx.ModalMaterial.Bell, 392.00, 420.0, 0.46, -0.18, 0.48)
+        tr.strike(audio.ms_to_ns(0.0), audio.sfx.ModalMaterial.Felt, 196.00, 180.0, 0.36, -0.18, 0.36)
+        tr.strike(audio.ms_to_ns(240.0), audio.sfx.ModalMaterial.Bell, 293.66, 580.0, 0.38, 0.18, 0.52)
+        tr.sub_lock(audio.ms_to_ns(240.0), 110.0, 58.0, 260.0, 0.42)
+        tr.add_early_reflections(0.24)
+        return finalize_oneshot(move tr, -5.0)
+    }
+    fail ToolError { message: "Unknown sound cue: $name" }
+}
+
+priv fn fold_mono(buf: audio.Buffer) -> Vec<f32> {
+    let frames = buf.frames()
+    let out: Vec<f32> = Vec.with_capacity(frames)
+    for fi in 0u64..frames {
+        let m = (buf.samples[fi * 2] + buf.samples[fi * 2 + 1]) * 0.5
+        out.push(m)
+    }
+    out
+}
+
+pub fn run_synth_audio(out_dir: str) -> u64 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, ToolError } {
+    std.sys.Fs.make_dir_all(out_dir)?
+    let catalog = sfx_catalog()
+    let total_bytes: u64 = 0
+    for spec in catalog {
+        let buf = synth_cue(spec.name)?
+        let qa = audio.analyze_qa_loop(buf, -18.0, 20.0, -0.5, .None)
+        if !buf.all_finite() || qa.clipped_samples > 0 || qa.click_count > 0 {
+            fail ToolError {
+                message: "Audio QA failed for ${spec.name}: peak=${qa.peak_dbfs}dB clipped=${qa.clipped_samples} clicks=${qa.click_count}"
+            }
+        }
+        let encoded = try {
+            if spec.stereo {
+                audio.encode_wav_i16(buf)?
+            } else {
+                let mono = fold_mono(buf)
+                audio.encode_wav_mono_i16(mono.view_of(), buf.sample_rate)?
+            }
+        } catch {
+            audio.Error { detail } => fail ToolError { message: "Encoding ${spec.name}.wav failed: $detail" }
+        }
+        let path = "${out_dir}/${spec.name}.wav"
+        total_bytes += encoded.len()
+        std.sys.Fs.write(path, encoded)?
+        let ch = if spec.stereo { "st" } else { "mo" }
+        let pk = ""
+        std.text.push_f64(mut pk, qa.peak_dbfs.to_f64(), 1u8)
+        let tp = ""
+        std.text.push_f64(mut tp, qa.true_peak_dbtp.to_f64(), 1u8)
+        let line = "${spec.name}.wav  ${ch}  ${qa.duration_ms}ms  peak ${pk}dBFS  tp ${tp}dBTP  clicks ${qa.click_count}\n"
+        std.sys.Stdio.write_out(std.bytes.of_str(line))?
+    }
+    total_bytes
+}

@@ -126,7 +126,7 @@ priv fn in_box(px: i32, py: i32, tx: i32, ty: i32, half_x: i32, min_y: i32, max_
     dx <= half_x && dy >= min_y && dy <= max_y
 }
 
-pub fn step_traps(mut traps: [TrapState; 8], trap_count: u32, mut droplets: [Droplet; 100]) {
+pub fn step_traps(mut traps: [TrapState; 8], trap_count: u32, mut droplets: [Droplet; 100], mut audio: SoundQueue) {
     let n = std.num.min(trap_count.to_u64(), MAX_TRAPS)
     for ti in 0u64..n {
         let tr = traps[ti]
@@ -136,6 +136,7 @@ pub fn step_traps(mut traps: [TrapState; 8], trap_count: u32, mut droplets: [Dro
                 if in_box(pos[0], pos[1], tr.x, tr.y, PINS_HALF_X_MILLI, PINS_MIN_Y_MILLI, PINS_HEIGHT_MILLI) {
                     droplets[di].action = Action.Splat { x: pos[0], y: tr.y + 80 }
                     droplets[di].step = 0
+                    audio.push_world(SoundId.TrapPins, pos[0], 1.0, 0.95)
                 }
             }
         } else if tr.kind == TrapKind.Burner {
@@ -144,6 +145,7 @@ pub fn step_traps(mut traps: [TrapState; 8], trap_count: u32, mut droplets: [Dro
                 if in_box(pos[0], pos[1], tr.x, tr.y, BURNER_HALF_X_MILLI, BURNER_MIN_Y_MILLI, BURNER_HEIGHT_MILLI) {
                     droplets[di].action = Action.Splat { x: pos[0], y: tr.y + 120 }
                     droplets[di].step = 0
+                    audio.push_world(SoundId.TrapBurner, pos[0], 1.0, 0.95)
                 }
             }
         } else if tr.kind == TrapKind.Press {
@@ -169,6 +171,12 @@ pub fn step_traps(mut traps: [TrapState; 8], trap_count: u32, mut droplets: [Dro
                     y: tr.y
                     timer: if next_timer >= PRESS_RESET_TICK { 0 } else { next_timer }
                 }
+                if next_state.timer == PRESS_IMPACT_TICK {
+                    audio.push_world(SoundId.TrapPressSlam, tr.x, 1.0, 1.0)
+                } else if next_state.timer == PRESS_HOLD_END_TICK + 1 || next_state.timer == PRESS_HOLD_END_TICK + 19 || next_state.timer == PRESS_HOLD_END_TICK + 37 {
+                    let lift = (next_state.timer - PRESS_HOLD_END_TICK - 1).to_f32()
+                    audio.push_world(SoundId.TrapPressLift, tr.x, 1.0 + lift * 0.003, 0.58 - lift * 0.005)
+                }
                 if next_state.timer > 0 {
                     for di in 0u64..MOST_DROPLETS {
                         let d = droplets[di]
@@ -177,6 +185,7 @@ pub fn step_traps(mut traps: [TrapState; 8], trap_count: u32, mut droplets: [Dro
                         if dx <= PRESS_HAMMER_HALF_X_MILLI && press_overlaps_y(next_state, pos[1], droplet_trap_height(d)) {
                             droplets[di].action = Action.Splat { x: pos[0], y: tr.y + 40 }
                             droplets[di].step = 0
+                            audio.push_world(SoundId.Splat, pos[0], 1.0, 0.80)
                         }
                     }
                 }

@@ -20,10 +20,17 @@ priv fn fmt_mb(bytes: u64) -> str {
 
 priv fn run_cli(args: [str]) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError, std.sys.Nonzero, std.json.Bad, std.Malformed, std.Overflow, ToolError } {
     if args.len == 0 {
-        std.sys.Stdio.eprintln("Usage: droplets-tool <pivots|pivots-pack|cabinet-layout|optimize-textures> [args...]")
+        std.sys.Stdio.eprintln("Usage: droplets-tool <pivots|pivots-pack|cabinet-layout|optimize-textures|synth-audio> [args...]")
         return 2
     }
     let cmd = args[0]
+    if cmd == "synth-audio" {
+        let out_dir = if args.len > 1 { args[1] } else { "web/audio" }
+        let total_bytes = run_synth_audio(out_dir)?
+        let line = "TOTAL ${SFX_COUNT} cues  ${fmt_mb(total_bytes)} MB -> ${out_dir}\n"
+        std.sys.Stdio.write_out(std.bytes.of_str(line))?
+        return 0
+    }
     if cmd == "pivots" || cmd == "pivots-pack" {
         if args.len < 2 {
             std.sys.Stdio.eprintln("Usage: droplets-tool $cmd <model.glb> [inspection.json...]")

@@ -1,4 +1,5 @@
 import {
+  FLAG_AUDIO,
   FLAG_CABINET_BODY,
   FLAG_CABINET_BULB,
   FLAG_CABINET_GLASS,
@@ -14,6 +15,7 @@ import {
   FLAG_TERRAIN_SYNC,
   loadEngine,
 } from './engine.js';
+import { createAudioPlayer } from './audio.js';
 import { composeTrs, createFallbackTextures, loadGlb } from './glb.js';
 import { createRenderer } from './scene-renderer.js';
 
@@ -288,6 +290,7 @@ async function run() {
     createReadoutDisplay(gl, byName.get('ReadoutTime')),
   ];
 
+  const audio = createAudioPlayer();
   const draw = createRenderer(gl, parts, engine.terrain, engine.droplets, engine.cabinetPass);
 
   function toNdc(clientX, clientY) {
@@ -299,6 +302,7 @@ async function run() {
 
   let capturedPointer = null;
   canvas.addEventListener('pointerdown', e => {
+    audio.unlock();
     capturedPointer = e.pointerId;
     canvas.setPointerCapture(e.pointerId);
     engine.pointerDown(e.clientX, e.clientY, e.shiftKey || e.button === 1);
@@ -332,6 +336,7 @@ async function run() {
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     const code = KEY_MAP[e.key];
     if (!code) return;
+    audio.unlock();
     if (e.key === 'Tab') e.preventDefault();
     engine.key(code, true);
   });
@@ -346,6 +351,7 @@ async function run() {
 
   window.__droplets = {
     get state() { return engine.debugState(); },
+    get audio() { return audio.stats(); },
     setCabinetView: active => engine.setCabinetView(active),
     focusBay: bay => engine.focusBay(bay),
     resetCamera: () => engine.dblclick(),
@@ -355,6 +361,7 @@ async function run() {
 
   let last = performance.now();
   let lastSconce = -1;
+  let lastMuted = null;
 
   function frame(now) {
     const dt = (now - last) * 0.001;
@@ -371,6 +378,15 @@ async function run() {
     }
 
     const flags = engine.step(dt, width / height);
+    const muted = engine.audioMuted();
+    if (muted !== lastMuted) {
+      lastMuted = muted;
+      audio.setMuted(muted);
+    }
+    if (flags & FLAG_AUDIO) {
+      const ev = engine.drainAudioEvents();
+      audio.playEvents(ev.data, ev.count);
+    }
     if (flags & FLAG_TERRAIN_RESET) engine.resetTerrain();
     else if (flags & FLAG_TERRAIN_SYNC) engine.syncTerrain();
     if (flags & FLAG_CRUMBS) engine.syncCrumbs();

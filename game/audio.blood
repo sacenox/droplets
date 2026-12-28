@@ -1,0 +1,262 @@
+namespace droplets
+
+pub const MAX_SOUND_EVENTS: u64 = 32
+pub const SOUND_KIND_COUNT: u64 = 32
+pub const AUDIO_EVENT_FLOATS: u64 = 4
+
+@repr(C, u8)
+@derive(Copy, Eq)
+pub enum SoundId {
+    None
+    DripSpawn
+    DropLand
+    Splat
+    ExitVial
+    FloatOpen
+    ClimbGrip
+    SkillAssign
+    DigCarve
+    BashCarve
+    MineCarve
+    SteelClink
+    BrickLay
+    BrickWarn
+    BlockHarden
+    BombTick
+    BombSwell
+    BombBurst
+    TrapPins
+    TrapBurner
+    TrapPressSlam
+    TrapPressLift
+    ConsoleAmpoule
+    ConsoleKnob
+    ConsoleButton
+    NukeArm
+    NukeFire
+    DrawerSlide
+    CabinetView
+    LevelWin
+    LevelLose
+}
+
+pub fn SoundId.to_u32(id: SoundId) -> u32 {
+    match id {
+        SoundId.None => 0
+        SoundId.DripSpawn => 1
+        SoundId.DropLand => 2
+        SoundId.Splat => 3
+        SoundId.ExitVial => 4
+        SoundId.FloatOpen => 5
+        SoundId.ClimbGrip => 6
+        SoundId.SkillAssign => 7
+        SoundId.DigCarve => 8
+        SoundId.BashCarve => 9
+        SoundId.MineCarve => 10
+        SoundId.SteelClink => 11
+        SoundId.BrickLay => 12
+        SoundId.BrickWarn => 13
+        SoundId.BlockHarden => 14
+        SoundId.BombTick => 15
+        SoundId.BombSwell => 16
+        SoundId.BombBurst => 17
+        SoundId.TrapPins => 18
+        SoundId.TrapBurner => 19
+        SoundId.TrapPressSlam => 20
+        SoundId.TrapPressLift => 21
+        SoundId.ConsoleAmpoule => 22
+        SoundId.ConsoleKnob => 23
+        SoundId.ConsoleButton => 24
+        SoundId.NukeArm => 25
+        SoundId.NukeFire => 26
+        SoundId.DrawerSlide => 27
+        SoundId.CabinetView => 28
+        SoundId.LevelWin => 29
+        SoundId.LevelLose => 30
+    }
+}
+
+priv fn sound_min_interval(id: SoundId) -> f32 {
+    match id {
+        SoundId.None => 0.0
+        SoundId.DripSpawn => 0.055
+        SoundId.DropLand => 0.065
+        SoundId.Splat => 0.055
+        SoundId.ExitVial => 0.050
+        SoundId.FloatOpen => 0.070
+        SoundId.ClimbGrip => 0.240
+        SoundId.SkillAssign => 0.025
+        SoundId.DigCarve => 0.110
+        SoundId.BashCarve => 0.110
+        SoundId.MineCarve => 0.110
+        SoundId.SteelClink => 0.090
+        SoundId.BrickLay => 0.080
+        SoundId.BrickWarn => 0.080
+        SoundId.BlockHarden => 0.045
+        SoundId.BombTick => 0.180
+        SoundId.BombSwell => 0.080
+        SoundId.BombBurst => 0.045
+        SoundId.TrapPins => 0.055
+        SoundId.TrapBurner => 0.060
+        SoundId.TrapPressSlam => 0.055
+        SoundId.TrapPressLift => 0.160
+        SoundId.ConsoleAmpoule => 0.025
+        SoundId.ConsoleKnob => 0.032
+        SoundId.ConsoleButton => 0.025
+        SoundId.NukeArm => 0.040
+        SoundId.NukeFire => 0.050
+        SoundId.DrawerSlide => 0.045
+        SoundId.CabinetView => 0.080
+        SoundId.LevelWin => 0.200
+        SoundId.LevelLose => 0.200
+    }
+}
+
+priv fn sound_pitch_jitter(id: SoundId) -> f32 {
+    match id {
+        SoundId.DripSpawn => 0.06
+        SoundId.DropLand => 0.07
+        SoundId.Splat => 0.08
+        SoundId.FloatOpen => 0.05
+        SoundId.ClimbGrip => 0.06
+        SoundId.DigCarve => 0.07
+        SoundId.BashCarve => 0.07
+        SoundId.MineCarve => 0.07
+        SoundId.SteelClink => 0.04
+        SoundId.BrickLay => 0.05
+        SoundId.BlockHarden => 0.04
+        SoundId.BombBurst => 0.06
+        SoundId.TrapPins => 0.05
+        SoundId.TrapBurner => 0.06
+        SoundId.TrapPressSlam => 0.03
+        SoundId.DrawerSlide => 0.03
+        _ => 0.0
+    }
+}
+
+pub fn world_x_to_pan(x_milli: i32) -> f32 {
+    std.f32.clamp((x_milli.to_f32() / 1000.0) / 8.8, -0.82, 0.82)
+}
+
+@repr(C)
+@derive(Copy)
+pub struct SoundEvent {
+    pub id: SoundId
+    pub pan: f32
+    pub pitch: f32
+    pub gain: f32
+}
+
+pub const NO_SOUND_EVENT: SoundEvent = SoundEvent {
+    id: SoundId.None
+    pan: 0.0
+    pitch: 1.0
+    gain: 1.0
+}
+
+@repr(C)
+pub struct SoundQueue {
+    pub events: [SoundEvent; 32]
+    pub count: u32
+    pub clock: f32
+    pub last_played: [f32; 32]
+    pub rng: u32
+}
+
+pub const EMPTY_SOUND_QUEUE: SoundQueue = SoundQueue {
+    events: [NO_SOUND_EVENT; 32]
+    count: 0
+    clock: 10.0
+    last_played: [0.0f32; 32]
+    rng: 0x4D59_5DF4u32
+}
+
+pub fn SoundQueue.init(mut q: SoundQueue) {
+    q.events = [NO_SOUND_EVENT; 32]
+    q.count = 0
+    q.clock = 10.0
+    q.last_played = [0.0f32; 32]
+    q.rng = 0x4D59_5DF4u32
+}
+
+pub fn SoundQueue.clear(mut q: SoundQueue) {
+    q.count = 0
+}
+
+pub fn SoundQueue.advance(mut q: SoundQueue, dt: f32) {
+    q.clock += dt
+}
+
+priv fn SoundQueue.next_unit(mut q: SoundQueue) -> f32 {
+    let x = q.rng
+    x = x ^ (x << 13)
+    x = x ^ (x >> 17)
+    x = x ^ (x << 5)
+    if x == 0u32 { x = 0x9E37_79B9u32 }
+    q.rng = x
+    ((x & 0xFFFFu32).to_f32() / 32767.5) - 1.0
+}
+
+pub fn SoundQueue.push(mut q: SoundQueue, id: SoundId, pan: f32, pitch: f32, gain: f32) {
+    if id == SoundId.None || gain <= 0.001 { return }
+    let idx = id.to_u32().to_u64()
+    if idx >= SOUND_KIND_COUNT { return }
+    let min_gap = sound_min_interval(id)
+    if q.clock - q.last_played[idx] < min_gap { return }
+    if q.count.to_u64() >= MAX_SOUND_EVENTS { return }
+    let jitter = sound_pitch_jitter(id)
+    let p = if jitter > 0.0 {
+        pitch * (1.0 + q.next_unit() * jitter)
+    } else {
+        pitch
+    }
+    let g = if jitter > 0.0 {
+        gain * (1.0 - std.f32.abs(q.next_unit()) * jitter * 2.5)
+    } else {
+        gain
+    }
+    q.last_played[idx] = q.clock
+    q.events[q.count.to_u64()] = SoundEvent {
+        id
+        pan: std.f32.clamp(pan, -1.0, 1.0)
+        pitch: std.f32.clamp(p, 0.5, 2.0)
+        gain: std.f32.clamp(g, 0.0, 1.5)
+    }
+    q.count += 1
+}
+
+pub fn SoundQueue.push_world(mut q: SoundQueue, id: SoundId, x_milli: i32, pitch: f32, gain: f32) {
+    q.push(id, world_x_to_pan(x_milli), pitch, gain)
+}
+
+pub fn SoundQueue.drain_into(mut src: SoundQueue, mut dst: SoundQueue, muted: bool) {
+    let n = std.num.min(src.count.to_u64(), MAX_SOUND_EVENTS)
+    if !muted {
+        for i in 0u64..n {
+            let e = src.events[i]
+            let idx = e.id.to_u32().to_u64()
+            if e.id == SoundId.None || idx >= SOUND_KIND_COUNT { continue }
+            if dst.clock - dst.last_played[idx] < sound_min_interval(e.id) { continue }
+            if dst.count.to_u64() >= MAX_SOUND_EVENTS { break }
+            dst.last_played[idx] = dst.clock
+            dst.events[dst.count.to_u64()] = e
+            dst.count += 1
+        }
+    }
+    src.count = 0
+}
+
+pub fn SoundQueue.write_out(mut q: SoundQueue, mut out: [f32]) -> u32 {
+    let cap = out.len / AUDIO_EVENT_FLOATS
+    let n = std.num.min(q.count.to_u64(), cap)
+    for i in 0u64..n {
+        let e = q.events[i]
+        let off = i * AUDIO_EVENT_FLOATS
+        out[off] = e.id.to_u32().to_f32()
+        out[off + 1] = e.pan
+        out[off + 2] = e.pitch
+        out[off + 3] = e.gain
+    }
+    q.count = 0
+    n.to_u32()
+}

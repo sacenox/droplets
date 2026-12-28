@@ -52,6 +52,7 @@ pub const FLAG_CABINET_VIAL: u32 = 512
 pub const FLAG_PROGRESS_SAVE: u32 = 1024
 pub const FLAG_CRUMBS: u32 = 2048
 pub const FLAG_TERRAIN_RESET: u32 = 4096
+pub const FLAG_AUDIO: u32 = 8192
 
 pub const KEY_LEFT: u32 = 1
 pub const KEY_RIGHT: u32 = 2
@@ -85,6 +86,7 @@ priv const UNIT_SCALE: Vec3 = Vec3 { x: 1.0, y: 1.0, z: 1.0 }
 @repr(C)
 pub struct Scene {
     pub game: Game
+    pub audio: SoundQueue
     pub crumbs: CrumbSystem
     pub camera: CameraState
     pub cabinet: CabinetState
@@ -139,6 +141,7 @@ pub fn Scene.init(
     warmup_ticks: u32,
 ) fails { ModelError, std.json.Bad } {
     s.game.init(model, initial_level)?
+    s.audio.init()
     s.crumbs.init()
     s.camera.init(start_cabinet)
     s.cabinet.load_layout(layout_json)?
@@ -188,6 +191,8 @@ pub fn Scene.init(
         let _ = s.crumbs.drain(mut s.game.terrain)
         let _ = s.crumbs.step(STEP_SECONDS)
     }
+    s.game.audio.clear()
+    s.audio.clear()
     s.console.last_outcome = s.game.outcome
     s.camera_out = s.camera.compute(s.aspect)
 }
@@ -248,8 +253,30 @@ pub fn Scene.reset_game(mut s: Scene, level: u32, drawer_idx: u32) {
     s.dirty = true
 }
 
+priv fn Scene.emit_ui(mut s: Scene, id: SoundId, pan: f32, pitch: f32, gain: f32) {
+    if !s.console.muted {
+        s.audio.push(id, pan, pitch, gain)
+    }
+}
+
+priv fn Scene.emit_rate_knob(mut s: Scene, dir: i32) {
+    let pan: f32 = if dir < 0 { -0.55 } else { -0.42 }
+    let pitch: f32 = 0.86 + (s.console.rate.to_f32() / 99.0) * 0.34
+    s.emit_ui(SoundId.ConsoleKnob, pan, pitch, 0.78)
+}
+
+priv fn Scene.emit_drawer_slide(mut s: Scene, drawer: u32) {
+    let pan: f32 = if drawer >= 1 && drawer <= CABINET_COUNT.to_u32() {
+        std.f32.clamp(s.cabinet.drawers[(drawer - 1).to_u64()].x / 20.0, -0.72, 0.72)
+    } else {
+        0.0
+    }
+    s.emit_ui(SoundId.DrawerSlide, pan, 1.0, 0.82)
+}
+
 pub fn Scene.set_cabinet_view(mut s: Scene, active: bool) {
     if !s.camera.set_cabinet_view(active) { return }
+    s.emit_ui(SoundId.CabinetView, 0.0, if active { 1.0 } else { 0.92 }, 0.78)
     if active {
         s.cabinet.set_drawer_open(s.cabinet.active_drawer)
         s.loupe.clear_hover()
@@ -266,6 +293,7 @@ pub fn Scene.focus_bay(mut s: Scene, bay_id: u32) {
     if !s.camera.cabinet_active || bay_id < 1 || bay_id > CABINET_BAY_COUNT.to_u32() { return }
     let center_x = s.cabinet.bays[(bay_id - 1).to_u64()].center_x
     s.camera.focus_bay(bay_id, center_x)
+    s.emit_ui(SoundId.CabinetView, std.f32.clamp(center_x / 20.0, -0.65, 0.65), 1.08, 0.65)
     s.dirty = true
 }
 
@@ -318,10 +346,12 @@ priv fn Scene.handle_click(mut s: Scene, nx: f32, ny: f32) {
         if drawer == 0 { return }
         let target_level = (drawer - 1) % LEVEL_COUNT
         if s.cabinet.open_drawer == drawer {
+            s.emit_drawer_slide(drawer)
             s.reset_game(target_level, drawer)
             s.set_cabinet_view(false)
         } else {
             s.cabinet.set_drawer_open(drawer)
+            s.emit_drawer_slide(drawer)
             s.reset_game(target_level, drawer)
         }
         return
@@ -335,27 +365,43 @@ priv fn Scene.handle_click(mut s: Scene, nx: f32, ny: f32) {
     if picked >= 0 {
         let p = picked.to_u64()
         if p >= NODE_AMPOULE_BASE && p < NODE_AMPOULE_BASE + 8 {
-            if s.console.select_skill(s.game, (p - NODE_AMPOULE_BASE + 1).to_u32()) { s.dirty = true }
+            let slot = (p - NODE_AMPOULE_BASE + 1).to_u32()
+            if s.console.select_skill(s.game, slot) {
+                s.emit_ui(SoundId.ConsoleAmpoule, -0.35 + (slot - 1).to_f32() * 0.10, 0.93 + (slot - 1).to_f32() * 0.022, 0.85)
+                s.dirty = true
+            }
         } else if p == NODE_KNOB_RATE_DOWN {
+            let before = s.console.rate
             s.console.click_rate(mut s.game, -1)
+            if s.console.rate != before { s.emit_rate_knob(-1) }
             s.dirty = true
         } else if p == NODE_KNOB_RATE_UP {
+            let before = s.console.rate
             s.console.click_rate(mut s.game, 1)
+            if s.console.rate != before { s.emit_rate_knob(1) }
             s.dirty = true
         } else if p == NODE_BUTTON_PAUSE {
             s.console.paused = !s.console.paused
+            s.emit_ui(SoundId.ConsoleButton, 0.45, if s.console.paused { 0.94 } else { 1.04 }, 0.85)
             s.dirty = true
         } else if p == NODE_BUTTON_NUKE {
-            if s.console.trigger_nuke(mut s.game) { s.dirty = true }
+            let was_armed = s.console.nuke_armed > 0.0
+            if s.console.trigger_nuke(mut s.game) {
+                s.emit_ui(if was_armed { SoundId.NukeFire } else { SoundId.NukeArm }, 0.50, 1.0, 0.95)
+                s.dirty = true
+            }
         } else if p == NODE_BUTTON_CABINET {
             s.set_cabinet_view(true)
         } else if p == NODE_BUTTON_FAST_FORWARD {
             s.console.fast_forward = !s.console.fast_forward
+            s.emit_ui(SoundId.ConsoleButton, 0.52, if s.console.fast_forward { 1.12 } else { 0.96 }, 0.85)
             s.dirty = true
         } else if p == NODE_BUTTON_RESTART {
+            s.emit_ui(SoundId.ConsoleButton, 0.55, 0.88, 0.88)
             s.reset_game(s.game.level, s.cabinet.active_drawer)
         } else if p == NODE_BUTTON_AUDIO {
             s.console.muted = !s.console.muted
+            if !s.console.muted { s.emit_ui(SoundId.ConsoleButton, 0.58, 1.06, 0.82) }
             s.dirty = true
         }
         return
@@ -372,6 +418,7 @@ priv fn Scene.handle_click(mut s: Scene, nx: f32, ny: f32) {
                     if s.console.paused { s.console.paused = false }
                     s.console.spend_pulse = 1.0
                     s.console.reconcile_skill(s.game)
+                    s.game.audio.drain_into(mut s.audio, s.console.muted)
                     s.dynamic_shadow_needed = true
                     s.dirty = true
                 }
@@ -453,7 +500,9 @@ pub fn Scene.key_event(mut s: Scene, code: u32, down: bool) {
     if code == KEY_RATE_DOWN {
         if down {
             if s.rate_hold_dir != -1 {
+                let before = s.console.rate
                 s.console.step_rate(mut s.game, -1)
+                if s.console.rate != before { s.emit_rate_knob(-1) }
                 s.rate_hold_dir = -1
                 s.rate_hold_timer = RATE_REPEAT_DELAY
                 s.dirty = true
@@ -466,7 +515,9 @@ pub fn Scene.key_event(mut s: Scene, code: u32, down: bool) {
     if code == KEY_RATE_UP {
         if down {
             if s.rate_hold_dir != 1 {
+                let before = s.console.rate
                 s.console.step_rate(mut s.game, 1)
+                if s.console.rate != before { s.emit_rate_knob(1) }
                 s.rate_hold_dir = 1
                 s.rate_hold_timer = RATE_REPEAT_DELAY
                 s.dirty = true
@@ -497,14 +548,19 @@ pub fn Scene.key_event(mut s: Scene, code: u32, down: bool) {
         if s.camera.cabinet_active {
             if digit <= 4 { s.focus_bay(digit) }
         } else {
-            if s.console.select_skill(s.game, digit) { s.dirty = true }
+            if s.console.select_skill(s.game, digit) {
+                s.emit_ui(SoundId.ConsoleAmpoule, -0.35 + (digit - 1).to_f32() * 0.10, 0.93 + (digit - 1).to_f32() * 0.022, 0.85)
+                s.dirty = true
+            }
         }
     } else if code == KEY_PREV_LEVEL {
         let prev = ((s.cabinet.active_drawer + 118) % 120) + 1
+        s.emit_drawer_slide(prev)
         s.reset_game((prev - 1) % LEVEL_COUNT, prev)
         if s.camera.cabinet_active { s.cabinet.set_drawer_open(prev) }
     } else if code == KEY_NEXT_LEVEL {
         let next = (s.cabinet.active_drawer % 120) + 1
+        s.emit_drawer_slide(next)
         s.reset_game((next - 1) % LEVEL_COUNT, next)
         if s.camera.cabinet_active { s.cabinet.set_drawer_open(next) }
     } else if code == KEY_PAUSE {
@@ -513,20 +569,29 @@ pub fn Scene.key_event(mut s: Scene, code: u32, down: bool) {
             s.advance_after_end()
         } else {
             s.console.paused = !s.console.paused
+            s.emit_ui(SoundId.ConsoleButton, 0.45, if s.console.paused { 0.94 } else { 1.04 }, 0.85)
             s.dirty = true
         }
     } else if code == KEY_NUKE {
-        if !s.camera.cabinet_active && s.console.trigger_nuke(mut s.game) { s.dirty = true }
+        let was_armed = s.console.nuke_armed > 0.0
+        if !s.camera.cabinet_active && s.console.trigger_nuke(mut s.game) {
+            s.emit_ui(if was_armed { SoundId.NukeFire } else { SoundId.NukeArm }, 0.50, 1.0, 0.95)
+            s.dirty = true
+        }
     } else if code == KEY_FAST_FORWARD {
         s.console.fast_forward = !s.console.fast_forward
+        s.emit_ui(SoundId.ConsoleButton, 0.52, if s.console.fast_forward { 1.12 } else { 0.96 }, 0.85)
         s.dirty = true
     } else if code == KEY_MUTE {
         s.console.muted = !s.console.muted
+        if !s.console.muted { s.emit_ui(SoundId.ConsoleButton, 0.58, 1.06, 0.82) }
         s.dirty = true
     } else if code == KEY_RESTART {
+        s.emit_ui(SoundId.ConsoleButton, 0.55, 0.88, 0.88)
         s.reset_game(s.game.level, s.cabinet.active_drawer)
     } else if code == KEY_LOUPE_LOCK {
         s.loupe.locked = !s.loupe.locked
+        s.emit_ui(SoundId.ConsoleKnob, 0.0, if s.loupe.locked { 1.15 } else { 0.90 }, 0.72)
         s.dirty = true
     }
 }
@@ -727,6 +792,7 @@ priv fn Scene.apply_traps(mut s: Scene) -> (bool, bool, bool) {
 
 pub fn Scene.step(mut s: Scene, raw_dt: f32, aspect: f32) -> u32 {
     let dt = std.f32.clamp(raw_dt, 0.001, 0.1)
+    s.audio.advance(dt)
     if std.f32.abs(aspect - s.aspect) > 1.0e-5 {
         s.aspect = aspect
         s.dirty = true
@@ -742,7 +808,9 @@ pub fn Scene.step(mut s: Scene, raw_dt: f32, aspect: f32) -> u32 {
     if s.rate_hold_dir != 0 && !s.camera.cabinet_active {
         s.rate_hold_timer -= dt
         while s.rate_hold_timer <= 0.0 {
+            let before = s.console.rate
             s.console.step_rate(mut s.game, s.rate_hold_dir)
+            if s.console.rate != before { s.emit_rate_knob(s.rate_hold_dir) }
             s.rate_hold_timer += RATE_REPEAT_PERIOD
             s.dirty = true
         }
@@ -758,6 +826,7 @@ pub fn Scene.step(mut s: Scene, raw_dt: f32, aspect: f32) -> u32 {
             let dirty_chunks = s.game.advance()
             if dirty_chunks > 0 { s.terrain_sync_needed = true }
             let _ = s.crumbs.drain(mut s.game.terrain)
+            s.game.audio.drain_into(mut s.audio, s.console.muted)
             sim_moved = true
         }
         let had_crumbs = s.crumbs.count > 0
@@ -774,8 +843,10 @@ pub fn Scene.step(mut s: Scene, raw_dt: f32, aspect: f32) -> u32 {
             if outcome == Outcome.Won {
                 let ratio = s.game.saved.to_f32() / std.num.max(1u32, s.game.total_to_spawn).to_f32()
                 let _ = s.cabinet.mark_completed(s.cabinet.active_drawer, ratio)
+                s.emit_ui(SoundId.LevelWin, 0.0, 1.0, 1.0)
             } else if outcome == Outcome.Lost {
                 s.console.restart_pulse = 0.35
+                s.emit_ui(SoundId.LevelLose, 0.0, 1.0, 0.95)
             }
             s.dirty = true
         }
@@ -836,6 +907,10 @@ pub fn Scene.step(mut s: Scene, raw_dt: f32, aspect: f32) -> u32 {
     let active_droplets = s.game.active_count() > 0
     if cam_res.moved || lens_changed || cab_res.moving || cab_res.instances_dirty || cab_res.sconce_changed || crumbs_moving || (!s.console.paused && !s.camera.cabinet_active && active_droplets) {
         s.dirty = true
+    }
+
+    if s.audio.count > 0 {
+        flags = flags | FLAG_AUDIO
     }
 
     if s.dirty {

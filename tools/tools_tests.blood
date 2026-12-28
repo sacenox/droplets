@@ -67,3 +67,23 @@ test "optimize_glb runs cleanly without leaking temp files" {
         assert ok
     }
 }
+
+test "synth_cue generates clean non-silent click-free audio for every cue" {
+    let catalog = sfx_catalog()
+    assert catalog.len() == SFX_COUNT
+    for spec in catalog {
+        let buf = try { synth_cue(spec.name)? } catch {
+            ToolError { .. } => {
+                assert false
+                audio.Buffer.silent(audio.SR, 1)
+            }
+        }
+        assert buf.all_finite()
+        assert buf.frames() > 0
+        let qa = audio.analyze_qa_loop(buf, -18.0, 20.0, -0.5, .None)
+        assert qa.clipped_samples == 0
+        assert qa.click_count == 0
+        assert qa.dc_offset < 0.01
+        assert qa.peak_dbfs > -48.0
+    }
+}

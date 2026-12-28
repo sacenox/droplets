@@ -90,6 +90,16 @@ pub fn scene_poses(s: Scene, mut out: [f32]) -> u32 {
     write_poses(s.game, s.unspent / (1.0 / 60.0), mut out)
 }
 
+@export("droplets_scene_audio_events")
+pub fn scene_audio_events(mut s: Scene, mut out: [f32]) -> u32 {
+    s.audio.write_out(mut out)
+}
+
+@export("droplets_scene_audio_muted")
+pub fn scene_audio_muted(s: Scene) -> u32 {
+    if s.console.muted { 1 } else { 0 }
+}
+
 @export("droplets_scene_readout")
 pub fn scene_readout(s: Scene, which: u32, mut out: [u8]) -> u32 {
     let r = if which == 0 {

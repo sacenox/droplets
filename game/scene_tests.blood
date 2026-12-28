@@ -135,6 +135,7 @@ test "console initializes selected lift and settles spend pulse cleanly" {
         let g = Game {
             rig
             terrain: Terrain { cells: [0u8; 45360], dirty: [0u8; 189], events: [NO_EVENT; 32], event_count: 0, level: 0, tick: 0, solid_initial: 0, solid_now: 0 }
+            audio: EMPTY_SOUND_QUEUE
             droplets: [NOBODY; 100]
             traps: [NO_TRAP_STATE; 8]
             trap_count: 0
