@@ -145,7 +145,12 @@ pub fn scene_wheel(mut s: Scene, delta_y: f32, nx: f32, ny: f32) {
 }
 
 @export("droplets_scene_dblclick")
-pub fn scene_dblclick(mut s: Scene) {
+pub fn scene_dblclick(mut s: Scene, nx: f32, ny: f32) {
+    s.dblclick(nx, ny)
+}
+
+@export("droplets_scene_reset_camera")
+pub fn scene_reset_camera(mut s: Scene) {
     s.reset_camera()
 }
 
@@ -182,7 +187,7 @@ pub fn scene_mark_completed(mut s: Scene, drawer: u32, ratio: f32) {
 
 @export("droplets_scene_debug")
 pub fn scene_debug(s: Scene, mut out: [f32]) -> u32 {
-    if out.len < 12 { return 0 }
+    if out.len < 17 { return 0 }
     out[0] = if s.camera.cabinet_active { 1.0 } else { 0.0 }
     out[1] = s.camera.transition
     out[2] = s.cabinet.active_drawer.to_f32()
@@ -190,12 +195,17 @@ pub fn scene_debug(s: Scene, mut out: [f32]) -> u32 {
     out[4] = s.cabinet.hovered_drawer.to_f32()
     out[5] = s.cabinet.ladder_x
     out[6] = s.cabinet.completed_count().to_f32()
-    out[7] = s.camera.cab_zoom
-    out[8] = s.camera.cab_pan_x
-    out[9] = s.camera.cab_pan_y
+    out[7] = s.camera.cab_zoom.value
+    out[8] = s.camera.cab_pan_x.value
+    out[9] = s.camera.cab_pan_y.value
     out[10] = s.frame_count.to_f32()
     out[11] = s.console.selected.to_f32()
-    12
+    out[12] = s.camera.hero_zoom.value
+    out[13] = s.camera.hero_pan_x.value
+    out[14] = s.camera.hero_pan_y.value
+    out[15] = s.camera.hero_yaw.value
+    out[16] = s.camera.hero_pitch.value
+    17
 }
 
 @export("droplets_cabinet_body")

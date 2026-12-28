@@ -219,7 +219,7 @@ export async function loadEngine(gl, drawerParts, { initialLevel = 0, startCabin
   const instPtr = reserve(cabinetCount * INST_FLOATS * 4);
   const roomPtr = reserve(ROOM_VERTS * ROOM_FLOATS * 4);
   const strPtr = reserve(STR_BUF_BYTES);
-  const debugPtr = reserve(12 * 4);
+  const debugPtr = reserve(17 * 4);
   const audioEventsPtr = reserve(MAX_AUDIO_EVENTS * AUDIO_EVENT_FLOATS * 4);
 
   const poseTexture = gl.createTexture();
@@ -677,7 +677,8 @@ export async function loadEngine(gl, drawerParts, { initialLevel = 0, startCabin
     pointerCancel: () => blood.droplets_scene_pointer_cancel(scenePtr),
     pointerLeave: () => blood.droplets_scene_pointer_leave(scenePtr),
     wheel: (dy, nx, ny) => blood.droplets_scene_wheel(scenePtr, dy, nx, ny),
-    dblclick: () => blood.droplets_scene_dblclick(scenePtr),
+    dblclick: (nx, ny) => blood.droplets_scene_dblclick(scenePtr, nx, ny),
+    resetCamera: () => blood.droplets_scene_reset_camera(scenePtr),
     key: (code, down) => blood.droplets_scene_key(scenePtr, code, down ? 1 : 0),
     blur: () => blood.droplets_scene_blur(scenePtr),
     setCabinetView: active => blood.droplets_scene_set_cabinet(scenePtr, active ? 1 : 0),
@@ -685,8 +686,8 @@ export async function loadEngine(gl, drawerParts, { initialLevel = 0, startCabin
     openDrawer: n => blood.droplets_scene_open_drawer(scenePtr, n),
     markCompleted: (n, r) => blood.droplets_scene_mark_completed(scenePtr, n, r),
     debugState() {
-      blood.droplets_scene_debug(scenePtr, debugPtr, 12);
-      const d = floatsAt(debugPtr, 12);
+      blood.droplets_scene_debug(scenePtr, debugPtr, 17);
+      const d = floatsAt(debugPtr, 17);
       return {
         cabinetActive: d[0] !== 0,
         transition: d[1],
@@ -700,6 +701,11 @@ export async function loadEngine(gl, drawerParts, { initialLevel = 0, startCabin
         cabPanY: d[9],
         frameCount: Math.round(d[10]),
         selected: Math.round(d[11]),
+        heroZoom: d[12],
+        heroPanX: d[13],
+        heroPanY: d[14],
+        heroYaw: d[15],
+        heroPitch: d[16],
       };
     },
   };

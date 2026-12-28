@@ -65,6 +65,8 @@ const KEY_MAP = {
   m: 27, M: 27,
   Backspace: 28,
   l: 29, L: 29,
+  q: 30, Q: 30,
+  e: 31, E: 31,
 };
 
 const MAX_DPR = 1.5;
@@ -305,7 +307,7 @@ async function run() {
     audio.unlock();
     capturedPointer = e.pointerId;
     canvas.setPointerCapture(e.pointerId);
-    engine.pointerDown(e.clientX, e.clientY, e.shiftKey || e.button === 1);
+    engine.pointerDown(e.clientX, e.clientY, e.shiftKey || e.button === 1 || e.button === 2);
   });
   canvas.addEventListener('pointermove', e => {
     if (capturedPointer !== null && e.pointerId !== capturedPointer) return;
@@ -328,9 +330,14 @@ async function run() {
   canvas.addEventListener('wheel', e => {
     e.preventDefault();
     const [nx, ny] = toNdc(e.clientX, e.clientY);
-    engine.wheel(e.deltaY, nx, ny);
+    const unit = e.deltaMode === 1 ? 32 : e.deltaMode === 2 ? 400 : 1;
+    const pinch = e.ctrlKey ? 3.5 : 1;
+    engine.wheel(e.deltaY * unit * pinch, nx, ny);
   }, { passive: false });
-  canvas.addEventListener('dblclick', () => engine.dblclick());
+  canvas.addEventListener('dblclick', e => {
+    const [nx, ny] = toNdc(e.clientX, e.clientY);
+    engine.dblclick(nx, ny);
+  });
 
   window.addEventListener('keydown', e => {
     if (e.ctrlKey || e.metaKey || e.altKey) return;
@@ -354,7 +361,7 @@ async function run() {
     get audio() { return audio.stats(); },
     setCabinetView: active => engine.setCabinetView(active),
     focusBay: bay => engine.focusBay(bay),
-    resetCamera: () => engine.dblclick(),
+    resetCamera: () => engine.resetCamera(),
     openDrawer: n => engine.openDrawer(n),
     markCompleted: (n, r) => engine.markCompleted(n, r),
   };

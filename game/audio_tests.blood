@@ -164,15 +164,7 @@ test "scene audio handles console clicks, mute suppression, cabinet, and win chi
             }
             audio: EMPTY_SOUND_QUEUE
             crumbs: CrumbSystem { items: [EMPTY_CRUMB; 180], count: 0, rng: 1 }
-            camera: CameraState {
-                cabinet_active: false, transition: 0.0, shadow_mode: 0
-                hero_pan_x: 0.0, hero_pan_x_target: 0.0, hero_zoom: 1.0, hero_zoom_target: 1.0
-                hero_yaw: 0.0, hero_yaw_target: 0.0, hero_pitch: 0.0, hero_pitch_target: 0.0
-                cab_pan_x: 0.0, cab_pan_x_target: 0.0, cab_pan_y: 0.0, cab_pan_y_target: 0.0
-                cab_zoom: 1.0, cab_zoom_target: 1.0, cab_yaw: 0.0, cab_yaw_target: 0.0
-                cab_pitch: 0.0, cab_pitch_target: 0.0, focused_bay: 0
-                hero_lamp_view: IDENTITY_MAT4, cabinet_lamp_view: IDENTITY_MAT4
-            }
+            camera: EMPTY_CAMERA
             cabinet: CabinetState {
                 loaded: false, drawers: [EMPTY_DRAWER; 120], bays: [EMPTY_BAY; 4], row_centers_y: [0.0f32; 10]
                 vial_off: ZERO, bulb_off: ZERO, label_rect: [0.0f32; 4]
@@ -208,7 +200,7 @@ test "scene audio handles console clicks, mute suppression, cabinet, and win chi
             camera_out: CameraOutput { view_proj: IDENTITY_MAT4, lamp_view: IDENTITY_MAT4, position: ZERO, forward: ZERO, cabinet_focus: 0.0 }
             unspent: 0.0, aspect: 1.77, dirty: false, dynamic_shadow_needed: false, terrain_sync_needed: false, terrain_reset_needed: false
             last_spawn_x: 0.0, last_spawn_y: 0.0, last_exit_x: 0.0, last_exit_y: 0.0, last_vial_fill: 0.0, last_hide_drop: 0
-            move_left: false, move_right: false, move_up: false, move_down: false
+            move_left: false, move_right: false, move_up: false, move_down: false, zoom_in: false, zoom_out: false
             rate_hold_dir: 0, rate_hold_timer: 0.0, dragging: false, drag_moved: false, drag_orbit: false
             drag_start_x: 0.0, drag_start_y: 0.0, drag_x: 0.0, drag_y: 0.0, frame_count: 0
         }

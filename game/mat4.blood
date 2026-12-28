@@ -27,9 +27,33 @@ pub fn smootherstep(t: f32) -> f32 {
     c * c * c * (c * (c * 6.0 - 15.0) + 10.0)
 }
 
-pub fn damp(cur: f32, target: f32, rate: f32, dt: f32) -> f32 {
-    let next = cur + (target - cur) * std.f32.min(1.0, dt * rate)
-    if std.f32.abs(next - target) < 0.0005 { target } else { next }
+@repr(C)
+@derive(Copy)
+pub struct Spring {
+    pub value: f32
+    pub target: f32
+    pub vel: f32
+}
+
+pub fn spring_settled(v: f32) -> Spring {
+    Spring { value: v, target: v, vel: 0.0 }
+}
+
+pub fn Spring.step(mut s: Spring, omega: f32, dt: f32) -> bool {
+    let d = s.value - s.target
+    if std.f32.abs(d) < 0.00015 && std.f32.abs(s.vel) < 0.0005 {
+        if s.value != s.target || s.vel != 0.0 {
+            s.value = s.target
+            s.vel = 0.0
+            return true
+        }
+        return false
+    }
+    let e = std.f32.exp(-omega * dt)
+    let c = s.vel + omega * d
+    s.value = s.target + (d + c * dt) * e
+    s.vel = (s.vel - omega * c * dt) * e
+    true
 }
 
 pub fn quat_mul(a: Quat, b: Quat) -> Quat {
@@ -191,7 +215,7 @@ pub fn mat4_perspective(aspect: f32, shift_y: f32, near: f32, far: f32, focal: f
     let out = [0.0f32; 16]
     out[0] = sx
     out[5] = sy
-    out[9] = 2.0 * shift_y * (sy / sx)
+    out[9] = 2.0 * shift_y * (sy / base_x)
     out[10] = (far + near) / (near - far)
     out[11] = -1.0
     out[14] = (2.0 * far * near) / (near - far)

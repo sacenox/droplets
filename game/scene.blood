@@ -74,6 +74,8 @@ pub const KEY_FAST_FORWARD: u32 = 26
 pub const KEY_MUTE: u32 = 27
 pub const KEY_RESTART: u32 = 28
 pub const KEY_LOUPE_LOCK: u32 = 29
+pub const KEY_ZOOM_OUT: u32 = 30
+pub const KEY_ZOOM_IN: u32 = 31
 
 priv const SPAWN_REST_X: f32 = -5.9
 priv const SPAWN_REST_Y: f32 = 1.6
@@ -120,6 +122,8 @@ pub struct Scene {
     pub move_right: bool
     pub move_up: bool
     pub move_down: bool
+    pub zoom_in: bool
+    pub zoom_out: bool
     pub rate_hold_dir: i32
     pub rate_hold_timer: f32
     pub dragging: bool
@@ -176,6 +180,8 @@ pub fn Scene.init(
     s.move_right = false
     s.move_up = false
     s.move_down = false
+    s.zoom_in = false
+    s.zoom_out = false
     s.rate_hold_dir = 0
     s.rate_hold_timer = 0.0
     s.dragging = false
@@ -303,6 +309,15 @@ pub fn Scene.reset_camera(mut s: Scene) {
         s.loupe.reset()
     }
     s.dirty = true
+}
+
+pub fn Scene.dblclick(mut s: Scene, nx: f32, ny: f32) {
+    if !s.camera.cabinet_active {
+        if s.camera.pointer_ray(nx, ny, s.aspect) is .Some(ray) {
+            if s.pick_console(ray) >= 0 { return }
+        }
+    }
+    s.reset_camera()
 }
 
 priv fn Scene.advance_after_end(mut s: Scene) {
@@ -497,6 +512,8 @@ pub fn Scene.key_event(mut s: Scene, code: u32, down: bool) {
     if code == KEY_RIGHT { s.move_right = down; return }
     if code == KEY_UP { s.move_up = down; return }
     if code == KEY_DOWN { s.move_down = down; return }
+    if code == KEY_ZOOM_OUT { s.zoom_out = down; return }
+    if code == KEY_ZOOM_IN { s.zoom_in = down; return }
     if code == KEY_RATE_DOWN {
         if down {
             if s.rate_hold_dir != -1 {
@@ -531,11 +548,15 @@ pub fn Scene.key_event(mut s: Scene, code: u32, down: bool) {
 
     if code == KEY_RESET { s.reset_camera() }
     else if code == KEY_CABINET { s.set_cabinet_view(!s.camera.cabinet_active) }
-    else if code == KEY_ESCAPE && s.camera.cabinet_active {
-        if s.camera.cab_zoom_target < 0.92 || std.f32.abs(s.camera.cab_yaw_target) > 0.02 {
+    else if code == KEY_ESCAPE {
+        if s.camera.cabinet_active {
+            if s.camera.cab_zoom.target < 0.92 || std.f32.abs(s.camera.cab_yaw.target) > 0.02 {
+                s.reset_camera()
+            } else {
+                s.set_cabinet_view(false)
+            }
+        } else if s.camera.is_hero_moved() {
             s.reset_camera()
-        } else {
-            s.set_cabinet_view(false)
         }
     } else if code == KEY_ENTER {
         if s.camera.cabinet_active {
@@ -601,6 +622,8 @@ pub fn Scene.blur(mut s: Scene) {
     s.move_right = false
     s.move_up = false
     s.move_down = false
+    s.zoom_in = false
+    s.zoom_out = false
     s.rate_hold_dir = 0
     s.rate_hold_timer = 0.0
     s.dragging = false
@@ -801,7 +824,8 @@ pub fn Scene.step(mut s: Scene, raw_dt: f32, aspect: f32) -> u32 {
     let flags: u32 = 0
     let pan_x = (if s.move_right { 1.0 } else { 0.0 }) - (if s.move_left { 1.0 } else { 0.0 })
     let pan_y = (if s.move_up { 1.0 } else { 0.0 }) - (if s.move_down { 1.0 } else { 0.0 })
-    let cam_res = s.camera.step(dt, pan_x, pan_y)
+    let zoom_dir = (if s.zoom_out { 1.0 } else { 0.0 }) - (if s.zoom_in { 1.0 } else { 0.0 })
+    let cam_res = s.camera.step(dt, pan_x, pan_y, zoom_dir)
     let focus = smootherstep(s.camera.transition)
     if cam_res.shadow_mode_changed { flags = flags | FLAG_STATIC_SHADOWS }
 

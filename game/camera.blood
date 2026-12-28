@@ -3,16 +3,23 @@ namespace droplets
 pub const CABINET_SHIFT_Z: f32 = -36.0
 pub const HERO_SENSOR: f32 = 36.0
 pub const HERO_ASPECT: f32 = 16.0 / 9.0
-pub const HERO_FOCAL: f32 = 80.0
-pub const HERO_SHIFT_Y: f32 = -0.015
-pub const HERO_EYE_X: f32 = 0.0
-pub const HERO_EYE_Y: f32 = 5.2
-pub const HERO_EYE_Z: f32 = 76.0
-pub const HERO_TARGET_X: f32 = 0.0
-pub const HERO_TARGET_Y: f32 = 1.9
-pub const HERO_TARGET_Z: f32 = 0.0
-pub const HERO_ZOOM_MIN: f32 = 0.52
-pub const HERO_ZOOM_MAX: f32 = 1.15
+pub const HERO_FOCAL: f32 = 65.0
+pub const HERO_PIVOT_X: f32 = 0.0
+pub const HERO_PIVOT_Y: f32 = -1.18
+pub const HERO_PIVOT_Z: f32 = 0.0
+pub const HERO_BASE_DIST: f32 = 50.655
+pub const HERO_BASE_ELEV: f32 = 0.285
+pub const HERO_SHIFT_RATIO: f32 = 0.54
+pub const HERO_SHIFT_ANGLE_MAX: f32 = 0.165
+pub const HERO_ELEV_MIN: f32 = 0.06
+pub const HERO_ELEV_MAX: f32 = 0.62
+pub const HERO_PITCH_MIN: f32 = HERO_ELEV_MIN - HERO_BASE_ELEV
+pub const HERO_PITCH_MAX: f32 = HERO_ELEV_MAX - HERO_BASE_ELEV
+pub const HERO_YAW_LIMIT: f32 = 0.38
+pub const HERO_ZOOM_MIN: f32 = 0.30
+pub const HERO_ZOOM_MAX: f32 = 1.12
+pub const HERO_PAN_SPEED: f32 = 11.5
+pub const HERO_ZOOM_KEY_SPEED: f32 = 1.15
 
 pub const CABINET_FOCAL: f32 = 27.8
 pub const CABINET_EYE_Z: f32 = -14.8
@@ -23,11 +30,15 @@ pub const CABINET_ZOOM_MIN: f32 = 0.24
 pub const CABINET_ZOOM_MAX: f32 = 1.0
 pub const CABINET_WALL_HALF_W: f32 = 20.6
 pub const CABINET_WALL_HALF_H: f32 = 12.4
+pub const CABINET_PAN_SPEED: f32 = 18.0
 pub const TRANSITION_DURATION: f32 = 0.92
 pub const CRANE_ARC_Y: f32 = 8.4
-pub const PAN_LIMIT_X: f32 = 5.5
-pub const PAN_SPEED_X: f32 = 10.5
-pub const CABINET_PAN_SPEED: f32 = 18.0
+
+priv const SPRING_PAN_OMEGA: f32 = 16.0
+priv const SPRING_ZOOM_OMEGA: f32 = 12.0
+priv const SPRING_ORBIT_OMEGA: f32 = 14.0
+priv const SPRING_CAB_PAN_OMEGA: f32 = 13.0
+priv const SPRING_CAB_ZOOM_OMEGA: f32 = 11.0
 
 @repr(C)
 @derive(Copy)
@@ -52,27 +63,38 @@ pub struct CameraState {
     pub cabinet_active: bool
     pub transition: f32
     pub shadow_mode: u32
-    pub hero_pan_x: f32
-    pub hero_pan_x_target: f32
-    pub hero_zoom: f32
-    pub hero_zoom_target: f32
-    pub hero_yaw: f32
-    pub hero_yaw_target: f32
-    pub hero_pitch: f32
-    pub hero_pitch_target: f32
-    pub cab_pan_x: f32
-    pub cab_pan_x_target: f32
-    pub cab_pan_y: f32
-    pub cab_pan_y_target: f32
-    pub cab_zoom: f32
-    pub cab_zoom_target: f32
-    pub cab_yaw: f32
-    pub cab_yaw_target: f32
-    pub cab_pitch: f32
-    pub cab_pitch_target: f32
+    pub hero_pan_x: Spring
+    pub hero_pan_y: Spring
+    pub hero_zoom: Spring
+    pub hero_yaw: Spring
+    pub hero_pitch: Spring
+    pub cab_pan_x: Spring
+    pub cab_pan_y: Spring
+    pub cab_zoom: Spring
+    pub cab_yaw: Spring
+    pub cab_pitch: Spring
     pub focused_bay: u32
     pub hero_lamp_view: Mat4
     pub cabinet_lamp_view: Mat4
+}
+
+pub const EMPTY_CAMERA: CameraState = CameraState {
+    cabinet_active: false
+    transition: 0.0
+    shadow_mode: 0
+    hero_pan_x: Spring { value: 0.0, target: 0.0, vel: 0.0 }
+    hero_pan_y: Spring { value: 0.0, target: 0.0, vel: 0.0 }
+    hero_zoom: Spring { value: 1.0, target: 1.0, vel: 0.0 }
+    hero_yaw: Spring { value: 0.0, target: 0.0, vel: 0.0 }
+    hero_pitch: Spring { value: 0.0, target: 0.0, vel: 0.0 }
+    cab_pan_x: Spring { value: 0.0, target: 0.0, vel: 0.0 }
+    cab_pan_y: Spring { value: 0.0, target: 0.0, vel: 0.0 }
+    cab_zoom: Spring { value: 1.0, target: 1.0, vel: 0.0 }
+    cab_yaw: Spring { value: 0.0, target: 0.0, vel: 0.0 }
+    cab_pitch: Spring { value: 0.0, target: 0.0, vel: 0.0 }
+    focused_bay: 0
+    hero_lamp_view: IDENTITY_MAT4
+    cabinet_lamp_view: IDENTITY_MAT4
 }
 
 priv fn make_lamp_view(center: Vec3, half_w: f32, half_h: f32, far: f32, light_dir: Vec3) -> Mat4 {
@@ -85,65 +107,75 @@ pub fn CameraState.init(mut cam: CameraState, start_cabinet: bool) {
     cam.cabinet_active = start_cabinet
     cam.transition = if start_cabinet { 1.0 } else { 0.0 }
     cam.shadow_mode = if start_cabinet { 1 } else { 0 }
-    cam.hero_pan_x = 0.0
-    cam.hero_pan_x_target = 0.0
-    cam.hero_zoom = 1.0
-    cam.hero_zoom_target = 1.0
-    cam.hero_yaw = 0.0
-    cam.hero_yaw_target = 0.0
-    cam.hero_pitch = 0.0
-    cam.hero_pitch_target = 0.0
-    cam.cab_pan_x = 0.0
-    cam.cab_pan_x_target = 0.0
-    cam.cab_pan_y = 0.0
-    cam.cab_pan_y_target = 0.0
-    cam.cab_zoom = 1.0
-    cam.cab_zoom_target = 1.0
-    cam.cab_yaw = 0.0
-    cam.cab_yaw_target = 0.0
-    cam.cab_pitch = 0.0
-    cam.cab_pitch_target = 0.0
+    cam.hero_pan_x = spring_settled(0.0)
+    cam.hero_pan_y = spring_settled(0.0)
+    cam.hero_zoom = spring_settled(1.0)
+    cam.hero_yaw = spring_settled(0.0)
+    cam.hero_pitch = spring_settled(0.0)
+    cam.cab_pan_x = spring_settled(0.0)
+    cam.cab_pan_y = spring_settled(0.0)
+    cam.cab_zoom = spring_settled(1.0)
+    cam.cab_yaw = spring_settled(0.0)
+    cam.cab_pitch = spring_settled(0.0)
     cam.focused_bay = 0
     cam.hero_lamp_view = make_lamp_view(vec3(-1.5, -1.5, -3.5), 28.0, 20.0, 95.0, vec3(-21.5, 16.8, 20.0))
     cam.cabinet_lamp_view = make_lamp_view(vec3(0.0, 1.5, CABINET_FRONT_Z - 1.5), 25.0, 16.0, 95.0, vec3(-4.2, 10.5, 9.5))
 }
 
+pub fn CameraState.clamp_hero_pan(mut cam: CameraState) {
+    let z = cam.hero_zoom.target
+    let max_x = std.f32.clamp(11.0 - 9.0 * z, 1.5, 9.5)
+    let min_y = -std.f32.clamp(4.8 - 4.3 * z, 0.35, 3.8)
+    let max_y = std.f32.clamp(5.2 - 4.6 * z, 0.45, 4.2)
+    cam.hero_pan_x.target = std.f32.clamp(cam.hero_pan_x.target, -max_x, max_x)
+    cam.hero_pan_y.target = std.f32.clamp(cam.hero_pan_y.target, min_y, max_y)
+}
+
 pub fn CameraState.clamp_cabinet_pan(mut cam: CameraState) {
-    let z = cam.cab_zoom_target
+    let z = cam.cab_zoom.target
     let max_x = std.f32.max(0.0, CABINET_WALL_HALF_W * (1.0 - z * 0.88))
     let max_y = std.f32.max(0.0, CABINET_WALL_HALF_H * (1.0 - z * 0.88))
-    cam.cab_pan_x_target = std.f32.clamp(cam.cab_pan_x_target, -max_x, max_x)
-    cam.cab_pan_y_target = std.f32.clamp(cam.cab_pan_y_target, -max_y, max_y)
+    cam.cab_pan_x.target = std.f32.clamp(cam.cab_pan_x.target, -max_x, max_x)
+    cam.cab_pan_y.target = std.f32.clamp(cam.cab_pan_y.target, -max_y, max_y)
+}
+
+pub fn CameraState.is_hero_moved(cam: CameraState) -> bool {
+    std.f32.abs(cam.hero_zoom.target - 1.0) > 0.02
+        || std.f32.abs(cam.hero_pan_x.target) > 0.05
+        || std.f32.abs(cam.hero_pan_y.target) > 0.05
+        || std.f32.abs(cam.hero_yaw.target) > 0.015
+        || std.f32.abs(cam.hero_pitch.target) > 0.015
 }
 
 pub fn CameraState.reset(mut cam: CameraState) {
     if cam.cabinet_active {
         cam.focused_bay = 0
-        cam.cab_zoom_target = 1.0
-        cam.cab_pan_x_target = 0.0
-        cam.cab_pan_y_target = 0.0
-        cam.cab_yaw_target = 0.0
-        cam.cab_pitch_target = 0.0
+        cam.cab_zoom.target = 1.0
+        cam.cab_pan_x.target = 0.0
+        cam.cab_pan_y.target = 0.0
+        cam.cab_yaw.target = 0.0
+        cam.cab_pitch.target = 0.0
     } else {
-        cam.hero_pan_x_target = 0.0
-        cam.hero_zoom_target = 1.0
-        cam.hero_yaw_target = 0.0
-        cam.hero_pitch_target = 0.0
+        cam.hero_pan_x.target = 0.0
+        cam.hero_pan_y.target = 0.0
+        cam.hero_zoom.target = 1.0
+        cam.hero_yaw.target = 0.0
+        cam.hero_pitch.target = 0.0
     }
 }
 
 pub fn CameraState.focus_bay(mut cam: CameraState, bay_id: u32, center_x: f32) {
     if !cam.cabinet_active { return }
-    if cam.focused_bay == bay_id && cam.cab_zoom_target < 0.7 {
+    if cam.focused_bay == bay_id && cam.cab_zoom.target < 0.7 {
         cam.reset()
         return
     }
     cam.focused_bay = bay_id
-    cam.cab_zoom_target = 0.44
-    cam.cab_pan_x_target = center_x
-    cam.cab_pan_y_target = 2.8
-    cam.cab_yaw_target = 0.0
-    cam.cab_pitch_target = 0.0
+    cam.cab_zoom.target = 0.44
+    cam.cab_pan_x.target = center_x
+    cam.cab_pan_y.target = 2.8
+    cam.cab_yaw.target = 0.0
+    cam.cab_pitch.target = 0.0
     cam.clamp_cabinet_pan()
 }
 
@@ -152,14 +184,14 @@ pub fn CameraState.set_cabinet_view(mut cam: CameraState, active: bool) -> bool 
     cam.cabinet_active = active
     if active {
         cam.focused_bay = 0
-        cam.cab_zoom_target = 1.0
-        cam.cab_pan_x_target = 0.0
-        cam.cab_pan_y_target = 0.0
-        cam.cab_yaw_target = 0.0
-        cam.cab_pitch_target = 0.0
+        cam.cab_zoom.target = 1.0
+        cam.cab_pan_x.target = 0.0
+        cam.cab_pan_y.target = 0.0
+        cam.cab_yaw.target = 0.0
+        cam.cab_pitch.target = 0.0
     } else {
-        cam.hero_yaw_target = 0.0
-        cam.hero_pitch_target = 0.0
+        cam.hero_yaw.target = 0.0
+        cam.hero_pitch.target = 0.0
     }
     true
 }
@@ -167,48 +199,62 @@ pub fn CameraState.set_cabinet_view(mut cam: CameraState, active: bool) -> bool 
 pub fn CameraState.drag(mut cam: CameraState, dx: f32, dy: f32, orbit: bool) {
     if cam.cabinet_active {
         if orbit {
-            cam.cab_yaw_target = std.f32.clamp(cam.cab_yaw_target - dx * 0.0045, -0.45, 0.45)
-            cam.cab_pitch_target = std.f32.clamp(cam.cab_pitch_target + dy * 0.0045, -0.32, 0.32)
+            cam.cab_yaw.target = std.f32.clamp(cam.cab_yaw.target - dx * 0.0045, -0.45, 0.45)
+            cam.cab_pitch.target = std.f32.clamp(cam.cab_pitch.target + dy * 0.0045, -0.32, 0.32)
         } else {
-            let scale = 0.042 * cam.cab_zoom_target
-            cam.cab_pan_x_target -= dx * scale
-            cam.cab_pan_y_target += dy * scale
+            let scale = 0.042 * cam.cab_zoom.target
+            cam.cab_pan_x.target -= dx * scale
+            cam.cab_pan_y.target += dy * scale
             cam.focused_bay = 0
             cam.clamp_cabinet_pan()
         }
     } else if orbit {
-        cam.hero_yaw_target = std.f32.clamp(cam.hero_yaw_target - dx * 0.005, -0.55, 0.55)
-        cam.hero_pitch_target = std.f32.clamp(cam.hero_pitch_target + dy * 0.005, -0.25, 0.45)
+        cam.hero_yaw.target = std.f32.clamp(cam.hero_yaw.target - dx * 0.0042, -HERO_YAW_LIMIT, HERO_YAW_LIMIT)
+        cam.hero_pitch.target = std.f32.clamp(cam.hero_pitch.target + dy * 0.0042, HERO_PITCH_MIN, HERO_PITCH_MAX)
     } else {
-        cam.hero_pan_x_target = std.f32.clamp(cam.hero_pan_x_target - dx * 0.022 * cam.hero_zoom_target, -PAN_LIMIT_X, PAN_LIMIT_X)
+        let scale = 0.024 * cam.hero_zoom.target
+        cam.hero_pan_x.target -= dx * scale
+        cam.hero_pan_y.target += dy * scale
+        cam.clamp_hero_pan()
     }
 }
 
 pub fn CameraState.hero_pose(cam: CameraState) -> CameraPose {
-    let base_target = vec3(HERO_TARGET_X + cam.hero_pan_x, HERO_TARGET_Y, HERO_TARGET_Z)
-    let base_vec = vec3(HERO_EYE_X - HERO_TARGET_X, HERO_EYE_Y - HERO_TARGET_Y, HERO_EYE_Z - HERO_TARGET_Z)
-    let base_dist = std.f32.sqrt(base_vec.dot(base_vec))
-    let base_pitch = std.f32.asin(base_vec.y / base_dist)
-    let dist = base_dist * cam.hero_zoom
-    let pitch = std.f32.clamp(base_pitch + cam.hero_pitch, -0.22, 0.72)
-    let yaw = cam.hero_yaw
-    let cp = std.f32.cos(pitch)
+    let pivot = vec3(HERO_PIVOT_X + cam.hero_pan_x.value, HERO_PIVOT_Y + cam.hero_pan_y.value, HERO_PIVOT_Z)
+    let dist = HERO_BASE_DIST * cam.hero_zoom.value
+    let elev = std.f32.clamp(HERO_BASE_ELEV + cam.hero_pitch.value, HERO_ELEV_MIN, HERO_ELEV_MAX)
+    let shift_angle = std.f32.clamp(elev * HERO_SHIFT_RATIO, 0.0, HERO_SHIFT_ANGLE_MAX)
+    let optical_pitch = elev - shift_angle
+    let yaw = cam.hero_yaw.value
+    let ce = std.f32.cos(elev)
+    let se = std.f32.sin(elev)
+    let sy = std.f32.sin(yaw)
+    let cy = std.f32.cos(yaw)
     let eye = vec3(
-        base_target.x + dist * cp * std.f32.sin(yaw),
-        base_target.y + dist * std.f32.sin(pitch),
-        base_target.z + dist * cp * std.f32.cos(yaw),
+        pivot.x + dist * ce * sy,
+        pivot.y + dist * se,
+        pivot.z + dist * ce * cy,
     )
-    CameraPose { eye, target: base_target, focal: HERO_FOCAL, shift_y: HERO_SHIFT_Y }
+    let cp = std.f32.cos(optical_pitch)
+    let sp = std.f32.sin(optical_pitch)
+    let target = vec3(
+        eye.x - dist * cp * sy,
+        eye.y - dist * sp,
+        eye.z - dist * cp * cy,
+    )
+    let base_x = HERO_FOCAL / (HERO_SENSOR * 0.5)
+    let shift_y = -0.5 * base_x * std.f32.tan(shift_angle)
+    CameraPose { eye, target, focal: HERO_FOCAL, shift_y }
 }
 
 pub fn CameraState.cabinet_pose(cam: CameraState) -> CameraPose {
-    let target = vec3(cam.cab_pan_x, CABINET_CENTER_Y + cam.cab_pan_y, CABINET_FRONT_Z)
-    let dist = CABINET_BASE_DIST * cam.cab_zoom
-    let cp = std.f32.cos(cam.cab_pitch)
+    let target = vec3(cam.cab_pan_x.value, CABINET_CENTER_Y + cam.cab_pan_y.value, CABINET_FRONT_Z)
+    let dist = CABINET_BASE_DIST * cam.cab_zoom.value
+    let cp = std.f32.cos(cam.cab_pitch.value)
     let eye = vec3(
-        target.x + dist * cp * std.f32.sin(cam.cab_yaw),
-        target.y + dist * std.f32.sin(cam.cab_pitch),
-        target.z + dist * cp * std.f32.cos(cam.cab_yaw),
+        target.x + dist * cp * std.f32.sin(cam.cab_yaw.value),
+        target.y + dist * std.f32.sin(cam.cab_pitch.value),
+        target.z + dist * cp * std.f32.cos(cam.cab_yaw.value),
     )
     CameraPose { eye, target, focal: CABINET_FOCAL, shift_y: 0.0 }
 }
@@ -252,28 +298,47 @@ pub fn CameraState.pointer_ray(cam: CameraState, nx: f32, ny: f32, aspect: f32) 
 }
 
 pub fn CameraState.wheel(mut cam: CameraState, delta_y: f32, nx: f32, ny: f32, aspect: f32) -> bool {
-    let factor = std.f32.exp(delta_y * 0.0011)
+    let clamped_delta = std.f32.clamp(delta_y, -240.0, 240.0)
+    let factor = std.f32.exp(clamped_delta * 0.00125)
     if cam.cabinet_active {
-        let prev = cam.cab_zoom_target
+        let prev = cam.cab_zoom.target
         let next = std.f32.clamp(prev * factor, CABINET_ZOOM_MIN, CABINET_ZOOM_MAX)
         if next == prev { return false }
         if next < prev {
             if cam.pointer_ray(nx, ny, aspect) is .Some(ray) {
                 if ray_hit_plane_z(ray, CABINET_FRONT_Z) is .Some(hit) {
                     let pull = 1.0 - next / prev
-                    cam.cab_pan_x_target = std.f32.lerp(cam.cab_pan_x_target, hit[0], pull * 0.85)
-                    cam.cab_pan_y_target = std.f32.lerp(cam.cab_pan_y_target, hit[1] - CABINET_CENTER_Y, pull * 0.85)
+                    cam.cab_pan_x.target = std.f32.lerp(cam.cab_pan_x.target, hit[0], pull * 0.85)
+                    cam.cab_pan_y.target = std.f32.lerp(cam.cab_pan_y.target, hit[1] - CABINET_CENTER_Y, pull * 0.85)
                 }
             }
         }
-        cam.cab_zoom_target = next
+        cam.cab_zoom.target = next
         cam.focused_bay = 0
         cam.clamp_cabinet_pan()
         return true
     }
-    let next = std.f32.clamp(cam.hero_zoom_target * factor, HERO_ZOOM_MIN, HERO_ZOOM_MAX)
-    if next == cam.hero_zoom_target { return false }
-    cam.hero_zoom_target = next
+    let prev = cam.hero_zoom.target
+    let next = std.f32.clamp(prev * factor, HERO_ZOOM_MIN, HERO_ZOOM_MAX)
+    if next == prev { return false }
+    if next < prev {
+        if cam.pointer_ray(nx, ny, aspect) is .Some(ray) {
+            if ray_hit_plane_z(ray, PLAY_PLANE_Z) is .Some(hit) {
+                let pull = 1.0 - next / prev
+                let target_x = std.f32.clamp(hit[0], -10.5, 10.5)
+                let target_y = std.f32.clamp(hit[1] - HERO_PIVOT_Y, -4.4, 5.2)
+                cam.hero_pan_x.target = std.f32.lerp(cam.hero_pan_x.target, target_x, pull * 0.88)
+                cam.hero_pan_y.target = std.f32.lerp(cam.hero_pan_y.target, target_y, pull * 0.88)
+            }
+        }
+    } else {
+        let t = (next - prev) / std.f32.max(0.05, HERO_ZOOM_MAX - prev)
+        let recenter = std.f32.clamp(t * 0.55, 0.0, 0.55)
+        cam.hero_pan_x.target = std.f32.lerp(cam.hero_pan_x.target, 0.0, recenter)
+        cam.hero_pan_y.target = std.f32.lerp(cam.hero_pan_y.target, 0.0, recenter)
+    }
+    cam.hero_zoom.target = next
+    cam.clamp_hero_pan()
     true
 }
 
@@ -284,7 +349,7 @@ pub struct CameraStepResult {
     pub shadow_mode_changed: bool
 }
 
-pub fn CameraState.step(mut cam: CameraState, dt: f32, pan_x_dir: f32, pan_y_dir: f32) -> CameraStepResult {
+pub fn CameraState.step(mut cam: CameraState, dt: f32, pan_x_dir: f32, pan_y_dir: f32, zoom_dir: f32) -> CameraStepResult {
     let moved = false
     let shadow_mode_changed = false
 
@@ -307,35 +372,54 @@ pub fn CameraState.step(mut cam: CameraState, dt: f32, pan_x_dir: f32, pan_y_dir
     }
 
     if cam.cabinet_active {
+        if zoom_dir != 0.0 {
+            let next = std.f32.clamp(cam.cab_zoom.target * std.f32.exp(zoom_dir * HERO_ZOOM_KEY_SPEED * dt), CABINET_ZOOM_MIN, CABINET_ZOOM_MAX)
+            if next != cam.cab_zoom.target {
+                cam.cab_zoom.target = next
+                cam.focused_bay = 0
+                cam.clamp_cabinet_pan()
+            }
+        }
         if pan_x_dir != 0.0 || pan_y_dir != 0.0 {
-            let speed = CABINET_PAN_SPEED * std.f32.max(0.35, cam.cab_zoom_target) * dt
-            cam.cab_pan_x_target += pan_x_dir * speed
-            cam.cab_pan_y_target += pan_y_dir * speed
+            let speed = CABINET_PAN_SPEED * std.f32.max(0.35, cam.cab_zoom.target) * dt
+            cam.cab_pan_x.target += pan_x_dir * speed
+            cam.cab_pan_y.target += pan_y_dir * speed
             cam.focused_bay = 0
             cam.clamp_cabinet_pan()
         }
-    } else if pan_x_dir != 0.0 {
-        cam.hero_pan_x_target = std.f32.clamp(cam.hero_pan_x_target + pan_x_dir * PAN_SPEED_X * dt, -PAN_LIMIT_X, PAN_LIMIT_X)
+    } else {
+        if zoom_dir != 0.0 {
+            let prev = cam.hero_zoom.target
+            let next = std.f32.clamp(prev * std.f32.exp(zoom_dir * HERO_ZOOM_KEY_SPEED * dt), HERO_ZOOM_MIN, HERO_ZOOM_MAX)
+            if next != prev {
+                if next > prev {
+                    let t = (next - prev) / std.f32.max(0.05, HERO_ZOOM_MAX - prev)
+                    let recenter = std.f32.clamp(t * 0.55, 0.0, 0.55)
+                    cam.hero_pan_x.target = std.f32.lerp(cam.hero_pan_x.target, 0.0, recenter)
+                    cam.hero_pan_y.target = std.f32.lerp(cam.hero_pan_y.target, 0.0, recenter)
+                }
+                cam.hero_zoom.target = next
+                cam.clamp_hero_pan()
+            }
+        }
+        if pan_x_dir != 0.0 || pan_y_dir != 0.0 {
+            let speed = HERO_PAN_SPEED * std.f32.max(0.35, cam.hero_zoom.target) * dt
+            cam.hero_pan_x.target += pan_x_dir * speed
+            cam.hero_pan_y.target += pan_y_dir * speed
+            cam.clamp_hero_pan()
+        }
     }
 
-    let n0 = damp(cam.hero_pan_x, cam.hero_pan_x_target, 12.0, dt)
-    if n0 != cam.hero_pan_x { cam.hero_pan_x = n0; moved = true }
-    let n1 = damp(cam.hero_zoom, cam.hero_zoom_target, 11.0, dt)
-    if n1 != cam.hero_zoom { cam.hero_zoom = n1; moved = true }
-    let n2 = damp(cam.hero_yaw, cam.hero_yaw_target, 12.0, dt)
-    if n2 != cam.hero_yaw { cam.hero_yaw = n2; moved = true }
-    let n3 = damp(cam.hero_pitch, cam.hero_pitch_target, 12.0, dt)
-    if n3 != cam.hero_pitch { cam.hero_pitch = n3; moved = true }
-    let n4 = damp(cam.cab_pan_x, cam.cab_pan_x_target, 11.0, dt)
-    if n4 != cam.cab_pan_x { cam.cab_pan_x = n4; moved = true }
-    let n5 = damp(cam.cab_pan_y, cam.cab_pan_y_target, 11.0, dt)
-    if n5 != cam.cab_pan_y { cam.cab_pan_y = n5; moved = true }
-    let n6 = damp(cam.cab_zoom, cam.cab_zoom_target, 10.0, dt)
-    if n6 != cam.cab_zoom { cam.cab_zoom = n6; moved = true }
-    let n7 = damp(cam.cab_yaw, cam.cab_yaw_target, 12.0, dt)
-    if n7 != cam.cab_yaw { cam.cab_yaw = n7; moved = true }
-    let n8 = damp(cam.cab_pitch, cam.cab_pitch_target, 12.0, dt)
-    if n8 != cam.cab_pitch { cam.cab_pitch = n8; moved = true }
+    if cam.hero_pan_x.step(SPRING_PAN_OMEGA, dt) { moved = true }
+    if cam.hero_pan_y.step(SPRING_PAN_OMEGA, dt) { moved = true }
+    if cam.hero_zoom.step(SPRING_ZOOM_OMEGA, dt) { moved = true }
+    if cam.hero_yaw.step(SPRING_ORBIT_OMEGA, dt) { moved = true }
+    if cam.hero_pitch.step(SPRING_ORBIT_OMEGA, dt) { moved = true }
+    if cam.cab_pan_x.step(SPRING_CAB_PAN_OMEGA, dt) { moved = true }
+    if cam.cab_pan_y.step(SPRING_CAB_PAN_OMEGA, dt) { moved = true }
+    if cam.cab_zoom.step(SPRING_CAB_ZOOM_OMEGA, dt) { moved = true }
+    if cam.cab_yaw.step(SPRING_ORBIT_OMEGA, dt) { moved = true }
+    if cam.cab_pitch.step(SPRING_ORBIT_OMEGA, dt) { moved = true }
 
     CameraStepResult { moved, shadow_mode_changed }
 }

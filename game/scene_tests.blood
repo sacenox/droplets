@@ -45,28 +45,73 @@ test "crumbs drain terrain events and emit valid box geometry" {
 }
 
 test "camera crane transition and bay focus clamp" {
-    let cam = CameraState {
-        cabinet_active: false, transition: 0.0, shadow_mode: 0
-        hero_pan_x: 0.0, hero_pan_x_target: 0.0, hero_zoom: 1.0, hero_zoom_target: 1.0
-        hero_yaw: 0.0, hero_yaw_target: 0.0, hero_pitch: 0.0, hero_pitch_target: 0.0
-        cab_pan_x: 0.0, cab_pan_x_target: 0.0, cab_pan_y: 0.0, cab_pan_y_target: 0.0
-        cab_zoom: 1.0, cab_zoom_target: 1.0, cab_yaw: 0.0, cab_yaw_target: 0.0
-        cab_pitch: 0.0, cab_pitch_target: 0.0, focused_bay: 0
-        hero_lamp_view: IDENTITY_MAT4, cabinet_lamp_view: IDENTITY_MAT4
-    }
+    let cam = EMPTY_CAMERA
     cam.init(false)
     assert cam.set_cabinet_view(true)
     for _ in 0u32..100u32 {
-        let _ = cam.step(0.016, 0.0, 0.0)
+        let _ = cam.step(0.016, 0.0, 0.0, 0.0)
     }
     assert cam.transition == 1.0
     assert cam.shadow_mode == 1
     cam.focus_bay(2, -4.6)
     assert cam.focused_bay == 2
-    assert cam.cab_zoom_target < 0.5
+    assert cam.cab_zoom.target < 0.5
     cam.focus_bay(2, -4.6)
     assert cam.focused_bay == 0
-    assert cam.cab_zoom_target == 1.0
+    assert cam.cab_zoom.target == 1.0
+}
+
+test "hero tilt-shift centers pivot across aspects, respects zoom limits, and springs smoothly" {
+    let cam = EMPTY_CAMERA
+    cam.init(false)
+    for aspect in [16.0f32 / 9.0, 21.0 / 9.0, 4.0 / 3.0] {
+        let out = cam.compute(aspect)
+        let m = out.view_proj.m
+        let px = HERO_PIVOT_X
+        let py = HERO_PIVOT_Y
+        let pz = HERO_PIVOT_Z
+        let cx = m[0] * px + m[4] * py + m[8] * pz + m[12]
+        let cy = m[1] * px + m[5] * py + m[9] * pz + m[13]
+        let cw = m[3] * px + m[7] * py + m[11] * pz + m[15]
+        assert cw > 1.0
+        assert std.f32.abs(cx / cw) < 0.002
+        assert std.f32.abs(cy / cw) < 0.002
+        let .Some(ray) = cam.pointer_ray(0.0, 0.0, aspect) else { assert false; return }
+        let .Some(hit) = ray_hit_plane_z(ray, HERO_PIVOT_Z) else { assert false; return }
+        assert std.f32.abs(hit[0] - px) < 0.02
+        assert std.f32.abs(hit[1] - py) < 0.02
+    }
+
+    for _ in 0u32..30u32 {
+        let _ = cam.wheel(-200.0, 0.45, -0.4, HERO_ASPECT)
+    }
+    assert cam.hero_zoom.target == HERO_ZOOM_MIN
+    assert cam.hero_pan_x.target > 1.0
+    assert cam.hero_pan_y.target < -0.5
+
+    let prev = cam.hero_zoom.value
+    for _ in 0u32..180u32 {
+        let _ = cam.step(0.016, 0.0, 0.0, 0.0)
+        assert cam.hero_zoom.value <= prev + 0.0001
+        assert cam.hero_zoom.value >= HERO_ZOOM_MIN - 0.0001
+        prev = cam.hero_zoom.value
+    }
+    assert cam.hero_zoom.value == HERO_ZOOM_MIN
+
+    for _ in 0u32..30u32 {
+        let _ = cam.wheel(200.0, 0.0, 0.0, HERO_ASPECT)
+    }
+    assert cam.hero_zoom.target == HERO_ZOOM_MAX
+    assert std.f32.abs(cam.hero_pan_x.target) <= 1.51
+    assert std.f32.abs(cam.hero_pan_y.target) <= 0.46
+
+    cam.drag(500.0, 500.0, true)
+    assert cam.hero_yaw.target == -HERO_YAW_LIMIT
+    assert cam.hero_pitch.target == HERO_PITCH_MAX
+    cam.reset()
+    assert cam.hero_zoom.target == 1.0
+    assert cam.hero_yaw.target == 0.0
+    assert cam.hero_pitch.target == 0.0
 }
 
 test "loupe mount slides when target nears hinge" {
