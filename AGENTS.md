@@ -26,3 +26,15 @@ Droplets faithfully reproduces classic Amiga Lemmings mechanics inside a photogr
 3. **Stage 3 — Levels 1 & 2 geometry, destruction, and vertical slice:** Replace the static clay sculpt with a 60 Hz integer destructible terrain mask and dynamic 3D cutaway plaster mesh; implement Levels 1 ("Just Dig!") and 2 ("Only Floaters") with drip-chamber spawning, exit vial accounting, droplet picking, Digger and Floater skills, Pause, Nuke, horizontal camera pan.
 4. **Stage 4 — Full classic skill set, level pack, cabinet select, and audio:** Wire all eight classic skills in canonical order, indestructible steel terrain, traps/hazards, 8 to 12 original levels selectable from the 3D specimen cabinet, and tactile miniature sound effects.
 5. **Stage 5 — Intro film and polish:** Baku/Bloodshot animated opening sequence matching `docs/concepts/04-intro-drip.png`, `05-intro-chasm.png`, and `06-intro-title.png`, performance tuning, and blind playtest polish.
+
+## Current pause before Stage 4
+
+Stages pause while we address three items first:
+
+- Redesign the level-select specimen cabinet from the ground up as a floor-to-cornice 120-drawer wall case (4 bays `I`–`IV` × 3 columns × 10 rows, no bottom cupboard, matching original Amiga Lemmings' 4 tiers × 30 levels). Reference concepts: `docs/concepts/09-wall-cabinet-frontal.jpg` (cabinet alone) and `docs/concepts/08-wall-cabinet-unified.jpg` (in-scene behind the desk).
+  - **Label plate:** displays the level name.
+  - **Glass vial:** tracks completion (blood fill indicates completion and best save %).
+  - **Interior bulb:** marks active and focus state only (lights the currently loaded level and the hovered or open drawer).
+  - **Rolling ladder:** glides along the brass rail to dodge the mouse cursor so it never gets in the way.
+- Refine camera controls and navigate between gameplay and level select in one fluid motion by rearranging everything into a single unified scene.
+- Fix terrain clipping across droplet animations.
