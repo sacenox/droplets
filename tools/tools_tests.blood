@@ -1,0 +1,48 @@
+namespace tools
+
+test "fit_pot and mip_bytes match power of two expectations" {
+    assert is_pot(512)
+    assert !is_pot(300)
+    assert mip_bytes(4, 4) == (16 + 4 + 1) * 4
+    let (tw, th) = fit_pot(3000, 1500, 2048, 2048 * 1024)
+    assert tw == 2048
+    assert th == 1024
+    let (sw, sh) = fit_pot(1000, 1000, 512, 512 * 512)
+    assert sw == 512
+    assert sh == 512
+}
+
+test "extract_label_uv matches existing cabinet-layout.json" {
+    provide { std.sys.Host } {
+        let uv = extract_label_uv("../web/models/cabinet-drawer.glb")?
+        let layout = std.sys.Fs.read("../web/models/cabinet-layout.json")?
+        let doc = std.json.Cursor.new(layout)
+        let expected = doc.field("drawerLabelUv")?
+        for i in 0u64..4u64 {
+            let want = expected.index(i)?.as_f64()?
+            assert std.f64.abs(uv[i] - want) < 0.001
+        }
+    }
+}
+
+test "pivots-pack roundtrips a real GLB cleanly" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("droplets-glb-")?
+        let dst = "${tmp.path()}/brick.glb"
+        let ok = try {
+            let _ = std.sys.Fs.copy_file("../web/models/props-brick.glb", dst)?
+            run_pivots(dst, [], true)?
+            let glb = read_glb(dst)?
+            let doc = std.json.Cursor.new(glb.json)
+            let _ = doc.field("nodes")?
+            let _ = doc.field("bufferViews")?
+            true
+        } catch {
+            std.sys.IoError { .. } => false
+            std.json.Bad { .. } => false
+            ToolError { .. } => false
+        }
+        std.r#test.TempDir.close(move tmp)?
+        assert ok
+    }
+}

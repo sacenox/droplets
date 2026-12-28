@@ -14,6 +14,7 @@ pair() {
 }
 
 surroundings() {
+    [ -f build/clay.blend ] || ./art/environment/build.sh clay
     [ -f build/environment-parts.blend ] || ./art/environment/build.sh model
     [ -f build/lamp-parts.blend ] || ./art/lamp/build.sh model
 }
@@ -51,6 +52,7 @@ export_models() {
 }
 write() {
     baku --session "$session" asset.export --path "web/models/props-$1.glb" --objects "[$2]"
+    ./scripts/tool.sh pivots "web/models/props-$1.glb" build/props-pivots.json
     chmod 644 "web/models/props-$1.glb"
 }
 shot() {

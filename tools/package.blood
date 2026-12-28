@@ -1,0 +1,7 @@
+Package {
+    name: "tools"
+    src: "."
+    entry: "tools.main"
+    caps: [.Fs, .Env, .Process, .Stdio]
+    test_caps: [.Fs, .Env, .Process, .Stdio]
+}

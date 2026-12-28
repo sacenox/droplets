@@ -1,0 +1,60 @@
+use baku;
+
+priv fn carve_box(
+    s: baku.Scene,
+    target: baku.Obj,
+    name: str,
+    cx: f32, cy: f32, cz: f32,
+    sx: f32, sy: f32, sz: f32,
+    r: f32,
+) needs { baku.Baku } fails { baku.BaError } {
+    let cutter = s.rounded_box(name, sx, sy, sz, r, 3)?.at(cx, cy, cz)?
+    let _ = target.boolean("difference", cutter)?
+    let _ = target.apply_modifiers()?
+    s.object_remove(cutter)?
+}
+
+priv fn carve_tunnel(
+    s: baku.Scene,
+    target: baku.Obj,
+    name: str,
+    cx: f32, cz: f32,
+    rx: f32, rz: f32,
+) needs { baku.Baku } fails { baku.BaError } {
+    let cutter = s.cylinder(name, 1.0, 4.2, 24)?.scale(rx, rz, 1.0)?.rot(1.5707963, 0.0, 0.0)?.at(cx, -0.9, cz)?
+    let _ = target.boolean("difference", cutter)?
+    let _ = target.apply_modifiers()?
+    s.object_remove(cutter)?
+}
+
+priv fn build_sculpt(s: baku.Scene, name: str, voxel: f32, detailed: bool) -> baku.Obj needs { baku.Baku } fails { baku.BaError } {
+    let body = s.box(name, 16.76, 6.2, 6.75)?.at(0.05, 0.03, -0.045)?
+    carve_box(s, body, "UpperGallery", 0.05, -1.85, 1.12, 14.8, 3.2, 2.7, 0.35)?
+    carve_box(s, body, "LowerCavern", -1.4, -1.85, -1.55, 11.4, 3.2, 1.75, 0.3)?
+    carve_box(s, body, "RightStep", 5.2, -1.85, -1.15, 5.6, 3.2, 1.25, 0.25)?
+    carve_tunnel(s, body, "TunnelA", 1.4, 1.65, 0.86, 0.66)?
+    carve_tunnel(s, body, "TunnelB", -5.2, -1.1, 1.06, 0.76)?
+    let _ = body.remesh(voxel)?
+    let _ = body.smooth_verts(0.45, 4)?
+    if detailed {
+        let _ = body.displace(0.09, 1.4, 3)?
+        let _ = body.smooth_verts(0.35, 2)?
+    } else {
+        let _ = body.displace(0.06, 1.2, 2)?
+        let _ = body.smooth_verts(0.4, 2)?
+    }
+    let _ = body.recalc_normals(false)?
+    let _ = body.smooth(45.0)?
+    body
+}
+
+pub fn run(s: baku.Scene) needs { baku.Baku } fails { baku.BaError } {
+    let out = baku.arg_str("out", "build/clay.blend")
+    let voxel = baku.arg_f32("voxel", 0.08)
+    let _ = build_sculpt(s, "ClayHigh", voxel, true)?
+    let low = build_sculpt(s, "Clay", 0.14, false)?
+    let _ = low.decimate(0.45)?
+    let _ = low.apply_modifiers()?
+    let _ = low.uv_unwrap("UVMap", "smart", 0.002)?
+    s.save_blend_ex(out, baku.SaveBlendOptions { relative_remap: true, autopack: false })?
+}

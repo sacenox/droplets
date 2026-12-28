@@ -1,0 +1,103 @@
+use baku;
+
+priv const FIT_X: f32 = 0.815
+priv const FIT_Y: f32 = 0.758
+priv const FIT_Z: f32 = 0.739
+priv const SEAT_Y: f32 = -1.13
+priv const SEAT_Z: f32 = 0.02
+
+priv fn carve_bore(
+    s: baku.Scene,
+    target: baku.Obj,
+    name: str,
+    cx: f32, ch: f32,
+    rx: f32, rz: f32,
+    near_d: f32, far_d: f32,
+) needs { baku.Baku } fails { baku.BaError } {
+    let depth = far_d - near_d + 0.35
+    let cy = -1.55 + (near_d + far_d) * 0.5
+    let cutter = s.cylinder(name, 1.0, depth, 20)?.scale(rx, rz, 1.0)?.rot(1.5707963, 0.0, 0.0)?.at(cx, cy, ch)?
+    let _ = target.boolean("difference", cutter)?
+    let _ = target.apply_modifiers()?
+    s.object_remove(cutter)?
+}
+
+priv fn add_pillar(
+    s: baku.Scene,
+    target: baku.Obj,
+    name: str,
+    cx: f32, cd: f32, r: f32,
+) needs { baku.Baku } fails { baku.BaError } {
+    let col = s.cylinder(name, r, 1.85, 14)?.at(cx, -1.55 + cd, 0.1)?
+    let _ = target.boolean("union", col)?
+    let _ = target.apply_modifiers()?
+    s.object_remove(col)?
+}
+
+priv fn add_shelf(
+    s: baku.Scene,
+    target: baku.Obj,
+    name: str,
+    x0: f32, x1: f32, d0: f32, d1: f32, z0: f32, z1: f32,
+) needs { baku.Baku } fails { baku.BaError } {
+    let sx = x1 - x0
+    let sy = d1 - d0
+    let sz = z1 - z0
+    let ledge = s.rounded_box(name, sx, sy, sz, 0.06, 2)?.at((x0 + x1) * 0.5, -1.55 + (d0 + d1) * 0.5, (z0 + z1) * 0.5)?
+    let _ = target.boolean("union", ledge)?
+    let _ = target.apply_modifiers()?
+    s.object_remove(ledge)?
+}
+
+priv fn carve_variant(s: baku.Scene, target: baku.Obj, idx: u32) needs { baku.Baku } fails { baku.BaError } {
+    let phase = (idx % 4).to_f32()
+    let tier = (idx / 4).to_f32()
+    let ox = (phase - 1.5) * 0.14
+    let oz = 0.22 + (tier - 1.0) * 0.1
+    carve_bore(s, target, "MainBore", ox, oz, 1.24, 0.54, 0.0, 2.3)?
+    carve_bore(s, target, "LeftPocket", -0.88 + ox * 0.4, oz + 0.06, 0.34, 0.32, 0.8, 2.8)?
+    carve_bore(s, target, "RightPocket", 0.78 + ox * 0.4, oz + 0.04, 0.36, 0.3, 0.9, 2.85)?
+    let lamp = s.sphere("LampNiche", 0.28, 12)?.scale(1.3, 1.0, 0.9)?.at(0.0, 0.6, 0.62)?
+    let _ = target.boolean("difference", lamp)?
+    let _ = target.apply_modifiers()?
+    s.object_remove(lamp)?
+
+    if idx % 3 == 0 {
+        add_pillar(s, target, "ColA", -0.45 + phase * 0.15, 1.35, 0.11)?
+        add_pillar(s, target, "ColB", 0.42 - phase * 0.08, 1.55, 0.09)?
+    } else if idx % 3 == 1 {
+        add_shelf(s, target, "ShelfL", -1.45, -0.35, 0.5, 2.2, -0.55, 0.08)?
+        add_shelf(s, target, "ShelfR", 0.4, 1.45, 0.7, 2.2, -0.45, 0.14)?
+    } else {
+        add_shelf(s, target, "Bridge", -0.8, 0.8, 0.6, 1.9, -0.1, 0.22)?
+        add_pillar(s, target, "CenterCol", ox, 1.45, 0.1)?
+    }
+}
+
+priv fn build_cave(s: baku.Scene, name: str, idx: u32, voxel: f32, detailed: bool) -> baku.Obj needs { baku.Baku } fails { baku.BaError } {
+    let rock = s.box(name, 3.2, 3.1, 1.8)?.at(0.0, 0.0, 0.1)?
+    carve_variant(s, rock, idx)?
+    let _ = rock.remesh(voxel)?
+    let _ = rock.smooth_verts(0.42, 3)?
+    let disp_h: f32 = if detailed { 0.045 } else { 0.03 }
+    let disp_s: f32 = 1.6 + (idx % 5).to_f32() * 0.25
+    let _ = rock.displace(disp_h, disp_s, 3)?
+    let _ = rock.smooth_verts(0.3, 2)?
+    let _ = rock.recalc_normals(false)?
+    let _ = rock.smooth(42.0)?
+    let _ = rock.scale(FIT_X, FIT_Y, FIT_Z)?.at(0.0, SEAT_Y + 1.55 * FIT_Y, SEAT_Z)?
+    rock
+}
+
+pub fn run(s: baku.Scene) needs { baku.Baku } fails { baku.BaError } {
+    let n = baku.arg_u32("index", 1u32)
+    let idx = if n > 0 { n - 1 } else { 0 }
+    let out = baku.arg_str("out", "build/cabinet-plaster-$n.blend")
+    let voxel = baku.arg_f32("voxel", 0.06)
+    let _ = build_cave(s, "PlasterHigh$n", idx, voxel, true)?
+    let low = build_cave(s, "DrawerPlaster$n", idx, 0.09, false)?
+    let _ = low.decimate(0.35)?
+    let _ = low.apply_modifiers()?
+    let _ = low.uv_unwrap("UVMap", "smart", 0.01)?
+    s.save_blend_ex(out, baku.SaveBlendOptions { relative_remap: true, autopack: false })?
+}

@@ -1,0 +1,196 @@
+namespace tools
+
+priv const BAY_WIDTH: f64 = 8.75
+
+priv fn parse_plaster_variant(name: str) -> Option<(u64, u64)> {
+    if !name.starts_with("Plaster ") { return .None }
+    let parts = name.split(" ")
+    if parts.len() != 4 || parts[2] != "variant" { return .None }
+    let idx = try { std.num.parse_u64(parts[1])? } catch {
+        std.Malformed { .. } => return .None
+        std.Overflow { .. } => return .None
+    }
+    let var = try { std.num.parse_u64(parts[3])? } catch {
+        std.Malformed { .. } => return .None
+        std.Overflow { .. } => return .None
+    }
+    .Some((idx, var))
+}
+
+pub fn extract_label_uv(drawer_glb_path: str) -> [f64; 4] needs { std.sys.Fs } fails { std.sys.IoError, std.json.Bad, ToolError } {
+    let glb = read_glb(drawer_glb_path)?
+    let doc = std.json.Cursor.new(glb.json)
+    let nodes = doc.field("nodes")?
+    let mesh_idx: Option<u64> = .None
+    while nodes.next_elem()? is .Some(node) {
+        if node.str_or("name", "")? == "DrawerBody" {
+            mesh_idx = node.opt_u64("mesh")?
+            break
+        }
+    }
+    let .Some(mi) = mesh_idx else {
+        fail ToolError { message: "DrawerBody mesh missing from $drawer_glb_path." }
+    }
+    let prim = doc.field("meshes")?.index(mi)?.field("primitives")?.index(0)?
+    let attrs = prim.field("attributes")?
+    let pos_idx = attrs.field("POSITION")?.as_u64()?
+    let uv_idx = attrs.field("TEXCOORD_0")?.as_u64()?
+
+    let accs = doc.field("accessors")?
+    let bvs = doc.field("bufferViews")?
+    let pos_acc = accs.index(pos_idx)?
+    let uv_acc = accs.index(uv_idx)?
+    let pos_bv = bvs.index(pos_acc.field("bufferView")?.as_u64()?)?
+    let uv_bv = bvs.index(uv_acc.field("bufferView")?.as_u64()?)?
+
+    let count = pos_acc.field("count")?.as_u64()?
+    let pos_off = pos_bv.u64_or("byteOffset", 0)? + pos_acc.u64_or("byteOffset", 0)?
+    let uv_off = uv_bv.u64_or("byteOffset", 0)? + uv_acc.u64_or("byteOffset", 0)?
+    let pos_stride = pos_bv.u64_or("byteStride", 12)?
+    let uv_stride = uv_bv.u64_or("byteStride", 8)?
+
+    let min_u: f64 = 1.0e9
+    let min_v: f64 = 1.0e9
+    let max_u: f64 = -1.0e9
+    let max_v: f64 = -1.0e9
+    let hits: u64 = 0
+    for i in 0u64..count {
+        let po = pos_off + i * pos_stride
+        let x = read_f32_le(glb.bin, po).to_f64()
+        let y = read_f32_le(glb.bin, po + 4).to_f64()
+        let z = read_f32_le(glb.bin, po + 8).to_f64()
+        if std.f64.abs(z - 1.322) < 1.0e-3
+            && std.f64.abs(std.f64.abs(x + 0.79) - 0.317) < 1.0e-3
+            && std.f64.abs(std.f64.abs(y + 0.655) - 0.132) < 1.0e-3 {
+            let uo = uv_off + i * uv_stride
+            let u = read_f32_le(glb.bin, uo).to_f64()
+            let v = read_f32_le(glb.bin, uo + 4).to_f64()
+            if u < min_u { min_u = u }
+            if v < min_v { min_v = v }
+            if u > max_u { max_u = u }
+            if v > max_v { max_v = v }
+            hits += 1
+        }
+    }
+    if hits == 0 {
+        fail ToolError { message: "No label plate vertices found in DrawerBody of $drawer_glb_path." }
+    }
+    [min_u, min_v, max_u, max_v]
+}
+
+priv fn push_vec3_tidy(mut out: std.bytes.Bytes, a: f64, b: f64, c: f64) {
+    out.push_byte(91u8)
+    push_f64_tidy4(mut out, a)
+    out.push_str(", ")
+    push_f64_tidy4(mut out, b)
+    out.push_str(", ")
+    push_f64_tidy4(mut out, c)
+    out.push_byte(93u8)
+}
+
+pub fn run_cabinet_layout(
+    inspection_path: str,
+    drawer_glb_path: str,
+    target_path: str,
+) needs { std.sys.Fs } fails { std.sys.IoError, std.json.Bad, ToolError } {
+    let label_uv = extract_label_uv(drawer_glb_path)?
+    let bytes = std.sys.Fs.read(inspection_path)?
+    let doc = std.json.Cursor.new(bytes)
+    let objs = doc.field("objects")?
+
+    let places: Map<str, [f64; 3]> = Map.new()
+    let variants: Map<u64, u64> = Map.new()
+    while objs.next_elem()? is .Some(row) {
+        let name = row.field("name")?.as_str()?
+        let loc: [f64; 3] = if row.opt_field("location")? is .Some(l) {
+            [l.index(0)?.as_f64()?, l.index(1)?.as_f64()?, l.index(2)?.as_f64()?]
+        } else {
+            [0.0f64, 0.0, 0.0]
+        }
+        if parse_plaster_variant(name) is .Some((idx, var)) {
+            variants.insert(idx, var)
+        }
+        places.insert(move name, loc)
+    }
+
+    let rest: Vec<[f64; 3]> = []
+    for n in 1u64..=120u64 {
+        let key = "Body $n"
+        let .Some(pos) = places.lookup(key) else {
+            fail ToolError { message: "Missing object $key in $inspection_path." }
+        }
+        rest.push(pos)
+    }
+    let .Some(rail) = places.lookup("CabinetLadder") else {
+        fail ToolError { message: "Missing object CabinetLadder in $inspection_path." }
+    }
+    let .Some(sconce) = places.lookup("CabinetSconceBulb") else {
+        fail ToolError { message: "Missing object CabinetSconceBulb in $inspection_path." }
+    }
+    let .Some(fill1) = places.lookup("Fill 1") else {
+        fail ToolError { message: "Missing object Fill 1 in $inspection_path." }
+    }
+    let .Some(bulb1) = places.lookup("Bulb 1") else {
+        fail ToolError { message: "Missing object Bulb 1 in $inspection_path." }
+    }
+
+    let r0 = rest[0]
+    let out = std.bytes.Bytes.new()
+    out.push_str("{\n")
+    out.push_str("  \"bounds\": {\n")
+    out.push_str("    \"min\": [-20.6, 15.4, -10.3],\n")
+    out.push_str("    \"max\": [20.6, 18.8, 12.55],\n")
+    out.push_str("    \"frontY\": 16.0,\n")
+    out.push_str("    \"wallY\": 18.8,\n")
+    out.push_str("    \"floorZ\": -10.3\n")
+    out.push_str("  },\n")
+    out.push_str("  \"drawerSize\": [2.79, 1.85, 2.6],\n")
+    out.push_str("  \"drawerSlide\": 2.0,\n")
+    out.push_str("  \"drawerVialFillOffset\": ")
+    push_vec3_tidy(mut out, fill1[0] - r0[0], fill1[1] - r0[1], fill1[2] - r0[2])
+    out.push_str(",\n  \"drawerBulbOffset\": ")
+    push_vec3_tidy(mut out, bulb1[0] - r0[0], bulb1[1] - r0[1], bulb1[2] - r0[2])
+    out.push_str(",\n  \"drawerLabelUv\": [")
+    for i in 0u64..4u64 {
+        if i > 0 { out.push_str(", ") }
+        push_f64_tidy4(mut out, label_uv[i])
+    }
+    out.push_str("],\n  \"ladder\": {\n")
+    out.push_str("    \"restX\": "); push_f64_tidy4(mut out, rail[0])
+    out.push_str(",\n    \"minX\": -18.0,\n    \"maxX\": 18.0,\n    \"railY\": ")
+    push_f64_tidy4(mut out, rail[1])
+    out.push_str(",\n    \"railZ\": ")
+    push_f64_tidy4(mut out, rail[2])
+    out.push_str("\n  },\n  \"bays\": [\n")
+
+    let numerals = ["I", "II", "III", "IV"]
+    for bay in 0u64..4u64 {
+        let cx = rest[30 * bay + 1][0]
+        if bay > 0 { out.push_str(",\n") }
+        out.push_str("    {\n")
+        out.push_str("      \"id\": "); out.push_u64(bay + 1)
+        out.push_str(",\n      \"numeral\": \""); out.push_str(numerals[bay])
+        out.push_str("\",\n      \"x0\": "); push_f64_tidy4(mut out, cx - BAY_WIDTH * 0.5)
+        out.push_str(",\n      \"x1\": "); push_f64_tidy4(mut out, cx + BAY_WIDTH * 0.5)
+        out.push_str(",\n      \"centerX\": "); push_f64_tidy4(mut out, cx)
+        out.push_str(",\n      \"sconceLightPos\": ")
+        push_vec3_tidy(mut out, cx, sconce[1], sconce[2] - 0.35)
+        out.push_str("\n    }")
+    }
+    out.push_str("\n  ],\n  \"drawers\": [\n")
+    for n in 0u64..120u64 {
+        let p = rest[n]
+        let pv = variants.lookup(n + 1) ?? 1u64
+        if n > 0 { out.push_str(",\n") }
+        out.push_str("    {\n")
+        out.push_str("      \"index\": "); out.push_u64(n + 1)
+        out.push_str(",\n      \"bay\": "); out.push_u64(n / 30 + 1)
+        out.push_str(",\n      \"col\": "); out.push_u64(n % 3 + 1)
+        out.push_str(",\n      \"row\": "); out.push_u64((n % 30) / 3 + 1)
+        out.push_str(",\n      \"pos\": "); push_vec3_tidy(mut out, p[0], p[1], p[2])
+        out.push_str(",\n      \"plasterVariant\": "); out.push_u64(pv)
+        out.push_str("\n    }")
+    }
+    out.push_str("\n  ]\n}\n")
+    std.sys.Fs.write_atomic(target_path, out.view_of())?
+}

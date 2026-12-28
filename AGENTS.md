@@ -30,36 +30,26 @@ Droplets faithfully reproduces classic Amiga Lemmings mechanics inside a photogr
 4. **Stage 4 — Full classic skill set, level pack, cabinet select, and audio:** Wire all eight classic skills in canonical order, indestructible steel terrain, traps/hazards, 8 to 12 original levels selectable from the 3D specimen cabinet, and tactile miniature sound effects.
 5. **Stage 5 — Intro film and polish:** Baku/Bloodshot animated opening sequence matching `docs/concepts/04-intro-drip.png`, `05-intro-chasm.png`, and `06-intro-title.png`, performance tuning, and blind playtest polish.
 
-## Hard freeze — finish Blood cleanup first
+## Blood cleanup status (completed)
 
-**STOP: Do not work on Stage 4, Stage 5, new levels, audio, or any other feature until every item below lands cleanly in Blood.**
+All runtime interactive systems and non-animation pipeline scripts now live in Blood (`game/`, `tools/`, `art/*/clay/`, `art/*/plaster/`), with `web/*.js` acting strictly as a thin WebGL2/WASM browser shell:
 
-All non-animation Python scripts and non-shell JS logic came out of the repo. Rebuild the following strictly in Blood (with `web/*.js` acting only as a thin WebGL2/WASM shell):
+### Runtime systems rebuilt in Blood (`game/`, exported over WASM)
 
-### Runtime systems to redo in Blood (`game/`, exported over WASM)
+- [x] **Camera controller & unified scene navigation** (`game/camera.blood`, `game/mat4.blood`): hero pan/orbit/zoom, cabinet bay focus/pan/zoom, fluid crane transition between tank and 120-drawer wall, and view/projection/lamp matrices.
+- [x] **Raypicking & input router** (`game/scene.blood`, `game/mat4.blood`): pointer ray unprojection against tank play plane, console controls, and cabinet drawers; keyboard/pointer/wheel event dispatch.
+- [x] **Console state & animations** (`game/console.blood`): selected skill, ampoule lift/glow, release-rate knobs, rolling digit counters, button press states (Pause, Fast-Forward, two-step Nuke, Restart, Cabinet, Audio mute), win/loss auto-advance timers, and formatted strings for OUT / IN / TIME readouts (JS only rasterizes Blood strings into textures).
+- [x] **Loupe arm inverse kinematics** (`game/loupe.blood`): sliding hinge mount, 5-stage telescoping arm transforms, lock/unlock state, and target reticle state.
+- [x] **120-drawer specimen cabinet controller** (`game/cabinet.blood`): layout JSON parsing, drawer slide/bulb/vial fill state, completion/best-save-% tracking, bay lighting, rolling ladder cursor-dodge physics, level titles, studio wall/floor geometry, and packed instance buffer output for WebGL2 instanced draws.
+- [x] **Plaster crumb particles** (`game/crumbs.blood`): simulate falling plaster chunks and emit vertex/index buffers from `Terrain.events` in Blood.
 
-- [ ] **Camera controller & unified scene navigation:** hero pan/orbit/zoom, cabinet bay focus/pan/zoom, fluid crane transition between tank and 120-drawer wall, and view/projection/lamp matrices.
-- [ ] **Raypicking & input router:** pointer ray unprojection against tank play plane, console controls, and cabinet drawers; keyboard/pointer/wheel event dispatch.
-- [ ] **Console state & animations:** selected skill, ampoule lift/glow, release-rate knobs, rolling digit counters, button press states (Pause, Fast-Forward, two-step Nuke, Restart, Cabinet, Audio mute), win/loss auto-advance timers, and formatted strings for OUT / IN / TIME readouts (JS only rasterizes Blood strings into textures).
-- [ ] **Loupe arm inverse kinematics:** sliding hinge mount, 5-stage telescoping arm transforms, lock/unlock state, and target reticle state.
-- [ ] **120-drawer specimen cabinet controller:** drawer slide/bulb/vial fill state, completion/best-save-% tracking, bay lighting, rolling ladder cursor-dodge physics, level titles, studio wall/floor geometry, and packed instance buffer output for WebGL2 instanced draws.
-- [ ] **Plaster crumb particles:** simulate falling plaster chunks and emit vertex/index buffers from `Terrain.events` in Blood.
+### Art & pipeline tools rebuilt in Blood / Baku
 
-### Art & pipeline tools to redo in Blood / Baku
+- [x] **GLB pivot & bufferView packer** (`tools/pivots.blood`, `./scripts/tool.sh pivots|pivots-pack`): writes node rest translations/X-rotations from Baku inspection JSON and deduplicates GLB bufferViews.
+- [x] **Cabinet layout generator** (`tools/layout.blood`, `./scripts/tool.sh cabinet-layout`): reads Baku inspection JSON + `cabinet-drawer.glb` to emit `layout.json`.
+- [x] **Procedural plaster & clay sculpts in Baku/Blood** (`art/cabinet/plaster/main.blood`, `art/environment/clay/main.blood`): authors the 12 drawer plaster reliefs and environment clay sculpt directly in Baku/Blood.
+- [x] **GLB texture downscaler** (`tools/textures.blood`, `./scripts/tool.sh optimize-textures`): Blood CLI driving `magick` for power-of-two GLB textures.
 
-- [ ] **GLB pivot & bufferView packer** (replacing deleted `art/*/pivots.py`): write node rest translations from Baku inspection JSON and deduplicate GLB bufferViews.
-- [ ] **Cabinet layout generator** (replacing deleted `art/cabinet/layout.py`): read Baku inspection JSON + `cabinet-drawer.glb` to emit `layout.json` or compile drawer coordinates directly into `game/`.
-- [ ] **Procedural plaster & clay sculpts in Baku/Blood** (replacing deleted `art/cabinet/plaster.py` and `art/environment/clay.py`): author the 12 drawer plaster reliefs and environment clay sculpt directly in Baku/Blood.
-- [ ] **GLB texture downscaler** (replacing deleted `scripts/optimize-textures.py`): Blood or ImageMagick shell step for power-of-two GLB textures.
+## Remaining pre-Stage-4 pause item
 
-## Remaining pre-Stage-4 pause items (after cleanup)
-
-Resume these only after the Blood cleanup checklist above finishes:
-
-- Verify the floor-to-cornice 120-drawer wall specimen cabinet (4 bays `I`–`IV` × 3 columns × 10 rows, no bottom cupboard; concepts `docs/concepts/09-wall-cabinet-frontal.jpg` and `docs/concepts/08-wall-cabinet-unified.jpg`):
-  - **Label plate:** displays the level name.
-  - **Glass vial:** tracks completion (blood fill indicates completion and best save %).
-  - **Interior bulb:** marks active and focus state only (lights the currently loaded level and the hovered or open drawer).
-  - **Rolling ladder:** glides along the brass rail to dodge the mouse cursor so it never gets in the way.
-- Verify refined camera controls and fluid gameplay-to-cabinet transitions in the unified scene.
 - Fix terrain clipping across droplet animations.
