@@ -60,6 +60,17 @@ pub fn assign_skill(mut game: Game, slot: u32, wx: f32, wy: f32) -> u32 {
     game.assign_skill(slot, wx, wy)
 }
 
+@export("droplets_pick")
+pub fn pick(game: Game, slot: u32, wx: f32, wy: f32, mut out: [f32]) -> u32 {
+    game.pick_droplet(slot, wx, wy, mut out)
+}
+
+@export("droplets_outcome")
+pub fn outcome(game: Game) -> u32 { game.outcome.to_u32() }
+
+@export("droplets_lost_count")
+pub fn lost_count(game: Game) -> u32 { game.lost }
+
 @export("droplets_nuke")
 pub fn nuke(mut game: Game) { game.nuke() }
 

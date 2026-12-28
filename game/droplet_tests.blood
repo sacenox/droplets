@@ -79,6 +79,7 @@ priv fn load_test_game(level: u32) -> Game needs { std.sys.Fs } fails { ModelErr
         time_remaining: 0
         skills: [0; 8]
         spawning: false
+        outcome: Outcome.Playing
     }
     game.reset(level)
     game
@@ -308,6 +309,7 @@ test "level 1 just dig enforces digger quota and saves all 10 droplets through o
         assert game.saved == 10
         assert game.lost == 0
         assert game.active_count() == 0
+        assert game.outcome == Outcome.Won
     }
 }
 
@@ -332,6 +334,7 @@ test "level 2 only floaters splats unassisted droplets and saves floaters at dee
         for _ in 0..700 { let _ = doomed.advance() }
         assert doomed.saved == 0
         assert doomed.lost == 1
+        assert doomed.outcome == Outcome.Lost
 
         let saved_run = load_test_game(LEVEL_ONLY_FLOATERS)?
         for _ in 0..2400 {
@@ -352,6 +355,52 @@ test "level 2 only floaters splats unassisted droplets and saves floaters at dee
         assert saved_run.saved == 10
         assert saved_run.lost == 0
         assert saved_run.active_count() == 0
+        assert saved_run.outcome == Outcome.Won
+    }
+}
+
+test "nuke and timeout resolve level outcome and freeze simulation" {
+    provide { std.sys.Host } {
+        let nuked_loss = load_test_game(LEVEL_JUST_DIG)?
+        for _ in 0..140 { let _ = nuked_loss.advance() }
+        nuked_loss.nuke()
+        for _ in 0..240 { let _ = nuked_loss.advance() }
+        assert nuked_loss.active_count() == 0
+        assert nuked_loss.outcome == Outcome.Lost
+
+        let nuked_win = load_test_game(LEVEL_JUST_DIG)?
+        for _ in 0..140 { let _ = nuked_win.advance() }
+        nuked_win.saved = nuked_win.save_target
+        nuked_win.nuke()
+        for _ in 0..240 { let _ = nuked_win.advance() }
+        assert nuked_win.active_count() == 0
+        assert nuked_win.outcome == Outcome.Won
+
+        let timed_out = load_test_game(LEVEL_JUST_DIG)?
+        timed_out.time_remaining = 2
+        let _ = timed_out.advance()
+        assert timed_out.outcome == Outcome.Playing
+        let _ = timed_out.advance()
+        assert timed_out.outcome == Outcome.Lost
+        let frozen_tick = timed_out.tick
+        let _ = timed_out.advance()
+        assert timed_out.tick == frozen_tick
+    }
+}
+
+test "pick_droplet distinguishes eligible, ineligible, and empty targets" {
+    provide { std.sys.Host } {
+        let game = load_test_game(LEVEL_ONLY_FLOATERS)?
+        for _ in 0..140 { let _ = game.advance() }
+        let c = game.droplets[0].center_milli()
+        let wx = c[0].to_f32() / 1000.0
+        let wy = c[1].to_f32() / 1000.0
+        let picked: [f32; 2] = [0.0; 2]
+        assert game.pick_droplet(2, wx, wy, mut picked) == 1
+        assert game.pick_droplet(8, wx, wy, mut picked) == 2
+        assert game.assign_skill(2, wx, wy) == 1
+        assert game.pick_droplet(2, wx, wy, mut picked) == 2
+        assert game.pick_droplet(2, 6.0, 2.5, mut picked) == 0
     }
 }
 

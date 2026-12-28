@@ -1,4 +1,4 @@
-import { loadEngine, STEP_SECONDS } from './engine.js';
+import { loadEngine, OUTCOME_LOST, OUTCOME_PLAYING, OUTCOME_WON, STEP_SECONDS } from './engine.js';
 import { composeTrs, createFallbackTextures, loadGlb, quatAxisAngle, quatMul } from './glb.js';
 import { createRenderer } from './scene-renderer.js';
 
@@ -28,7 +28,6 @@ const CABINET_TARGET = [8.6, -0.42, -14.6];
 const CABINET_ORBIT_PIVOT = [8.6, -0.42, -15.5];
 const CABINET_FRONT_Z = -14.6;
 const CABINET_DRAWER_SLIDE = 2.8;
-const CABINET_COMPLETED_INIT = [2, 4, 5, 7, 12];
 const CABINET_COLS = 4;
 const CABINET_ROWS = 3;
 const CABINET_X0 = 1.11;
@@ -63,8 +62,63 @@ const LOUPE_MAX_X = 7.65;
 const LOUPE_MIN_Y = -2.55;
 const LOUPE_MAX_Y = 2.65;
 const PLAY_PLANE_Z = 2.15;
+const SPAWN_REST_X = -5.9;
+const SPAWN_REST_Y = 1.6;
 const VIAL_REST_X = 5.82;
 const VIAL_REST_Y = -1.76;
+const PAN_LIMIT_X = 5.5;
+const PAN_SPEED_X = 9.0;
+const NUKE_ARM_SECONDS = 0.65;
+const WIN_ADVANCE_SECONDS = 2.4;
+const LOSS_RETRY_SECONDS = 2.6;
+const READOUT_W = 256;
+const READOUT_H = 128;
+
+function createReadoutDisplay(gl, partsList) {
+  if (!partsList || partsList.length === 0) return { set() {} };
+  const canvas2d = document.createElement('canvas');
+  canvas2d.width = READOUT_W;
+  canvas2d.height = READOUT_H;
+  const ctx = canvas2d.getContext('2d');
+  const tex = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, tex);
+  gl.texStorage2D(gl.TEXTURE_2D, 1, gl.SRGB8_ALPHA8, READOUT_W, READOUT_H);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  gl.bindTexture(gl.TEXTURE_2D, null);
+  for (const part of partsList) part.material.baseMap = tex;
+  let lastText = null;
+  let lastTone = null;
+  return {
+    set(text, tone = 'normal') {
+      if (text === lastText && tone === lastTone) return false;
+      lastText = text;
+      lastTone = tone;
+      const grad = ctx.createLinearGradient(0, 0, 0, READOUT_H);
+      grad.addColorStop(0, '#1c1814');
+      grad.addColorStop(1, '#0b0908');
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, READOUT_W, READOUT_H);
+      ctx.strokeStyle = '#3a3024';
+      ctx.lineWidth = 4;
+      ctx.strokeRect(2, 2, READOUT_W - 4, READOUT_H - 4);
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.28)';
+      ctx.fillRect(4, READOUT_H * 0.5 - 1, READOUT_W - 8, 2);
+      ctx.fillStyle = tone === 'good' ? '#f5e29e' : tone === 'warn' ? '#e58864' : '#d9c9a3';
+      ctx.font = `700 ${text.length > 3 ? 82 : 94}px "DejaVu Sans Condensed", "Liberation Sans", sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(text, READOUT_W * 0.5, READOUT_H * 0.53);
+      gl.bindTexture(gl.TEXTURE_2D, tex);
+      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, canvas2d);
+      gl.bindTexture(gl.TEXTURE_2D, null);
+      return true;
+    },
+  };
+}
 
 function sub(a, b) { return [a[0] - b[0], a[1] - b[1], a[2] - b[2]]; }
 function dot(a, b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
@@ -221,7 +275,7 @@ try {
     for (let slot = 1; slot <= 8; slot++) {
       if (engine.skillCount(slot) > 0) return slot;
     }
-    return 8;
+    return 0;
   }
 
   const consoleState = {
@@ -229,8 +283,11 @@ try {
     minRate: engine.minRate(),
     rate: engine.releaseRate(),
     lifts: new Float32Array(8),
+    skillCounts: new Uint32Array(8),
     paused: false,
     nuked: false,
+    nukeArmed: 0,
+    spendPulse: 0,
     fastForward: false,
     muted: false,
     restartPulse: 0,
@@ -247,20 +304,44 @@ try {
       ButtonAudio: 0,
     },
   };
-  consoleState.lifts[consoleState.selected - 1] = 1;
+  if (consoleState.selected > 0) consoleState.lifts[consoleState.selected - 1] = 1;
+
+  function selectSkill(slot) {
+    if (slot < 1 || slot > 8) return false;
+    if (engine.skillCount(slot) === 0) return false;
+    if (consoleState.selected !== slot) {
+      consoleState.selected = slot;
+      draw.invalidateStaticShadows();
+      dirty = true;
+    }
+    return true;
+  }
+
+  function reconcileSelectedSkill() {
+    if (consoleState.selected > 0 && engine.skillCount(consoleState.selected) === 0) {
+      consoleState.selected = defaultSkillSlot();
+      draw.invalidateStaticShadows();
+    }
+  }
+
+  const readoutOut = createReadoutDisplay(gl, byName.get('ReadoutOut'));
+  const readoutIn = createReadoutDisplay(gl, byName.get('ReadoutIn'));
+  const readoutTime = createReadoutDisplay(gl, byName.get('ReadoutTime'));
 
   const propState = {
     loupeLocked: false,
     loupePos: LOUPE_HERO.slice(),
     loupeTarget: LOUPE_HERO.slice(),
+    playHover: null,
+    lensTarget: 0,
     mountY: LOUPE_HINGE[1],
   };
 
   const initialCabinet = params.get('view') === 'cabinet';
   const cabinetState = {
     active: initialCabinet,
-    completed: new Set(CABINET_COMPLETED_INIT),
-    openDrawer: 10,
+    completed: new Set(),
+    openDrawer: engine.level + 1,
     slides: new Float32Array(12),
     glows: new Float32Array(12),
   };
@@ -299,6 +380,8 @@ try {
     }
   }
 
+  let lastSpawnX = NaN;
+  let lastSpawnY = NaN;
   let lastExitX = NaN;
   let lastExitY = NaN;
   let lastVialFill = NaN;
@@ -307,7 +390,7 @@ try {
   let propsDirty = true;
   let cachedSaved = 0;
   let cachedHasSpawning = false;
-  const propsStatus = { loupeMoved: false, staticChanged: false };
+  const propsStatus = { loupeMoved: false, staticChanged: false, lensChanged: false };
 
   function applyProps(dt, simMoved) {
     let staticChanged = false;
@@ -315,6 +398,18 @@ try {
       propsDirty = false;
       cachedSaved = engine.savedCount();
       cachedHasSpawning = engine.hasSpawning();
+    }
+    const spawnX = engine.spawnX();
+    const spawnY = engine.spawnY();
+    if (spawnX !== lastSpawnX || spawnY !== lastSpawnY) {
+      lastSpawnX = spawnX;
+      lastSpawnY = spawnY;
+      const spawnOffset = [spawnX - SPAWN_REST_X, spawnY - SPAWN_REST_Y, 0];
+      setNode('SpawnerBody', spawnOffset, null, null);
+      setNode('SpawnerGlass', spawnOffset, null, null);
+      setNode('SpawnerBlood', spawnOffset, null, null);
+      setNode('SpawnerDrop', spawnOffset, null, null);
+      staticChanged = true;
     }
     const total = Math.max(1, engine.totalToSpawn());
     const vialFill = Math.max(0.08, Math.min(1.0, 0.08 + (cachedSaved / total) * 0.92));
@@ -386,8 +481,24 @@ try {
       setNode('LoupeLens', loupeOffset, null, null);
       setNode('LoupeArmInner', loupeOffset, armRot, null);
     }
+
+    let targetLens = 0;
+    if (!cabinetState.active && engine.outcome() === OUTCOME_PLAYING && consoleState.selected > 0) {
+      const hover = propState.playHover ?? (propState.loupeLocked ? propState.loupePos : null);
+      if (hover) {
+        const picked = engine.pickDroplet(consoleState.selected, hover[0], hover[1]);
+        targetLens = picked.state === 1 ? 1 : picked.state === 2 ? 0.5 : 0;
+      }
+    }
+    const prevLens = propState.lensTarget;
+    if (prevLens !== targetLens) {
+      const cand = prevLens + (targetLens - prevLens) * Math.min(1, dt * 16);
+      propState.lensTarget = Math.abs(cand - targetLens) > 0.004 ? cand : targetLens;
+    }
+
     propsStatus.loupeMoved = loupeMoved;
     propsStatus.staticChanged = staticChanged;
+    propsStatus.lensChanged = propState.lensTarget !== prevLens;
     return propsStatus;
   }
 
@@ -405,7 +516,7 @@ try {
 
   function buttonTarget(name) {
     if (name === 'ButtonPause') return consoleState.paused ? 1 : 0;
-    if (name === 'ButtonNuke') return consoleState.nuked ? 1 : 0;
+    if (name === 'ButtonNuke') return consoleState.nuked ? 1 : consoleState.nukeArmed > 0 ? 0.45 : 0;
     if (name === 'ButtonCabinet') return cabinetState.active ? 1 : 0;
     if (name === 'ButtonFastForward') return consoleState.fastForward ? 1 : 0;
     if (name === 'ButtonRestart') return consoleState.restartPulse > 0 ? 1 : 0;
@@ -414,6 +525,30 @@ try {
 
   function applyConsole(dt) {
     let moving = false;
+    let readoutChanged = false;
+    if (consoleState.nukeArmed > 0) {
+      consoleState.nukeArmed = Math.max(0, consoleState.nukeArmed - dt);
+      moving = true;
+    }
+    if (consoleState.spendPulse > 0) {
+      consoleState.spendPulse = Math.max(0, consoleState.spendPulse - dt * 7);
+      moving = true;
+    }
+
+    const active = engine.activeCount();
+    const saved = engine.savedCount();
+    const outcome = engine.outcome();
+    const timeSec = Math.ceil(engine.timeRemaining() / 60);
+    const outText = String(Math.min(99, active)).padStart(2, '0');
+    const outTone = consoleState.nukeArmed > 0 ? 'warn' : 'normal';
+    const inText = outcome === OUTCOME_WON ? 'OK' : outcome === OUTCOME_LOST ? 'NO' : String(Math.min(99, saved)).padStart(2, '0');
+    const inTone = outcome === OUTCOME_WON || saved >= engine.saveTarget() ? 'good' : outcome === OUTCOME_LOST ? 'warn' : 'normal';
+    const timeText = `${Math.floor(timeSec / 60)}:${String(timeSec % 60).padStart(2, '0')}`;
+    const timeTone = outcome === OUTCOME_LOST || timeSec <= 30 ? 'warn' : 'normal';
+    if (readoutOut.set(outText, outTone)) readoutChanged = true;
+    if (readoutIn.set(inText, inTone)) readoutChanged = true;
+    if (readoutTime.set(timeText, timeTone)) readoutChanged = true;
+
     if (consoleState.minRate !== lastMinRate || consoleState.rate !== lastRate) {
       lastMinRate = consoleState.minRate;
       lastRate = consoleState.rate;
@@ -479,9 +614,13 @@ try {
     }
 
     const liftBlend = Math.min(1, dt * 10);
-    let liftsChanged = !consoleInitialized;
+    let liftsChanged = !consoleInitialized || consoleState.spendPulse > 0;
     for (let i = 0; i < 8; i++) {
-      const target = consoleState.selected === i + 1 ? 1 : 0;
+      const count = engine.skillCount(i + 1);
+      const countChanged = count !== consoleState.skillCounts[i];
+      if (countChanged) consoleState.skillCounts[i] = count;
+      const isSelected = consoleState.selected === i + 1 && count > 0;
+      const target = isSelected ? 1 : 0;
       const prev = consoleState.lifts[i];
       let next = prev;
       if (prev !== target) {
@@ -494,16 +633,18 @@ try {
         }
         consoleState.lifts[i] = next;
       }
-      if (!consoleInitialized || next !== prev) {
+      if (!consoleInitialized || next !== prev || countChanged || (isSelected && consoleState.spendPulse > 0)) {
         liftsChanged = true;
+        const dip = isSelected && consoleState.spendPulse > 0 ? Math.sin(consoleState.spendPulse * Math.PI) * 0.16 : 0;
         scratchOffset[0] = 0;
-        scratchOffset[1] = next * LIFT_HEIGHT;
+        scratchOffset[1] = Math.max(0, next * LIFT_HEIGHT - dip);
         scratchOffset[2] = 0;
         setNode(ampouleNames[i], scratchOffset, null);
         setNode(ampouleInsertNames[i], scratchOffset, null);
         const bulbs = slotBulbLists[i];
         if (bulbs) {
-          const strength = 0.04 + next * 8.5;
+          const pulse = isSelected ? consoleState.spendPulse * 2.2 : 0;
+          const strength = count === 0 ? 0.0 : 0.42 + next * 8.1 + pulse;
           for (const b of bulbs) {
             b.material.emissive[0] = strength;
             b.material.emissive[1] = strength * 0.72;
@@ -531,7 +672,7 @@ try {
       slotLight.color[2] = maxGlow * 0.85;
     }
     consoleInitialized = true;
-    return moving;
+    return { moving, readoutChanged };
   }
 
   let cabinetInitialized = false;
@@ -547,7 +688,7 @@ try {
 
   function applyCabinet(dt) {
     const focus = cabinetState.active;
-    const heroCull = !focus && !cameraState.custom;
+    const heroCull = !focus && !cameraState.custom && Math.abs(cameraState.panX) < 1.0;
     const focusChanged = focus !== lastCabinetFocus;
     const heroCullChanged = heroCull !== lastHeroCull;
     const completedChanged = cabinetState.completed.size !== lastCompletedSize;
@@ -692,17 +833,24 @@ try {
   }
 
   const cameraState = { yaw: 0, pitch: 0.122, zoom: 1, panX: 0, panY: 0, custom: false };
-  if (params.has('yaw') || params.has('pitch') || params.has('zoom') || params.has('panX') || params.has('panY')) {
+  if (params.has('yaw') || params.has('pitch') || params.has('zoom') || params.has('panY')) {
     cameraState.custom = true;
     cameraState.yaw = Number(params.get('yaw') ?? 0) || 0;
     cameraState.pitch = Number(params.get('pitch') ?? 0.122) || 0.122;
     cameraState.zoom = Number(params.get('zoom') ?? 1) || 1;
     cameraState.panX = Number(params.get('panX') ?? 0) || 0;
     cameraState.panY = Number(params.get('panY') ?? 0) || 0;
+  } else if (params.has('panX')) {
+    const px = Number(params.get('panX') ?? 0) || 0;
+    cameraState.panX = Math.max(-PAN_LIMIT_X, Math.min(PAN_LIMIT_X, px));
   }
 
+  const panKeys = { left: false, right: false };
   let dragging = null;
   let dirty = true;
+  let lastOutcome = OUTCOME_PLAYING;
+  let levelEndTimer = 0;
+  let unspent = 0;
 
   const warmup = Number(params.get('warmup') ?? 0) || 0;
   for (let i = 0; i < warmup; i++) {
@@ -711,6 +859,7 @@ try {
   }
   engine.syncTerrain();
   engine.updatePoses(0);
+  lastOutcome = engine.outcome();
   applyConsole(1);
   applyProps(1, true);
   applyCabinet(1);
@@ -725,10 +874,37 @@ try {
   function setCabinetView(active) {
     if (cabinetState.active === active) return;
     cabinetState.active = active;
+    if (active) cabinetState.openDrawer = engine.level + 1;
     propsDirty = true;
     Object.assign(cameraState, { yaw: 0, pitch: 0, zoom: 1, panX: 0, panY: 0, custom: false });
     draw.invalidateStaticShadows();
     dirty = true;
+  }
+
+  function triggerNuke() {
+    if (consoleState.nuked || engine.outcome() !== OUTCOME_PLAYING) return;
+    if (consoleState.nukeArmed > 0) {
+      consoleState.nukeArmed = 0;
+      consoleState.nuked = true;
+      engine.nuke();
+      dirty = true;
+    } else {
+      consoleState.nukeArmed = NUKE_ARM_SECONDS;
+      dirty = true;
+    }
+  }
+
+  function advanceAfterEnd() {
+    if (lastOutcome === OUTCOME_WON) {
+      if (engine.level + 1 < engine.levelCount) {
+        resetGame(engine.level + 1);
+      } else {
+        cabinetState.openDrawer = engine.level + 1;
+        setCabinetView(true);
+      }
+    } else if (lastOutcome === OUTCOME_LOST) {
+      resetGame(engine.level);
+    }
   }
 
   function pointerRay(clientX, clientY) {
@@ -763,6 +939,7 @@ try {
 
   function aimLoupeFromPointer(clientX, clientY) {
     if (cabinetState.active) return;
+    propState.playHover = tankHitAt(clientX, clientY);
     const ray = pointerRay(clientX, clientY);
     if (!ray) return;
     const hit = hitPlaneZ(ray, LOUPE_HERO[2]);
@@ -789,8 +966,13 @@ try {
     consoleState.selected = defaultSkillSlot();
     consoleState.paused = false;
     consoleState.nuked = false;
+    consoleState.nukeArmed = 0;
+    consoleState.spendPulse = 0;
     consoleState.fastForward = false;
     consoleState.restartPulse = 0.18;
+    lastOutcome = OUTCOME_PLAYING;
+    levelEndTimer = 0;
+    unspent = 0;
     propsDirty = true;
     draw.invalidateStaticShadows();
     dirty = true;
@@ -851,16 +1033,24 @@ try {
       const col = Math.min(CABINET_COLS - 1, Math.floor(((wx - CABINET_X0) / (CABINET_X1 - CABINET_X0)) * CABINET_COLS));
       const row = Math.min(CABINET_ROWS - 1, Math.floor(((CABINET_Y1 - wy) / (CABINET_Y1 - CABINET_Y0)) * CABINET_ROWS));
       const drawer = row * CABINET_COLS + col + 1;
-      cabinetState.openDrawer = cabinetState.openDrawer === drawer ? 0 : drawer;
-      resetGame((drawer - 1) % engine.levelCount);
+      const targetLevel = (drawer - 1) % engine.levelCount;
+      if (cabinetState.openDrawer === drawer) {
+        resetGame(targetLevel);
+        setCabinetView(false);
+      } else {
+        cabinetState.openDrawer = drawer;
+        resetGame(targetLevel);
+      }
       return;
     }
     const picked = pickConsole(ray);
+    if (picked !== 'ButtonNuke' && consoleState.nukeArmed > 0) {
+      consoleState.nukeArmed = 0;
+      dirty = true;
+    }
     if (picked) {
       if (picked.startsWith('Ampoule')) {
-        consoleState.selected = Number(picked.slice(7));
-        draw.invalidateStaticShadows();
-        dirty = true;
+        selectSkill(Number(picked.slice(7)));
       } else if (picked === 'KnobRateDown') {
         stepRate(-5);
       } else if (picked === 'KnobRateUp') {
@@ -869,9 +1059,7 @@ try {
         consoleState.paused = !consoleState.paused;
         dirty = true;
       } else if (picked === 'ButtonNuke') {
-        consoleState.nuked = true;
-        engine.nuke();
-        dirty = true;
+        triggerNuke();
       } else if (picked === 'ButtonCabinet') {
         setCabinetView(true);
       } else if (picked === 'ButtonFastForward') {
@@ -886,8 +1074,17 @@ try {
       return;
     }
     const tankHit = tankHitAt(clientX, clientY);
-    if (tankHit && consoleState.selected > 0) {
-      if (engine.assignSkill(consoleState.selected, tankHit[0], tankHit[1])) {
+    if (tankHit) {
+      if (lastOutcome !== OUTCOME_PLAYING) {
+        advanceAfterEnd();
+        return;
+      }
+      if (consoleState.selected > 0 && engine.assignSkill(consoleState.selected, tankHit[0], tankHit[1])) {
+        consoleState.spendPulse = 1.0;
+        reconcileSelectedSkill();
+        engine.updatePoses(unspent / STEP_SECONDS);
+        propsDirty = true;
+        draw.invalidateStaticShadows();
         draw.invalidateDynamicShadows();
         dirty = true;
       }
@@ -901,6 +1098,14 @@ try {
 
   canvas.addEventListener('pointerdown', e => {
     canvas.setPointerCapture(e.pointerId);
+    let mode;
+    if (cabinetState.active) {
+      mode = (e.button === 2 || e.button === 1 || e.shiftKey) ? 'pan' : 'orbit';
+    } else if (e.shiftKey) {
+      mode = 'orbit';
+    } else {
+      mode = 'panX';
+    }
     dragging = {
       id: e.pointerId,
       startX: e.clientX,
@@ -908,7 +1113,7 @@ try {
       x: e.clientX,
       y: e.clientY,
       moved: false,
-      mode: (e.button === 2 || e.button === 1 || e.shiftKey) ? 'pan' : 'orbit',
+      mode,
     };
   });
 
@@ -921,6 +1126,11 @@ try {
     dragging.moved = true;
     dragging.x = e.clientX;
     dragging.y = e.clientY;
+    if (dragging.mode === 'panX' && !cameraState.custom) {
+      cameraState.panX = Math.max(-PAN_LIMIT_X, Math.min(PAN_LIMIT_X, cameraState.panX - dx * 0.024));
+      dirty = true;
+      return;
+    }
     if (!cameraState.custom) {
       cameraState.custom = true;
       cameraState.pitch = cabinetState.active ? 0 : 0.122;
@@ -930,12 +1140,13 @@ try {
       cameraState.pitch = Math.max(-0.35, Math.min(1.15, cameraState.pitch + dy * 0.006));
     } else {
       cameraState.panX -= dx * 0.03 * cameraState.zoom;
-      cameraState.panY += dy * 0.03 * cameraState.zoom;
+      if (dragging.mode === 'pan') cameraState.panY += dy * 0.03 * cameraState.zoom;
     }
     dirty = true;
   });
 
   canvas.addEventListener('pointerleave', () => {
+    propState.playHover = null;
     if (!propState.loupeLocked && !dragging) {
       propState.loupeTarget = LOUPE_HERO.slice();
       dirty = true;
@@ -963,13 +1174,21 @@ try {
   canvas.addEventListener('dblclick', resetCamera);
 
   window.addEventListener('keydown', e => {
+    if (e.key === 'ArrowLeft' || e.key === 'a' || e.key === 'A') {
+      panKeys.left = true;
+      return;
+    }
+    if (e.key === 'ArrowRight' || e.key === 'd' || e.key === 'D') {
+      panKeys.right = true;
+      return;
+    }
     if (e.key === 'r' || e.key === 'R') resetCamera();
     else if (e.key === 'c' || e.key === 'C') setCabinetView(!cabinetState.active);
     else if (e.key === 'Escape' && cabinetState.active) setCabinetView(false);
+    else if (e.key === 'Enter' && cabinetState.active) setCabinetView(false);
+    else if (e.key === 'Enter' && lastOutcome !== OUTCOME_PLAYING) advanceAfterEnd();
     else if (e.key >= '1' && e.key <= '8') {
-      consoleState.selected = Number(e.key);
-      draw.invalidateStaticShadows();
-      dirty = true;
+      selectSkill(Number(e.key));
     } else if (e.key === '-' || e.key === '_') {
       stepRate(-5);
     } else if (e.key === '=' || e.key === '+') {
@@ -979,12 +1198,14 @@ try {
     } else if (e.key === ']') {
       resetGame(engine.level + 1);
     } else if (e.key === 'p' || e.key === 'P' || e.key === ' ') {
-      consoleState.paused = !consoleState.paused;
-      dirty = true;
+      if (lastOutcome !== OUTCOME_PLAYING) {
+        advanceAfterEnd();
+      } else {
+        consoleState.paused = !consoleState.paused;
+        dirty = true;
+      }
     } else if (e.key === 'n' || e.key === 'N') {
-      consoleState.nuked = true;
-      engine.nuke();
-      dirty = true;
+      triggerNuke();
     } else if (e.key === 'f' || e.key === 'F') {
       consoleState.fastForward = !consoleState.fastForward;
       dirty = true;
@@ -997,6 +1218,14 @@ try {
       propState.loupeLocked = !propState.loupeLocked;
       dirty = true;
     }
+  });
+  window.addEventListener('keyup', e => {
+    if (e.key === 'ArrowLeft' || e.key === 'a' || e.key === 'A') panKeys.left = false;
+    else if (e.key === 'ArrowRight' || e.key === 'd' || e.key === 'D') panKeys.right = false;
+  });
+  window.addEventListener('blur', () => {
+    panKeys.left = false;
+    panKeys.right = false;
   });
   window.addEventListener('resize', () => { dirty = true; });
 
@@ -1016,11 +1245,11 @@ try {
       && aspect === cachedCamAspect
       && cabinetState.active === cachedCamCabinet
       && cameraState.custom === cachedCamCustom
+      && cameraState.panX === cachedCamPanX
       && (!cameraState.custom || (
         cameraState.yaw === cachedCamYaw
         && cameraState.pitch === cachedCamPitch
         && cameraState.zoom === cachedCamZoom
-        && cameraState.panX === cachedCamPanX
         && cameraState.panY === cachedCamPanY
       ))
     ) {
@@ -1043,9 +1272,11 @@ try {
         cachedCamera = { viewProj: multiplyMat4(proj, view), lampView, position: new Float32Array(CABINET_EYE), forward: norm(sub(CABINET_TARGET, CABINET_EYE)) };
         return cachedCamera;
       }
+      const eye = [HERO_EYE[0] + cameraState.panX, HERO_EYE[1], HERO_EYE[2]];
+      const target = [HERO_TARGET[0] + cameraState.panX, HERO_TARGET[1], HERO_TARGET[2]];
       const proj = perspective(aspect, HERO_SHIFT_Y, 1.0, 220.0, HERO_FOCAL);
-      const view = lookAt(HERO_EYE, HERO_TARGET);
-      cachedCamera = { viewProj: multiplyMat4(proj, view), lampView, position: new Float32Array(HERO_EYE), forward: norm(sub(HERO_TARGET, HERO_EYE)) };
+      const view = lookAt(eye, target);
+      cachedCamera = { viewProj: multiplyMat4(proj, view), lampView, position: new Float32Array(eye), forward: norm(sub(target, eye)) };
       return cachedCamera;
     }
     const baseDist = cabinetState.active ? 36.5 : 49.3;
@@ -1065,7 +1296,6 @@ try {
   }
 
   let last = performance.now();
-  let unspent = 0;
 
   function frame(now) {
     const dt = Math.min(LONGEST_FRAME, Math.max(0.001, (now - last) / 1000));
@@ -1079,8 +1309,20 @@ try {
       dirty = true;
     }
 
+    if (!cabinetState.active) {
+      const panDir = (panKeys.right ? 1 : 0) - (panKeys.left ? 1 : 0);
+      if (panDir !== 0) {
+        const nextPan = Math.max(-PAN_LIMIT_X, Math.min(PAN_LIMIT_X, cameraState.panX + panDir * PAN_SPEED_X * dt));
+        if (nextPan !== cameraState.panX) {
+          cameraState.panX = nextPan;
+          dirty = true;
+        }
+      }
+    }
+
     let simMoved = false;
     let terrainRebuilt = 0;
+    let crumbsMoving = false;
     if (!consoleState.paused && !cabinetState.active) {
       unspent += dt * (consoleState.fastForward ? 3 : 1);
       while (unspent >= STEP_SECONDS) {
@@ -1090,13 +1332,32 @@ try {
       }
       terrainRebuilt = engine.syncTerrain();
       engine.updatePoses(unspent / STEP_SECONDS);
+      crumbsMoving = engine.stepCrumbs(dt);
+
+      const outcome = engine.outcome();
+      if (outcome !== lastOutcome) {
+        lastOutcome = outcome;
+        levelEndTimer = 0;
+        if (outcome === OUTCOME_WON) {
+          cabinetState.completed.add(engine.level + 1);
+        } else if (outcome === OUTCOME_LOST) {
+          consoleState.restartPulse = 0.35;
+        }
+        dirty = true;
+      }
+      if (outcome !== OUTCOME_PLAYING) {
+        levelEndTimer += dt;
+        const limit = outcome === OUTCOME_WON ? WIN_ADVANCE_SECONDS : LOSS_RETRY_SECONDS;
+        if (levelEndTimer >= limit) {
+          advanceAfterEnd();
+        }
+      }
     }
-    const crumbsMoving = engine.stepCrumbs(dt);
-    const consoleMoved = applyConsole(dt);
+    const consoleStatus = applyConsole(dt);
     const currentProps = applyProps(dt, simMoved);
     const currentCabinet = applyCabinet(dt);
 
-    if (terrainRebuilt > 0 || consoleMoved || currentProps.staticChanged || currentCabinet.shadowChanged) {
+    if (terrainRebuilt > 0 || consoleStatus.moving || currentProps.staticChanged || currentCabinet.shadowChanged) {
       draw.invalidateStaticShadows();
       dirty = true;
     }
@@ -1104,7 +1365,15 @@ try {
       draw.invalidateDynamicShadows();
       dirty = true;
     }
-    if (currentCabinet.moving || crumbsMoving || (!consoleState.paused && engine.droplets.count > 0)) dirty = true;
+    if (
+      consoleStatus.readoutChanged
+      || currentProps.lensChanged
+      || currentCabinet.moving
+      || crumbsMoving
+      || (!consoleState.paused && engine.droplets.count > 0)
+    ) {
+      dirty = true;
+    }
 
     if (dirty) {
       dirty = false;
@@ -1112,6 +1381,7 @@ try {
         slotLight,
         drawerLights,
         cabinetFocus: cabinetState.active ? 1 : 0,
+        lensTarget: propState.lensTarget,
       });
     }
     requestAnimationFrame(frame);

@@ -136,7 +136,7 @@ export function createRenderer(gl, parts, dynamicTerrain = null, dropletPass = n
     loupeLens: buildProgram(
       gl,
       'loupeLens',
-      ['view', 'camera', 'slotLightPos', 'slotLightColor', 'resolution', 'model', 'lensCenterUv', 'roughnessFactor'],
+      ['view', 'camera', 'slotLightPos', 'slotLightColor', 'resolution', 'model', 'lensCenterUv', 'lensTarget', 'roughnessFactor'],
       { sceneMap: 0, baseMap: 1 },
     ),
   };
@@ -322,7 +322,7 @@ export function createRenderer(gl, parts, dynamicTerrain = null, dropletPass = n
   }
 
   function draw(camera, lighting) {
-    const { slotLight, drawerLights, cabinetFocus } = lighting;
+    const { slotLight, drawerLights, cabinetFocus, lensTarget = 0 } = lighting;
     const w = gl.canvas.width;
     const h = gl.canvas.height;
     ensureTargets(w, h);
@@ -552,6 +552,7 @@ export function createRenderer(gl, parts, dynamicTerrain = null, dropletPass = n
       gl.uniform3fv(lensLoc.slotLightPos, slotLight.position);
       gl.uniform3fv(lensLoc.slotLightColor, slotLight.color);
       gl.uniform2f(lensLoc.resolution, w, h);
+      gl.uniform1f(lensLoc.lensTarget, lensTarget);
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D, sceneTex);
       for (let i = 0; i < visibleLenses.length; i++) {

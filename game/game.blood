@@ -4,6 +4,22 @@ priv const PICK_RADIUS_MILLI: i32 = 880
 priv const EXIT_TAKEOFF_MIN_MILLI: i32 = 920
 priv const EXIT_TAKEOFF_MAX_MILLI: i32 = 1100
 
+@repr(C, u8)
+@derive(Copy, Eq)
+pub enum Outcome {
+    Playing
+    Won
+    Lost
+}
+
+pub fn Outcome.to_u32(o: Outcome) -> u32 {
+    match o {
+        Outcome.Playing => 0
+        Outcome.Won => 1
+        Outcome.Lost => 2
+    }
+}
+
 @repr(C)
 pub struct Game {
     pub rig: Rig
@@ -26,6 +42,7 @@ pub struct Game {
     pub time_remaining: u32
     pub skills: [u32; 8]
     pub spawning: bool
+    pub outcome: Outcome
 }
 
 pub fn Game.init(mut game: Game, model: [u8], level: u32) fails { ModelError, std.json.Bad } {
@@ -54,6 +71,7 @@ pub fn Game.reset(mut game: Game, level: u32) {
     game.skills = spec.skills
     game.spawn_timer = 10
     game.spawning = true
+    game.outcome = Outcome.Playing
 }
 
 priv fn spawn_interval(rate: i32) -> i32 {
@@ -95,6 +113,7 @@ pub fn Game.has_spawning(game: Game) -> u32 {
 }
 
 pub fn Game.nuke(mut game: Game) {
+    if game.outcome != Outcome.Playing { return }
     game.spawning = false
     let n: i32 = 0
     for i in 0..MOST_DROPLETS {
@@ -105,10 +124,25 @@ pub fn Game.nuke(mut game: Game) {
     }
 }
 
-pub fn Game.assign_skill(mut game: Game, slot: u32, wx: f32, wy: f32) -> u32 {
-    if slot < 1 || slot > 8 { return 0 }
-    let skill_idx = (slot - 1).to_u64()
-    if game.skills[skill_idx] == 0 { return 0 }
+priv fn droplet_pickable(d: Droplet) -> bool {
+    !(d.action is Action.Gone) && !(d.action is Action.Splat { .. }) && !(d.action is Action.Exit { .. }) && !(d.action is Action.Bomb { .. })
+}
+
+priv fn droplet_eligible(d: Droplet, slot: u32) -> bool {
+    match slot {
+        1 => !d.climber && droplet_pickable(d)
+        2 => !d.floater && droplet_pickable(d)
+        3 => d.fuse == 0 && droplet_pickable(d) && !(d.action is Action.Spawn { .. })
+        4 => d.action is Action.Walk { .. }
+        5 => d.action is Action.Walk { .. }
+        6 => d.action is Action.Walk { .. }
+        7 => d.action is Action.Walk { .. }
+        8 => d.action is Action.Walk { .. }
+        _ => false
+    }
+}
+
+priv fn find_pick_target(game: Game, slot: u32, wx: f32, wy: f32, require_eligible: bool) -> i32 {
     let tx = (wx * 1000.0).to_i32()
     let ty = (wy * 1000.0).to_i32()
     let best: i32 = -1
@@ -116,18 +150,8 @@ pub fn Game.assign_skill(mut game: Game, slot: u32, wx: f32, wy: f32) -> u32 {
     for i in 0..MOST_DROPLETS {
         let d = game.droplets[i]
         if !d.is_active() { continue }
-        let eligible = match slot {
-            1 => !d.climber && !(d.action is Action.Gone) && !(d.action is Action.Splat { .. }) && !(d.action is Action.Exit { .. }) && !(d.action is Action.Bomb { .. })
-            2 => !d.floater && !(d.action is Action.Gone) && !(d.action is Action.Splat { .. }) && !(d.action is Action.Exit { .. }) && !(d.action is Action.Bomb { .. })
-            3 => d.fuse == 0 && !(d.action is Action.Gone) && !(d.action is Action.Splat { .. }) && !(d.action is Action.Exit { .. }) && !(d.action is Action.Bomb { .. }) && !(d.action is Action.Spawn { .. })
-            4 => d.action is Action.Walk { .. }
-            5 => d.action is Action.Walk { .. }
-            6 => d.action is Action.Walk { .. }
-            7 => d.action is Action.Walk { .. }
-            8 => d.action is Action.Walk { .. }
-            _ => false
-        }
-        if !eligible { continue }
+        let ok = if require_eligible { droplet_eligible(d, slot) } else { droplet_pickable(d) }
+        if !ok { continue }
         let c = d.center_milli()
         let dx = (c[0] - tx).to_i64()
         let dy = (c[1] - ty).to_i64()
@@ -137,6 +161,39 @@ pub fn Game.assign_skill(mut game: Game, slot: u32, wx: f32, wy: f32) -> u32 {
             best = i.to_i32()
         }
     }
+    best
+}
+
+pub fn Game.pick_droplet(game: Game, slot: u32, wx: f32, wy: f32, mut out: [f32]) -> u32 {
+    if game.outcome != Outcome.Playing || slot < 1 || slot > 8 { return 0 }
+    if game.skills[(slot - 1).to_u64()] > 0 {
+        let idx = find_pick_target(game, slot, wx, wy, true)
+        if idx >= 0 {
+            let c = game.droplets[idx.to_u64()].center_milli()
+            if out.len >= 2 {
+                out[0] = c[0].to_f32() / 1000.0
+                out[1] = c[1].to_f32() / 1000.0
+            }
+            return 1
+        }
+    }
+    let any = find_pick_target(game, slot, wx, wy, false)
+    if any >= 0 {
+        let c = game.droplets[any.to_u64()].center_milli()
+        if out.len >= 2 {
+            out[0] = c[0].to_f32() / 1000.0
+            out[1] = c[1].to_f32() / 1000.0
+        }
+        return 2
+    }
+    0
+}
+
+pub fn Game.assign_skill(mut game: Game, slot: u32, wx: f32, wy: f32) -> u32 {
+    if game.outcome != Outcome.Playing || slot < 1 || slot > 8 { return 0 }
+    let skill_idx = (slot - 1).to_u64()
+    if game.skills[skill_idx] == 0 { return 0 }
+    let best = find_pick_target(game, slot, wx, wy, true)
     if best < 0 { return 0 }
     let idx = best.to_u64()
     if slot == 1 {
@@ -186,6 +243,9 @@ pub fn Game.assign_skill(mut game: Game, slot: u32, wx: f32, wy: f32) -> u32 {
 }
 
 pub fn Game.advance(mut game: Game) -> u32 {
+    if game.outcome != Outcome.Playing {
+        return game.terrain.dirty_count()
+    }
     game.tick += 1
     game.terrain.tick = game.tick
     if game.time_remaining > 0 {
@@ -239,6 +299,10 @@ pub fn Game.advance(mut game: Game) -> u32 {
                 }
             }
         }
+    }
+    let finished = game.time_remaining == 0 || ((!game.spawning || game.spawned >= game.total_to_spawn) && game.active_count() == 0)
+    if finished {
+        game.outcome = if game.saved >= game.save_target { Outcome.Won } else { Outcome.Lost }
     }
     game.terrain.dirty_count()
 }

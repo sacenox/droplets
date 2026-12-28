@@ -20,6 +20,9 @@ const CRUMB_BOX_INDICES = 36;
 const MAX_GLOWS = 6;
 
 export const STEP_SECONDS = 1 / 60;
+export const OUTCOME_PLAYING = 0;
+export const OUTCOME_WON = 1;
+export const OUTCOME_LOST = 2;
 
 const BOX_FACES = [
   { n: [0, 0, 1], c: [[-1, -1, 1], [1, -1, 1], [1, 1, 1], [-1, 1, 1]] },
@@ -146,6 +149,7 @@ export async function loadEngine(gl, initialLevel = 0) {
   let cachedPoseView = null;
   let cachedEventsView = null;
   let cachedCountsView = null;
+  let cachedPickView = null;
 
   const glows = new Float32Array(MAX_GLOWS * 4);
   let activePoseRows = 0;
@@ -158,6 +162,8 @@ export async function loadEngine(gl, initialLevel = 0) {
   const idxBufPtr = reserve(BACK_MAX_INDICES * 4);
   const countsPtr = reserve(8);
   const eventsPtr = reserve(MAX_EVENTS * 4 * 4);
+  const pickPtr = reserve(8);
+  const pickResult = { state: 0, x: 0, y: 0 };
 
   function refreshViews() {
     if (cachedMemBuf === blood.memory.buffer) return;
@@ -165,6 +171,7 @@ export async function loadEngine(gl, initialLevel = 0) {
     cachedPoseView = new Float32Array(cachedMemBuf, poseBufPtr, poseFloats);
     cachedEventsView = new Float32Array(cachedMemBuf, eventsPtr, MAX_EVENTS * 4);
     cachedCountsView = new Uint32Array(cachedMemBuf, countsPtr, 2);
+    cachedPickView = new Float32Array(cachedMemBuf, pickPtr, 2);
   }
 
   function updatePoses(ahead) {
@@ -533,6 +540,20 @@ export async function loadEngine(gl, initialLevel = 0) {
     stepCrumbs,
     assignSkill(slot, wx, wy) {
       return blood.droplets_assign_skill(gamePtr, slot, wx, wy);
+    },
+    pickDroplet(slot, wx, wy) {
+      const state = blood.droplets_pick(gamePtr, slot, wx, wy, pickPtr, 2);
+      refreshViews();
+      pickResult.state = state;
+      pickResult.x = cachedPickView[0];
+      pickResult.y = cachedPickView[1];
+      return pickResult;
+    },
+    outcome() {
+      return blood.droplets_outcome(gamePtr);
+    },
+    lostCount() {
+      return blood.droplets_lost_count(gamePtr);
     },
     nuke() {
       blood.droplets_nuke(gamePtr);

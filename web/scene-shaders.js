@@ -364,6 +364,7 @@ uniform vec3 slotLightPos;
 uniform vec3 slotLightColor;
 uniform vec2 resolution;
 uniform vec2 lensCenterUv;
+uniform float lensTarget;
 uniform sampler2D sceneMap;
 uniform sampler2D baseMap;
 uniform float roughnessFactor;
@@ -431,7 +432,16 @@ void main() {
   float rimBlend = clamp(fresnel * 0.25 + bevelRim * 0.36 + veil.a * 0.18, 0.0, 0.52);
   vec3 surface = refl * (fresnel * 0.55 + bevelRim * 0.28) + glint * 0.42 + veil.rgb * veil.a * 0.26;
   vec3 softSurface = surface / (1.0 + surface * 0.9);
-  vec3 outLinear = mix(base, base * 0.88 + softSurface, rimBlend) + softSurface * 0.28;
+  vec2 lp = vLocalPos.xy / 1.325;
+  float crossLine = min(abs(lp.x), abs(lp.y));
+  float tickBand = smoothstep(0.56, 0.62, r) * (1.0 - smoothstep(0.84, 0.89, r));
+  float ticks = (1.0 - smoothstep(0.011, 0.024, crossLine)) * tickBand;
+  float ringArc = (1.0 - smoothstep(0.011, 0.024, abs(r - 0.72))) * smoothstep(0.18, 0.34, crossLine);
+  float reticle = clamp(ticks + ringArc * 0.55, 0.0, 1.0);
+  float lockVis = smoothstep(0.55, 0.95, lensTarget);
+  vec3 reticleCol = mix(vec3(0.42, 0.34, 0.22), vec3(1.18, 0.84, 0.30), lockVis);
+  float reticleAlpha = reticle * mix(0.05, mix(0.22, 0.62, lockVis), step(0.1, lensTarget));
+  vec3 outLinear = mix(base, base * 0.88 + softSurface, rimBlend) + softSurface * 0.28 + reticleCol * reticleAlpha;
   color = vec4(toSrgb(outLinear), 1.0);
 }`,
 };
