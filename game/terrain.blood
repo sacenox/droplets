@@ -276,10 +276,8 @@ pub fn Terrain.carve_mine_stroke(mut t: Terrain, cx: i32, cy: i32, dir: i32) -> 
         }
         let top_trim = if dx == -5 {
             3
-        } else if dx <= -3 || dx == 7 {
+        } else if dx <= -3 {
             1
-        } else if dx == 8 {
-            2
         } else {
             0
         }

@@ -98,8 +98,9 @@ priv fn droplet_trap_foot(d: Droplet) -> Option<[i32; 2]> {
         Action.Bash { x, y, .. } => .Some([x, y])
         Action.Mine { x, y, .. } => .Some([x, y])
         Action.Build { x, y, .. } => .Some([x, y])
+        Action.BuildEnd { x, y } => .Some([x, y])
         Action.Block { x, y } => .Some([x, y])
-        Action.Bomb { x, y } => .Some([x, y])
+        Action.Bomb { x, y, .. } => .Some([x, y])
         _ => .None
     }
 }
@@ -107,6 +108,7 @@ priv fn droplet_trap_foot(d: Droplet) -> Option<[i32; 2]> {
 pub fn droplet_trap_height(d: Droplet) -> i32 {
     match d.action {
         Action.Build { .. } => BUILD_HEADROOM_MILLI
+        Action.BuildEnd { .. } => BODY_HEIGHT_MILLI
         Action.Bomb { .. } => BOMB_HEIGHT_MILLI
         Action.Float { .. } => BUBBLE_CENTER_Y_MILLI + BUBBLE_RADIUS_MILLI
         _ => BODY_HEIGHT_MILLI

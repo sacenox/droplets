@@ -47,6 +47,7 @@ pub struct Game {
     pub time_remaining: u32
     pub skills: [u32; 8]
     pub spawning: bool
+    pub nuked: bool
     pub outcome: Outcome
 }
 
@@ -81,11 +82,13 @@ pub fn Game.reset(mut game: Game, level: u32) {
     game.skills = spec.skills
     game.spawn_timer = 10
     game.spawning = true
+    game.nuked = false
     game.outcome = Outcome.Playing
 }
 
-priv fn spawn_interval(rate: i32) -> i32 {
-    std.num.max(124 - rate, 24)
+pub fn spawn_interval(rate: i32) -> i32 {
+    let clamped = std.num.clamp(rate, 1, 99)
+    ((8 + (99 - clamped)) * 9) / 5
 }
 
 priv fn alloc_droplet_slot(game: Game) -> i32 {
@@ -123,15 +126,9 @@ pub fn Game.has_spawning(game: Game) -> u32 {
 }
 
 pub fn Game.nuke(mut game: Game) {
-    if game.outcome != Outcome.Playing { return }
+    if game.outcome != Outcome.Playing || game.nuked { return }
     game.spawning = false
-    let n: i32 = 0
-    for i in 0..MOST_DROPLETS {
-        if game.droplets[i].is_active() && game.droplets[i].fuse == 0 {
-            game.droplets[i].fuse = 1 + n * 8
-            n += 1
-        }
-    }
+    game.nuked = true
 }
 
 priv fn droplet_pickable(d: Droplet) -> bool {
@@ -142,6 +139,7 @@ priv fn droplet_work_xy(a: Action) -> Option<[i32; 2]> {
     match a {
         Action.Walk { x, y } => .Some([x, y])
         Action.Build { x, y, .. } => .Some([x, y])
+        Action.BuildEnd { x, y } => .Some([x, y])
         Action.Bash { x, y, .. } => .Some([x, y])
         Action.Mine { x, y, .. } => .Some([x, y])
         Action.Dig { x, y, .. } => .Some([x, y])
@@ -149,16 +147,40 @@ priv fn droplet_work_xy(a: Action) -> Option<[i32; 2]> {
     }
 }
 
-priv fn droplet_eligible(d: Droplet, slot: u32) -> bool {
+priv fn blocker_zone_overlaps(game: Game, self_idx: u64, x: i32, y: i32) -> bool {
+    for j in 0..MOST_DROPLETS {
+        if j == self_idx { continue }
+        let .Some(bpos) = game.droplets[j].block_pos() else { continue }
+        if !blocker_overlaps_y(y, bpos[1]) { continue }
+        let dx = if x >= bpos[0] { x - bpos[0] } else { bpos[0] - x }
+        if dx < BLOCK_STOP * 2 { return true }
+    }
+    false
+}
+
+priv fn droplet_eligible(game: Game, idx: u64, slot: u32) -> bool {
+    let d = game.droplets[idx]
     match slot {
         1 => !d.climber && droplet_pickable(d)
         2 => !d.floater && droplet_pickable(d)
         3 => d.fuse == 0 && droplet_pickable(d) && !(d.action is Action.Spawn { .. })
-        4 => droplet_work_xy(d.action).is_some()
-        5 => droplet_work_xy(d.action).is_some() && !(d.action is Action.Build { .. })
+        4 => match droplet_work_xy(d.action) {
+            .Some(pos) => body_hits_floor(game.terrain, pos[0], milli_to_cell_y(pos[1]) - 1) && !blocker_zone_overlaps(game, idx, pos[0], pos[1])
+            .None => false
+        }
+        5 => !(d.action is Action.Build { .. }) && match droplet_work_xy(d.action) {
+            .Some(pos) => body_hits_floor(game.terrain, pos[0], milli_to_cell_y(pos[1]) - 1)
+            .None => false
+        }
         6 => droplet_work_xy(d.action).is_some() && !(d.action is Action.Bash { .. })
-        7 => droplet_work_xy(d.action).is_some() && !(d.action is Action.Mine { .. })
-        8 => droplet_work_xy(d.action).is_some() && !(d.action is Action.Dig { .. })
+        7 => !(d.action is Action.Mine { .. }) && match droplet_work_xy(d.action) {
+            .Some(pos) => can_mine_at(game.terrain, pos[0], pos[1], d.heading)
+            .None => false
+        }
+        8 => !(d.action is Action.Dig { .. }) && match droplet_work_xy(d.action) {
+            .Some(pos) => can_dig_at(game.terrain, pos[0], pos[1])
+            .None => false
+        }
         _ => false
     }
 }
@@ -171,7 +193,7 @@ priv fn find_pick_target(game: Game, slot: u32, wx: f32, wy: f32, require_eligib
     for i in 0..MOST_DROPLETS {
         let d = game.droplets[i]
         if !d.is_active() { continue }
-        let ok = if require_eligible { droplet_eligible(d, slot) } else { droplet_pickable(d) }
+        let ok = if require_eligible { droplet_eligible(game, i, slot) } else { droplet_pickable(d) }
         if !ok { continue }
         let c = d.center_milli()
         let dx = (c[0] - tx).to_i64()
@@ -228,7 +250,7 @@ pub fn Game.assign_skill(mut game: Game, slot: u32, wx: f32, wy: f32) -> u32 {
         return 1
     }
     if slot == 3 {
-        game.droplets[idx].fuse = 1
+        game.droplets[idx].fuse = BOMB_COUNTDOWN_STEPS
         game.skills[skill_idx] -= 1
         return 1
     }
@@ -269,21 +291,31 @@ priv fn blocker_overlaps_y(y: i32, by: i32) -> bool {
     y < by + BODY_HEIGHT_MILLI && y + BODY_HEIGHT_MILLI > by
 }
 
-priv fn apply_blocker_ground(mut game: Game, i: u64, x: i32, y: i32, reset_step: bool) -> bool {
+priv fn apply_blocker_ground(mut game: Game, i: u64, x: i32, y: i32, revert_to_walk: bool) -> bool {
     for j in 0..MOST_DROPLETS {
         if i == j { continue }
-        if game.droplets[j].action is Action.Block { x: bx, y: by } {
-            if !blocker_overlaps_y(y, by) { continue }
-            let sign = game.droplets[i].heading.sign()
-            let gap = (bx - x) * sign
-            if gap >= 0 && gap <= BLOCK_STOP {
-                let push = std.num.min(BLOCK_STOP - gap, 100)
-                let safe_x = safe_horizontal_push(game.terrain, x, y, x - sign * push, true)
-                game.droplets[i].heading = game.droplets[i].heading.flip()
+        let .Some(bpos) = game.droplets[j].block_pos() else { continue }
+        let bx = bpos[0]
+        let by = bpos[1]
+        if !blocker_overlaps_y(y, by) { continue }
+        let sign = game.droplets[i].heading.sign()
+        let gap = (bx - x) * sign
+        if gap >= 0 && gap <= BLOCK_STOP {
+            let push = std.num.min(BLOCK_STOP - gap, 100)
+            let safe_x = safe_horizontal_push(game.terrain, x, y, x - sign * push, true)
+            game.droplets[i].heading = game.droplets[i].heading.flip()
+            if revert_to_walk {
                 game.droplets[i].action = Action.Walk { x: safe_x, y }
-                if reset_step { game.droplets[i].step = 0 }
-                return true
+                game.droplets[i].step = 0
+            } else {
+                match game.droplets[i].action {
+                    Action.Build { laid, .. } => { game.droplets[i].action = Action.Build { x: safe_x, y, laid } }
+                    Action.BuildEnd { .. } => { game.droplets[i].action = Action.BuildEnd { x: safe_x, y } }
+                    Action.Mine { wait, dry, .. } => { game.droplets[i].action = Action.Mine { x: safe_x, y, wait, dry } }
+                    _ => { game.droplets[i].action = Action.Walk { x: safe_x, y } }
+                }
             }
+            return true
         }
     }
     false
@@ -296,15 +328,14 @@ priv fn apply_blocker_build_ahead(mut game: Game, i: u64, x: i32, y: i32) -> boo
     let brick_far = x + sign * (BUILD_RISER_X_MILLI + 400)
     for j in 0..MOST_DROPLETS {
         if i == j { continue }
-        if game.droplets[j].action is Action.Block { x: bx, y: by } {
-            let hit_next = blocker_overlaps_y(next_y, by) && (bx - next_x) * sign > -BLOCK_STOP && (bx - next_x) * sign < BLOCK_STOP
-            let hit_brick = blocker_overlaps_y(y, by) && (bx - brick_far) * sign > -BODY_RADIUS_MILLI && (bx - x) * sign >= 0 && (bx - brick_far) * sign < BODY_RADIUS_MILLI
-            if hit_next || hit_brick {
-                game.droplets[i].heading = game.droplets[i].heading.flip()
-                game.droplets[i].action = Action.Walk { x, y }
-                game.droplets[i].step = 0
-                return true
-            }
+        let .Some(bpos) = game.droplets[j].block_pos() else { continue }
+        let bx = bpos[0]
+        let by = bpos[1]
+        let hit_next = blocker_overlaps_y(next_y, by) && (bx - next_x) * sign > -BLOCK_STOP && (bx - next_x) * sign < BLOCK_STOP
+        let hit_brick = blocker_overlaps_y(y, by) && (bx - brick_far) * sign > -BODY_RADIUS_MILLI && (bx - x) * sign >= 0 && (bx - brick_far) * sign < BODY_RADIUS_MILLI
+        if hit_next || hit_brick {
+            game.droplets[i].heading = game.droplets[i].heading.flip()
+            return true
         }
     }
     false
@@ -314,29 +345,30 @@ priv fn apply_blocker_air(mut game: Game, i: u64, x: i32, y: i32, fallen: i32, i
     let step_lim = if is_float { FLOAT_PUSH_MILLI } else { FALL_PUSH_MILLI }
     for j in 0..MOST_DROPLETS {
         if i == j { continue }
-        if game.droplets[j].action is Action.Block { x: bx, y: by } {
-            if !blocker_overlaps_y(y, by) { continue }
-            let dx = x - bx
-            let adx = if dx >= 0 { dx } else { -dx }
-            if adx < BLOCK_STOP {
-                let push_dir = if dx < 0 { -1 } else if dx > 0 { 1 } else { -game.droplets[i].heading.sign() }
-                let delta = std.num.min(BLOCK_STOP - adx, step_lim)
-                let safe_x = safe_horizontal_push(game.terrain, x, y, x + push_dir * delta, false)
-                if safe_x == x {
-                    let alt = safe_horizontal_push(game.terrain, x, y, x - push_dir * delta, false)
-                    if alt != x {
-                        safe_x = alt
-                        push_dir = -push_dir
-                    }
+        let .Some(bpos) = game.droplets[j].block_pos() else { continue }
+        let bx = bpos[0]
+        let by = bpos[1]
+        if !blocker_overlaps_y(y, by) { continue }
+        let dx = x - bx
+        let adx = if dx >= 0 { dx } else { -dx }
+        if adx < BLOCK_STOP {
+            let push_dir = if dx < 0 { -1 } else if dx > 0 { 1 } else { -game.droplets[i].heading.sign() }
+            let delta = std.num.min(BLOCK_STOP - adx, step_lim)
+            let safe_x = safe_horizontal_push(game.terrain, x, y, x + push_dir * delta, false)
+            if safe_x == x {
+                let alt = safe_horizontal_push(game.terrain, x, y, x - push_dir * delta, false)
+                if alt != x {
+                    safe_x = alt
+                    push_dir = -push_dir
                 }
-                game.droplets[i].heading = if push_dir > 0 { Heading.Right } else { Heading.Left }
-                game.droplets[i].action = if is_float {
-                    Action.Float { x: safe_x, y }
-                } else {
-                    Action.Fall { x: safe_x, y, fallen }
-                }
-                return
             }
+            game.droplets[i].heading = if push_dir > 0 { Heading.Right } else { Heading.Left }
+            game.droplets[i].action = if is_float {
+                Action.Float { x: safe_x, y }
+            } else {
+                Action.Fall { x: safe_x, y, fallen }
+            }
+            return
         }
     }
 }
@@ -433,10 +465,22 @@ pub fn Game.advance(mut game: Game) -> u32 {
             }
         }
     }
+    if game.nuked && (game.tick & 3u32) == 1u32 {
+        for i in 0..MOST_DROPLETS {
+            let d = game.droplets[i]
+            if !d.is_active() || d.nuked { continue }
+            if d.action is Action.Exit { .. } || d.action is Action.Bomb { .. } { continue }
+            game.droplets[i].nuked = true
+            if d.fuse == 0 {
+                game.droplets[i].fuse = BOMB_COUNTDOWN_STEPS
+            }
+            break
+        }
+    }
     for i in 0..MOST_DROPLETS {
         if !game.droplets[i].is_active() { continue }
         if game.droplets[i].action is Action.Build { x, y, .. } {
-            if !apply_blocker_ground(mut game, i, x, y, true) && !apply_press_build(mut game, i, x, y) {
+            if !apply_blocker_ground(mut game, i, x, y, false) && !apply_press_build(mut game, i, x, y) {
                 let next_step = (game.droplets[i].step + 1) % BUILD_STEPS_PER_CYCLE
                 if next_step == 1 || next_step == BUILD_LAY_STEP {
                     if !apply_blocker_build_ahead(mut game, i, x, y) {
@@ -460,11 +504,13 @@ pub fn Game.advance(mut game: Game) -> u32 {
                 let _ = apply_press_ground(mut game, i, x, y, true)
             }
         } else if game.droplets[i].action is Action.Mine { x, y, .. } {
-            if !apply_blocker_ground(mut game, i, x, y, true) {
+            if !apply_blocker_ground(mut game, i, x, y, false) {
                 let _ = apply_press_ground(mut game, i, x, y, true)
             }
         }
-        if game.droplets[i].action is Action.Walk { x, y } {
+        if droplet_work_xy(game.droplets[i].action) is .Some(epos) {
+            let x = epos[0]
+            let y = epos[1]
             let dy_exit = if y >= game.exit_y { y - game.exit_y } else { game.exit_y - y }
             if dy_exit <= 350 {
                 let sign = game.droplets[i].heading.sign()
@@ -495,9 +541,10 @@ pub fn Game.advance(mut game: Game) -> u32 {
         }
         match game.droplets[i].action {
             Action.Walk { x, y } => { let _ = apply_blocker_ground(mut game, i, x, y, false) }
-            Action.Build { x, y, .. } => { let _ = apply_blocker_ground(mut game, i, x, y, true) }
+            Action.Build { x, y, .. } => { let _ = apply_blocker_ground(mut game, i, x, y, false) }
+            Action.BuildEnd { x, y } => { let _ = apply_blocker_ground(mut game, i, x, y, false) }
             Action.Bash { x, y, .. } => { let _ = apply_blocker_ground(mut game, i, x, y, true) }
-            Action.Mine { x, y, .. } => { let _ = apply_blocker_ground(mut game, i, x, y, true) }
+            Action.Mine { x, y, .. } => { let _ = apply_blocker_ground(mut game, i, x, y, false) }
             Action.Fall { x, y, fallen } => apply_blocker_air(mut game, i, x, y, fallen, false)
             Action.Float { x, y } => apply_blocker_air(mut game, i, x, y, 0, true)
             _ => {}
@@ -509,6 +556,7 @@ pub fn Game.advance(mut game: Game) -> u32 {
         match game.droplets[i].action {
             Action.Walk { x, y } => { let _ = apply_press_ground(mut game, i, x, y, false) }
             Action.Build { x, y, .. } => { let _ = apply_press_build(mut game, i, x, y) }
+            Action.BuildEnd { x, y } => { let _ = apply_press_ground(mut game, i, x, y, true) }
             Action.Bash { x, y, .. } => { let _ = apply_press_ground(mut game, i, x, y, true) }
             Action.Mine { x, y, .. } => { let _ = apply_press_ground(mut game, i, x, y, true) }
             Action.Fall { x, y, fallen } => apply_press_air(mut game, i, x, y, fallen, false)

@@ -12,11 +12,12 @@ pub fn write_poses(game: Game, ahead: f32, mut out: [f32]) -> u32 {
         let burst = droplet.burst(ahead)
         let splash = droplet.splash(ahead)
         let crust = droplet.crust()
+        let glow = droplet.fuse_glow()
         let row = written * ROW_FLOATS
         out[row] = pose.squash
         out[row + 1] = if burst > 0.0 { -burst } else if splash > 0.0 { 2.0 + splash } else { droplet.bubble() }
         out[row + 2] = droplet.phase(ahead)
-        out[row + 3] = if burst > 0.0 { 0.0 } else if crust > 0.0 { -crust } else { pose.swell }
+        out[row + 3] = if burst > 0.0 { 0.0 } else if crust > 0.0 { -crust } else { std.f32.max(pose.swell, glow) }
         for j in 0..JOINTS {
             let m = pose.joints[j]
             let at = row + 4 + j * 12

@@ -141,7 +141,7 @@ test "console initializes selected lift and settles spend pulse cleanly" {
             level: 0, tick: 0, spawn_x: 0, spawn_y: 0, exit_x: 0, exit_y: 0
             total_to_spawn: 0, save_target: 0, spawned: 0, saved: 0, lost: 0
             spawn_timer: 0, release_rate: 50, min_rate: 50, time_remaining: 0
-            skills: [0u32; 8], spawning: false, outcome: Outcome.Playing
+            skills: [0u32; 8], spawning: false, nuked: false, outcome: Outcome.Playing
         }
         g.reset(0)
         let c = ConsoleState {
@@ -149,6 +149,7 @@ test "console initializes selected lift and settles spend pulse cleanly" {
             paused: false, nuked: false, nuke_armed: 0.0, spend_pulse: 0.0
             fast_forward: false, restart_pulse: 0.0, muted: false
             knob_down_angle: 0.0, knob_down_target: 0.0, knob_up_angle: 0.0, knob_up_target: 0.0
+            rate_down_dbl: 0.0, rate_up_dbl: 0.0
             presses: [0.0f32; 6], lifts: [0.0f32; 8], skill_counts: [0u32; 8]
             slot_bulb_x: [0.0f32; 8], slot_bulb_strength: [0.0f32; 8]
             slot_light_pos: ZERO, slot_light_col: ZERO
@@ -165,5 +166,15 @@ test "console initializes selected lift and settles spend pulse cleanly" {
         assert c.spend_pulse == 0.0
         assert res.lifts_changed
         assert std.f32.abs(c.slot_bulb_strength[7] - rest_strength) < 0.001
+
+        let min_r = g.min_rate
+        c.click_rate(mut g, 1)
+        assert c.rate == min_r + 1
+        c.click_rate(mut g, 1)
+        assert c.rate == 99
+        c.click_rate(mut g, -1)
+        assert c.rate == 98
+        c.click_rate(mut g, -1)
+        assert c.rate == min_r
     }
 }

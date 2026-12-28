@@ -35,6 +35,7 @@ priv fn sim_game(level: u32) -> Game needs { std.sys.Fs } fails { ModelError, st
         time_remaining: 0
         skills: [0u32; 8]
         spawning: false
+        nuked: false
         outcome: Outcome.Playing
     }
     g.reset(level)
@@ -139,9 +140,9 @@ test "traps kill walkers on pins and burner and crush on press cycle" {
     traps[2] = TrapState.from_spec(trap_spec(TrapKind.Press, 6000, 0))
 
     let drops = [NOBODY; 100]
-    drops[0] = Droplet { action: Action.Float { x: 100, y: 120 }, heading: Heading.Right, step: 0, climber: false, floater: true, fuse: 0 }
-    drops[1] = Droplet { action: Action.Walk { x: 3100, y: 0 }, heading: Heading.Right, step: 0, climber: false, floater: false, fuse: 0 }
-    drops[2] = Droplet { action: Action.Walk { x: 6000, y: 0 }, heading: Heading.Right, step: 0, climber: false, floater: false, fuse: 0 }
+    drops[0] = Droplet { action: Action.Float { x: 100, y: 120 }, heading: Heading.Right, step: 0, climber: false, floater: true, nuked: false, fuse: 0 }
+    drops[1] = Droplet { action: Action.Walk { x: 3100, y: 0 }, heading: Heading.Right, step: 0, climber: false, floater: false, nuked: false, fuse: 0 }
+    drops[2] = Droplet { action: Action.Walk { x: 6000, y: 0 }, heading: Heading.Right, step: 0, climber: false, floater: false, nuked: false, fuse: 0 }
 
     step_traps(mut traps, 3, mut drops)
     assert drops[0].action is Action.Splat { .. }
@@ -168,15 +169,15 @@ test "pins and burner hitboxes align with mesh dimensions" {
     traps[1] = TrapState.from_spec(trap_spec(TrapKind.Burner, 4000, 0))
 
     let drops = [NOBODY; 100]
-    drops[0] = Droplet { action: Action.Walk { x: 1050, y: 0 }, heading: Heading.Right, step: 0, climber: false, floater: false, fuse: 0 }
-    drops[1] = Droplet { action: Action.Float { x: -1050, y: 560 }, heading: Heading.Right, step: 0, climber: false, floater: true, fuse: 0 }
-    drops[2] = Droplet { action: Action.Walk { x: 1060, y: 0 }, heading: Heading.Right, step: 0, climber: false, floater: false, fuse: 0 }
-    drops[3] = Droplet { action: Action.Float { x: 0, y: 570 }, heading: Heading.Right, step: 0, climber: false, floater: true, fuse: 0 }
+    drops[0] = Droplet { action: Action.Walk { x: 1050, y: 0 }, heading: Heading.Right, step: 0, climber: false, floater: false, nuked: false, fuse: 0 }
+    drops[1] = Droplet { action: Action.Float { x: -1050, y: 560 }, heading: Heading.Right, step: 0, climber: false, floater: true, nuked: false, fuse: 0 }
+    drops[2] = Droplet { action: Action.Walk { x: 1060, y: 0 }, heading: Heading.Right, step: 0, climber: false, floater: false, nuked: false, fuse: 0 }
+    drops[3] = Droplet { action: Action.Float { x: 0, y: 570 }, heading: Heading.Right, step: 0, climber: false, floater: true, nuked: false, fuse: 0 }
 
-    drops[4] = Droplet { action: Action.Walk { x: 4000 + 1150, y: 0 }, heading: Heading.Right, step: 0, climber: false, floater: false, fuse: 0 }
-    drops[5] = Droplet { action: Action.Float { x: 4000 - 1150, y: 340 }, heading: Heading.Right, step: 0, climber: false, floater: true, fuse: 0 }
-    drops[6] = Droplet { action: Action.Walk { x: 4000 + 1160, y: 0 }, heading: Heading.Right, step: 0, climber: false, floater: false, fuse: 0 }
-    drops[7] = Droplet { action: Action.Float { x: 4000, y: 350 }, heading: Heading.Right, step: 0, climber: false, floater: true, fuse: 0 }
+    drops[4] = Droplet { action: Action.Walk { x: 4000 + 1150, y: 0 }, heading: Heading.Right, step: 0, climber: false, floater: false, nuked: false, fuse: 0 }
+    drops[5] = Droplet { action: Action.Float { x: 4000 - 1150, y: 340 }, heading: Heading.Right, step: 0, climber: false, floater: true, nuked: false, fuse: 0 }
+    drops[6] = Droplet { action: Action.Walk { x: 4000 + 1160, y: 0 }, heading: Heading.Right, step: 0, climber: false, floater: false, nuked: false, fuse: 0 }
+    drops[7] = Droplet { action: Action.Float { x: 4000, y: 350 }, heading: Heading.Right, step: 0, climber: false, floater: true, nuked: false, fuse: 0 }
 
     step_traps(mut traps, 2, mut drops)
     assert drops[0].action is Action.Splat { .. }
@@ -195,8 +196,8 @@ test "press stays hazardous and solid through descent, floor hold, and low lift"
         traps[0] = TrapState { kind: TrapKind.Press, x: 0, y: 0, timer: 12 }
         traps[1] = TrapState { kind: TrapKind.Press, x: 3000, y: 0, timer: 50 }
         let drops = [NOBODY; 100]
-        drops[0] = Droplet { action: Action.Walk { x: 0, y: 0 }, heading: Heading.Right, step: 0, climber: false, floater: false, fuse: 0 }
-        drops[1] = Droplet { action: Action.Walk { x: 3000, y: 0 }, heading: Heading.Right, step: 0, climber: false, floater: false, fuse: 0 }
+        drops[0] = Droplet { action: Action.Walk { x: 0, y: 0 }, heading: Heading.Right, step: 0, climber: false, floater: false, nuked: false, fuse: 0 }
+        drops[1] = Droplet { action: Action.Walk { x: 3000, y: 0 }, heading: Heading.Right, step: 0, climber: false, floater: false, nuked: false, fuse: 0 }
         step_traps(mut traps, 2, mut drops)
         assert drops[0].action is Action.Splat { .. }
         assert drops[1].action is Action.Splat { .. }
@@ -206,7 +207,7 @@ test "press stays hazardous and solid through descent, floor hold, and low lift"
         g.total_to_spawn = 4
         g.spawned = 4
         g.traps[0].timer = 10
-        g.droplets[0] = Droplet { action: Action.Walk { x: g.traps[0].x - PRESS_SOLID_STOP_MILLI - 5, y: g.traps[0].y }, heading: Heading.Right, step: 0, climber: false, floater: false, fuse: 0 }
+        g.droplets[0] = Droplet { action: Action.Walk { x: g.traps[0].x - PRESS_SOLID_STOP_MILLI - 5, y: g.traps[0].y }, heading: Heading.Right, step: 0, climber: false, floater: false, nuked: false, fuse: 0 }
         let _ = g.advance()
         assert g.droplets[0].heading == Heading.Left
         if g.droplets[0].action is Action.Walk { x, .. } {
@@ -216,7 +217,7 @@ test "press stays hazardous and solid through descent, floor hold, and low lift"
         }
 
         g.traps[0].timer = 55
-        g.droplets[1] = Droplet { action: Action.Walk { x: g.traps[0].x - PRESS_SOLID_STOP_MILLI - 5, y: g.traps[0].y }, heading: Heading.Right, step: 0, climber: false, floater: false, fuse: 0 }
+        g.droplets[1] = Droplet { action: Action.Walk { x: g.traps[0].x - PRESS_SOLID_STOP_MILLI - 5, y: g.traps[0].y }, heading: Heading.Right, step: 0, climber: false, floater: false, nuked: false, fuse: 0 }
         let _ = g.advance()
         assert g.droplets[1].heading == Heading.Left
 
@@ -249,7 +250,7 @@ test "resting press hammer blocks raised walkers, builders, and swelling bombers
             }
         }
         let raised_y = cell_top_milli_y(cy0 + 2)
-        g.droplets[0] = Droplet { action: Action.Walk { x: px - PRESS_SOLID_STOP_MILLI - 5, y: raised_y }, heading: Heading.Right, step: 0, climber: false, floater: false, fuse: 0 }
+        g.droplets[0] = Droplet { action: Action.Walk { x: px - PRESS_SOLID_STOP_MILLI - 5, y: raised_y }, heading: Heading.Right, step: 0, climber: false, floater: false, nuked: false, fuse: 0 }
         let _ = g.advance()
         assert g.traps[0].timer == 0
         assert g.droplets[0].heading == Heading.Left
@@ -258,8 +259,8 @@ test "resting press hammer blocks raised walkers, builders, and swelling bombers
         g_build.spawning = false
         g_build.total_to_spawn = 2
         g_build.spawned = 2
-        g_build.droplets[0] = Droplet { action: Action.Build { x: g_build.traps[0].x - 900, y: g_build.traps[0].y, laid: 0 }, heading: Heading.Right, step: 0, climber: false, floater: false, fuse: 0 }
-        g_build.droplets[1] = Droplet { action: Action.Build { x: g_build.traps[1].x, y: g_build.traps[1].y, laid: 0 }, heading: Heading.Right, step: 0, climber: false, floater: false, fuse: 0 }
+        g_build.droplets[0] = Droplet { action: Action.Build { x: g_build.traps[0].x - 900, y: g_build.traps[0].y, laid: 0 }, heading: Heading.Right, step: 0, climber: false, floater: false, nuked: false, fuse: 0 }
+        g_build.droplets[1] = Droplet { action: Action.Build { x: g_build.traps[1].x, y: g_build.traps[1].y, laid: 0 }, heading: Heading.Right, step: 0, climber: false, floater: false, nuked: false, fuse: 0 }
         let _ = g_build.advance()
         assert g_build.droplets[0].action is Action.Walk { .. }
         assert g_build.droplets[1].action is Action.Walk { .. }
@@ -268,7 +269,7 @@ test "resting press hammer blocks raised walkers, builders, and swelling bombers
         g_bomb.spawning = false
         g_bomb.total_to_spawn = 1
         g_bomb.spawned = 1
-        g_bomb.droplets[0] = Droplet { action: Action.Bomb { x: g_bomb.traps[0].x - 420, y: g_bomb.traps[0].y }, heading: Heading.Right, step: 0, climber: false, floater: false, fuse: 0 }
+        g_bomb.droplets[0] = Droplet { action: Action.Bomb { x: g_bomb.traps[0].x - 420, y: g_bomb.traps[0].y, blocking: false }, heading: Heading.Right, step: 0, climber: false, floater: false, nuked: false, fuse: 0 }
         let _ = g_bomb.advance()
         assert g_bomb.traps[0].timer == 1
         let _ = g_bomb.advance()
@@ -289,12 +290,14 @@ test "left-facing basher stops on steel and left-facing builder stops on walls" 
         for cx in (wall_cx - 8)..=wall_cx { let _ = t.set_cell(cx, cy, Cell.Steel, false) }
     }
     let y0 = cell_top_milli_y(20)
-    let basher = Droplet { action: Action.Bash { x: -400, y: y0, wait: 0, dry: 0 }, heading: Heading.Left, step: 0, climber: false, floater: false, fuse: 0 }
+    let basher = Droplet { action: Action.Bash { x: -400, y: y0, wait: 0, dry: 0 }, heading: Heading.Left, step: 0, climber: false, floater: false, nuked: false, fuse: 0 }
     let _ = basher.step_terrain(mut t)
     assert basher.action is Action.Walk { .. }
+    assert basher.heading == Heading.Left
+    let _ = basher.step_terrain(mut t)
     assert basher.heading == Heading.Right
 
-    let builder = Droplet { action: Action.Build { x: -300, y: y0, laid: 0 }, heading: Heading.Left, step: 0, climber: false, floater: false, fuse: 0 }
+    let builder = Droplet { action: Action.Build { x: -300, y: y0, laid: 0 }, heading: Heading.Left, step: 0, climber: false, floater: false, nuked: false, fuse: 0 }
     for _ in 0..BUILD_STEPS_PER_CYCLE { let _ = builder.step_terrain(mut t) }
     assert builder.action is Action.Walk { .. }
     assert builder.heading == Heading.Right
@@ -306,10 +309,10 @@ test "level 3 tailor made solves with blocker and bomber" {
         let blocked = false
         let bombed = false
         let freed = false
-        for _ in 0..4800 {
+        for _ in 0..5400 {
             let _ = g.advance()
             if !blocked { blocked = assign_walker_in_band(mut g, 4, 700, 1300, 500, 800, .Some(Heading.Right)) }
-            if !bombed { bombed = assign_walker_in_band(mut g, 3, -900, -400, 500, 800, .None) }
+            if !bombed { bombed = assign_walker_in_band(mut g, 3, -4700, -4300, 500, 800, .Some(Heading.Right)) }
             if blocked && bombed && !freed && g.saved >= g.save_target {
                 freed = assign_blocker_bomb(mut g)
             }

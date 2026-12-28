@@ -5,17 +5,20 @@ pub const EXIT_Z: f32 = 1.85
 pub const STEPS_PER_SECOND: i32 = 60
 pub const STEPS_PER_CYCLE: i32 = 40
 pub const FLOAT_STEPS_PER_CYCLE: i32 = 80
+pub const BOMB_COUNTDOWN_STEPS: i32 = STEPS_PER_SECOND * 5
 pub const BOMB_SWELL_STEPS: i32 = 122
 pub const BOMB_BURST_STEPS: i32 = 38
 pub const BOMB_TOTAL_STEPS: i32 = BOMB_SWELL_STEPS + BOMB_BURST_STEPS
 pub const BLOCK_STEPS_PER_CYCLE: i32 = 80
 pub const BUILD_STEPS_PER_CYCLE: i32 = 64
+pub const BUILD_END_STEPS: i32 = 42
 pub const BUILD_LAY_STEP: i32 = 12
 pub const BUILD_STEP_X: i32 = 360
 pub const BUILD_STEP_Y: i32 = 200
 pub const BUILD_RISER_X_MILLI: i32 = 210
 pub const BUILD_HEADROOM_MILLI: i32 = 1180
 pub const BUILD_MAX_BRICKS: i32 = 12
+pub const BUILD_WARN_BRICKS: i32 = 9
 pub const BASH_STEPS_PER_CYCLE: i32 = 44
 pub const MINE_STEPS_PER_CYCLE: i32 = 44
 pub const DIG_STEPS_PER_CYCLE: i32 = 44
@@ -73,8 +76,9 @@ pub enum Action {
     Bash { x: i32, y: i32, wait: i32, dry: i32 }
     Mine { x: i32, y: i32, wait: i32, dry: i32 }
     Build { x: i32, y: i32, laid: i32 }
+    BuildEnd { x: i32, y: i32 }
     Block { x: i32, y: i32 }
-    Bomb { x: i32, y: i32 }
+    Bomb { x: i32, y: i32, blocking: bool }
     Splat { x: i32, y: i32 }
     Exit { x: i32, y: i32 }
 }
@@ -87,6 +91,7 @@ pub struct Droplet {
     pub step: i32
     pub climber: bool
     pub floater: bool
+    pub nuked: bool
     pub fuse: i32
 }
 
@@ -96,6 +101,7 @@ pub const NOBODY: Droplet = Droplet {
     step: 0
     climber: false
     floater: false
+    nuked: false
     fuse: 0
 }
 
@@ -124,7 +130,29 @@ pub fn Droplet.spawned(x: i32, nozzle_y: i32) -> Droplet {
         step: 0
         climber: false
         floater: false
+        nuked: false
         fuse: 0
+    }
+}
+
+pub fn Droplet.fuse_seconds(d: Droplet) -> i32 {
+    if d.fuse <= 0 { return 0 }
+    (d.fuse + STEPS_PER_SECOND - 1) / STEPS_PER_SECOND
+}
+
+pub fn Droplet.is_blocking(d: Droplet) -> bool {
+    match d.action {
+        Action.Block { .. } => true
+        Action.Bomb { blocking, .. } => blocking && d.step < BOMB_SWELL_STEPS
+        _ => false
+    }
+}
+
+pub fn Droplet.block_pos(d: Droplet) -> Option<[i32; 2]> {
+    match d.action {
+        Action.Block { x, y } => .Some([x, y])
+        Action.Bomb { x, y, blocking } => if blocking && d.step < BOMB_SWELL_STEPS { .Some([x, y]) } else { .None }
+        _ => .None
     }
 }
 
@@ -140,8 +168,9 @@ pub fn Droplet.center_milli(d: Droplet) -> [i32; 2] {
         Action.Bash { x, y, .. } => [x, y + 450]
         Action.Mine { x, y, .. } => [x, y + 450]
         Action.Build { x, y, .. } => [x, y + 450]
+        Action.BuildEnd { x, y } => [x, y + 450]
         Action.Block { x, y } => [x, y + 450]
-        Action.Bomb { x, y } => [x, y + 450]
+        Action.Bomb { x, y, .. } => [x, y + 450]
         Action.Splat { x, y } => [x, y + 200]
         Action.Exit { x, y } => [x, y + 600]
     }
@@ -169,6 +198,15 @@ pub fn Droplet.crust(d: Droplet) -> f32 {
         Action.Block { .. } => 1.0
         _ => 0.0
     }
+}
+
+pub fn Droplet.fuse_glow(d: Droplet) -> f32 {
+    if d.fuse <= 0 || d.action is Action.Block { .. } || d.action is Action.Bomb { .. } { return 0.0 }
+    let elapsed = BOMB_COUNTDOWN_STEPS - d.fuse
+    let beat = (elapsed % STEPS_PER_SECOND).to_f32() / STEPS_PER_SECOND.to_f32()
+    let pulse = std.f32.max(0.0, 1.0 - beat * 2.4)
+    let urgency = 0.14 + 0.36 * (elapsed.to_f32() / BOMB_COUNTDOWN_STEPS.to_f32())
+    urgency * (0.35 + 0.65 * pulse)
 }
 
 pub fn Droplet.burst(d: Droplet, ahead: f32) -> f32 {
@@ -365,7 +403,7 @@ priv fn push_x_clear(t: Terrain, x: i32, y: i32, use_bubble: bool, max_push: i32
     std.num.min(x, std.num.max(stop_x, TANK_MIN_X_MILLI))
 }
 
-priv fn body_hits_floor(t: Terrain, x: i32, cy: i32) -> bool {
+pub fn body_hits_floor(t: Terrain, x: i32, cy: i32) -> bool {
     let cx = milli_to_cell_x(x)
     if t.is_solid(cx, cy) { return true }
     let span = (FOOT_RADIUS_MILLI * 2) / CELL_MILLI
@@ -594,6 +632,27 @@ priv fn step_climb(mut d: Droplet, t: Terrain, x: i32, y: i32) {
     d.action = Action.Climb { x, y: next_y }
 }
 
+pub fn can_dig_at(t: Terrain, x: i32, y: i32) -> bool {
+    let cx = milli_to_cell_x(x)
+    let cy = milli_to_cell_y(y) - 1
+    if cy <= 1 { return false }
+    cell_is_destructible(t.cell_at(cx, cy))
+}
+
+pub fn can_mine_at(t: Terrain, x: i32, y: i32, heading: Heading) -> bool {
+    let dir = heading.sign()
+    let cx = milli_to_cell_x(x)
+    let cy = milli_to_cell_y(y) - 1
+    if cy <= 2 { return false }
+    let destructible: i32 = 0
+    for step in 0i32..=5 {
+        let c = t.cell_at(cx + dir * step, cy)
+        if c == Cell.Steel { return false }
+        if cell_is_destructible(c) { destructible += 1 }
+    }
+    destructible > 0
+}
+
 priv fn step_dig(mut d: Droplet, mut t: Terrain, x: i32, y: i32, wait: i32) {
     if wait > 0 {
         d.action = Action.Dig { x, y, wait: wait - 1 }
@@ -601,12 +660,21 @@ priv fn step_dig(mut d: Droplet, mut t: Terrain, x: i32, y: i32, wait: i32) {
     }
     let cx = milli_to_cell_x(x)
     let cy = milli_to_cell_y(y)
-    if cy <= 3 || t.hits_steel_box(cx - 7, cy - 1, cx + 7, cy) {
-        d.action = Action.Walk { x, y }
+    if cy <= 1 {
+        if body_hits_floor(t, x, cy - 1) {
+            d.action = Action.Walk { x, y }
+        } else {
+            d.action = Action.Fall { x, y, fallen: 0 }
+        }
         d.step = 0
         return
     }
     let removed = t.carve_dig_slice(cx, cy - 1)
+    if t.hits_steel_box(cx - 6, cy - 1, cx + 6, cy) {
+        d.action = Action.Walk { x, y }
+        d.step = 0
+        return
+    }
     let next_y = y - CELL_MILLI
     let below = t.has_solid_box(cx - 6, cy - 2, cx + 6, cy - 2)
     if removed == 0 && !below {
@@ -630,33 +698,43 @@ priv fn step_bash(mut d: Droplet, mut t: Terrain, x: i32, y: i32, wait: i32, dry
     let dir = d.heading.sign()
     let cx = milli_to_cell_x(x)
     let cy = milli_to_cell_y(y)
-    if !t.has_solid_box(cx - 1, cy - 4, cx + 1, cy - 1) {
+    let floor_y = y
+    let found_floor = false
+    for down in 1i32..=MAX_STEP_DOWN_CELLS {
+        let test_cy = cy - down
+        if body_hits_floor(t, x, test_cy) {
+            floor_y = cell_top_milli_y(test_cy)
+            found_floor = true
+            break
+        }
+    }
+    if !found_floor {
         d.action = Action.Fall { x, y, fallen: 0 }
         d.step = 0
         return
     }
+    let fcy = milli_to_cell_y(floor_y)
     if x + dir * 100 < TANK_MIN_X_MILLI || x + dir * 100 > TANK_MAX_X_MILLI {
         d.heading = d.heading.flip()
-        d.action = Action.Walk { x, y }
+        d.action = Action.Walk { x, y: floor_y }
         d.step = 0
         return
     }
+    let removed = t.carve_bash_stroke(cx, fcy, dir)
     let sx0 = std.num.min(cx + dir, cx + dir * 8)
     let sx1 = std.num.max(cx + dir, cx + dir * 8)
-    if t.hits_steel_box(sx0, cy, sx1, cy + BODY_HEIGHT_CELLS - 1) {
-        d.heading = d.heading.flip()
-        d.action = Action.Walk { x, y }
+    if t.hits_steel_box(sx0, fcy, sx1, fcy + BODY_HEIGHT_CELLS - 1) {
+        d.action = Action.Walk { x, y: floor_y }
         d.step = 0
         return
     }
-    let removed = t.carve_bash_stroke(cx, cy, dir)
     let next_dry = if removed == 0 { dry + 1 } else { 0 }
     if next_dry >= 3 {
-        d.action = Action.Walk { x, y }
+        d.action = Action.Walk { x, y: floor_y }
         d.step = 0
         return
     }
-    d.action = Action.Bash { x: x + dir * CELL_MILLI * 2, y, wait: 5, dry: next_dry }
+    d.action = Action.Bash { x: x + dir * CELL_MILLI * 2, y: floor_y, wait: 5, dry: next_dry }
 }
 
 priv fn step_mine(mut d: Droplet, mut t: Terrain, x: i32, y: i32, wait: i32, dry: i32) {
@@ -672,23 +750,31 @@ priv fn step_mine(mut d: Droplet, mut t: Terrain, x: i32, y: i32, wait: i32, dry
         d.step = 0
         return
     }
+    let removed = t.carve_mine_stroke(cx, cy, dir)
     let sx0 = std.num.min(cx - dir * 2, cx + dir * 5)
     let sx1 = std.num.max(cx - dir * 2, cx + dir * 5)
     if t.hits_steel_box(sx0, cy - 1, sx1, cy + 16) {
-        d.heading = d.heading.flip()
         d.action = Action.Walk { x, y }
         d.step = 0
         return
     }
-    let removed = t.carve_mine_stroke(cx, cy, dir)
-    let next_dry = if removed == 0 { dry + 1 } else { 0 }
-    if next_dry >= 3 {
-        let floor_below = t.has_solid_box(cx - 2, cy - 3, cx + 2, cy - 1)
-        d.action = if floor_below { Action.Walk { x, y } } else { Action.Fall { x, y, fallen: 0 } }
+    let next_x = x + dir * CELL_MILLI * 2
+    let next_y = y - CELL_MILLI
+    let ncx = milli_to_cell_x(next_x)
+    let ncy = milli_to_cell_y(next_y)
+    let floor_below = t.has_solid_box(ncx - 2, ncy - MAX_STEP_DOWN_CELLS, ncx + 2, ncy - 1)
+    if !floor_below {
+        d.action = Action.Fall { x: next_x, y: next_y, fallen: 0 }
         d.step = 0
         return
     }
-    d.action = Action.Mine { x: x + dir * CELL_MILLI * 2, y: y - CELL_MILLI, wait: 6, dry: next_dry }
+    let next_dry = if removed == 0 { dry + 1 } else { 0 }
+    if next_dry >= 3 {
+        d.action = Action.Walk { x, y }
+        d.step = 0
+        return
+    }
+    d.action = Action.Mine { x: next_x, y: next_y, wait: 6, dry: next_dry }
 }
 
 priv fn build_step_blocked(t: Terrain, x: i32, y: i32, dir: i32) -> i32 {
@@ -712,16 +798,16 @@ priv fn build_step_blocked(t: Terrain, x: i32, y: i32, dir: i32) -> i32 {
 }
 
 priv fn step_build(mut d: Droplet, mut t: Terrain, x: i32, y: i32, laid: i32) {
+    if !body_hits_floor(t, x, milli_to_cell_y(y) - 1) {
+        d.action = Action.Fall { x, y, fallen: 0 }
+        d.step = 0
+        return
+    }
     let dir = d.heading.sign()
     if d.step == 1 || d.step == BUILD_LAY_STEP {
         let hit = build_step_blocked(t, x, y, dir)
-        if hit == 1 {
+        if hit != 0 {
             d.heading = d.heading.flip()
-            d.action = Action.Walk { x, y }
-            d.step = 0
-            return
-        }
-        if hit == 2 {
             d.action = Action.Walk { x, y }
             d.step = 0
             return
@@ -732,12 +818,8 @@ priv fn step_build(mut d: Droplet, mut t: Terrain, x: i32, y: i32, laid: i32) {
     }
     if d.step == 0 {
         let hit = build_step_blocked(t, x, y, dir)
-        if hit == 1 {
+        if hit != 0 {
             d.heading = d.heading.flip()
-            d.action = Action.Walk { x, y }
-            return
-        }
-        if hit == 2 {
             d.action = Action.Walk { x, y }
             return
         }
@@ -745,60 +827,95 @@ priv fn step_build(mut d: Droplet, mut t: Terrain, x: i32, y: i32, laid: i32) {
         let next_y = y + BUILD_STEP_Y
         let next_laid = laid + 1
         if next_laid >= BUILD_MAX_BRICKS {
-            d.action = Action.Walk { x: next_x, y: next_y }
+            d.action = Action.BuildEnd { x: next_x, y: next_y }
+            d.step = 0
             return
         }
         d.action = Action.Build { x: next_x, y: next_y, laid: next_laid }
     }
 }
 
-priv fn trigger_fuse_bomb(mut d: Droplet) -> bool {
+priv fn step_build_end(mut d: Droplet, t: Terrain, x: i32, y: i32) {
+    if !body_hits_floor(t, x, milli_to_cell_y(y) - 1) {
+        d.action = Action.Fall { x, y, fallen: 0 }
+        d.step = 0
+        return
+    }
+    d.step += 1
+    if d.step >= BUILD_END_STEPS {
+        d.action = Action.Walk { x, y }
+        d.step = 0
+    }
+}
+
+priv fn trigger_fuse_bomb(mut d: Droplet, mut t: Terrain) -> bool {
     if d.fuse <= 0 { return false }
     d.fuse -= 1
     if d.fuse > 0 { return false }
     match d.action {
-        Action.Walk { x, y } => {
-            d.action = Action.Bomb { x, y }
-            d.step = 0
+        Action.Spawn { x, nozzle_y } => {
+            let y = nozzle_y - spawn_foot_drop_milli(d.step)
+            let _ = t.carve_bomb_crater(milli_to_cell_x(x), milli_to_cell_y(y) + 6)
+            d.action = Action.Bomb { x, y, blocking: false }
+            d.step = BOMB_SWELL_STEPS
             true
         }
         Action.Fall { x, y, .. } => {
-            d.action = Action.Bomb { x, y }
-            d.step = 0
+            let _ = t.carve_bomb_crater(milli_to_cell_x(x), milli_to_cell_y(y) + 6)
+            d.action = Action.Bomb { x, y, blocking: false }
+            d.step = BOMB_SWELL_STEPS
             true
         }
         Action.Float { x, y } => {
-            d.action = Action.Bomb { x, y }
-            d.step = 0
+            let _ = t.carve_bomb_crater(milli_to_cell_x(x), milli_to_cell_y(y) + 6)
+            d.action = Action.Bomb { x, y, blocking: false }
+            d.step = BOMB_SWELL_STEPS
             true
         }
         Action.Climb { x, y } => {
-            d.action = Action.Bomb { x, y }
+            let _ = t.carve_bomb_crater(milli_to_cell_x(x), milli_to_cell_y(y) + 6)
+            d.action = Action.Bomb { x, y, blocking: false }
+            d.step = BOMB_SWELL_STEPS
+            true
+        }
+        Action.Splat { x, y } => {
+            let _ = t.carve_bomb_crater(milli_to_cell_x(x), milli_to_cell_y(y) + 6)
+            d.action = Action.Bomb { x, y, blocking: false }
+            d.step = BOMB_SWELL_STEPS
+            true
+        }
+        Action.Walk { x, y } => {
+            d.action = Action.Bomb { x, y, blocking: false }
             d.step = 0
             true
         }
         Action.Dig { x, y, .. } => {
-            d.action = Action.Bomb { x, y }
+            d.action = Action.Bomb { x, y, blocking: false }
             d.step = 0
             true
         }
         Action.Bash { x, y, .. } => {
-            d.action = Action.Bomb { x, y }
+            d.action = Action.Bomb { x, y, blocking: false }
             d.step = 0
             true
         }
         Action.Mine { x, y, .. } => {
-            d.action = Action.Bomb { x, y }
+            d.action = Action.Bomb { x, y, blocking: false }
             d.step = 0
             true
         }
         Action.Build { x, y, .. } => {
-            d.action = Action.Bomb { x, y }
+            d.action = Action.Bomb { x, y, blocking: false }
+            d.step = 0
+            true
+        }
+        Action.BuildEnd { x, y } => {
+            d.action = Action.Bomb { x, y, blocking: false }
             d.step = 0
             true
         }
         Action.Block { x, y } => {
-            d.action = Action.Bomb { x, y }
+            d.action = Action.Bomb { x, y, blocking: true }
             d.step = 0
             true
         }
@@ -808,7 +925,7 @@ priv fn trigger_fuse_bomb(mut d: Droplet) -> bool {
 
 pub fn Droplet.step_terrain(mut d: Droplet, mut t: Terrain) -> StepOutcome {
     if d.action is Action.Gone { return StepOutcome.Alive }
-    if trigger_fuse_bomb(mut d) { return StepOutcome.Alive }
+    if trigger_fuse_bomb(mut d, mut t) { return StepOutcome.Alive }
     match d.action {
         Action.Gone => StepOutcome.Alive
         Action.Spawn { x, nozzle_y } => {
@@ -870,6 +987,10 @@ pub fn Droplet.step_terrain(mut d: Droplet, mut t: Terrain) -> StepOutcome {
             step_build(mut d, mut t, x, y, laid)
             StepOutcome.Alive
         }
+        Action.BuildEnd { x, y } => {
+            step_build_end(mut d, t, x, y)
+            StepOutcome.Alive
+        }
         Action.Block { x, y } => {
             d.step = (d.step + 1) % BLOCK_STEPS_PER_CYCLE
             let cy = milli_to_cell_y(y)
@@ -879,15 +1000,36 @@ pub fn Droplet.step_terrain(mut d: Droplet, mut t: Terrain) -> StepOutcome {
             }
             StepOutcome.Alive
         }
-        Action.Bomb { x, y } => {
+        Action.Bomb { x, y, blocking } => {
+            let cur_y = y
+            let cur_blocking = blocking
+            if d.step < BOMB_SWELL_STEPS {
+                let cy = milli_to_cell_y(cur_y)
+                if !body_hits_floor(t, x, cy - 1) {
+                    cur_blocking = false
+                    let next_y = cur_y - FALL_MILLI_PER_STEP
+                    if next_y < ORIGIN_Y_MILLI {
+                        d.action = Action.Gone
+                        return StepOutcome.Lost
+                    }
+                    let ncy = milli_to_cell_y(next_y)
+                    if body_hits_floor(t, x, ncy) {
+                        cur_y = cell_top_milli_y(ncy)
+                    } else {
+                        cur_y = next_y
+                    }
+                }
+            }
             d.step += 1
             if d.step == BOMB_SWELL_STEPS {
-                let _ = t.carve_bomb_crater(milli_to_cell_x(x), milli_to_cell_y(y) + 6)
+                cur_blocking = false
+                let _ = t.carve_bomb_crater(milli_to_cell_x(x), milli_to_cell_y(cur_y) + 6)
             }
             if d.step >= BOMB_TOTAL_STEPS {
                 d.action = Action.Gone
                 return StepOutcome.Lost
             }
+            d.action = Action.Bomb { x, y: cur_y, blocking: cur_blocking }
             StepOutcome.Alive
         }
         Action.Splat { .. } => {
@@ -937,8 +1079,9 @@ pub fn Droplet.place(d: Droplet, ahead: f32) -> Vec3 {
         Action.Bash { x, y, .. } => vec3(x.to_f32() / 1000.0, y.to_f32() / 1000.0, PLAY_Z)
         Action.Mine { x, y, .. } => vec3(x.to_f32() / 1000.0, y.to_f32() / 1000.0, PLAY_Z)
         Action.Build { x, y, .. } => vec3(x.to_f32() / 1000.0, y.to_f32() / 1000.0, PLAY_Z)
+        Action.BuildEnd { x, y } => vec3(x.to_f32() / 1000.0, y.to_f32() / 1000.0, PLAY_Z)
         Action.Block { x, y } => vec3(x.to_f32() / 1000.0, y.to_f32() / 1000.0, PLAY_Z)
-        Action.Bomb { x, y } => vec3(x.to_f32() / 1000.0, y.to_f32() / 1000.0, PLAY_Z)
+        Action.Bomb { x, y, .. } => vec3(x.to_f32() / 1000.0, y.to_f32() / 1000.0, PLAY_Z)
         Action.Splat { x, y } => vec3(x.to_f32() / 1000.0, y.to_f32() / 1000.0, PLAY_Z)
         Action.Exit { x, y } => {
             let t = std.f32.min((d.step.to_f32() + ahead) / EXIT_LEAP_STEPS.to_f32(), 1.0)
@@ -960,6 +1103,7 @@ pub fn Droplet.phase(d: Droplet, ahead: f32) -> f32 {
         Action.Bash { .. } => std.f32.min((d.step.to_f32() + ahead) / BASH_STEPS_PER_CYCLE.to_f32(), 1.0)
         Action.Mine { .. } => std.f32.min((d.step.to_f32() + ahead) / MINE_STEPS_PER_CYCLE.to_f32(), 1.0)
         Action.Build { .. } => std.f32.min((d.step.to_f32() + ahead) / BUILD_STEPS_PER_CYCLE.to_f32(), 1.0)
+        Action.BuildEnd { .. } => 0.0
         Action.Block { .. } => std.f32.min((d.step.to_f32() + ahead) / BLOCK_STEPS_PER_CYCLE.to_f32(), 1.0)
         Action.Bomb { .. } => std.f32.min((d.step.to_f32() + ahead) / BOMB_SWELL_STEPS.to_f32(), 1.0)
         Action.Splat { .. } => std.f32.min((d.step.to_f32() + ahead) / SPLAT_IMPACT_STEPS.to_f32(), 1.0)
@@ -994,6 +1138,10 @@ pub fn Droplet.pose(d: Droplet, rig: Rig, ahead: f32) -> Pose {
             Heading.Left => rig.mine_left
         }
         Action.Build { .. } => match d.heading {
+            Heading.Right => rig.build_right
+            Heading.Left => rig.build_left
+        }
+        Action.BuildEnd { .. } => match d.heading {
             Heading.Right => rig.build_right
             Heading.Left => rig.build_left
         }

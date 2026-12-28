@@ -118,6 +118,8 @@ pub struct Scene {
     pub move_right: bool
     pub move_up: bool
     pub move_down: bool
+    pub rate_hold_dir: i32
+    pub rate_hold_timer: f32
     pub dragging: bool
     pub drag_moved: bool
     pub drag_orbit: bool
@@ -171,6 +173,8 @@ pub fn Scene.init(
     s.move_right = false
     s.move_up = false
     s.move_down = false
+    s.rate_hold_dir = 0
+    s.rate_hold_timer = 0.0
     s.dragging = false
     s.drag_moved = false
     s.drag_orbit = false
@@ -333,10 +337,10 @@ priv fn Scene.handle_click(mut s: Scene, nx: f32, ny: f32) {
         if p >= NODE_AMPOULE_BASE && p < NODE_AMPOULE_BASE + 8 {
             if s.console.select_skill(s.game, (p - NODE_AMPOULE_BASE + 1).to_u32()) { s.dirty = true }
         } else if p == NODE_KNOB_RATE_DOWN {
-            s.console.step_rate(mut s.game, -5)
+            s.console.click_rate(mut s.game, -1)
             s.dirty = true
         } else if p == NODE_KNOB_RATE_UP {
-            s.console.step_rate(mut s.game, 5)
+            s.console.click_rate(mut s.game, 1)
             s.dirty = true
         } else if p == NODE_BUTTON_PAUSE {
             s.console.paused = !s.console.paused
@@ -365,6 +369,7 @@ priv fn Scene.handle_click(mut s: Scene, nx: f32, ny: f32) {
                     return
                 }
                 if s.console.selected > 0 && s.game.assign_skill(s.console.selected, hit[0], hit[1]) != 0 {
+                    if s.console.paused { s.console.paused = false }
                     s.console.spend_pulse = 1.0
                     s.console.reconcile_skill(s.game)
                     s.dynamic_shadow_needed = true
@@ -445,6 +450,32 @@ pub fn Scene.key_event(mut s: Scene, code: u32, down: bool) {
     if code == KEY_RIGHT { s.move_right = down; return }
     if code == KEY_UP { s.move_up = down; return }
     if code == KEY_DOWN { s.move_down = down; return }
+    if code == KEY_RATE_DOWN {
+        if down {
+            if s.rate_hold_dir != -1 {
+                s.console.step_rate(mut s.game, -1)
+                s.rate_hold_dir = -1
+                s.rate_hold_timer = RATE_REPEAT_DELAY
+                s.dirty = true
+            }
+        } else if s.rate_hold_dir == -1 {
+            s.rate_hold_dir = 0
+        }
+        return
+    }
+    if code == KEY_RATE_UP {
+        if down {
+            if s.rate_hold_dir != 1 {
+                s.console.step_rate(mut s.game, 1)
+                s.rate_hold_dir = 1
+                s.rate_hold_timer = RATE_REPEAT_DELAY
+                s.dirty = true
+            }
+        } else if s.rate_hold_dir == 1 {
+            s.rate_hold_dir = 0
+        }
+        return
+    }
     if !down { return }
 
     if code == KEY_RESET { s.reset_camera() }
@@ -468,12 +499,6 @@ pub fn Scene.key_event(mut s: Scene, code: u32, down: bool) {
         } else {
             if s.console.select_skill(s.game, digit) { s.dirty = true }
         }
-    } else if code == KEY_RATE_DOWN {
-        s.console.step_rate(mut s.game, -5)
-        s.dirty = true
-    } else if code == KEY_RATE_UP {
-        s.console.step_rate(mut s.game, 5)
-        s.dirty = true
     } else if code == KEY_PREV_LEVEL {
         let prev = ((s.cabinet.active_drawer + 118) % 120) + 1
         s.reset_game((prev - 1) % LEVEL_COUNT, prev)
@@ -511,6 +536,8 @@ pub fn Scene.blur(mut s: Scene) {
     s.move_right = false
     s.move_up = false
     s.move_down = false
+    s.rate_hold_dir = 0
+    s.rate_hold_timer = 0.0
     s.dragging = false
 }
 
@@ -712,10 +739,19 @@ pub fn Scene.step(mut s: Scene, raw_dt: f32, aspect: f32) -> u32 {
     let focus = smootherstep(s.camera.transition)
     if cam_res.shadow_mode_changed { flags = flags | FLAG_STATIC_SHADOWS }
 
+    if s.rate_hold_dir != 0 && !s.camera.cabinet_active {
+        s.rate_hold_timer -= dt
+        while s.rate_hold_timer <= 0.0 {
+            s.console.step_rate(mut s.game, s.rate_hold_dir)
+            s.rate_hold_timer += RATE_REPEAT_PERIOD
+            s.dirty = true
+        }
+    }
+
     let sim_moved = false
     let crumbs_moving = false
     if !s.console.paused && !s.camera.cabinet_active && s.camera.transition < 0.05 {
-        let mult: f32 = if s.console.fast_forward { 3.0 } else { 1.0 }
+        let mult: f32 = if s.console.fast_forward { FAST_FORWARD_MULT } else { 1.0 }
         s.unspent += dt * mult
         while s.unspent >= STEP_SECONDS {
             s.unspent -= STEP_SECONDS
