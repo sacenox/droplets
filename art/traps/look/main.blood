@@ -1,0 +1,187 @@
+use baku;
+
+priv struct Spot { pub names: Vec<str>, pub at: [f32; 3] }
+
+priv fn room(s: baku.Scene) needs { baku.Baku } fails { baku.BaError } {
+    let g = s.graph("Slate wall")?
+    let mottle = g.noise(0.09, 6.0, 0.62)?.input("vector", g.tex_coord()?, "object")?
+    let ramp = g.color_ramp([
+        baku.RampStop { pos: 0.3, color: [0.032, 0.058, 0.082, 1.0] }
+        baku.RampStop { pos: 0.72, color: [0.052, 0.09, 0.124, 1.0] }
+    ])?.input("fac", mottle, "fac")?
+    let _ = g.bsdf().input("base_color", ramp, "color")?.float("roughness", 0.95)?
+    let _ = s.box("StudioWall", 160.0, 0.4, 90.0)?.at(0.0, 19.0, 10.0)?.mat(g.mat)?
+    s.sky(0.034, 0.03, 0.026)?
+    let _ = s.light(baku.area(11600.0, 5.0).at(-22.0, -20.0, 17.0).look_at(-0.5, 0.0, 0.2).temperature(3200.0))?.hide_from_camera()?
+    let _ = s.light(baku.area(1900.0, 6.0).at(14.0, -34.0, 3.0).look_at(1.0, 0.0, -0.5).temperature(3900.0))?.ray_visibility(50u32)?
+    let _ = s.light(baku.area(900.0, 5.0).at(-19.0, 9.0, 13.0).look_at(-12.0, 19.0, 6.0).temperature(4600.0))?.ray_visibility(50u32)?
+    let _ = s.light(baku.area(900.0, 8.0).at(15.0, 12.0, 15.0).look_at(2.0, 0.0, 5.0).temperature(4600.0))?.ray_visibility(50u32)?
+}
+
+priv fn plaster(s: baku.Scene) -> baku.Mat needs { baku.Baku } fails { baku.BaError } {
+    let g = s.graph("Bone plaster stage")?
+    let at = g.tex_coord()?
+    let cloud = g.noise(0.8, 5.0, 0.58)?.input("vector", at, "object")?
+    let chalk = g.noise(6.0, 7.0, 0.66)?.input("vector", at, "object")?
+    let grain = g.noise(30.0, 5.0, 0.7)?.input("vector", at, "object")?
+    let blend = g.math("MULTIPLY_ADD")?.input("Value", chalk, "fac")?.float("Value_001", 0.6)?.input("Value_002", cloud, "fac")?
+    let tone = g.map_range(0.6, 1.0, 0.0, 1.0, true)?.input("value", blend, "value")?
+    let ramp = g.color_ramp([
+        baku.RampStop { pos: 0.0, color: [0.72, 0.69, 0.645, 1.0] }
+        baku.RampStop { pos: 1.0, color: [0.85, 0.825, 0.785, 1.0] }
+    ])?.input("fac", tone, "result")?
+    let height = g.math("MULTIPLY_ADD")?.input("Value", grain, "fac")?.float("Value_001", 0.2)?.input("Value_002", chalk, "fac")?
+    let bump = g.bump(0.35, 0.035)?.input("height", height, "value")?
+    let _ = g.bsdf().input("base_color", ramp, "color")?.float("roughness", 0.92)?.input("normal", bump, "normal")?.float("specular_ior_level", 0.25)?
+    g.mat
+}
+
+priv fn hash(x: f32, y: f32) -> f32 {
+    let n = (x * 127.1 + y * 311.7).sin() * 4375.85
+    n - n.floor()
+}
+
+priv fn swell(x: f32, y: f32) -> f32 {
+    let i = x.floor()
+    let j = y.floor()
+    let u = (x - i) * (x - i) * (3.0 - 2.0 * (x - i))
+    let v = (y - j) * (y - j) * (3.0 - 2.0 * (y - j))
+    (hash(i, j) * (1.0 - u) + hash(i + 1.0, j) * u) * (1.0 - v) + (hash(i, j + 1.0) * (1.0 - u) + hash(i + 1.0, j + 1.0) * u) * v - 0.5
+}
+
+priv fn carved(x: f32, t: f32) -> f32 {
+    let bent = x + 0.6 * swell(x * 1.1, t * 1.3)
+    0.55 * swell(bent * 0.7 + 9.0, t * 0.8) + 0.22 * swell(bent * 1.9 + 4.0, t * 1.6 + 3.0) + 0.07 * swell(bent * 4.5, t * 4.1 + 7.0) + 0.025 * swell(bent * 11.0, t * 10.0)
+}
+
+priv fn stage(s: baku.Scene) needs { baku.Baku } fails { baku.BaError } {
+    let across = 420u32
+    let along = 260u32
+    let xyz: Vec<f32> = []
+    let tris: Vec<u32> = []
+    for j in 0u32..(along + 1u32) {
+        let t = j.to_f32() / along.to_f32() * 9.0
+        for i in 0u32..(across + 1u32) {
+            let x = (i.to_f32() / across.to_f32() - 0.5) * 15.0
+            let relief = carved(x, t)
+            let y: f32 = 0.0
+            let z: f32 = 0.0
+            if t < 1.5 {
+                y = -1.5 - 0.28 * relief - 0.05 * swell(x * 7.0, t * 6.0)
+                z = t - 1.5
+                let round = ((t - 1.32) / 0.18).max(0.0)
+                y = y + 0.1 * round * round
+            } else if t < 4.4 {
+                y = t - 2.9
+                let calm = ((y.abs() - 0.7) / 0.9).max(0.0).min(1.0)
+                z = 0.22 * relief * calm * calm - 0.004
+                if t < 1.65 { y = y - 0.28 * relief * (1.65 - t) / 0.15 }
+            } else {
+                let rise = t - 4.4
+                let ease = (rise / 0.9).min(1.0)
+                y = 1.5 + 0.42 * ease * (2.0 - ease) * 0.6 - 1.15 * relief * ease
+                z = rise * (0.35 + 0.65 * ease) + 0.22 * relief * (1.0 - ease)
+            }
+            xyz.push(x)
+            xyz.push(y)
+            xyz.push(z)
+            if i < across && j < along {
+                let a = j * (across + 1u32) + i
+                for k in [a, a + 1u32, a + across + 2u32, a, a + across + 2u32, a + across + 1u32] { tris.push(k) }
+            }
+        }
+    }
+    let _ = s.mesh("Stage", xyz, tris)?.smooth(60.0)?.mat(plaster(s)?)?
+}
+
+priv fn walkers(s: baku.Scene, places: Vec<[f32; 4]>) needs { baku.Baku } fails { baku.BaError } {
+    let actor = s.import_blend("build/droplet-film.blend")?
+    let body = actor.part("Body")?
+    let eyes = actor.part("Eyes")?
+    let blood = s.material("Droplet blood", baku.Pbr {
+        base_color: [0.62, 0.003, 0.012], roughness: 0.035, ior: 1.36, transmission: 0.88, sss: 0.06
+        coat: 0.6, coat_roughness: 0.02
+        volume_absorption_color: [0.72, 0.0, 0.05], volume_absorption_density: 9.0
+    })?
+    let bead = s.material("Droplet eye", baku.Pbr { base_color: [0.004, 0.003, 0.004], roughness: 0.06, coat: 1.0 })?
+    for i in 0u64..places.len() {
+        s.frame(places[i][3].to_u32())?
+        for pair in [0u32, 1u32] {
+            let m = (if pair == 0u32 { body } else { eyes }).read_evaluated_mesh()?
+            let points: Vec<u32> = []
+            for corner in m.triangles { points.push(m.corner_points[corner.to_u64()]) }
+            let _ = s.mesh("Walker $i $pair", m.positions, points)?.smooth(180.0)?.at(places[i][0], places[i][1], places[i][2])?.mat(if pair == 0u32 { blood } else { bead })?
+        }
+    }
+    body.hide()?
+    eyes.hide()?
+    s.frame(0u32)?
+}
+
+priv fn view(name: str) -> baku.Camera {
+    if name == "overview" {
+        baku.camera(85.0).at(0.0, -18.6, 4.7).look_at(0.0, 0.0, 0.82).dof(18.8, 8.0)
+    } else if name == "pins" {
+        baku.camera(85.0).at(-1.3, -6.4, 2.5).look_at(0.0, 0.0, 0.2).dof(6.6, 11.0)
+    } else if name == "burner" {
+        baku.camera(85.0).at(-1.2, -6.7, 2.3).look_at(0.0, 0.0, 0.14).dof(6.7, 11.0)
+    } else if name == "press" {
+        baku.camera(85.0).at(-2.6, -8.0, 2.6).look_at(0.0, 0.0, 1.0).dof(8.1, 11.0)
+    } else if name == "front" {
+        baku.camera(85.0).at(0.0, -17.0, 1.2).look_at(0.0, 0.0, 0.82).dof(17.0, 11.0)
+    } else {
+        baku.camera(65.0).at(0.0, -48.95, 11.8).look_at(0.0, 0.0, 5.79).dof(47.3, 2.8)
+    }
+}
+
+pub fn run(s: baku.Scene) needs { baku.Baku } fails { baku.BaError } {
+    let shot = baku.arg_str("shot", "overview")
+    let spots: Vec<Spot> = [
+        Spot { names: ["TrapPins"], at: [-2.75, 0.0, 0.0] }
+        Spot { names: ["TrapBurnerFrame", "TrapBurnerCoils"], at: [0.2, 0.0, 0.0] }
+        Spot { names: ["TrapPressFrame", "TrapPressHammer"], at: [2.75, 0.0, 0.0] }
+    ]
+    if baku.arg_bool("game", true) {
+        for name in ["pins", "burner", "press"] { let _ = s.import_asset("web/models/traps-$name.glb")? }
+        let coils = s.find_material("Game trap coils")?.graph()
+        let heat = coils.image_tex("build/maps/traps-coils-emission.jpg", "sRGB")?
+        let tint = coils.mix_color("MULTIPLY", 1.0)?.input("a", heat, "color")?.vec("b", [1.0, 0.42, 0.08])?
+        let _ = coils.bsdf().input("emission_color", tint, "result")?
+    } else {
+        let _ = s.import_asset("build/traps-parts.blend")?
+    }
+    let wide = shot == "overview" || shot == "front"
+    if shot == "tank" {
+        spots[0].at = [-4.6, -2.15, baku.arg_f32("low", -2.43)]
+        spots[1].at = [0.6, -2.15, baku.arg_f32("low", -2.43)]
+        spots[2].at = [2.6, -2.15, baku.arg_f32("high", -0.23)]
+    }
+    for i in 0u64..3u64 {
+        let own = wide || shot == "tank" || (shot == "pins" && i == 0u64) || (shot == "burner" && i == 1u64) || (shot == "press" && i == 2u64)
+        for name in spots[i].names {
+            let o = s.object(name)?
+            if !own { o.delete()? } else if wide || shot == "tank" { let _ = o.at(spots[i].at[0], spots[i].at[1], spots[i].at[2])? }
+        }
+    }
+    if shot == "tank" {
+        let _ = s.import_asset("build/environment-parts.blend")?
+        let _ = s.object("Clay")?.hide()?
+        walkers(s, [[-6.4, -2.15, spots[0].at[2], 3.0], [-0.95, -2.15, spots[1].at[2], 9.0], [1.2, -2.15, spots[2].at[2], 5.0], [2.6, -2.15, spots[2].at[2] + 0.035, 12.0]])?
+    } else {
+        stage(s)?
+        if wide { walkers(s, [[-1.2, 0.0, 0.0, 3.0], [2.75, 0.0, 0.035, 9.0]])? }
+        if shot == "press" && baku.arg_bool("walkers", true) { walkers(s, [[0.0, 0.0, 0.035, 9.0]])? }
+    }
+    let strike = baku.arg_f32("strike", 0.0)
+    if strike > 0.0 { let _ = s.object("TrapPressHammer")?.move_by(0.0, 0.0, -strike)? }
+    room(s)?
+    s.color_config(baku.ColorConfig { view_transform: "AgX", look: "AgX - Medium High Contrast", exposure: baku.arg_f32("exposure", if shot == "tank" { 0.0 } else { 0.5 }), gamma: 1.0, curves: .Some(baku.CurveMapping { white_level: [1.32, 0.935, 0.535] }) })?
+    s.render_settings(baku.RenderSettings { glossy_bounces: 12, max_bounces: 24, transmission_bounces: 16 })?
+    s.shot(baku.Shot { frame: 0, name: shot.clone(), camera: view(shot.clone()) })?
+    if shot == "tank" { s.camera_ex(baku.CameraEx { shift_y: -0.2507 })? }
+    let film = baku.Film { width: 1600, height: if shot == "press" { 1600 } else { 1000 }, samples: baku.arg_u32("spp", 64u32), device: "GPU", shutter: 0.0, denoise: true }
+    if wide { film.height = 800u32 }
+    if shot == "tank" { film.height = 900u32 }
+    s.render(film, baku.arg_str("out", "build/traps-$shot.png"), 0u32)?
+    if baku.arg_bool("save", false) { s.save_blend_ex("build/traps.blend", baku.SaveBlendOptions { relative_remap: true, autopack: true })? }
+}

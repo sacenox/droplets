@@ -1,0 +1,295 @@
+use baku;
+
+pub const TURN: f32 = 6.2831853
+pub const UP: [f32; 3] = [0.0, 0.0, 1.0]
+pub const RIGHT: [f32; 3] = [1.0, 0.0, 0.0]
+pub const WHOLE: u64 = 100000
+
+pub struct Part { pub xyz: Vec<f32>, pub tris: Vec<u32>, pub uv: Vec<f32>, pub charts: Vec<[f32; 3]>, pub pieces: Vec<[u64; 2]> }
+
+@derive(Copy)
+pub struct Frame { pub o: [f32; 3], pub x: [f32; 3], pub y: [f32; 3], pub z: [f32; 3] }
+
+pub struct Lathe { pub segments: u32 = 12, pub scale: f32 = 1.0, pub phase: f32 = 0.0 }
+
+pub struct Skin { pub scale: f32 = 1.0, pub closed: bool = true, pub rows: u64 = WHOLE }
+
+pub struct Tier { pub steps: u32 = 2, pub scale: f32 = 1.0, pub cap: bool = true }
+
+pub fn part() -> Part { Part { xyz: [], tris: [], uv: [], charts: [], pieces: [] } }
+
+pub fn begin(mut p: Part) { p.pieces.push([p.tris.len(), p.xyz.len()]) }
+
+pub fn add(a: [f32; 3], b: [f32; 3], k: f32) -> [f32; 3] { [a[0] + b[0] * k, a[1] + b[1] * k, a[2] + b[2] * k] }
+
+pub fn dot(a: [f32; 3], b: [f32; 3]) -> f32 { a[0] * b[0] + a[1] * b[1] + a[2] * b[2] }
+
+pub fn cross(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
+    [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+}
+
+pub fn unit(a: [f32; 3]) -> [f32; 3] {
+    let k = 1.0 / dot(a, a).sqrt()
+    [a[0] * k, a[1] * k, a[2] * k]
+}
+
+pub fn span(a: [f32; 3], b: [f32; 3]) -> f32 {
+    let d = add(b, a, -1.0)
+    dot(d, d).sqrt()
+}
+
+pub fn frame(o: [f32; 3], axis: [f32; 3], hint: [f32; 3]) -> Frame {
+    let z = unit(axis)
+    let x = unit(add(hint, z, -dot(hint, z)))
+    Frame { o, x, y: cross(z, x), z }
+}
+
+pub fn place(f: Frame, x: f32, y: f32, z: f32) -> [f32; 3] { add(add(add(f.o, f.x, x), f.y, y), f.z, z) }
+
+pub fn stand(x: f32, y: f32, z: f32) -> Frame { frame([x, y, z], UP, RIGHT) }
+
+priv fn chart(mut p: Part, w: f32, h: f32) { p.charts.push([w, h, p.tris.len().to_f32()]) }
+
+priv fn corner(mut p: Part, index: u32, u: f32, v: f32) {
+    p.tris.push(index)
+    p.uv.push(u)
+    p.uv.push(v)
+}
+
+pub fn skin(mut p: Part, rings: Vec<Vec<[f32; 3]>>, look: Skin) {
+    let scale = look.scale
+    let first: Vec<u32> = []
+    let across: Vec<f32> = []
+    let along: Vec<f32> = [0.0]
+    let total: f32 = 0.0
+    for r in 0u64..rings.len() {
+        let n = rings[r].len()
+        if r > 0u64 {
+            let widest: f32 = 0.0
+            let m = rings[r - 1u64].len()
+            for c in 0u64..(if n > m { n } else { m }) { widest = widest.max(span(rings[r - 1u64][c % m], rings[r][c % n])) }
+            total = total + widest
+        }
+        across.push(total)
+        first.push((p.xyz.len() / 3u64).to_u32())
+        let lengths: Vec<f32> = [0.0]
+        let round: f32 = 0.0
+        for c in 0u64..n {
+            for value in rings[r][c] { p.xyz.push(value) }
+            if look.closed || c + 1u64 < n {
+                round = round + span(rings[r][c], rings[r][(c + 1u64) % n])
+                lengths.push(round)
+            }
+        }
+        if round > along[along.len() - 1u64] { along = lengths }
+    }
+    let columns = along.len() - 1u64
+    let start: f32 = 0.0
+    for r in 0u64..(rings.len() - 1u64) {
+        if r % look.rows == 0u64 {
+            let end = if r + look.rows < rings.len() - 1u64 { r + look.rows } else { rings.len() - 1u64 }
+            start = across[r]
+            chart(mut p, along[columns] * scale, (across[end] - start) * scale)
+        }
+        let low = rings[r].len() > 1u64
+        let high = rings[r + 1u64].len() > 1u64
+        let v0 = (across[r] - start) * scale
+        let v1 = (across[r + 1u64] - start) * scale
+        for c in 0u64..columns {
+            let c0 = c.to_u32()
+            let c1 = if look.closed { ((c + 1u64) % columns).to_u32() } else { c0 + 1u32 }
+            let u0 = along[c] * scale
+            let u1 = along[c + 1u64] * scale
+            let um = (u0 + u1) * 0.5
+            if low {
+                corner(mut p, first[r] + c0, u0, v0)
+                corner(mut p, first[r] + c1, u1, v0)
+                if high { corner(mut p, first[r + 1u64] + c1, u1, v1) } else { corner(mut p, first[r + 1u64], um, v1) }
+            }
+            if high {
+                if low { corner(mut p, first[r] + c0, u0, v0) } else { corner(mut p, first[r], um, v0) }
+                corner(mut p, first[r + 1u64] + c1, u1, v1)
+                corner(mut p, first[r + 1u64] + c0, u0, v1)
+            }
+        }
+    }
+}
+
+pub fn lathe(mut p: Part, f: Frame, profile: Vec<[f32; 2]>, l: Lathe) {
+    let rings: Vec<Vec<[f32; 3]>> = []
+    for point in profile {
+        let ring: Vec<[f32; 3]> = []
+        if point[0] < 0.0001 {
+            ring.push(place(f, 0.0, 0.0, point[1]))
+        } else {
+            for c in 0u32..l.segments {
+                let angle = c.to_f32() * TURN / l.segments.to_f32() + l.phase
+                ring.push(place(f, point[0] * angle.cos(), point[0] * angle.sin(), point[1]))
+            }
+        }
+        rings.push(ring)
+    }
+    skin(mut p, rings, Skin { scale: l.scale })
+}
+
+pub fn fan(mut p: Part, f: Frame, rim: Vec<[f32; 2]>, scale: f32) {
+    let lo: [f32; 2] = [100.0, 100.0]
+    let hi: [f32; 2] = [-100.0, -100.0]
+    let hub: [f32; 2] = [0.0, 0.0]
+    for q in rim {
+        for k in 0u64..2u64 {
+            lo[k] = lo[k].min(q[k])
+            hi[k] = hi[k].max(q[k])
+            hub[k] = hub[k] + q[k] / rim.len().to_f32()
+        }
+    }
+    chart(mut p, (hi[0] - lo[0]) * scale, (hi[1] - lo[1]) * scale)
+    let base = (p.xyz.len() / 3u64).to_u32()
+    let points: Vec<[f32; 2]> = [hub]
+    for q in rim { points.push(q) }
+    for q in points { for value in place(f, q[0], q[1], 0.0) { p.xyz.push(value) } }
+    for c in 0u64..rim.len() {
+        for pick in [0u64, c + 1u64, (c + 1u64) % rim.len() + 1u64] {
+            corner(mut p, base + pick.to_u32(), (points[pick][0] - lo[0]) * scale, (points[pick][1] - lo[1]) * scale)
+        }
+    }
+}
+
+pub fn tier(mut p: Part, f: Frame, levels: Vec<[f32; 4]>, t: Tier) {
+    let half = t.steps / 2u32
+    for side in 0u32..4u32 {
+        let rings: Vec<Vec<[f32; 3]>> = []
+        for l in levels {
+            let ring: Vec<[f32; 3]> = []
+            for end in 0u32..2u32 {
+                let k = (side + end) % 4u32
+                let sx: f32 = if k == 0u32 || k == 3u32 { -1.0 } else { 1.0 }
+                let sy: f32 = if k < 2u32 { -1.0 } else { 1.0 }
+                for i in 0u32..(half + 1u32) {
+                    let step = if end == 0u32 { half + i } else { i }
+                    let angle = TURN * (0.5 + 0.25 * k.to_f32() + 0.25 * step.to_f32() / t.steps.to_f32().max(1.0))
+                    ring.push(place(f, sx * (l[0] - l[2]) + l[2] * angle.cos(), sy * (l[1] - l[2]) + l[2] * angle.sin(), l[3]))
+                }
+            }
+            rings.push(ring)
+        }
+        skin(mut p, rings, Skin { closed: false, scale: t.scale })
+    }
+    if t.cap {
+        let top = levels[levels.len() - 1u64]
+        let rim: Vec<[f32; 2]> = []
+        for k in 0u32..4u32 {
+            let sx: f32 = if k == 0u32 || k == 3u32 { -1.0 } else { 1.0 }
+            let sy: f32 = if k < 2u32 { -1.0 } else { 1.0 }
+            for i in 0u32..(t.steps + 1u32) {
+                let angle = TURN * (0.5 + 0.25 * k.to_f32() + 0.25 * i.to_f32() / t.steps.to_f32().max(1.0))
+                rim.push([sx * (top[0] - top[2]) + top[2] * angle.cos(), sy * (top[1] - top[2]) + top[2] * angle.sin()])
+            }
+        }
+        fan(mut p, Frame { o: place(f, 0.0, 0.0, top[3]), x: f.x, y: f.y, z: f.z }, rim, t.scale)
+    }
+}
+
+pub fn tube(mut p: Part, path: Vec<[f32; 3]>, radius: f32, sides: u32, look: Skin) {
+    let rings: Vec<Vec<[f32; 3]>> = []
+    let hint: [f32; 3] = UP
+    for i in 0u64..path.len() {
+        let before = if i == 0u64 { path[0] } else { path[i - 1u64] }
+        let after = if i + 1u64 < path.len() { path[i + 1u64] } else { path[i] }
+        let f = frame(path[i], add(after, before, -1.0), hint)
+        hint = f.x
+        let ring: Vec<[f32; 3]> = []
+        for c in 0u32..sides {
+            let angle = c.to_f32() * TURN / sides.to_f32()
+            ring.push(place(f, radius * angle.cos(), radius * angle.sin(), 0.0))
+        }
+        rings.push(ring)
+    }
+    skin(mut p, rings, look)
+}
+
+pub fn rivet(mut p: Part, f: Frame, radius: f32) {
+    lathe(mut p, f, [[radius, -0.004], [radius * 0.94, radius * 0.3], [radius * 0.58, radius * 0.62], [0.0, radius * 0.74]], Lathe { segments: 8 })
+}
+
+pub fn hex_bolt(mut p: Part, f: Frame, radius: f32) {
+    lathe(mut p, f, [[radius * 1.3, -0.002], [radius * 1.3, 0.008], [radius * 1.18, 0.013], [radius * 0.9, 0.013]], Lathe { segments: 10 })
+    lathe(mut p, f, [[radius, 0.012], [radius, 0.012 + radius * 0.62], [radius * 0.84, 0.012 + radius * 0.76], [0.0, 0.012 + radius * 0.8]], Lathe { segments: 6, phase: 0.2 })
+}
+
+priv fn layout(charts: Vec<[f32; 3]>, order: Vec<u64>, size: f32, gap: f32) -> Vec<[f32; 2]> {
+    let out: Vec<[f32; 2]> = []
+    for _ in charts { out.push([0.0, 0.0]) }
+    let at: [f32; 2] = [gap, gap]
+    let row: f32 = 0.0
+    let placed: Vec<bool> = []
+    for _ in charts { placed.push(false) }
+    for _ in charts {
+        let pick = charts.len()
+        for i in order { if pick == charts.len() && !placed[i] && at[0] + charts[i][0] + gap <= size { pick = i } }
+        if pick == charts.len() {
+            at = [gap, at[1] + row + gap]
+            row = 0.0
+            for i in order { if pick == charts.len() && !placed[i] { pick = i } }
+        }
+        placed[pick] = true
+        out[pick] = at
+        row = row.max(charts[pick][1])
+        if at[0] + charts[pick][0] + gap > size || at[1] + row + gap > size { return [] }
+        at[0] = at[0] + charts[pick][0] + gap
+    }
+    out
+}
+
+pub fn pack(mut p: Part, gap: f32) {
+    let area: f32 = 0.0
+    let order: Vec<u64> = []
+    let used: Vec<bool> = []
+    for c in p.charts {
+        area = area + c[0] * c[1]
+        used.push(false)
+    }
+    for _ in p.charts {
+        let best = p.charts.len()
+        for i in 0u64..p.charts.len() { if !used[i] && (best == p.charts.len() || p.charts[i][1] > p.charts[best][1]) { best = i } }
+        used[best] = true
+        order.push(best)
+    }
+    let size = area.sqrt()
+    let spots = layout(p.charts.clone(), order.clone(), size, size * gap)
+    while spots.len() == 0u64 {
+        size = size * 1.01
+        spots = layout(p.charts.clone(), order.clone(), size, size * gap)
+    }
+    for n in 0u64..p.charts.len() {
+        let end = if n + 1u64 < p.charts.len() { p.charts[n + 1u64][2].to_u64() } else { p.tris.len() }
+        for k in p.charts[n][2].to_u64()..end {
+            p.uv[k * 2u64] = (p.uv[k * 2u64] + spots[n][0]) / size
+            p.uv[k * 2u64 + 1u64] = (p.uv[k * 2u64 + 1u64] + spots[n][1]) / size
+        }
+    }
+}
+
+priv fn piece(s: baku.Scene, p: Part, index: u64, name: str) -> baku.Obj needs { baku.Baku } fails { baku.BaError } {
+    let from = p.pieces[index]
+    let to: [u64; 2] = if index + 1u64 < p.pieces.len() { p.pieces[index + 1u64] } else { [p.tris.len(), p.xyz.len()] }
+    let xyz: Vec<f32> = []
+    let tris: Vec<u32> = []
+    let uv: Vec<f32> = []
+    for i in from[1]..to[1] { xyz.push(p.xyz[i]) }
+    for i in from[0]..to[0] {
+        tris.push(p.tris[i] - (from[1] / 3u64).to_u32())
+        uv.push(p.uv[i * 2u64])
+        uv.push(p.uv[i * 2u64 + 1u64])
+    }
+    let o = s.mesh(name, xyz, tris)?.uv_named("UVMap", uv)?.merge_by_distance(0.00002)?
+    let _ = o.uv_set_active_render("UVMap")?
+    o.smooth(40.0)?
+}
+
+pub fn finish(s: baku.Scene, p: Part, first: u64, name: str, mats: Vec<baku.Mat>) needs { baku.Baku } fails { baku.BaError } {
+    let whole = piece(s, p, first, name)?.mat(mats[0])?
+    let rest: Vec<baku.Obj> = []
+    for i in 1u64..mats.len() { rest.push(piece(s, p, first + i, "$name $i")?.mat(mats[i])?) }
+    if rest.len() > 0u64 { let _ = whole.join(rest)? }
+}

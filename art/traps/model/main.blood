@@ -1,0 +1,10 @@
+use baku;
+
+pub fn run(s: baku.Scene) needs { baku.Baku } fails { baku.BaError } {
+    let _ = aged_brass(s)?
+    let _ = oiled_iron(s)?
+    pins(s)?
+    burner(s)?
+    press(s)?
+    s.save_blend_ex("build/traps-parts.blend", baku.SaveBlendOptions { relative_remap: true, autopack: true })?
+}
