@@ -138,10 +138,37 @@ pub fn back_wall_z(wx: f32, wy: f32, level: u32) -> f32 {
     std.f32.max(std.f32.min(z, 0.42), -2.75)
 }
 
+priv fn is_non_plaster_solid(c: Cell) -> bool {
+    c == Cell.Steel || c == Cell.Brick
+}
+
 priv fn plaster_sample(t: Terrain, cx: i32, cy: i32) -> i32 {
     let sx = std.num.clamp(cx, 0, TERRAIN_W.to_i32() - 1)
     let sy = std.num.clamp(cy, 0, TERRAIN_H.to_i32() - 1)
     if t.cell_at(sx, sy) == Cell.Plaster { 1 } else { 0 }
+}
+
+priv fn solid_sample(t: Terrain, cx: i32, cy: i32) -> i32 {
+    let sx = std.num.clamp(cx, 0, TERRAIN_W.to_i32() - 1)
+    let sy = std.num.clamp(cy, 0, TERRAIN_H.to_i32() - 1)
+    if t.is_solid(sx, sy) { 1 } else { 0 }
+}
+
+priv fn near_non_plaster_solid(t: Terrain, vx: i32, vy: i32) -> bool {
+    for dy in -2i32..=1 {
+        let sy = std.num.clamp(vy + dy, 0, TERRAIN_H.to_i32() - 1)
+        for dx in -2i32..=1 {
+            let sx = std.num.clamp(vx + dx, 0, TERRAIN_W.to_i32() - 1)
+            if is_non_plaster_solid(t.cell_at(sx, sy)) { return true }
+        }
+    }
+    false
+}
+
+priv fn near_seam(t: Terrain, gx: f32, gy: f32) -> bool {
+    let vx = (gx + 0.5).to_i32()
+    let vy = (gy + 0.5).to_i32()
+    near_non_plaster_solid(t, vx, vy)
 }
 
 priv fn carved_sample(t: Terrain, cx: i32, cy: i32) -> f32 {
@@ -157,6 +184,26 @@ priv fn carved_sample(t: Terrain, cx: i32, cy: i32) -> f32 {
 }
 
 priv fn vertex_density(t: Terrain, vx: i32, vy: i32) -> f32 {
+    if near_non_plaster_solid(t, vx, vy) {
+        let p: i32 = 0
+        let s: i32 = 0
+        for dy in -1i32..=0 {
+            let sy = std.num.clamp(vy + dy, 0, TERRAIN_H.to_i32() - 1)
+            for dx in -1i32..=0 {
+                let sx = std.num.clamp(vx + dx, 0, TERRAIN_W.to_i32() - 1)
+                let c = t.cell_at(sx, sy)
+                if c == Cell.Plaster { p += 1 }
+                else if is_non_plaster_solid(c) { s += 1 }
+            }
+        }
+        if s > 0 {
+            if p == 0 { return 0.0 }
+            if p + s == 4 { return 1.0 }
+            return 0.4995
+        }
+        if p == 2 { return 0.4995 }
+        return p.to_f32() / 4.0
+    }
     let inner = plaster_sample(t, vx - 1, vy - 1)
         + plaster_sample(t, vx, vy - 1)
         + plaster_sample(t, vx - 1, vy)
@@ -175,19 +222,39 @@ priv fn vertex_density(t: Terrain, vx: i32, vy: i32) -> f32 {
         + plaster_sample(t, vx + 1, vy + 1)
     let base = (inner * 4 + ring * 2 + corners).to_f32() / 36.0
     if base <= 0.01 || base >= 0.99 { return base }
-    let wx = world_x_of_grid(vx.to_f32())
-    let wy = world_y_of_grid(vy.to_f32())
     let below = plaster_sample(t, vx - 1, vy - 1) + plaster_sample(t, vx, vy - 1)
     let above = plaster_sample(t, vx - 1, vy) + plaster_sample(t, vx, vy)
-    let flat_floor = below == 2 && above == 0
-    let amp: f32 = if flat_floor { 0.008 } else { 0.052 }
-    let jitter = amp * (0.65 * std.f32.sin(wx * 4.7 + wy * 3.9) + 0.35 * std.f32.cos(wx * 9.3 - wy * 8.1))
-    std.f32.min(std.f32.max(base + jitter + 0.001, 0.0), 1.0)
+    if below == 2 && above == 0 { return std.f32.min(base, 0.4995) }
+    let wx = world_x_of_grid(vx.to_f32())
+    let wy = world_y_of_grid(vy.to_f32())
+    let wave = 0.65 * std.f32.sin(wx * 4.7 + wy * 3.9) + 0.35 * std.f32.cos(wx * 9.3 - wy * 8.1)
+    let recess = 0.036 * (0.5 + 0.5 * wave)
+    std.f32.min(std.f32.max(base - recess - 0.0005, 0.0), 1.0)
+}
+
+priv fn solid_density(t: Terrain, vx: i32, vy: i32) -> f32 {
+    let inner = solid_sample(t, vx - 1, vy - 1)
+        + solid_sample(t, vx, vy - 1)
+        + solid_sample(t, vx - 1, vy)
+        + solid_sample(t, vx, vy)
+    let ring = solid_sample(t, vx - 2, vy - 1)
+        + solid_sample(t, vx - 2, vy)
+        + solid_sample(t, vx + 1, vy - 1)
+        + solid_sample(t, vx + 1, vy)
+        + solid_sample(t, vx - 1, vy - 2)
+        + solid_sample(t, vx, vy - 2)
+        + solid_sample(t, vx - 1, vy + 1)
+        + solid_sample(t, vx, vy + 1)
+    let corners = solid_sample(t, vx - 2, vy - 2)
+        + solid_sample(t, vx + 1, vy - 2)
+        + solid_sample(t, vx - 2, vy + 1)
+        + solid_sample(t, vx + 1, vy + 1)
+    (inner * 4 + ring * 2 + corners).to_f32() / 36.0
 }
 
 priv fn vertex_grad(t: Terrain, vx: i32, vy: i32) -> [f32; 2] {
-    let dx = vertex_density(t, vx - 1, vy) - vertex_density(t, vx + 1, vy)
-    let dy = vertex_density(t, vx, vy - 1) - vertex_density(t, vx, vy + 1)
+    let dx = solid_density(t, vx - 1, vy) - solid_density(t, vx + 1, vy)
+    let dy = solid_density(t, vx, vy - 1) - solid_density(t, vx, vy + 1)
     [dx, dy]
 }
 
@@ -242,7 +309,7 @@ priv fn sample_cavity_ao(t: Terrain, gx: f32, gy: f32, nx: f32, ny: f32) -> f32 
 priv fn edge_crossing(x0: f32, y0: f32, d0: f32, x1: f32, y1: f32, d1: f32) -> [f32; 2] {
     let denom = d1 - d0
     let raw_t = if std.f32.abs(denom) < 0.00001 { 0.5 } else { (0.5 - d0) / denom }
-    let t = std.f32.min(std.f32.max(raw_t, 0.04), 0.96)
+    let t = std.f32.min(std.f32.max(raw_t, 0.002), 0.998)
     [x0 + (x1 - x0) * t, y0 + (y1 - y0) * t]
 }
 
@@ -287,7 +354,7 @@ priv fn emit_contour_wall(
 ) {
     let tx = p1[0] - p0[0]
     let ty = p1[1] - p0[1]
-    if tx * tx + ty * ty < 0.00001 { return }
+    if tx * tx + ty * ty < 0.000001 { return }
     let fnx = ty
     let fny = -tx
     let n0 = contour_normal_at(t, p0[0], p0[1], fnx, fny)
@@ -307,12 +374,14 @@ priv fn emit_contour_wall(
 
     let floor0 = smoothstep(0.55, 0.88, n0[1])
     let floor1 = smoothstep(0.55, 0.88, n1[1])
-    let chip0 = (1.0 - 0.82 * floor0) * (0.018 * std.f32.sin(wx0 * 3.7 + wy0 * 4.3) + 0.010 * std.f32.cos(wx0 * 8.1 - wy0 * 6.9))
-    let chip1 = (1.0 - 0.82 * floor1) * (0.018 * std.f32.sin(wx1 * 3.7 + wy1 * 4.3) + 0.010 * std.f32.cos(wx1 * 8.1 - wy1 * 6.9))
+    let damp0 = if near_seam(t, p0[0], p0[1]) { 0.0 } else { 1.0 - floor0 }
+    let damp1 = if near_seam(t, p1[0], p1[1]) { 0.0 } else { 1.0 - floor1 }
+    let chip0 = 0.5 + 0.5 * (0.65 * std.f32.sin(wx0 * 3.7 + wy0 * 4.3) + 0.35 * std.f32.cos(wx0 * 8.1 - wy0 * 6.9))
+    let chip1 = 0.5 + 0.5 * (0.65 * std.f32.sin(wx1 * 3.7 + wy1 * 4.3) + 0.35 * std.f32.cos(wx1 * 8.1 - wy1 * 6.9))
 
     let z_fracs: [f32; 5] = [0.0, 0.036, 0.34, 0.72, 1.0]
-    let out_push: [f32; 5] = [0.0, 0.038, 0.044, 0.056, 0.13]
-    let rel_amp: [f32; 5] = [0.0, 0.35, 1.0, 1.15, 0.65]
+    let back_cove: [f32; 5] = [0.0, 0.0, 0.0, 0.0, 0.045]
+    let rel_amp: [f32; 5] = [0.0, 0.35, 1.0, 1.0, 0.60]
     let nz_blend: [f32; 5] = [0.80, 0.30, 0.05, 0.08, 0.60]
     let ao_ring: [f32; 5] = [1.0, 0.95, 0.86, 0.72, 0.56]
 
@@ -323,10 +392,12 @@ priv fn emit_contour_wall(
         let z0 = fz0 + (bz0 - fz0) * f
         let z1 = fz1 + (bz1 - fz1) * f
 
-        let r0 = (1.0 - 0.78 * floor0) * 0.038 * rel_amp[r] * wave_relief(wx0 * 1.3, wy0 * 1.3, z0 * 1.1)
-        let r1 = (1.0 - 0.78 * floor1) * 0.038 * rel_amp[r] * wave_relief(wx1 * 1.3, wy1 * 1.3, z1 * 1.1)
-        let disp0 = out_push[r] + (if r == 0 { 0.0 } else { chip0 + r0 })
-        let disp1 = out_push[r] + (if r == 0 { 0.0 } else { chip1 + r1 })
+        let w0 = std.f32.clamp(0.5 + 0.3125 * wave_relief(wx0 * 1.3, wy0 * 1.3, z0 * 1.1), 0.0, 1.0)
+        let w1 = std.f32.clamp(0.5 + 0.3125 * wave_relief(wx1 * 1.3, wy1 * 1.3, z1 * 1.1), 0.0, 1.0)
+        let recess0 = if r == 0 { 0.0 } else { damp0 * (0.005 * chip0 + 0.013 * rel_amp[r] * w0) }
+        let recess1 = if r == 0 { 0.0 } else { damp1 * (0.005 * chip1 + 0.013 * rel_amp[r] * w1) }
+        let disp0 = damp0 * back_cove[r] - recess0
+        let disp1 = damp1 * back_cove[r] - recess1
 
         let pos0 = vec3(wx0 + n0[0] * disp0, wy0 + n0[1] * disp0, z0)
         let pos1 = vec3(wx1 + n1[0] * disp1, wy1 + n1[1] * disp1, z1)
@@ -343,6 +414,73 @@ priv fn emit_contour_wall(
         }
         prev_a = a
         prev_b = b
+    }
+}
+
+priv fn emit_seam_edge(
+    t: Terrain, mut vertices: [f32], mut indices: [u32], mut out: VertexOut,
+    a: [f32; 2], da: f32, b: [f32; 2], db: f32, nx: f32, ny: f32, mat: f32
+) {
+    let a_in = da >= 0.5
+    let b_in = db >= 0.5
+    if !a_in && !b_in { return }
+    let p0 = if a_in { a } else { edge_crossing(a[0], a[1], da, b[0], b[1], db) }
+    let p1 = if b_in { b } else { edge_crossing(a[0], a[1], da, b[0], b[1], db) }
+    let dx = p1[0] - p0[0]
+    let dy = p1[1] - p0[1]
+    if dx * dx + dy * dy < 0.000001 { return }
+
+    let ao0 = sample_cavity_ao(t, p0[0], p0[1], nx, ny)
+    let ao1 = sample_cavity_ao(t, p1[0], p1[1], nx, ny)
+    let wx0 = world_x_of_grid(p0[0])
+    let wy0 = world_y_of_grid(p0[1])
+    let wx1 = world_x_of_grid(p1[0])
+    let wy1 = world_y_of_grid(p1[1])
+    let bz0 = back_wall_z(wx0, wy0, t.level) - 0.06
+    let bz1 = back_wall_z(wx1, wy1, t.level) - 0.06
+    let fz0 = front_trowel_z(wx0, wy0)
+    let fz1 = front_trowel_z(wx1, wy1)
+
+    let z_fracs: [f32; 5] = [0.0, 0.036, 0.34, 0.72, 1.0]
+    let nz_blend: [f32; 5] = [0.80, 0.30, 0.05, 0.08, 0.60]
+    let ao_ring: [f32; 5] = [1.0, 0.95, 0.86, 0.72, 0.56]
+
+    let prev_a: u32 = 0
+    let prev_b: u32 = 0
+    for r in 0..5 {
+        let f = z_fracs[r]
+        let z0 = fz0 + (bz0 - fz0) * f
+        let z1 = fz1 + (bz1 - fz1) * f
+        let nz = nz_blend[r]
+        let xy = std.f32.sqrt(std.f32.max(1.0 - nz * nz, 0.01))
+        let nor = vec3(nx * xy, ny * xy, nz).unit()
+        let va = push_v(mut vertices, mut out, vec3(wx0, wy0, z0), nor, ao0 * ao_ring[r], mat)
+        let vb = push_v(mut vertices, mut out, vec3(wx1, wy1, z1), nor, ao1 * ao_ring[r], mat)
+        if r > 0 {
+            push_quad(mut indices, mut out, prev_a, va, vb, prev_b)
+        }
+        prev_a = va
+        prev_b = vb
+    }
+}
+
+priv fn emit_seam_walls(
+    t: Terrain, mut vertices: [f32], mut indices: [u32], mut out: VertexOut,
+    cx: i32, cy: i32, d00: f32, d10: f32, d11: f32, d01: f32, mat: f32
+) {
+    let fx = cx.to_f32()
+    let fy = cy.to_f32()
+    if is_non_plaster_solid(t.cell_at(cx + 1, cy)) {
+        emit_seam_edge(t, mut vertices, mut indices, mut out, [fx + 1.0, fy], d10, [fx + 1.0, fy + 1.0], d11, 1.0, 0.0, mat)
+    }
+    if is_non_plaster_solid(t.cell_at(cx - 1, cy)) {
+        emit_seam_edge(t, mut vertices, mut indices, mut out, [fx, fy + 1.0], d01, [fx, fy], d00, -1.0, 0.0, mat)
+    }
+    if is_non_plaster_solid(t.cell_at(cx, cy + 1)) {
+        emit_seam_edge(t, mut vertices, mut indices, mut out, [fx + 1.0, fy + 1.0], d11, [fx, fy + 1.0], d01, 0.0, 1.0, mat)
+    }
+    if is_non_plaster_solid(t.cell_at(cx, cy - 1)) {
+        emit_seam_edge(t, mut vertices, mut indices, mut out, [fx, fy], d00, [fx + 1.0, fy], d10, 0.0, -1.0, mat)
     }
 }
 
@@ -500,6 +638,11 @@ pub fn build_terrain_chunk(
         let lx: u64 = 0
         while lx < local_w {
             let cx = x_start + lx.to_i32()
+            let kind = t.cell_at(cx, cy)
+            if is_non_plaster_solid(kind) {
+                lx += 1
+                continue
+            }
             let d00 = dens[ly * 17 + lx]
             let d10 = dens[ly * 17 + lx + 1]
             let d11 = dens[(ly + 1) * 17 + lx + 1]
@@ -513,6 +656,7 @@ pub fn build_terrain_chunk(
                 let run: u64 = 1
                 while lx + run < local_w && run < 4 {
                     let nx = lx + run
+                    if is_non_plaster_solid(t.cell_at(x_start + nx.to_i32(), cy)) { break }
                     let c00 = dens[ly * 17 + nx]
                     let c10 = dens[ly * 17 + nx + 1]
                     let c11 = dens[(ly + 1) * 17 + nx + 1]
@@ -532,11 +676,26 @@ pub fn build_terrain_chunk(
                 let c = push_v(mut vertices, mut out, vec3(wx1, wy1, front_trowel_z(wx1, wy1)), front_trowel_normal(wx1, wy1), 1.0, 0.0)
                 let d = push_v(mut vertices, mut out, vec3(wx0, wy1, front_trowel_z(wx0, wy1)), front_trowel_normal(wx0, wy1), 1.0, 0.0)
                 push_quad(mut indices, mut out, a, b, c, d)
+                for k in 0..run {
+                    let rlx = lx + k
+                    let rcx = cx + k.to_i32()
+                    if t.cell_at(rcx, cy) == Cell.Plaster {
+                        let mat = carved_sample(t, rcx, cy)
+                        emit_seam_walls(
+                            t, mut vertices, mut indices, mut out, rcx, cy,
+                            dens[ly * 17 + rlx], dens[ly * 17 + rlx + 1],
+                            dens[(ly + 1) * 17 + rlx + 1], dens[(ly + 1) * 17 + rlx], mat
+                        )
+                    }
+                }
                 lx += run
             } else {
                 if case_id != 0 {
                     let mat = carved_sample(t, cx, cy)
                     emit_case_cell(t, mut vertices, mut indices, mut out, cx, cy, d00, d10, d11, d01, case_id, mat)
+                    if kind == Cell.Plaster {
+                        emit_seam_walls(t, mut vertices, mut indices, mut out, cx, cy, d00, d10, d11, d01, mat)
+                    }
                 }
                 lx += 1
             }

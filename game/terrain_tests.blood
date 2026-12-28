@@ -82,8 +82,8 @@ test "steel resists dig, bash, mine, and bomb carving" {
     assert t.cell_at(sx, sy) == Cell.Steel
 }
 
-test "chunk mesher produces finite, bounded vertices for levels 1 and 2" {
-    let verts: [f32; 24576] = [0.0; 24576]
+test "chunk mesher produces finite, bounded vertices for all 12 levels" {
+    let verts: [f32; 32768] = [0.0; 32768]
     let idxs: [u32; 16384] = [0; 16384]
     let counts: [u32; 2] = [0; 2]
     let back_verts: [f32; 49152] = [0.0; 49152]
@@ -96,6 +96,8 @@ test "chunk mesher produces finite, bounded vertices for levels 1 and 2" {
             let n = build_terrain_chunk(mut t, ch.to_u32(), mut verts, mut idxs, mut counts)
             assert n == counts[1]
             assert n % 3 == 0
+            assert counts[0] < 4096
+            assert counts[1] < 16384
             assert t.dirty[ch] == 0
             total_indices += n.to_u64()
             let vcount = counts[0].to_u64()
@@ -120,5 +122,339 @@ test "chunk mesher produces finite, bounded vertices for levels 1 and 2" {
         let back_n = build_terrain_backwall(t, mut back_verts, mut back_idxs, mut counts)
         assert back_n > 10000
         assert back_n % 3 == 0
+    }
+}
+
+priv fn blank_plaster_terrain() -> Terrain {
+    let t = Terrain {
+        cells: [Cell.Plaster.to_u8(); 45360]
+        dirty: [1u8; 189]
+        events: [NO_EVENT; 32]
+        event_count: 0
+        level: 0
+        tick: 0
+        solid_initial: TERRAIN_CELLS.to_u32()
+        solid_now: TERRAIN_CELLS.to_u32()
+    }
+    t
+}
+
+priv fn chunk_of(cx: i32, cy: i32) -> u32 {
+    let chx = cx.to_u64() / CHUNK_SIZE
+    let chy = cy.to_u64() / CHUNK_SIZE
+    (chy * CHUNKS_X + chx).to_u32()
+}
+
+test "plaster room floors sit flush and walls and ceilings never encroach into air" {
+    let t = blank_plaster_terrain()
+    for cy in 50i32..=70 {
+        for cx in 50i32..=80 {
+            let _ = t.set_cell(cx, cy, Cell.Air, false)
+        }
+    }
+    let floor_y = cell_top_milli_y(49).to_f32() / 1000.0
+    let ceil_y = cell_top_milli_y(70).to_f32() / 1000.0
+    let left_x = (ORIGIN_X_MILLI + 50 * CELL_MILLI).to_f32() / 1000.0
+    let right_x = (ORIGIN_X_MILLI + 81 * CELL_MILLI).to_f32() / 1000.0
+
+    let verts: [f32; 32768] = [0.0; 32768]
+    let idxs: [u32; 16384] = [0; 16384]
+    let counts: [u32; 2] = [0; 2]
+    let floor_hits: u32 = 0
+    let ceil_hits: u32 = 0
+    let left_hits: u32 = 0
+    let right_hits: u32 = 0
+
+    for chy in 2u64..=5 {
+        for chx in 2u64..=5 {
+            let ch = (chy * CHUNKS_X + chx).to_u32()
+            let _ = build_terrain_chunk(mut t, ch, mut verts, mut idxs, mut counts)
+            let vcount = counts[0].to_u64()
+            for v in 0..vcount {
+                let at = v * TERRAIN_FLOATS
+                let px = verts[at]
+                let py = verts[at + 1]
+                let pz = verts[at + 2]
+                let nx = verts[at + 3]
+                let ny = verts[at + 4]
+                let mat = verts[at + 7]
+                if mat >= 1.5 || pz < 1.1 { continue }
+                if px > left_x + 0.25 && px < right_x - 0.25 && py > floor_y - 0.15 && py < floor_y + 0.15 && ny > 0.5 {
+                    assert py >= floor_y - 0.002
+                    assert py <= floor_y + 0.001
+                    floor_hits += 1
+                }
+                if px > left_x + 0.25 && px < right_x - 0.25 && py > ceil_y - 0.15 && py < ceil_y + 0.15 && ny < -0.5 {
+                    assert py >= ceil_y - 0.001
+                    ceil_hits += 1
+                }
+                if py > floor_y + 0.25 && py < ceil_y - 0.25 && px > left_x - 0.15 && px < left_x + 0.15 && nx > 0.5 {
+                    assert px <= left_x + 0.001
+                    left_hits += 1
+                }
+                if py > floor_y + 0.25 && py < ceil_y - 0.25 && px > right_x - 0.15 && px < right_x + 0.15 && nx < -0.5 {
+                    assert px >= right_x - 0.001
+                    right_hits += 1
+                }
+            }
+        }
+    }
+    assert floor_hits > 20
+    assert ceil_hits > 20
+    assert left_hits > 20
+    assert right_hits > 20
+}
+
+test "plaster meets steel and brick seams flush with zero floor step or rounding gap" {
+    let t = blank_plaster_terrain()
+    for cy in 61i32..=95 {
+        for cx in 40i32..=140 {
+            let _ = t.set_cell(cx, cy, Cell.Air, false)
+        }
+    }
+    for cy in 50i32..=60 {
+        for cx in 96i32..=112 {
+            let _ = t.set_cell(cx, cy, Cell.Steel, false)
+        }
+    }
+    for cy in 57i32..=60 {
+        for cx in 120i32..=127 {
+            let _ = t.set_cell(cx, cy, Cell.Brick, false)
+        }
+    }
+    for cy in 61i32..=64 {
+        for cx in 64i32..=71 {
+            let _ = t.set_cell(cx, cy, Cell.Brick, false)
+        }
+    }
+
+    let floor_y = cell_top_milli_y(60).to_f32() / 1000.0
+    let steel_x0 = (ORIGIN_X_MILLI + 96 * CELL_MILLI).to_f32() / 1000.0
+    let steel_x1 = (ORIGIN_X_MILLI + 113 * CELL_MILLI).to_f32() / 1000.0
+    let brick_x0 = (ORIGIN_X_MILLI + 120 * CELL_MILLI).to_f32() / 1000.0
+    let top_brick_x0 = (ORIGIN_X_MILLI + 64 * CELL_MILLI).to_f32() / 1000.0
+
+    let verts: [f32; 32768] = [0.0; 32768]
+    let idxs: [u32; 16384] = [0; 16384]
+    let counts: [u32; 2] = [0; 2]
+    let steel_seam_hits: u32 = 0
+    let brick_seam_hits: u32 = 0
+    let top_brick_floor_hits: u32 = 0
+
+    for chy in 3u64..=4 {
+        for chx in 3u64..=8 {
+            let ch = (chy * CHUNKS_X + chx).to_u32()
+            let _ = build_terrain_chunk(mut t, ch, mut verts, mut idxs, mut counts)
+            let vcount = counts[0].to_u64()
+            for v in 0..vcount {
+                let at = v * TERRAIN_FLOATS
+                let px = verts[at]
+                let py = verts[at + 1]
+                let pz = verts[at + 2]
+                let ny = verts[at + 4]
+                let mat = verts[at + 7]
+                if mat >= 1.5 { continue }
+                if px > steel_x0 + 0.002 && px < steel_x1 - 0.002 && py > floor_y - 0.45 && py < floor_y + 0.15 {
+                    assert false
+                }
+                if pz >= 1.1 && ny > 0.5 && px >= steel_x0 - 0.16 && px <= steel_x0 + 0.002 && py > floor_y - 0.15 {
+                    assert py >= floor_y - 0.002
+                    assert py <= floor_y + 0.001
+                    steel_seam_hits += 1
+                }
+                if pz >= 1.1 && ny > 0.5 && px >= brick_x0 - 0.16 && px <= brick_x0 + 0.002 && py > floor_y - 0.15 {
+                    assert py >= floor_y - 0.002
+                    assert py <= floor_y + 0.001
+                    brick_seam_hits += 1
+                }
+                if pz >= 1.1 && px >= top_brick_x0 - 0.20 && px <= top_brick_x0 - 0.002 && py > floor_y + 0.002 && py < floor_y + 0.30 {
+                    assert false
+                }
+                if pz >= 1.1 && ny > 0.5 && px >= top_brick_x0 - 0.20 && px <= top_brick_x0 + 0.002 && py > floor_y - 0.10 {
+                    assert py >= floor_y - 0.002
+                    assert py <= floor_y + 0.001
+                    top_brick_floor_hits += 1
+                }
+            }
+        }
+    }
+    assert steel_seam_hits > 5
+    assert brick_seam_hits > 5
+    assert top_brick_floor_hits > 5
+}
+
+test "real levels with steel floor and wall seams stay flush" {
+    let verts: [f32; 32768] = [0.0; 32768]
+    let idxs: [u32; 16384] = [0; 16384]
+    let counts: [u32; 2] = [0; 2]
+
+    let t7 = fresh_terrain(LEVEL_HOLD_THE_LINE)
+    let sx7 = milli_to_cell_x(-3400)
+    let sy7 = milli_to_cell_y(620)
+    let seam_x7 = (ORIGIN_X_MILLI + sx7 * CELL_MILLI).to_f32() / 1000.0
+    let floor_y7 = cell_top_milli_y(sy7).to_f32() / 1000.0
+    let hits7: u32 = 0
+    for dch in -1i32..=1 {
+        let ch = chunk_of(sx7 + dch * 16, sy7)
+        let _ = build_terrain_chunk(mut t7, ch, mut verts, mut idxs, mut counts)
+        let vcount = counts[0].to_u64()
+        for v in 0..vcount {
+            let at = v * TERRAIN_FLOATS
+            let px = verts[at]
+            let py = verts[at + 1]
+            let pz = verts[at + 2]
+            let ny = verts[at + 4]
+            let mat = verts[at + 7]
+            if mat >= 1.5 || pz < 1.1 || ny <= 0.5 { continue }
+            if px >= seam_x7 - 0.20 && px <= seam_x7 + 0.002 && py > floor_y7 - 0.15 && py < floor_y7 + 0.15 {
+                assert py >= floor_y7 - 0.002
+                assert py <= floor_y7 + 0.001
+                hits7 += 1
+            }
+        }
+    }
+    assert hits7 > 5
+
+    let t9 = fresh_terrain(LEVEL_IRON_VAULT)
+    let sx9 = milli_to_cell_x(-2350)
+    let sy9 = milli_to_cell_y(-880)
+    let seam_x9 = (ORIGIN_X_MILLI + sx9 * CELL_MILLI).to_f32() / 1000.0
+    let floor_y9 = cell_top_milli_y(sy9).to_f32() / 1000.0
+    let hits9: u32 = 0
+    for dch in -1i32..=1 {
+        let ch = chunk_of(sx9 + dch * 16, sy9)
+        let _ = build_terrain_chunk(mut t9, ch, mut verts, mut idxs, mut counts)
+        let vcount = counts[0].to_u64()
+        for v in 0..vcount {
+            let at = v * TERRAIN_FLOATS
+            let px = verts[at]
+            let py = verts[at + 1]
+            let pz = verts[at + 2]
+            let ny = verts[at + 4]
+            let mat = verts[at + 7]
+            if mat >= 1.5 || pz < 1.1 || ny <= 0.5 { continue }
+            if px >= seam_x9 - 0.20 && px <= seam_x9 + 0.002 && py > floor_y9 - 0.15 && py < floor_y9 + 0.15 {
+                assert py >= floor_y9 - 0.002
+                assert py <= floor_y9 + 0.001
+                hits9 += 1
+            }
+        }
+    }
+    assert hits9 > 5
+
+    let t4 = fresh_terrain(LEVEL_NOW_USE_MINERS)
+    let sx4 = milli_to_cell_x(3100)
+    let sy4 = milli_to_cell_y(540)
+    let seam_x4 = (ORIGIN_X_MILLI + sx4 * CELL_MILLI).to_f32() / 1000.0
+    let ceil_y4 = (ORIGIN_Y_MILLI + sy4 * CELL_MILLI).to_f32() / 1000.0
+    let hits4: u32 = 0
+    for dch in -1i32..=1 {
+        let ch = chunk_of(sx4 + dch * 16, sy4)
+        let _ = build_terrain_chunk(mut t4, ch, mut verts, mut idxs, mut counts)
+        let vcount = counts[0].to_u64()
+        for v in 0..vcount {
+            let at = v * TERRAIN_FLOATS
+            let px = verts[at]
+            let py = verts[at + 1]
+            let pz = verts[at + 2]
+            let ny = verts[at + 4]
+            let mat = verts[at + 7]
+            if mat >= 1.5 || pz < 1.1 || ny >= -0.5 { continue }
+            if px >= seam_x4 - 0.16 && px <= seam_x4 + 0.002 && py > ceil_y4 - 0.15 && py < ceil_y4 + 0.15 {
+                assert py >= ceil_y4 - 0.001
+                assert py <= ceil_y4 + 0.015
+                hits4 += 1
+            }
+        }
+    }
+    assert hits4 > 5
+
+    let t12 = fresh_terrain(LEVEL_THE_SPECIMEN)
+    let sx12 = milli_to_cell_x(-4550)
+    let sy12 = milli_to_cell_y(-880)
+    let seam_x12 = (ORIGIN_X_MILLI + sx12 * CELL_MILLI).to_f32() / 1000.0
+    let floor_y12 = cell_top_milli_y(sy12).to_f32() / 1000.0
+    let hits12: u32 = 0
+    for dch in -1i32..=1 {
+        let ch = chunk_of(sx12 + dch * 16, sy12)
+        let _ = build_terrain_chunk(mut t12, ch, mut verts, mut idxs, mut counts)
+        let vcount = counts[0].to_u64()
+        for v in 0..vcount {
+            let at = v * TERRAIN_FLOATS
+            let px = verts[at]
+            let py = verts[at + 1]
+            let pz = verts[at + 2]
+            let ny = verts[at + 4]
+            let mat = verts[at + 7]
+            if mat >= 1.5 || pz < 1.1 || ny <= 0.5 { continue }
+            if px >= seam_x12 - 0.002 && px <= seam_x12 + 0.20 && py > floor_y12 - 0.15 && py < floor_y12 + 0.15 {
+                assert py >= floor_y12 - 0.002
+                assert py <= floor_y12 + 0.001
+                hits12 += 1
+            }
+        }
+    }
+    assert hits12 > 5
+}
+
+test "all 12 levels exit and trap floors sit flush with simulation bounds" {
+    let verts: [f32; 32768] = [0.0; 32768]
+    let idxs: [u32; 16384] = [0; 16384]
+    let counts: [u32; 2] = [0; 2]
+
+    for lvl in 0u32..LEVEL_COUNT {
+        let spec = level_spec(lvl)
+        let t = fresh_terrain(lvl)
+        let ex = spec.exit_x.to_f32() / 1000.0
+        let ey = spec.exit_y.to_f32() / 1000.0
+        let ecx = milli_to_cell_x(spec.exit_x)
+        let ecy = milli_to_cell_y(spec.exit_y - 10)
+        let ch = chunk_of(ecx, ecy)
+        let _ = build_terrain_chunk(mut t, ch, mut verts, mut idxs, mut counts)
+        let vcount = counts[0].to_u64()
+        let hits: u32 = 0
+        for v in 0..vcount {
+            let at = v * TERRAIN_FLOATS
+            let px = verts[at]
+            let py = verts[at + 1]
+            let pz = verts[at + 2]
+            let ny = verts[at + 4]
+            let mat = verts[at + 7]
+            if mat >= 1.5 || pz < 1.1 || ny <= 0.5 { continue }
+            if std.f32.abs(px - ex) <= 0.25 && std.f32.abs(py - ey) <= 0.15 {
+                assert py >= ey - 0.002
+                assert py <= ey + 0.001
+                hits += 1
+            }
+        }
+        assert hits > 0
+
+        let tn = std.num.min(spec.trap_count.to_u64(), MAX_TRAPS)
+        for ti in 0u64..tn {
+            let tr = spec.traps[ti]
+            let tx = tr.x.to_f32() / 1000.0
+            let ty = tr.y.to_f32() / 1000.0
+            let tcx = milli_to_cell_x(tr.x)
+            let tcy = milli_to_cell_y(tr.y - 10)
+            let tch = chunk_of(tcx, tcy)
+            let _ = build_terrain_chunk(mut t, tch, mut verts, mut idxs, mut counts)
+            let tvcount = counts[0].to_u64()
+            let thits: u32 = 0
+            for v in 0..tvcount {
+                let at = v * TERRAIN_FLOATS
+                let px = verts[at]
+                let py = verts[at + 1]
+                let pz = verts[at + 2]
+                let ny = verts[at + 4]
+                let mat = verts[at + 7]
+                if mat >= 1.5 || pz < 1.1 || ny <= 0.5 { continue }
+                if std.f32.abs(px - tx) <= 0.25 && std.f32.abs(py - ty) <= 0.15 {
+                    assert py >= ty - 0.002
+                    assert py <= ty + 0.001
+                    thits += 1
+                }
+            }
+            assert thits > 0
+        }
     }
 }
