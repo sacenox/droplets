@@ -43,6 +43,9 @@ priv struct SkinVert {
 priv struct RestData {
     pub body: Vec<SkinVert>
     pub eyes: Vec<SkinVert>
+    pub ring: Vec<SkinVert>
+    pub ring_tris: Vec<[u64; 3]>
+    pub waist_tris: Vec<[u64; 3]>
     pub body_pts: Vec<V3>
     pub eyes_pts: Vec<V3>
     pub eye_patch_l: Vec<[u64; 3]>
@@ -202,9 +205,10 @@ priv fn max_gap_shift(a: [V3], b: [V3], shift: V3) -> f32 {
     worst
 }
 
-priv fn build_rest_data(body: baku.Obj, eyes: baku.Obj) -> RestData needs { baku.Baku } fails { baku.BaError } {
+priv fn build_rest_data(body: baku.Obj, eyes: baku.Obj, ring: baku.Obj) -> RestData needs { baku.Baku } fails { baku.BaError } {
     let bm = body.read_mesh()?
     let em = eyes.read_mesh()?
+    let rm = ring.read_mesh()?
     let bn = bm.positions.len() / 3u64
     let en = em.positions.len() / 3u64
     let body_sv: Vec<SkinVert> = []
@@ -261,6 +265,16 @@ priv fn build_rest_data(body: baku.Obj, eyes: baku.Obj) -> RestData needs { baku
         let sh = if p.x > 0.0 { shift_l } else { shift_r }
         eyes_sv.push(SkinVert { p, sq_d: v3_sub(squash_point(p, 0.20), p), sw_d: sh, w: [1.0, 0.0, 0.0, 0.0, 0.0, 0.0] })
     }
+    let ring_sv: Vec<SkinVert> = []
+    for i in 0u64..(rm.positions.len() / 3u64) {
+        let p = v3(rm.positions[i * 3u64], rm.positions[i * 3u64 + 1u64], rm.positions[i * 3u64 + 2u64])
+        ring_sv.push(SkinVert { p, sq_d: v3_sub(squash_point(p, 0.20), p), sw_d: v3_sub(swell_point(p), p), w: [1.0, 0.0, 0.0, 0.0, 0.0, 0.0] })
+    }
+    let ring_tris: Vec<[u64; 3]> = []
+    for t in 0u64..(rm.triangles.len() / 3u64) {
+        ring_tris.push([rm.corner_points[rm.triangles[t * 3u64].to_u64()].to_u64(), rm.corner_points[rm.triangles[t * 3u64 + 1u64].to_u64()].to_u64(), rm.corner_points[rm.triangles[t * 3u64 + 2u64].to_u64()].to_u64()])
+    }
+    let waist_tris: Vec<[u64; 3]> = []
     let eye_patch_l: Vec<[u64; 3]> = []
     let eye_patch_r: Vec<[u64; 3]> = []
     let n_tris = bm.triangles.len() / 3u64
@@ -269,6 +283,7 @@ priv fn build_rest_data(body: baku.Obj, eyes: baku.Obj) -> RestData needs { baku
         let ib = bm.corner_points[bm.triangles[t * 3u64 + 1u64].to_u64()].to_u64()
         let ic = bm.corner_points[bm.triangles[t * 3u64 + 2u64].to_u64()].to_u64()
         let c = v3_mul(v3_add(v3_add(body_pts[ia], body_pts[ib]), body_pts[ic]), 1.0 / 3.0)
+        if (c.z - RING_Z).abs() < RING_HEIGHT { waist_tris.push([ia, ib, ic]) }
         if v3_len(v3_sub(c, bead_l)) < 0.11 {
             eye_patch_l.push([ia, ib, ic])
         }
@@ -278,7 +293,7 @@ priv fn build_rest_data(body: baku.Obj, eyes: baku.Obj) -> RestData needs { baku
     }
     let rest_width = width_of_pts(body_pts.view_of())
     let belly_width = width_of_pts(belly_pts.view_of())
-    RestData { body: body_sv, eyes: eyes_sv, body_pts, eyes_pts, eye_patch_l, eye_patch_r, soles_all, soles_l, soles_r, low_l, low_r, belly_idx, rest_width, belly_width }
+    RestData { body: body_sv, eyes: eyes_sv, ring: ring_sv, ring_tris, waist_tris, body_pts, eyes_pts, eye_patch_l, eye_patch_r, soles_all, soles_l, soles_r, low_l, low_r, belly_idx, rest_width, belly_width }
 }
 
 priv fn closest_point_tri(p: V3, a: V3, b: V3, c: V3) -> V3 {
@@ -424,7 +439,99 @@ priv fn trough_distance(p: V3, heading: f32) -> f32 {
     v3_len(v3_sub(v, v3_mul(along, d)))
 }
 
-priv fn check_baku_eval(s: baku.Scene, body: baku.Obj, eyes: baku.Obj, rest: RestData) needs { baku.Baku, baku.BakuExt, std.sys.Host } fails { baku.BaError } {
+priv fn body_skin(ev: EvalFrame) -> Affine3 {
+    af_mul(ev.bones[B_BODY], Affine3 { r: Q4_ID, t: v3_neg(bone_rest_head(B_BODY)), s: 1.0 })
+}
+
+priv fn ring_points(rest: RestData, ev: EvalFrame) -> Vec<V3> {
+    let place = body_skin(ev)
+    let out: Vec<V3> = []
+    for sv in rest.ring.view_of() {
+        out.push(af_apply(place, v3_add(v3_add(sv.p, v3_mul(sv.sq_d, ev.squash)), v3_mul(sv.sw_d, ev.swell))))
+    }
+    out
+}
+
+priv fn unposed(place: Affine3, pts: [V3]) -> Vec<V3> {
+    let back = q4_inv(place.r)
+    let out: Vec<V3> = []
+    for p in pts { out.push(v3_mul(q4_rot(back, v3_sub(p, place.t)), 1.0 / place.s)) }
+    out
+}
+
+priv fn ray_span(tris: [[u64; 3]], pts: [V3], orig: V3, dir: V3) -> (f32, f32) {
+    let near: f32 = 1e9
+    let far: f32 = -1e9
+    for tri in tris {
+        let dist = ray_tri(orig, dir, pts[tri[0u64]], pts[tri[1u64]], pts[tri[2u64]])
+        if dist > 0.0 { near = near.min(dist); far = far.max(dist) }
+    }
+    (near, far)
+}
+
+priv fn check_ring(rest: RestData) needs { baku.Baku, std.sys.Host } fails { baku.BaError } {
+    let poses: [[u32; 2]; 3] = [[CLIP_STAND, 0u32], [CLIP_BOMB, 16u32], [CLIP_CLIMB_RIGHT, 16u32]]
+    for pose in poses {
+        let cid = pose[0u64]
+        let still = cid == CLIP_STAND
+        let min_proud: f32 = 1e9
+        let max_proud: f32 = -1e9
+        let min_tuck: f32 = 1e9
+        let max_tuck: f32 = -1e9
+        let min_rivet: f32 = 1e9
+        let max_rivet: f32 = -1e9
+        let drift: f32 = 0.0
+        let eye_gap: f32 = 1e9
+        let reach: f32 = -1e9
+        for f in 0u32..=pose[1u64] {
+            let ev = eval_clip(rest, cid, f.to_i32(), 0.0)
+            let place = body_skin(ev)
+            let posed = ring_points(rest, ev)
+            for p in posed.view_of() { reach = reach.max(p.x) }
+            let band = unposed(place, posed.view_of())
+            let skin = unposed(place, ev.skin.view_of())
+            let low: f32 = 1e9
+            let high: f32 = -1e9
+            let centre = V3_ZERO
+            for p in band.view_of() { low = low.min(p.z); high = high.max(p.z); centre = v3_add(centre, v3_mul(p, 1.0 / band.len().to_f32())) }
+            for p in unposed(place, ev.beads.view_of()).view_of() { eye_gap = eye_gap.min(p.z - high) }
+            for level in [-0.35f32, 0.0, 0.35] {
+                let orig = v3(centre.x, centre.y, (low + high) * 0.5 + (high - low) * level)
+                let offset = V3_ZERO
+                for k in 0u32..48u32 {
+                    let angle = TAU * (k.to_f32() + 0.52) / 48.0
+                    let dir = v3(angle.cos(), angle.sin(), 0.0)
+                    let (_, skin_at) = ray_span(rest.waist_tris.view_of(), skin.view_of(), orig, dir)
+                    let (inner, outer) = ray_span(rest.ring_tris.view_of(), band.view_of(), orig, dir)
+                    if skin_at < 0.0 || outer < 0.0 { fail_msg("ring or waist open at azimuth $k")? }
+                    offset = v3_add(offset, v3_mul(dir, 2.0 * skin_at / 48.0))
+                    min_tuck = min_tuck.min(skin_at - inner)
+                    max_tuck = max_tuck.max(skin_at - inner)
+                    if level == 0.0 && k % 3u32 == 1u32 {
+                        min_rivet = min_rivet.min(outer - skin_at)
+                        max_rivet = max_rivet.max(outer - skin_at)
+                    } else {
+                        min_proud = min_proud.min(outer - skin_at)
+                        max_proud = max_proud.max(outer - skin_at)
+                    }
+                }
+                drift = drift.max(v3_len(offset))
+            }
+        }
+        let cname = if still { "rest" } else { clip_name(cid) }
+        std.sys.Stdio.eprintln("ring $cname: band proud $min_proud..$max_proud, rivets proud $min_rivet..$max_rivet, tuck $min_tuck..$max_tuck, off centre $drift, eye gap $eye_gap, reach x $reach")
+        if min_tuck < 0.006 { fail_msg("$cname ring inner face tucks only $min_tuck < 0.006")? }
+        if min_proud < 0.018 { fail_msg("$cname ring band proud $min_proud < 0.018")? }
+        if min_rivet < min_proud + 0.008 { fail_msg("$cname ring rivets proud $min_rivet, band $min_proud")? }
+        if drift > 0.005 { fail_msg("$cname ring sits $drift off the waist centre")? }
+        if eye_gap < 0.02 { fail_msg("$cname ring is $eye_gap below the eyes, needs 0.02")? }
+        if still && (min_proud < 0.021 || max_proud > 0.029 || min_rivet < 0.034 || max_rivet > 0.044 || max_tuck > 0.013) {
+            fail_msg("rest ring fit out of range")?
+        }
+    }
+}
+
+priv fn check_baku_eval(s: baku.Scene, body: baku.Obj, eyes: baku.Obj, ring: baku.Obj, rest: RestData) needs { baku.Baku, baku.BakuExt, std.sys.Host } fails { baku.BaError } {
     let pairs: [[i32; 2]; 6] = [
         [CLIP_WALK_RIGHT.to_i32(), 4]
         [CLIP_CLIMB_RIGHT.to_i32(), 8]
@@ -440,6 +547,7 @@ priv fn check_baku_eval(s: baku.Scene, body: baku.Obj, eyes: baku.Obj, rest: Res
         s.set_subframe(base + f, 0.0)?
         let bm = body.read_evaluated_mesh()?
         let em = eyes.read_evaluated_mesh()?
+        let rm = ring.read_evaluated_mesh()?
         let ev = eval_clip(rest, cid, f, 0.0)
         let db: f32 = 0.0
         for i in 0u64..ev.skin.len() {
@@ -451,10 +559,16 @@ priv fn check_baku_eval(s: baku.Scene, body: baku.Obj, eyes: baku.Obj, rest: Res
             let p = v3(em.positions[i * 3u64], em.positions[i * 3u64 + 1u64], em.positions[i * 3u64 + 2u64])
             de = de.max(v3_len(v3_sub(p, ev.beads[i])))
         }
+        let dr: f32 = 0.0
+        let band = ring_points(rest, ev)
+        for i in 0u64..band.len() {
+            let p = v3(rm.positions[i * 3u64], rm.positions[i * 3u64 + 1u64], rm.positions[i * 3u64 + 2u64])
+            dr = dr.max(v3_len(v3_sub(p, band[i])))
+        }
         let cname = clip_name(cid)
-        std.sys.Stdio.eprintln("baku_eval $cname f$f: body_delta=$db eyes_delta=$de")
-        if db > 0.005 || de > 0.005 {
-            fail_msg("Baku evaluator diverges on $cname f$f: body=$db eyes=$de")?
+        std.sys.Stdio.eprintln("baku_eval $cname f$f: body_delta=$db eyes_delta=$de ring_delta=$dr")
+        if db > 0.005 || de > 0.005 || dr > 0.005 {
+            fail_msg("Baku evaluator diverges on $cname f$f: body=$db eyes=$de ring=$dr")?
         }
     }
 }
@@ -1194,10 +1308,11 @@ priv fn check_zero_swell() needs { baku.Baku, std.sys.Host } fails { baku.BaErro
     }
 }
 
-pub fn run_all_checks(s: baku.Scene, body: baku.Obj, eyes: baku.Obj, detail: str) needs { baku.Baku, baku.BakuExt, std.sys.Host } fails { baku.BaError } {
-    let rest = build_rest_data(body, eyes)?
-    check_baku_eval(s, body, eyes, rest)?
+pub fn run_all_checks(s: baku.Scene, body: baku.Obj, eyes: baku.Obj, ring: baku.Obj, detail: str) needs { baku.Baku, baku.BakuExt, std.sys.Host } fails { baku.BaError } {
+    let rest = build_rest_data(body, eyes, ring)?
+    check_baku_eval(s, body, eyes, ring, rest)?
     check_zero_swell()?
+    check_ring(rest)?
     check_walk(body, rest, detail)?
     check_climb(rest)?
     check_float(rest)?
@@ -1249,23 +1364,31 @@ pub fn check_export(path: str) needs { baku.Baku, std.sys.Host } fails { baku.Ba
     let doc = std.json.Cursor.new(bytes[json_start..json_end])
     try {
         let meshes = doc.field("meshes")?
+        let names: [str; 3] = ["Eyes", "Body", "Ring"]
         let mesh_count: u64 = 0u64
-        while meshes.next_elem()? is .Some(_) {
+        let verts: u64 = 0u64
+        let corners: u64 = 0u64
+        while meshes.next_elem()? is .Some(mesh) {
             mesh_count = mesh_count + 1u64
-        }
-        let nodes = doc.field("nodes")?
-        let has_body = false
-        let has_eyes = false
-        while nodes.next_elem()? is .Some(n) {
-            if n.opt_field("mesh")? is .Some(_) {
-                let nname = n.str_or("name", "")?
-                if nname == "Body" { has_body = true }
-                if nname == "Eyes" { has_eyes = true }
+            let prims = mesh.field("primitives")?
+            while prims.next_elem()? is .Some(prim) {
+                verts = verts + doc.field("accessors")?.index(prim.field("attributes")?.field("POSITION")?.as_u64()?)?.field("count")?.as_u64()?
+                corners = corners + doc.field("accessors")?.index(prim.field("indices")?.as_u64()?)?.field("count")?.as_u64()?
             }
         }
-        if mesh_count != 2u64 || !has_body || !has_eyes {
-            fail_msg("$path must contain only Body and Eyes meshes, got $mesh_count")?
+        if mesh_count != 3u64 { fail_msg("$path must contain Body, Eyes and Ring, got $mesh_count meshes")? }
+        if verts >= 8192u64 || corners >= 32768u64 { fail_msg("$path has $verts vertices and $corners indices, limits are 8192 and 32768")? }
+        let nodes = doc.field("nodes")?
+        let placed_meshes: u64 = 0u64
+        while nodes.next_elem()? is .Some(n) {
+            if n.opt_field("mesh")? is .Some(mesh_idx) {
+                let slot = mesh_idx.as_u64()?
+                let nname = n.str_or("name", "")?
+                if nname != names[slot] { fail_msg("$path mesh $slot belongs to $nname, expected ${names[slot]}")? }
+                placed_meshes = placed_meshes + 1u64
+            }
         }
+        if placed_meshes != 3u64 { fail_msg("$path places $placed_meshes meshes, expected 3")? }
         let anims = doc.field("animations")?
         let anim_count: u64 = 0u64
         let found_clips: Vec<bool> = Vec.filled(CLIP_COUNT.to_u64(), false)
@@ -1277,7 +1400,7 @@ pub fn check_export(path: str) needs { baku.Baku, std.sys.Host } fails { baku.Ba
                 if clip_name(k) == aname { cid = k; found_clips[k.to_u64()] = true }
             }
             let channels = anim.field("channels")?
-            let weight_tracks: u64 = 0u64
+            let weight_tracks: [u64; 3] = [0u64; 3]
             let scale_tracks: u64 = 0u64
             while channels.next_elem()? is .Some(ch) {
                 let target = ch.field("target")?
@@ -1306,26 +1429,21 @@ pub fn check_export(path: str) needs { baku.Baku, std.sys.Host } fails { baku.Ba
                         fail_msg("$path spawn root scale drifts $drift > 0.001")?
                     }
                 }
-                if ch_path == "weights" && (cid == CLIP_SPLAT || cid == CLIP_SPAWN) {
-                    weight_tracks = weight_tracks + 1u64
+                if ch_path == "weights" {
+                    let slot = doc.field("nodes")?.index(node_idx)?.field("mesh")?.as_u64()?
+                    weight_tracks[slot] = weight_tracks[slot] + 1u64
                     let vals = glb_accessor_floats(bytes.view_of(), bin_start, doc, out_acc, 1u64)?
+                    if vals.len() != 2u64 * (CYCLE.to_u64() + 1u64) { fail_msg("$path $aname $node_name has ${vals.len()} weights")? }
                     let drift: f32 = 0.0
-                    let peak_sw: f32 = 0.0
                     for f in 0u64..17u64 {
-                        let expected = clip_pose(cid, f.to_f32() / CYCLE_F).squash
-                        drift = drift.max((vals[f * 2u64] - expected).abs())
-                        peak_sw = peak_sw.max(vals[f * 2u64 + 1u64].abs())
+                        let sample = clip_pose(cid, f.to_f32() / CYCLE_F)
+                        drift = drift.max((vals[f * 2u64] - sample.squash).abs()).max((vals[f * 2u64 + 1u64] - sample.swell).abs())
                     }
-                    if drift > 0.001 {
-                        fail_msg("$path $aname Squash drifts $drift > 0.001")?
-                    }
-                    if peak_sw > 0.0001 {
-                        fail_msg("$path $aname Swell nonzero $peak_sw")?
-                    }
+                    if drift > 0.001 { fail_msg("$path $aname $node_name weights drift $drift > 0.001")? }
                 }
             }
-            if (cid == CLIP_SPLAT || cid == CLIP_SPAWN) && weight_tracks != 2u64 {
-                fail_msg("$path $aname has $weight_tracks weight tracks, expected 2")?
+            for slot in 0u64..3u64 {
+                if weight_tracks[slot] != 1u64 { fail_msg("$path $aname has ${weight_tracks[slot]} weight tracks on ${names[slot]}, expected 1")? }
             }
             if cid == CLIP_SPAWN && scale_tracks != 1u64 {
                 fail_msg("$path spawn has $scale_tracks scale tracks, expected 1")?
@@ -1340,7 +1458,7 @@ pub fn check_export(path: str) needs { baku.Baku, std.sys.Host } fails { baku.Ba
                 fail_msg("$path missing clip $missing")?
             }
         }
-        std.sys.Stdio.eprintln("export: $anim_count clips verified in $path")
+        std.sys.Stdio.eprintln("export: $anim_count clips, $verts vertices, $corners indices verified in $path")
     } catch {
         std.json.Bad { .. } => fail_msg("$path contains invalid glTF JSON")?
         _ => ?

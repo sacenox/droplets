@@ -1,0 +1,105 @@
+use baku;
+
+pub const TIP_BUBBLE: [f32; 3] = [0.0, -0.18, 0.90]
+pub const TIP_BUBBLE_RADIUS: f32 = 0.175
+
+pub struct Cast {
+    pub body: baku.Obj
+    pub eyes: baku.Obj
+    pub ring: baku.Obj
+    pub bubble: baku.Obj
+    pub skin: Skin
+    pub brass: baku.Mat
+    pub glass: baku.Mat
+}
+
+pub fn antique_brass(s: baku.Scene) -> baku.Mat needs { baku.Baku } fails { baku.BaError } {
+    let g = s.graph("Brass aged")?
+    let at = g.tex_coord()?
+    let cloud = g.noise(6.0, 7.0, 0.66)?.input("vector", at, "object")?
+    let speck = g.noise(55.0, 5.0, 0.7)?.input("vector", at, "object")?
+    let blend = g.math("MULTIPLY_ADD")?.input("Value", speck, "fac")?.float("Value_001", 0.5)?.input("Value_002", cloud, "fac")?
+    let tone = g.map_range(0.55, 0.95, 0.0, 1.0, true)?.input("value", blend, "value")?
+    let ramp = g.color_ramp([
+        baku.RampStop { pos: 0.0, color: [0.062, 0.047, 0.026, 1.0] }
+        baku.RampStop { pos: 0.45, color: [0.145, 0.108, 0.058, 1.0] }
+        baku.RampStop { pos: 1.0, color: [0.25, 0.187, 0.1, 1.0] }
+    ])?.input("fac", tone, "result")?
+    let hollow = g.ao(0.018, 16)?.flag("only_local", true)?
+    let grime = g.map_range(0.45, 0.95, 0.0, 1.0, true)?.input("value", hollow, "ao")?
+    let dirty = g.mix_color("MIX", 0.5)?.vec("a", [0.03, 0.019, 0.01])?.input("b", ramp, "color")?.input("factor", grime, "result")?
+    let corners = g.ao(0.006, 16)?.flag("inside", true)?.flag("only_local", true)?
+    let edge = g.map_range(0.85, 0.45, 0.0, 0.9, true)?.input("value", corners, "ao")?
+    let rubbed = g.mix_color("MIX", 0.5)?.vec("b", [0.42, 0.325, 0.18])?.input("a", dirty, "result")?.input("factor", edge, "result")?
+    let base = g.map_range(0.0, 1.0, 0.5, 0.3, true)?.input("value", tone, "result")?
+    let rough = g.math("MULTIPLY_ADD")?.input("Value", edge, "result")?.float("Value_001", -0.08)?.input("Value_002", base, "result")?
+    let dents = g.noise(24.0, 7.0, 0.66)?.input("vector", at, "object")?
+    let bump = g.bump(0.2, 0.004)?.input("height", dents, "fac")?
+    let _ = g.bsdf().float("metallic", 1.0)?.input("base_color", rubbed, "result")?.input("roughness", rough, "value")?.input("normal", bump, "normal")?
+    g.mat
+}
+
+priv fn cast(s: baku.Scene) -> Cast needs { baku.Baku } fails { baku.BaError } {
+    let actor = s.import_blend("build/droplet-film.blend")?
+    let bubble = s.sphere("Tip bubble", TIP_BUBBLE_RADIUS, 96)?
+    let m = bubble.read_mesh()?
+    let positions: Vec<f32> = []
+    for i in 0u64..m.positions.len() { positions.push(m.positions[i] + TIP_BUBBLE[i % 3u64]) }
+    let none: Vec<f32> = []
+    let kept: Vec<u32> = []
+    let _ = bubble.update_mesh(positions.view_of(), none.view_of(), kept.view_of())?
+    let weights: Vec<f32> = Vec.filled(positions.len() / 3u64, 1.0)
+    let _ = bubble.vertex_group("tip3", weights.view_of())?
+    let _ = bubble.add_modifier("Armature", baku.ModifierSpec { kind: baku.ModifierKind.Armature, target: actor.part("Body")?.parent_obj()? })?
+    let skin = gloss(s, "State", 6.0)?
+    let _ = skin.blood.graph().bsdf().float("roughness", 0.07)?.float("coat_roughness", 0.06)?
+    Cast { body: actor.part("Body")?, eyes: actor.part("Eyes")?, ring: actor.part("Ring")?, bubble, skin, brass: antique_brass(s)?, glass: bubble_glass(s, 1.0)? }
+}
+
+priv fn polish(skin: baku.Obj) needs { baku.Baku } fails { baku.BaError } {
+    let once = skin.remesh(0.007)?.smooth_verts(0.5, 50)?.smooth_verts(0.5, 50)?.smooth_verts(0.5, 50)?.read_mesh()?
+    let twice = skin.smooth_verts(0.5, 50)?.smooth_verts(0.5, 50)?.smooth_verts(0.5, 50)?.read_mesh()?
+    let positions: Vec<f32> = []
+    for i in 0u64..once.positions.len() { positions.push(2.0 * once.positions[i] - twice.positions[i]) }
+    let normals: Vec<f32> = []
+    let kept: Vec<u32> = []
+    let _ = skin.update_mesh(positions.view_of(), normals.view_of(), kept.view_of())?.subsurf(1)?.apply_modifiers()?.smooth_verts(0.5, 50)?.smooth_verts(0.5, 50)?.smooth(180.0)?
+}
+
+priv fn pose(s: baku.Scene, cast: Cast, name: str, frame: u32, x: f32, z: f32, ring: bool, bubble: bool) needs { baku.Baku } fails { baku.BaError } {
+    s.frame(frame)?
+    freeze(s, cast.body, "Body $name", x, z, cast.skin.blood)?
+    polish(s.object("Body $name")?)?
+    freeze(s, cast.eyes, "Eyes $name", x, z, cast.skin.eye)?
+    if ring {
+        freeze(s, cast.ring, "Ring $name", x, z, cast.brass)?
+        let _ = s.object("Ring $name")?.smooth(40.0)?
+    }
+    if bubble { freeze(s, cast.bubble, "Bubble $name", x, z, cast.glass)? }
+}
+
+pub fn states(s: baku.Scene, shot: str, offset: u32) needs { baku.Baku } fails { baku.BaError } {
+    let cast = cast(s)?
+    if shot == "states_climb" {
+        pose(s, cast, "climber", 32u32 + offset, 0.0, 0.62, true, false)?
+        block(s, "Block", [0.72, 1.0, 1.42], [0.36, 0.14, 0.7], CAST, chalk(s, CAST.round)?)?
+    } else if shot == "states_hero" {
+        pose(s, cast, "climber", offset, -0.56, 0.0, true, false)?
+        pose(s, cast, "athlete", offset, 0.56, 0.0, true, true)?
+    } else {
+        for i in 0u32..4u32 { pose(s, cast, "$i", offset, (i.to_f32() - 1.5) * 1.32, 0.0, i % 2u32 == 1u32, i > 1u32)? }
+    }
+    for part in [cast.body, cast.eyes, cast.ring, cast.bubble] { part.hide()? }
+    studio(s)?
+    s.color_config(baku.ColorConfig { view_transform: "AgX", look: "AgX - Medium High Contrast", exposure: 0.5, gamma: 1.0 })?
+    s.render_settings(baku.RenderSettings { glossy_bounces: 12, max_bounces: 24, transmission_bounces: 16 })?
+    let _ = s.light(baku.area(900.0, 3.4).at(-4.2, -3.2, 4.6).look_at(0.0, 0.0, 0.5).temperature(5600.0))?.hide_from_camera()?.ray_visibility(4u32)?
+    let camera = if shot == "states_climb" {
+        baku.camera(85.0).at(-1.95, -4.15, 1.9).look_at(0.0, 0.0, 0.8)
+    } else if shot == "states_hero" {
+        baku.camera(100.0).at(0.1, -5.9, 1.8).look_at(0.1, 0.0, 0.54)
+    } else {
+        baku.camera(106.0).at(0.08, -15.2, 4.6).look_at(0.08, 0.0, 0.5)
+    }
+    s.shot(baku.Shot { frame: 0, name: shot.clone(), camera })?
+}

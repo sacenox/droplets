@@ -5,9 +5,9 @@ pub const FILM_TRIANGLES: u32 = 40000u32
 pub const GAME_TRIANGLES: u32 = 2600u32
 
 @derive(Copy)
-pub struct Ring { pub center: V3, pub rx: f32, pub ry: f32 }
+pub struct Slice { pub center: V3, pub rx: f32, pub ry: f32 }
 
-priv fn make_tube(s: baku.Scene, name: str, rings: [Ring], segments: u32) -> baku.Obj needs { baku.Baku } fails { baku.BaError } {
+priv fn make_tube(s: baku.Scene, name: str, rings: [Slice], segments: u32) -> baku.Obj needs { baku.Baku } fails { baku.BaError } {
     let xyz: Vec<f32> = []
     let tris: Vec<u32> = []
     let n_rings = rings.len
@@ -91,7 +91,7 @@ priv fn make_ellipsoid(s: baku.Scene, name: str, center: V3, radii: V3, rot: Q4,
 }
 
 priv fn make_teardrop(s: baku.Scene) -> baku.Obj needs { baku.Baku } fails { baku.BaError } {
-    let rings: Vec<Ring> = []
+    let rings: Vec<Slice> = []
     let count: u32 = 72u32
     for i in 1u32..count {
         let angle = PI * (1.0 - i.to_f32() / count.to_f32())
@@ -101,18 +101,18 @@ priv fn make_teardrop(s: baku.Scene) -> baku.Obj needs { baku.Baku } fails { bak
         let h6 = h2 * h2 * h2
         let radius = BODY_RADIUS * sa * powf((angle * 0.5).sin(), TAPER) + 0.034 * sa.max(0.0).sqrt() * h6
         let z = BODY_BOTTOM + (BODY_TOP - BODY_BOTTOM) * height
-        rings.push(Ring { center: v3(0.0, curl_at(z), z), rx: radius, ry: radius })
+        rings.push(Slice { center: v3(0.0, curl_at(z), z), rx: radius, ry: radius })
     }
     make_tube(s, "Body", rings.view_of(), 48u32)?
 }
 
 priv fn make_leg(s: baku.Scene, side: f32, tag: str) -> (baku.Obj, baku.Obj) needs { baku.Baku } fails { baku.BaError } {
     let x = side * FOOT_X
-    let rings: [Ring; 4] = [
-        Ring { center: v3(x, 0.0, 0.05), rx: 0.050, ry: 0.050 }
-        Ring { center: v3(x, 0.0, 0.10), rx: 0.047, ry: 0.047 }
-        Ring { center: v3(x * 0.97, 0.0, 0.17), rx: 0.060, ry: 0.060 }
-        Ring { center: v3(x * 0.92, 0.0, 0.25), rx: 0.085, ry: 0.085 }
+    let rings: [Slice; 4] = [
+        Slice { center: v3(x, 0.0, 0.05), rx: 0.050, ry: 0.050 }
+        Slice { center: v3(x, 0.0, 0.10), rx: 0.047, ry: 0.047 }
+        Slice { center: v3(x * 0.97, 0.0, 0.17), rx: 0.060, ry: 0.060 }
+        Slice { center: v3(x * 0.92, 0.0, 0.25), rx: 0.085, ry: 0.085 }
     ]
     let shin = make_tube(s, "Shin$tag", rings, 48u32)?
     let foot = make_ellipsoid(s, "Foot$tag", v3(x * 1.06, -0.040, 0.034), v3(0.062, 0.098, 0.052), Q4_ID, 32u32, 20u32)?
@@ -145,7 +145,23 @@ pub fn build_body_mesh(s: baku.Scene, triangles: u32) -> baku.Obj needs { baku.B
     body
 }
 
-priv fn ray_mesh_hit(m: baku.MeshData, orig: V3, dir: V3) -> (bool, V3, V3) {
+pub fn ray_tri(orig: V3, dir: V3, a: V3, b: V3, c: V3) -> f32 {
+    let e1 = v3_sub(b, a)
+    let e2 = v3_sub(c, a)
+    let h = v3_cross(dir, e2)
+    let det = v3_dot(e1, h)
+    if det.abs() < 1e-8 { return -1.0 }
+    let inv = 1.0 / det
+    let s = v3_sub(orig, a)
+    let u = inv * v3_dot(s, h)
+    if u < 0.0 || u > 1.0 { return -1.0 }
+    let q = v3_cross(s, e1)
+    let v = inv * v3_dot(dir, q)
+    if v < 0.0 || u + v > 1.0 { return -1.0 }
+    inv * v3_dot(e2, q)
+}
+
+pub fn ray_mesh_hit(m: baku.MeshData, orig: V3, dir: V3) -> (bool, V3, V3) {
     let best_t: f32 = 1e9
     let hit = false
     let hit_p = V3_ZERO
@@ -158,24 +174,12 @@ priv fn ray_mesh_hit(m: baku.MeshData, orig: V3, dir: V3) -> (bool, V3, V3) {
         let a = v3(m.positions[ia], m.positions[ia + 1u64], m.positions[ia + 2u64])
         let b = v3(m.positions[ib], m.positions[ib + 1u64], m.positions[ib + 2u64])
         let c = v3(m.positions[ic], m.positions[ic + 1u64], m.positions[ic + 2u64])
-        let e1 = v3_sub(b, a)
-        let e2 = v3_sub(c, a)
-        let h = v3_cross(dir, e2)
-        let det = v3_dot(e1, h)
-        if det.abs() < 1e-8 { continue }
-        let inv = 1.0 / det
-        let s = v3_sub(orig, a)
-        let u = inv * v3_dot(s, h)
-        if u < 0.0 || u > 1.0 { continue }
-        let q = v3_cross(s, e1)
-        let v = inv * v3_dot(dir, q)
-        if v < 0.0 || u + v > 1.0 { continue }
-        let dist = inv * v3_dot(e2, q)
+        let dist = ray_tri(orig, dir, a, b, c)
         if dist > 1e-6 && dist < best_t {
             best_t = dist
             hit = true
             hit_p = v3_add(orig, v3_mul(dir, dist))
-            let n = v3_unit(v3_cross(e1, e2))
+            let n = v3_unit(v3_cross(v3_sub(b, a), v3_sub(c, a)))
             hit_n = if v3_dot(n, dir) > 0.0 { v3_neg(n) } else { n }
         }
     }
@@ -284,8 +288,6 @@ pub fn bind_body(body: baku.Obj, arm: baku.Obj) needs { baku.Baku, baku.BakuExt 
 }
 
 pub fn bind_eyes(eyes: baku.Obj, arm: baku.Obj) needs { baku.Baku, baku.BakuExt } fails { baku.BaError } {
-    let _ = eyes.parent(arm)?
-    let _ = eyes.add_modifier("Armature", baku.ModifierSpec { kind: baku.ModifierKind.Armature, target: .Some { value: arm } })?
     let m = eyes.read_mesh()?
     let n = m.positions.len() / 3u64
     let sum_l = V3_ZERO
@@ -306,28 +308,44 @@ pub fn bind_eyes(eyes: baku.Obj, arm: baku.Obj) needs { baku.Baku, baku.BakuExt 
     let anchor_r = v3_mul(sum_r, 1.0 / cnt_r.max(1.0))
     let shift_l = v3_sub(swell_point(anchor_l), anchor_l)
     let shift_r = v3_sub(swell_point(anchor_r), anchor_r)
-    let w_body: Vec<f32> = Vec.filled(n, 1.0)
-    let w_zero: Vec<f32> = Vec.filled(n, 0.0)
-    let squash_xyz: Vec<f32> = []
     let swell_xyz: Vec<f32> = []
     for i in 0u64..n {
         let co = v3(m.positions[i * 3u64], m.positions[i * 3u64 + 1u64], m.positions[i * 3u64 + 2u64])
-        let sq = squash_point(co, 0.20)
-        squash_xyz.push(sq.x); squash_xyz.push(sq.y); squash_xyz.push(sq.z)
         let sh = if co.x > 0.0 { shift_l } else { shift_r }
         let sw = v3_add(co, sh)
         swell_xyz.push(sw.x); swell_xyz.push(sw.y); swell_xyz.push(sw.z)
     }
-    let _ = eyes.vertex_group("body", w_body.view_of())?
-    let _ = eyes.vertex_group("tip1", w_zero.view_of())?
-    let _ = eyes.vertex_group("tip2", w_zero.view_of())?
-    let _ = eyes.vertex_group("tip3", w_zero.view_of())?
-    let _ = eyes.vertex_group("foot.L", w_zero.view_of())?
-    let _ = eyes.vertex_group("foot.R", w_zero.view_of())?
-    let _ = eyes.shape_key("Squash", squash_xyz.view_of())?
-    let _ = eyes.set_shape_key_range("Squash", -1.5, 3.5)?
-    let _ = eyes.set_shape_key("Squash", 0.0)?
-    let _ = eyes.shape_key("Swell", swell_xyz.view_of())?
-    let _ = eyes.set_shape_key_range("Swell", 0.0, 1.5)?
-    let _ = eyes.set_shape_key("Swell", 0.0)?
+    bind_rigid(eyes, arm, swell_xyz)?
+}
+
+pub fn bind_ring(ring: baku.Obj, arm: baku.Obj) needs { baku.Baku, baku.BakuExt } fails { baku.BaError } {
+    let m = ring.read_mesh()?
+    let swell_xyz: Vec<f32> = []
+    for i in 0u64..(m.positions.len() / 3u64) {
+        let sw = swell_point(v3(m.positions[i * 3u64], m.positions[i * 3u64 + 1u64], m.positions[i * 3u64 + 2u64]))
+        swell_xyz.push(sw.x); swell_xyz.push(sw.y); swell_xyz.push(sw.z)
+    }
+    bind_rigid(ring, arm, swell_xyz)?
+}
+
+priv fn bind_rigid(part: baku.Obj, arm: baku.Obj, swell_xyz: Vec<f32>) needs { baku.Baku, baku.BakuExt } fails { baku.BaError } {
+    let _ = part.parent(arm)?
+    let _ = part.add_modifier("Armature", baku.ModifierSpec { kind: baku.ModifierKind.Armature, target: .Some { value: arm } })?
+    let m = part.read_mesh()?
+    let n = m.positions.len() / 3u64
+    let squash_xyz: Vec<f32> = []
+    for i in 0u64..n {
+        let sq = squash_point(v3(m.positions[i * 3u64], m.positions[i * 3u64 + 1u64], m.positions[i * 3u64 + 2u64]), 0.20)
+        squash_xyz.push(sq.x); squash_xyz.push(sq.y); squash_xyz.push(sq.z)
+    }
+    let w_body: Vec<f32> = Vec.filled(n, 1.0)
+    let w_zero: Vec<f32> = Vec.filled(n, 0.0)
+    let _ = part.vertex_group("body", w_body.view_of())?
+    for bone in ["tip1", "tip2", "tip3", "foot.L", "foot.R"] { let _ = part.vertex_group(bone, w_zero.view_of())? }
+    let _ = part.shape_key("Squash", squash_xyz.view_of())?
+    let _ = part.set_shape_key_range("Squash", -1.5, 3.5)?
+    let _ = part.set_shape_key("Squash", 0.0)?
+    let _ = part.shape_key("Swell", swell_xyz.view_of())?
+    let _ = part.set_shape_key_range("Swell", 0.0, 1.5)?
+    let _ = part.set_shape_key("Swell", 0.0)?
 }

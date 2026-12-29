@@ -1,6 +1,6 @@
 use baku;
 
-priv fn key_all_clips(arm: baku.Obj, body: baku.Obj, eyes: baku.Obj, staggered: bool) needs { baku.Baku, baku.BakuExt } fails { baku.BaError } {
+priv fn key_all_clips(arm: baku.Obj, body: baku.Obj, eyes: baku.Obj, ring: baku.Obj, staggered: bool) needs { baku.Baku, baku.BakuExt } fails { baku.BaError } {
     let bone_names: [str; 7] = ["root", "body", "tip1", "tip2", "tip3", "foot.L", "foot.R"]
     let shape_names: [str; 2] = ["Squash", "Swell"]
     let n_frames = CYCLE.to_u64() + 1u64
@@ -42,6 +42,7 @@ priv fn key_all_clips(arm: baku.Obj, body: baku.Obj, eyes: baku.Obj, staggered: 
         )?
         body.key_shape_keys(name, baku.BONE_LAYER_REPLACE, baku.NLA_EXTEND_NOTHING, frames.view_of(), shape_names, weights.view_of())?
         eyes.key_shape_keys(name, baku.BONE_LAYER_REPLACE, baku.NLA_EXTEND_NOTHING, frames.view_of(), shape_names, weights.view_of())?
+        ring.key_shape_keys(name, baku.BONE_LAYER_REPLACE, baku.NLA_EXTEND_NOTHING, frames.view_of(), shape_names, weights.view_of())?
     }
 }
 
@@ -52,23 +53,28 @@ pub fn run(s: baku.Scene) needs { baku.Baku, baku.BakuExt, std.sys.Host } fails 
     let is_film = detail == "film"
     s.fps(FPS)?
     s.frame_range(0, CYCLE)?
+    let ring = s.box("Ring", 1.0, 1.0, 1.0)?
     let body = build_body_mesh(s, if is_film { FILM_TRIANGLES } else { GAME_TRIANGLES })?
     let eyes = build_eye_mesh(s, body, if is_film { 32u32 } else { 12u32 }, if is_film { 20u32 } else { 8u32 })?
+    shape_ring(ring, body, if is_film { FILM_RING } else { GAME_RING })?
     let blood_mat = s.material("Blood", baku.Pbr { base_color: [0.42, 0.004, 0.012], roughness: 0.5 })?
     let eye_mat = s.material("Eye", baku.Pbr { base_color: [0.004, 0.003, 0.004], roughness: 0.5 })?
+    let brass_mat = s.material("Brass", baku.Pbr { base_color: [0.34, 0.25, 0.12], metallic: 0.85, roughness: 0.34 })?
     let _ = body.mat(blood_mat)?
     let _ = eyes.mat(eye_mat)?
+    let _ = ring.mat(brass_mat)?
     let arm = build_rig(s)?
     bind_body(body, arm)?
     bind_eyes(eyes, arm)?
+    bind_ring(ring, arm)?
     if !out.ends_with(".glb") || run_checks {
-        key_all_clips(arm, body, eyes, true)?
+        key_all_clips(arm, body, eyes, ring, true)?
     }
     if run_checks {
-        run_all_checks(s, body, eyes, detail)?
+        run_all_checks(s, body, eyes, ring, detail)?
     }
     if out.ends_with(".glb") {
-        key_all_clips(arm, body, eyes, false)?
+        key_all_clips(arm, body, eyes, ring, false)?
         s.set_subframe(-1, 0.0)?
         s.export_asset_ex(out, baku.ExportOptions {
             animations: true
@@ -76,7 +82,7 @@ pub fn run(s: baku.Scene) needs { baku.Baku, baku.BakuExt, std.sys.Host } fails 
             apply_modifiers: true
             cameras: false
             lights: false
-            objects: ["Body", "Eyes"]
+            objects: ["Body", "Eyes", "Ring"]
         })?
         check_export(out)?
     } else {

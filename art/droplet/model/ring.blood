@@ -1,0 +1,89 @@
+use baku;
+
+pub const RING_Z: f32 = 0.31
+pub const RING_HEIGHT: f32 = 0.062
+pub const RING_TUCK: f32 = 0.010
+pub const RING_PROUD: f32 = 0.025
+pub const RING_BEVEL: f32 = 0.007
+pub const RIVETS: u32 = 16u32
+pub const RIVET_RADIUS: f32 = 0.0125
+pub const RIVET_RISE: f32 = 0.014
+
+@derive(Copy)
+pub struct RingDetail { pub around: u32, pub bevel: u32, pub spokes: u32, pub rows: u32 }
+
+pub const FILM_RING: RingDetail = RingDetail { around: 192u32, bevel: 5u32, spokes: 32u32, rows: 10u32 }
+pub const GAME_RING: RingDetail = RingDetail { around: 48u32, bevel: 1u32, spokes: 10u32, rows: 3u32 }
+
+priv fn waist_radius(m: baku.MeshData, z: f32) -> f32 needs { baku.Baku } fails { baku.BaError } {
+    let total: f32 = 0.0
+    for k in 0u32..48u32 {
+        let angle = TAU * k.to_f32() / 48.0
+        let (hit, spot, _) = ray_mesh_hit(m, v3(0.0, curl_at(z), z), v3(angle.cos(), angle.sin(), 0.0))
+        if !hit { fail baku.BaError { status: baku.BA_INVALID_ARGUMENT } }
+        total = total + hypot2(spot.x, spot.y - curl_at(z))
+    }
+    total / 48.0
+}
+
+priv fn push_grid(mut tris: Vec<u32>, first: u32, row: u32, next_row: u32, columns: u32) {
+    for k in 0u32..columns {
+        let k1 = (k + 1u32) % columns
+        for corner in [row + k, row + k1, next_row + k1, row + k, next_row + k1, next_row + k] { tris.push(first + corner) }
+    }
+}
+
+pub fn shape_ring(ring: baku.Obj, body: baku.Obj, detail: RingDetail) needs { baku.Baku } fails { baku.BaError } {
+    let m = body.read_mesh()?
+    let low = RING_Z - RING_HEIGHT * 0.5
+    let high = RING_Z + RING_HEIGHT * 0.5
+    let waist = waist_radius(m, RING_Z)?
+    let slope = (waist_radius(m, high)? - waist_radius(m, low)?) / RING_HEIGHT
+    let profile: Vec<[f32; 2]> = [[-RING_TUCK, low]]
+    for step in 0u32..=detail.bevel {
+        let turn = PI * 0.5 * step.to_f32() / detail.bevel.to_f32()
+        profile.push([RING_PROUD - RING_BEVEL * (1.0 - turn.sin()), low + RING_BEVEL * (1.0 - turn.cos())])
+    }
+    for step in 0u32..=detail.bevel {
+        let turn = PI * 0.5 * step.to_f32() / detail.bevel.to_f32()
+        profile.push([RING_PROUD - RING_BEVEL * (1.0 - turn.cos()), high - RING_BEVEL * (1.0 - turn.sin())])
+    }
+    profile.push([-RING_TUCK, high])
+    let xyz: Vec<f32> = []
+    let tris: Vec<u32> = []
+    for spot in profile {
+        let reach = waist + slope * (spot[1] - RING_Z) + spot[0]
+        for k in 0u32..detail.around {
+            let angle = TAU * k.to_f32() / detail.around.to_f32()
+            xyz.push(reach * angle.cos()); xyz.push(curl_at(spot[1]) + reach * angle.sin()); xyz.push(spot[1])
+        }
+    }
+    let loops = profile.len().to_u32()
+    for j in 0u32..loops { push_grid(mut tris, 0u32, j * detail.around, (j + 1u32) % loops * detail.around, detail.around) }
+    for rivet in 0u32..RIVETS {
+        let angle = TAU * (rivet.to_f32() + 0.5) / RIVETS.to_f32()
+        let across = v3(-angle.sin(), angle.cos(), 0.0)
+        let out = v3_unit(v3(angle.cos(), angle.sin(), -slope))
+        let up = v3_cross(out, across)
+        let seat = v3((waist + RING_PROUD) * angle.cos(), curl_at(RING_Z) + (waist + RING_PROUD) * angle.sin(), RING_Z)
+        let first = (xyz.len() / 3u64).to_u32()
+        for row in 0u32..=detail.rows {
+            let dome = PI * 0.5 * row.to_f32() / detail.rows.to_f32()
+            let rise = if row == 0u32 { -0.002 } else { RIVET_RISE * dome.sin() }
+            let centre = v3_add(seat, v3_mul(out, rise))
+            for k in 0u32..(if row == detail.rows { 1u32 } else { detail.spokes }) {
+                let spin = TAU * k.to_f32() / detail.spokes.to_f32()
+                let reach = RIVET_RADIUS * dome.cos()
+                let p = v3_add(centre, v3_add(v3_mul(across, reach * spin.cos()), v3_mul(up, reach * spin.sin())))
+                xyz.push(p.x); xyz.push(p.y); xyz.push(p.z)
+            }
+        }
+        for row in 0u32..(detail.rows - 1u32) { push_grid(mut tris, first, row * detail.spokes, (row + 1u32) * detail.spokes, detail.spokes) }
+        let last = first + (detail.rows - 1u32) * detail.spokes
+        for k in 0u32..detail.spokes {
+            for corner in [last + k, last + (k + 1u32) % detail.spokes, last + detail.spokes] { tris.push(corner) }
+        }
+    }
+    let normals: Vec<f32> = []
+    let _ = ring.update_mesh(xyz.view_of(), normals.view_of(), tris.view_of())?.smooth(40.0)?
+}
