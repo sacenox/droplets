@@ -24,29 +24,29 @@ cd tools && blood test
 
 ## Controls
 
-Interact directly with the 3D brass console, specimen cabinet, and optical loupe, or use keyboard shortcuts:
+Interact directly with the 3D brass console, minimap panel, specimen cabinet, and optical loupe, or use keyboard shortcuts:
 
 | Input | Action |
 | --- | --- |
 | Click tank | Assign selected skill to the droplet under the loupe |
 | Click ampoule / `1`–`8` | Select skill slot (or focus cabinet bay `1`–`4` in cabinet view) |
-| Rate knobs / `-` `+` | Decrease or increase spawn release rate |
-| Pause button / `P` / `Space` | Pause simulation (or continue after level end) |
+| Rate knobs / `-` `+` | Decrease or increase spawn release rate (double-click knob for min/max) |
+| Pause button / `P` / `Space` | Pause simulation (`P`, `Space`, or `Enter` continues after level end) |
 | Fast-forward button / `F` | Toggle fast-forward |
 | Nuke button / `N` | Arm nuke, then press again to detonate all droplets |
 | Restart button / `Backspace` | Restart current level |
-| Cabinet button / `C` / `Tab` | Toggle specimen cabinet view (`Esc` or `Enter` closes) |
+| Cabinet button / `C` / `Tab` | Toggle specimen cabinet view (`Esc` resets view first, then closes; `Enter` closes) |
 | Audio button / `M` | Toggle mute state |
-| Drag / `W` `A` `S` `D` / Arrow keys | Pan camera across the tank or cabinet |
-| `Shift`+drag / Wheel / `R` or double-click | Orbit camera, zoom, and reset view |
+| Drag / Minimap / `W` `A` `S` `D` / Arrow keys | Pan camera across the tank or cabinet |
+| Right-, middle-, or `Shift`+drag / Wheel or `Q` `E` / `R` | Orbit camera, zoom, and reset view |
 | `[` `]` | Switch between levels |
 | `L` | Lock or unlock the optical loupe |
 
 ## Layout
 
-- `game/` — 60 Hz simulation, destructible terrain mask, cutaway plaster mesh, traps, rig, scene/camera/console/cabinet/loupe controllers, and WebAssembly exports written in Blood
+- `game/` — 60 Hz simulation, destructible terrain mask, cutaway plaster mesh, traps, rig, scene/camera/console/minimap/cabinet/loupe controllers, and WebAssembly exports written in Blood
 - `web/` — Thin WebGL2 browser shell: renderer, shaders, GLB loader, WASM bridge, and exported `.glb` models
 - `tools/` — Blood asset pipeline tools for compiling the 120-level pack, synthesizing SFX, GLB pivot baking, cabinet layout generation, and texture optimization
 - `art/` — Baku (Blood) asset pipelines for `environment`, `lamp`, `console`, `minimap`, `props`, `traps`, `cabinet`, and `droplet`
 - `docs/concepts/` — Concept art and visual targets for gameplay, console, specimen cabinet, intro sequence, and droplet animations
-- `scripts/` — Build (`build.sh`), static server (`serve.sh`), Baku wrapper (`baku.sh`), Blood tool runner (`tool.sh`), droplet renders (`droplet.sh`), screenshots (`shots.sh`), and art delegation (`art.sh`)
+- `scripts/` — Build (`build.sh`), static server (`serve.sh`), Baku wrapper targeting the temporary `../Baku` fork (`baku.sh`), Blood tool runner (`tool.sh`), droplet build and renders (`droplet.sh`), screenshots (`shots.sh`), 120-level tier contact sheets (`tier-sheets.sh`), and art delegation (`art.sh`)
