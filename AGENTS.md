@@ -26,7 +26,4 @@ Run `scripts/art.sh <asset> --brief "<task>" [--contract <file>] [--model <name>
 
 ## Issues/Todo
 
-Use the art agent to fix art related issues and then apply the updated art.
-
-- **Intro film:** Baku/Bloodshot animated opening sequence matching `docs/concepts/04-intro-drip.png`, `05-intro-chasm.png`, and `06-intro-title.png`.
-- Ensure 60fps in firefox/chromium
+> Use the art agent to fix art related issues and then apply the updated art.
