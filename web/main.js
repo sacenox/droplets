@@ -310,6 +310,39 @@ async function run() {
   const startCabinet = params.get('view') === 'cabinet';
   const startManual = params.get('view') === 'manual';
   const warmup = Math.max(0, Number(params.get('warmup') ?? 0) || 0);
+  const wantIntro = params.get('intro') === '1'
+    || (params.get('intro') !== '0' && !params.has('level') && !params.has('view') && !params.has('warmup'));
+
+  const introEl = document.getElementById('intro');
+  let introActive = false;
+  let introDismissed = false;
+  let onIntroDismiss = null;
+  function dismissIntro() {
+    if (introDismissed) return;
+    introDismissed = true;
+    introActive = false;
+    if (onIntroDismiss) onIntroDismiss();
+    if (!introEl) return;
+    introEl.pause();
+    introEl.classList.add('done');
+    introEl.addEventListener('transitionend', () => introEl.remove(), { once: true });
+    setTimeout(() => introEl.remove(), 550);
+  }
+  if (wantIntro && introEl) {
+    introActive = true;
+    introEl.src = 'intro.mp4';
+    introEl.hidden = false;
+    introEl.addEventListener('ended', dismissIntro, { once: true });
+    introEl.addEventListener('error', dismissIntro, { once: true });
+    introEl.addEventListener('pointerdown', () => dismissIntro(), { once: true });
+    introEl.play().catch(() => {
+      if (introDismissed) return;
+      introEl.muted = true;
+      introEl.play().catch(() => dismissIntro());
+    });
+  } else if (introEl) {
+    introEl.remove();
+  }
 
   const fallbacks = createFallbackTextures(gl);
   const [sceneLoaded, sourceParts, spawnerParts, vialParts, cabinetParts, drawerParts, trapPinsParts, trapBurnerParts, trapPressParts, trapTroughParts, manualTextures] = await Promise.all([
@@ -442,6 +475,7 @@ async function run() {
   manualDisplay.apply(engine.manualPages());
 
   const audio = createAudioPlayer();
+  onIntroDismiss = () => audio.unlock();
   const draw = createRenderer(gl, parts, engine.terrain, engine.droplets, engine.cabinetPass);
 
   function toNdc(clientX, clientY) {
@@ -486,6 +520,12 @@ async function run() {
   }, { passive: false });
 
   window.addEventListener('keydown', e => {
+    if (introActive) {
+      audio.unlock();
+      e.preventDefault();
+      dismissIntro();
+      return;
+    }
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     const code = KEY_MAP[e.key];
     if (!code) return;
@@ -529,8 +569,9 @@ async function run() {
   }
 
   function frame(now) {
-    const dt = (now - last) * 0.001;
+    const rawDt = (now - last) * 0.001;
     last = now;
+    const dt = introActive ? 0 : rawDt;
 
     const dpr = Math.min(window.devicePixelRatio || 1, MAX_DPR);
     const width = Math.max(1, Math.round(canvas.clientWidth * dpr));
