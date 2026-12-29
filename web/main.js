@@ -724,6 +724,12 @@ async function run() {
 
 run().catch(err => {
   document.getElementById('loader')?.remove();
+  const intro = document.getElementById('intro');
+  if (intro) {
+    intro.pause();
+    intro.remove();
+  }
+  document.getElementById('intro-controls')?.remove();
   const problem = document.getElementById('problem');
   if (problem) {
     problem.textContent = err instanceof Error ? err.message : String(err);

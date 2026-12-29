@@ -21,7 +21,6 @@ export_models() {
     tank='"TankPlinth","TankBrass","TankGlass","TankGlassFront","TankLid"'
     baku --session "$session" asset.export --path web/models/environment-table.glb --objects '["Table"]'
     baku --session "$session" asset.export --path web/models/environment-tank.glb --objects "[$tank]"
-    baku --session "$session" asset.export --path web/models/environment-clay.glb --objects '["Clay"]'
     baku --session "$session" asset.export --path build/environment.glb --objects "[\"Table\",$tank,\"Clay\"]"
     baku --session "$session" session.shutdown
     chmod 644 web/models/environment*.glb

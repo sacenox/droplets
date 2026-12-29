@@ -13,7 +13,7 @@ Building `web/droplets.wasm` requires the Blood compiler (`blood`). Serving the 
 ./scripts/serve.sh
 ```
 
-Open `http://127.0.0.1:4188` (pass `?level=1` through `?level=120` to start on a specific level).
+Open `http://127.0.0.1:4188` (query options: `?level=1`–`120`, `?view=cabinet`, `?view=manual`, `?intro=0` or `?intro=1`).
 
 Run the Blood test suites:
 
@@ -28,6 +28,7 @@ Interact directly with the 3D brass console, minimap panel, desk manual, specime
 
 | Input | Action |
 | --- | --- |
+| Intro video: `M` / Unmute, click or any key / Skip | Toggle intro audio or skip intro to gameplay |
 | Click tank | Assign selected skill to the droplet under the loupe |
 | Click ampoule / `1`–`8` | Select skill slot (or focus cabinet bay `1`–`4` in cabinet view) |
 | Rate knobs / `-` `+` | Decrease or increase spawn release rate (double-click knob for min/max) |
@@ -46,8 +47,8 @@ Interact directly with the 3D brass console, minimap panel, desk manual, specime
 ## Layout
 
 - `game/` — 60 Hz simulation, destructible terrain mask, cutaway plaster mesh, traps, rig, scene/camera/console/minimap/cabinet/loupe controllers, and WebAssembly exports written in Blood
-- `web/` — Thin WebGL2 browser shell: renderer, shaders, GLB loader, WASM bridge, and exported `.glb` models
+- `web/` — Thin WebGL2 browser shell: renderer, shaders, GLB loader, WASM bridge, intro video (`intro.mp4`), synthesized SFX (`audio/`), manual page textures (`textures/manual/`), compiled level pack (`levels.bin`), and exported `.glb` models
 - `tools/` — Blood asset pipeline tools for compiling the 120-level pack, synthesizing SFX, GLB pivot baking, cabinet layout generation, and texture optimization
-- `art/` — Baku (Blood) asset pipelines for `environment`, `lamp`, `console`, `minimap`, `manual`, `props`, `traps`, `cabinet`, and `droplet`
+- `art/` — Baku (Blood) asset pipelines for `environment`, `lamp`, `console`, `minimap`, `manual`, `props`, `traps`, `cabinet`, `droplet`, and `intro`
 - `docs/concepts/` — Concept art and visual targets for gameplay, console, specimen cabinet, intro sequence, and droplet animations
-- `scripts/` — Build (`build.sh`), static server (`serve.sh`), Baku wrapper targeting the temporary `../Baku` fork (`baku.sh`), Blood tool runner (`tool.sh`), droplet build and renders (`droplet.sh`), screenshots (`shots.sh`), 120-level tier contact sheets (`tier-sheets.sh`), and art delegation (`art.sh`)
+- `scripts/` — Build (`build.sh`), static server (`serve.sh`), Baku wrapper targeting the temporary `../Baku` fork (`baku.sh`), Blood tool runner (`tool.sh`), droplet build and renders (`droplet.sh`), screenshots (`shots.sh`), 120-level tier contact sheets (`tier-sheets.sh`), Intel UHD 770 iGPU browser benchmark (`bench.sh`), and art delegation (`art.sh`)
