@@ -58,8 +58,8 @@ pub fn run_shot2(s: baku.Scene, film: baku.Film, mode: str, start_f: u32, end_f:
             }
         }
 
-        let f_land: [f32; 3] = [34.0, 96.0, 122.0]
-        let f_xs: [f32; 3] = [2.65, 3.25, 4.55]
+        let f_land: [f32; 3] = [34.0, 102.0, 126.0]
+        let f_xs: [f32; 3] = [2.65, 3.65, 4.75]
         for i in 0u64..3u64 {
             let lf = f_land[i]
             if ff < lf {
@@ -90,19 +90,21 @@ pub fn run_shot2(s: baku.Scene, film: baku.Film, mode: str, start_f: u32, end_f:
             tumbler.park_hidden()?
         } else if ff < 58.0 {
             let p = (ff - 44.0) / 14.0
-            let z = floor_z + 4.8 * (1.0 - p * p)
-            tumbler.pose(bank, CLIP_FALL, ff * 0.8, true, [tx, play_y - 0.05, z], [0.0, -0.35 * p, 0.0], [dscale, dscale, dscale], 0.0)?
+            let z = floor_z + 4.8 * (1.0 - p * p) + 0.18 * p
+            tumbler.pose(bank, CLIP_FALL, ff * 0.8, true, [tx, play_y - 0.05, z], [0.0, 0.45 * p * p, 0.0], [dscale, dscale, dscale], 0.0)?
         } else if ff < 86.0 {
             let p = (ff - 58.0) / 28.0
-            let kick = 0.12 * (ff * 0.85).sin()
-            let squ = 1.0 - 0.22 * (1.0 - smoothstep(0.0, 0.35, p))
-            let roll = 1.85 + kick
-            tumbler.pose(bank, CLIP_FALL, ff * 0.95, true, [tx + 0.12 * smoothstep(0.0, 0.25, p), play_y - 0.05, floor_z + 0.36 * squ], [0.0, roll, 0.0], [dscale * 1.12, dscale * 1.08, dscale * 0.82 * squ], 0.0)?
+            let land_in = ease_out_cubic(clamp01((ff - 58.0) / 5.0))
+            let kick = 0.11 * (ff * 0.85).sin() * land_in
+            let squ = 1.0 - 0.18 * (1.0 - smoothstep(0.0, 0.30, p))
+            let roll = lerp(0.45, 1.56, land_in) + kick
+            tumbler.pose(bank, CLIP_FALL, ff * 0.95, true, [tx + 0.12 * smoothstep(0.0, 0.25, p), play_y - 0.05, floor_z + 0.36 * squ], [0.0, roll, 0.0], [dscale * 1.10, dscale * 1.06, dscale * 0.86 * squ], 0.0)?
         } else if ff < 98.0 {
             let p = (ff - 86.0) / 12.0
-            let hop = 0.42 * (p * PI).sin()
-            let roll = lerp(1.85, 0.0, ease_out_cubic(p))
-            tumbler.pose(bank, CLIP_WALK_LEFT, ff * 0.72, true, [tx + 0.12 - 0.45 * p, play_y - 0.05, floor_z + hop], [0.0, roll, 0.0], [dscale, dscale, dscale], 0.0)?
+            let base_z = lerp(0.36, 0.0, ease_out_cubic(p))
+            let hop = 0.46 * (p * PI).sin()
+            let roll = lerp(1.56, 0.0, ease_out_cubic(p))
+            tumbler.pose(bank, CLIP_WALK_LEFT, ff * 0.72, true, [tx + 0.12 - 0.45 * p, play_y - 0.05, floor_z + base_z + hop], [0.0, roll, 0.0], [dscale, dscale, dscale], 0.0)?
         } else {
             let dt = ff - 98.0
             let x = tx - 0.33 - dt * walk_speed * 1.25

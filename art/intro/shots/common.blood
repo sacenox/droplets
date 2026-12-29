@@ -228,7 +228,8 @@ priv fn clip_start_frame(cid: u64) -> u32 {
 }
 
 pub const POSE_STEP: u64 = 2
-pub const POSES_PER_CLIP: u64 = 8
+pub const POSES_PER_CLIP: u64 = 9
+pub const LOOP_POSES: u64 = 8
 
 pub struct PoseBank {
     pub body_tris: Vec<u32>
@@ -347,16 +348,17 @@ pub fn DropletActor.pose(
     scl: [f32; 3],
     bubble_scale: f32,
 ) needs { baku.Baku } fails { baku.BaError } {
-    let span = POSES_PER_CLIP.to_f32()
+    let loop_span = LOOP_POSES.to_f32()
+    let max_idx = (POSES_PER_CLIP - 1u64).to_f32()
     let raw = phase / POSE_STEP.to_f32()
     let f = if looping {
-        let m = raw - (raw / span).floor() * span
-        if m < 0.0 { m + span } else { m }
+        let m = raw - (raw / loop_span).floor() * loop_span
+        if m < 0.0 { m + loop_span } else { m }
     } else {
-        if raw < 0.0 { 0.0 } else if raw > span - 1.0 { span - 1.0 } else { raw }
+        if raw < 0.0 { 0.0 } else if raw > max_idx { max_idx } else { raw }
     }
-    let i0 = f.floor().to_u64() % POSES_PER_CLIP
-    let i1 = if looping { (i0 + 1u64) % POSES_PER_CLIP } else if i0 + 1u64 < POSES_PER_CLIP { i0 + 1u64 } else { i0 }
+    let i0 = if looping { f.floor().to_u64() % LOOP_POSES } else { f.floor().to_u64() }
+    let i1 = if looping { (i0 + 1u64) % LOOP_POSES } else if i0 + 1u64 < POSES_PER_CLIP { i0 + 1u64 } else { i0 }
     let frac = f - f.floor()
     let idx0 = cid * POSES_PER_CLIP + i0
     let idx1 = cid * POSES_PER_CLIP + i1

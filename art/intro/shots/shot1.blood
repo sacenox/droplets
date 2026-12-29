@@ -16,7 +16,7 @@ pub fn run_shot1(s: baku.Scene, film: baku.Film, mode: str, start_f: u32, end_f:
     let _ = s.light(baku.area(1800.0, 2.5).at(-9.2, -5.5, 4.2).look_at(-5.2, -2.1, 0.5).temperature(3100.0))?.hide_from_camera()?
 
     apply_prop_fluids(s, 0.3)?
-    move_spawner(s, -5.25, 2.35)?
+    move_spawner(s, -5.25, 2.55)?
     let src_bubbles = spawn_source_bubbles(s)?
 
     let mats = make_droplet_mats(s)?
@@ -32,8 +32,9 @@ pub fn run_shot1(s: baku.Scene, film: baku.Film, mode: str, start_f: u32, end_f:
 
     let spw_x: f32 = -5.25
     let spw_y: f32 = -2.15
-    let nozzle_z: f32 = 1.98
-    let dscale: f32 = 0.98
+    let nozzle_z: f32 = 1.67
+    let dscale: f32 = 0.88
+    let spawn_drop: f32 = -1.86 * dscale
 
     for f in start_f..(end_f + 1u32) {
         let t = f.to_f32() / 24.0
@@ -44,27 +45,30 @@ pub fn run_shot1(s: baku.Scene, film: baku.Film, mode: str, start_f: u32, end_f:
         let _ = s.object("SourceVialNeedle")?.rot(0.0, needle_a, 0.0)?
 
         for i in 0u64..3u64 {
-            let cyc = (f.to_f32() + 26.0 + i.to_f32() * 48.0)
+            let cyc = (f.to_f32() + 12.0 + i.to_f32() * 48.0)
             let local = cyc - (cyc / 144.0).floor() * 144.0
-            if local < 40.0 {
-                let p = local / 40.0
-                let sp_frame = 2.0 + p * 11.5
-                let z = nozzle_z - 0.56 - 0.14 * smoothstep(0.65, 1.0, p)
-                actors[i].pose(bank, CLIP_SPAWN, sp_frame, false, [spw_x, spw_y, z], [0.0, 0.0, 0.0], [dscale, dscale, dscale], 0.0)?
-            } else if local < 54.0 {
-                let p = (local - 40.0) / 14.0
-                let z = (nozzle_z - 0.70) - 0.85 * p * p
-                let sway = -0.14 * p
-                let bsc = smoothstep(0.55, 1.0, p)
-                actors[i].pose(bank, CLIP_FALL, p * 12.0, true, [spw_x + sway, spw_y, z], [0.0, 0.0, 0.0], [dscale, dscale, dscale], bsc)?
+            if local < 38.0 {
+                let p = local / 38.0
+                let sp_frame = p * 16.0
+                actors[i].pose(bank, CLIP_SPAWN, sp_frame, false, [spw_x, spw_y, nozzle_z], [0.0, 0.0, 0.0], [dscale, dscale, dscale], 0.0)?
+            } else if local < 48.0 {
+                let p = (local - 38.0) / 10.0
+                let z = (nozzle_z + spawn_drop) - 0.52 * p
+                let sway = -0.08 * p
+                let bsc = smoothstep(0.25, 1.0, p)
+                actors[i].pose(bank, CLIP_FALL, p * 8.0, true, [spw_x + sway, spw_y, z], [0.0, 0.0, 0.0], [dscale, dscale, dscale], bsc)?
             } else {
-                let p = (local - 54.0) / 90.0
+                let p = (local - 48.0) / 96.0
                 let dir: f32 = if i % 2u64 == 0u64 { -1.0 } else { 1.0 }
-                let x = spw_x - 0.14 + dir * 0.95 * ease_out_cubic(p) + 0.24 * (p * TAU * 1.4 + i.to_f32()).sin()
-                let y = spw_y + 0.18 * (p * PI).sin() * dir
-                let z = (nozzle_z - 1.55) - 2.35 * p
+                let x = spw_x - 0.08 + dir * 0.92 * ease_out_cubic(p) + 0.22 * (p * TAU * 1.4 + i.to_f32()).sin()
+                let y = spw_y + 0.16 * (p * PI).sin() * dir
+                let z = (nozzle_z + spawn_drop - 0.52) - 3.65 * p
                 let bsc = 1.0 + 0.04 * (p * TAU * 2.0).sin()
-                actors[i].pose(bank, CLIP_FLOAT_LEFT, (local - 54.0) * 0.65, true, [x, y, z], [0.0, 0.0, 0.0], [dscale, dscale, dscale], bsc)?
+                if z > -3.95 {
+                    actors[i].pose(bank, CLIP_FLOAT_LEFT, (local - 48.0) * 0.65, true, [x, y, z], [0.0, 0.0, 0.0], [dscale, dscale, dscale], bsc)?
+                } else {
+                    actors[i].park_hidden()?
+                }
             }
         }
 

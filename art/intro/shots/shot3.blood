@@ -44,14 +44,14 @@ pub fn run_shot3(s: baku.Scene, film: baku.Film, mode: str, start_f: u32, end_f:
 
         if ff < 64.0 {
             let p = ff / 64.0
-            let cx = lerp(1.55, wall_x + 0.36, p)
+            let cx = lerp(1.55, wall_x + 0.18, p)
             let cz = valley_z(cx)
             climber.pose(bank, CLIP_WALK_LEFT, ff * 0.85, true, [cx, play_y, cz], [0.0, 0.0, 0.0], [dscale, dscale, dscale], 0.0)?
         } else {
             let dt = ff - 64.0
             let cz = -2.25 + dt * 0.072
             if cz < 3.9 {
-                climber.pose(bank, CLIP_CLIMB_LEFT, dt * 0.68, true, [wall_x + 0.30, play_y, cz], [0.0, 0.0, 0.0], [dscale, dscale, dscale], 0.0)?
+                climber.pose(bank, CLIP_CLIMB_LEFT, dt * 0.68, true, [wall_x + 0.16, play_y, cz], [0.0, 0.0, 0.0], [dscale, dscale, dscale], 0.0)?
             } else {
                 climber.park_hidden()?
             }
@@ -82,15 +82,15 @@ pub fn run_shot3(s: baku.Scene, film: baku.Film, mode: str, start_f: u32, end_f:
             }
         }
 
-        let w1_turn: f32 = 96.0
-        if ff < 16.0 {
+        let w1_turn: f32 = 112.0
+        if ff < 32.0 {
             w1.park_hidden()?
         } else if ff < w1_turn {
-            let x = lerp(7.65, block_x + 2.85, (ff - 16.0) / (w1_turn - 16.0))
+            let x = lerp(6.35, block_x + 1.25, (ff - 32.0) / (w1_turn - 32.0))
             w1.pose(bank, CLIP_WALK_LEFT, ff * 0.72 + 4.0, true, [x, play_y, -0.75], [0.0, 0.0, 0.0], [dscale, dscale, dscale], 0.0)?
         } else {
             let dt = ff - w1_turn
-            let x = (block_x + 2.85) + dt * 0.044
+            let x = (block_x + 1.25) + dt * 0.044
             w1.pose(bank, CLIP_WALK_RIGHT, dt * 0.72 + 4.0, true, [x, play_y, -0.75], [0.0, 0.0, 0.0], [dscale, dscale, dscale], 0.0)?
         }
 

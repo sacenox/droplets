@@ -1,6 +1,8 @@
 namespace bloodshot.droplets_intro
 
 priv const FPS_N: u32 = 24u32
+priv const SR: u32 = 48000u32
+priv const SR_F: f32 = 48000.0
 priv const S1_FRAMES: u64 = 144
 priv const S2_FRAMES: u64 = 144
 priv const S3_FRAMES: u64 = 144
@@ -78,9 +80,537 @@ impl bloodshot.Painter for IntroRig {
     }
 }
 
+@derive(Copy, Eq)
+priv enum Part {
+    Celesta
+    Bell
+    Pluck
+    BassOn
+    BassOff
+    PadOn
+    PadOff
+    WoodTap
+    RimTick
+    Timpani
+}
+
+@derive(Copy)
+priv struct Note {
+    at: f32
+    part: Part
+    midi: f32
+    vel: f32
+    pan: f32
+}
+
+priv fn add_note(mut out: Vec<Note>, at: f32, part: Part, midi: f32, vel: f32, pan: f32) {
+    out.push(Note { at, part, midi, vel, pan })
+}
+
+priv fn add_bass(mut out: Vec<Note>, at: f32, dur: f32, midi: f32, vel: f32) {
+    out.push(Note { at, part: .BassOn, midi, vel, pan: 0.0 })
+    out.push(Note { at: at + dur, part: .BassOff, midi, vel: 0.0, pan: 0.0 })
+}
+
+priv fn add_pad_chord(mut out: Vec<Note>, from: f32, to: f32, notes: [f32], vel: f32) {
+    for i in 0u64..notes.len {
+        let m = notes[i]
+        out.push(Note { at: from, part: .PadOn, midi: m, vel, pan: 0.0 })
+        out.push(Note { at: to - 0.05, part: .PadOff, midi: m, vel: 0.0, pan: 0.0 })
+    }
+}
+
+priv fn add_pluck_pair(mut out: Vec<Note>, at: f32, m1: f32, m2: f32, vel: f32, pan: f32) {
+    add_note(mut out, at, .Pluck, m1, vel, pan - 0.14)
+    add_note(mut out, at + 0.008, .Pluck, m2, vel * 0.92, pan + 0.14)
+}
+
+priv fn add_lead(mut out: Vec<Note>, at: f32, midi: f32, vel: f32, pan: f32, with_pluck: bool) {
+    add_note(mut out, at, .Celesta, midi, vel, pan)
+    if with_pluck {
+        add_note(mut out, at + 0.004, .Pluck, midi - 12.0, vel * 0.56, -pan * 0.7)
+    }
+}
+
+priv fn compose_score() -> Vec<Note> {
+    let out: Vec<Note> = []
+
+    let ost1: [f32; 8] = [69.0, 76.0, 72.0, 76.0, 69.0, 76.0, 72.0, 71.0]
+    for i in 0u64..8u64 {
+        let at = 0.16 + i.to_f32() * 0.23
+        let pan = if (i & 1u64) == 0u64 { -0.28 } else { 0.28 }
+        add_note(mut out, at, .Pluck, ost1[i], 0.34 + 0.04 * (i % 2u64).to_f32(), pan)
+    }
+    add_bass(mut out, 0.24, 0.72, 45.0, 0.42)
+    add_bass(mut out, 1.24, 0.58, 52.0, 0.34)
+    add_note(mut out, 0.50, .Celesta, 76.0, 0.48, -0.18)
+    add_note(mut out, 1.50, .Celesta, 81.0, 0.50, 0.20)
+
+    add_pad_chord(mut out, 2.00, 3.00, [57.0, 60.0, 64.0, 69.0], 0.30)
+    add_pad_chord(mut out, 3.00, 4.00, [55.0, 59.0, 64.0, 67.0], 0.30)
+    let ost2: [f32; 8] = [69.0, 76.0, 72.0, 76.0, 67.0, 76.0, 71.0, 76.0]
+    for i in 0u64..8u64 {
+        let at = 2.00 + i.to_f32() * 0.25
+        let pan = if (i & 1u64) == 0u64 { -0.32 } else { 0.32 }
+        add_note(mut out, at, .Pluck, ost2[i], 0.40, pan)
+    }
+    add_bass(mut out, 2.00, 0.78, 45.0, 0.52)
+    add_bass(mut out, 3.00, 0.78, 43.0, 0.50)
+    add_lead(mut out, 2.00, 76.0, 0.62, -0.14, false)
+    add_lead(mut out, 2.75, 72.0, 0.56, 0.10, false)
+    add_lead(mut out, 3.00, 71.0, 0.60, -0.08, false)
+    add_lead(mut out, 3.50, 67.0, 0.50, 0.16, false)
+    add_lead(mut out, 3.75, 71.0, 0.56, -0.12, false)
+
+    add_pad_chord(mut out, 4.00, 5.00, [53.0, 57.0, 60.0, 64.0], 0.34)
+    add_pad_chord(mut out, 5.00, 5.96, [52.0, 56.0, 59.0, 62.0], 0.38)
+    let ost3: [f32; 8] = [65.0, 72.0, 69.0, 72.0, 64.0, 71.0, 68.0, 71.0]
+    for i in 0u64..8u64 {
+        let at = 4.00 + i.to_f32() * 0.25
+        let pan = if (i & 1u64) == 0u64 { -0.34 } else { 0.34 }
+        add_note(mut out, at, .Pluck, ost3[i], 0.44, pan)
+    }
+    add_bass(mut out, 4.00, 0.42, 41.0, 0.56)
+    add_bass(mut out, 4.50, 0.38, 48.0, 0.48)
+    add_bass(mut out, 5.00, 0.42, 40.0, 0.60)
+    add_bass(mut out, 5.50, 0.20, 47.0, 0.54)
+    add_bass(mut out, 5.75, 0.20, 52.0, 0.60)
+    add_lead(mut out, 4.00, 72.0, 0.64, -0.10, false)
+    add_lead(mut out, 4.50, 69.0, 0.58, 0.12, false)
+    add_lead(mut out, 4.75, 72.0, 0.62, -0.06, false)
+    add_lead(mut out, 5.00, 76.0, 0.68, 0.10, false)
+    add_lead(mut out, 5.50, 74.0, 0.62, -0.12, false)
+    add_lead(mut out, 5.75, 71.0, 0.66, 0.14, false)
+    add_note(mut out, 5.75, .RimTick, 69.0, 0.42, 0.0)
+
+    add_bass(mut out, 6.00, 0.34, 45.0, 0.72)
+    add_bass(mut out, 6.50, 0.32, 52.0, 0.60)
+    add_bass(mut out, 7.00, 0.34, 45.0, 0.72)
+    add_bass(mut out, 7.50, 0.32, 52.0, 0.62)
+    add_pluck_pair(mut out, 6.25, 64.0, 69.0, 0.52, -0.26)
+    add_pluck_pair(mut out, 6.75, 64.0, 72.0, 0.50, 0.26)
+    add_pluck_pair(mut out, 7.25, 65.0, 69.0, 0.52, -0.26)
+    add_pluck_pair(mut out, 7.75, 64.0, 72.0, 0.50, 0.26)
+    add_note(mut out, 6.00, .WoodTap, 50.0, 0.62, -0.08)
+    add_note(mut out, 6.50, .RimTick, 72.0, 0.45, 0.12)
+    add_note(mut out, 7.00, .WoodTap, 50.0, 0.58, -0.08)
+    add_note(mut out, 7.50, .RimTick, 72.0, 0.48, 0.12)
+    add_lead(mut out, 6.00, 81.0, 0.78, -0.10, true)
+    add_lead(mut out, 6.25, 80.0, 0.62, 0.08, false)
+    add_lead(mut out, 6.50, 81.0, 0.74, -0.06, true)
+    add_lead(mut out, 6.75, 76.0, 0.68, 0.14, false)
+    add_lead(mut out, 7.00, 72.0, 0.76, -0.14, true)
+    add_lead(mut out, 7.25, 74.0, 0.64, 0.08, false)
+    add_lead(mut out, 7.50, 76.0, 0.74, -0.08, true)
+    add_lead(mut out, 7.75, 72.0, 0.66, 0.12, false)
+
+    add_bass(mut out, 8.00, 0.34, 50.0, 0.70)
+    add_bass(mut out, 8.46, 0.28, 45.0, 0.52)
+    add_bass(mut out, 9.00, 0.34, 40.0, 0.68)
+    add_bass(mut out, 9.50, 0.30, 47.0, 0.62)
+    add_pluck_pair(mut out, 8.25, 65.0, 69.0, 0.52, -0.24)
+    add_pluck_pair(mut out, 9.25, 68.0, 71.0, 0.50, 0.24)
+    add_pluck_pair(mut out, 9.75, 71.0, 74.0, 0.54, -0.20)
+    add_note(mut out, 8.00, .WoodTap, 50.0, 0.60, -0.06)
+    add_note(mut out, 9.00, .WoodTap, 50.0, 0.58, -0.06)
+    add_note(mut out, 9.50, .RimTick, 72.0, 0.46, 0.14)
+    add_lead(mut out, 8.00, 74.0, 0.74, -0.08, true)
+    add_lead(mut out, 8.25, 77.0, 0.70, 0.10, false)
+    add_note(mut out, 8.42, .Celesta, 76.0, 0.66, 0.22)
+    add_note(mut out, 8.53, .Celesta, 75.0, 0.58, 0.24)
+    add_note(mut out, 8.64, .Celesta, 74.0, 0.52, 0.26)
+    add_lead(mut out, 9.00, 71.0, 0.68, -0.10, true)
+    add_lead(mut out, 9.25, 68.0, 0.62, 0.10, false)
+    add_note(mut out, 9.58, .Pluck, 69.0, 0.68, 0.22)
+    add_lead(mut out, 9.75, 76.0, 0.74, 0.18, true)
+
+    add_bass(mut out, 10.00, 0.34, 45.0, 0.74)
+    add_bass(mut out, 10.50, 0.32, 52.0, 0.64)
+    add_bass(mut out, 11.00, 0.36, 41.0, 0.72)
+    add_bass(mut out, 11.50, 0.36, 40.0, 0.74)
+    add_pluck_pair(mut out, 10.25, 64.0, 72.0, 0.54, -0.26)
+    add_pluck_pair(mut out, 10.75, 64.0, 72.0, 0.54, 0.26)
+    add_pluck_pair(mut out, 11.25, 65.0, 69.0, 0.56, -0.24)
+    add_pluck_pair(mut out, 11.75, 64.0, 68.0, 0.58, 0.24)
+    add_note(mut out, 10.00, .WoodTap, 50.0, 0.64, -0.06)
+    add_note(mut out, 10.50, .RimTick, 72.0, 0.48, 0.12)
+    add_note(mut out, 11.00, .WoodTap, 50.0, 0.64, -0.06)
+    add_note(mut out, 11.50, .RimTick, 72.0, 0.52, 0.12)
+    add_lead(mut out, 10.00, 81.0, 0.80, -0.10, true)
+    add_lead(mut out, 10.25, 76.0, 0.68, 0.12, false)
+    add_lead(mut out, 10.50, 72.0, 0.74, -0.10, true)
+    add_lead(mut out, 10.75, 69.0, 0.66, 0.10, false)
+    add_lead(mut out, 11.00, 77.0, 0.78, -0.08, true)
+    add_lead(mut out, 11.25, 76.0, 0.70, 0.10, false)
+    add_lead(mut out, 11.50, 74.0, 0.74, -0.08, true)
+    add_lead(mut out, 11.75, 71.0, 0.72, 0.12, false)
+
+    add_pad_chord(mut out, 12.00, 13.00, [57.0, 60.0, 64.0, 69.0], 0.36)
+    add_pad_chord(mut out, 13.00, 14.00, [53.0, 57.0, 60.0, 65.0], 0.42)
+    add_bass(mut out, 12.00, 0.36, 45.0, 0.72)
+    add_bass(mut out, 12.50, 0.34, 52.0, 0.62)
+    add_bass(mut out, 13.00, 0.42, 41.0, 0.80)
+    add_bass(mut out, 13.50, 0.34, 48.0, 0.64)
+    add_note(mut out, 12.00, .WoodTap, 50.0, 0.60, 0.0)
+    add_note(mut out, 12.50, .RimTick, 72.0, 0.44, 0.12)
+    add_note(mut out, 13.00, .Timpani, 41.0, 0.76, 0.16)
+    add_note(mut out, 13.50, .RimTick, 72.0, 0.44, -0.10)
+    add_note(mut out, 12.00, .Pluck, 69.0, 0.50, -0.30)
+    add_note(mut out, 12.25, .Pluck, 72.0, 0.48, 0.28)
+    add_note(mut out, 12.50, .Pluck, 76.0, 0.52, -0.26)
+    add_note(mut out, 12.75, .Pluck, 72.0, 0.48, 0.26)
+    add_pluck_pair(mut out, 13.00, 65.0, 69.0, 0.64, 0.22)
+    add_note(mut out, 13.50, .Pluck, 69.0, 0.48, -0.28)
+    add_note(mut out, 13.75, .Pluck, 72.0, 0.50, 0.24)
+    add_lead(mut out, 12.00, 69.0, 0.72, -0.12, false)
+    add_lead(mut out, 12.50, 72.0, 0.70, 0.10, false)
+    add_lead(mut out, 13.00, 77.0, 0.80, 0.18, true)
+    add_lead(mut out, 13.50, 76.0, 0.70, -0.10, false)
+    add_lead(mut out, 13.75, 72.0, 0.66, 0.08, false)
+
+    add_pad_chord(mut out, 14.00, 15.00, [50.0, 53.0, 57.0, 60.0], 0.46)
+    add_pad_chord(mut out, 15.00, 16.00, [55.0, 59.0, 62.0, 65.0], 0.52)
+    add_bass(mut out, 14.00, 0.36, 50.0, 0.70)
+    add_bass(mut out, 14.50, 0.34, 45.0, 0.64)
+    add_bass(mut out, 15.00, 0.36, 43.0, 0.74)
+    add_bass(mut out, 15.50, 0.34, 50.0, 0.68)
+    let climb1: [f32; 8] = [62.0, 65.0, 69.0, 72.0, 71.0, 74.0, 77.0, 79.0]
+    for i in 0u64..8u64 {
+        let at = 14.00 + i.to_f32() * 0.25
+        let pan = -0.42 + i.to_f32() * 0.04
+        add_note(mut out, at, .Pluck, climb1[i], 0.52 + i.to_f32() * 0.025, pan)
+    }
+    add_note(mut out, 14.00, .WoodTap, 50.0, 0.60, -0.18)
+    add_note(mut out, 14.50, .RimTick, 74.0, 0.46, -0.26)
+    add_note(mut out, 15.00, .WoodTap, 52.0, 0.64, -0.22)
+    add_note(mut out, 15.50, .RimTick, 76.0, 0.50, -0.28)
+    add_lead(mut out, 14.00, 74.0, 0.72, -0.20, false)
+    add_lead(mut out, 14.50, 76.0, 0.74, -0.24, false)
+    add_lead(mut out, 15.00, 77.0, 0.78, -0.28, false)
+    add_lead(mut out, 15.50, 79.0, 0.82, -0.32, false)
+
+    add_pad_chord(mut out, 16.00, 17.00, [55.0, 60.0, 62.0, 65.0, 69.0], 0.58)
+    add_pad_chord(mut out, 17.00, 17.98, [55.0, 59.0, 62.0, 65.0, 67.0], 0.66)
+    add_bass(mut out, 16.00, 0.36, 43.0, 0.78)
+    add_bass(mut out, 16.50, 0.36, 43.0, 0.78)
+    add_bass(mut out, 17.00, 0.22, 43.0, 0.78)
+    add_bass(mut out, 17.25, 0.22, 45.0, 0.80)
+    add_bass(mut out, 17.50, 0.22, 47.0, 0.84)
+    add_bass(mut out, 17.75, 0.22, 50.0, 0.88)
+    let climb2: [f32; 8] = [69.0, 72.0, 74.0, 77.0, 79.0, 81.0, 83.0, 86.0]
+    for i in 0u64..8u64 {
+        let at = 16.00 + i.to_f32() * 0.25
+        let pan = -0.36 + i.to_f32() * 0.08
+        add_note(mut out, at, .Pluck, climb2[i] - 12.0, 0.58 + i.to_f32() * 0.03, pan)
+        add_note(mut out, at, .Celesta, climb2[i], 0.72 + i.to_f32() * 0.03, -pan * 0.6)
+    }
+    add_note(mut out, 16.00, .Timpani, 43.0, 0.56, 0.0)
+    add_note(mut out, 16.50, .Timpani, 43.0, 0.60, 0.0)
+    add_note(mut out, 17.00, .Timpani, 43.0, 0.56, 0.0)
+    add_note(mut out, 17.25, .Timpani, 43.0, 0.62, 0.0)
+    add_note(mut out, 17.50, .Timpani, 43.0, 0.70, 0.0)
+    add_note(mut out, 17.75, .Timpani, 43.0, 0.78, 0.0)
+
+    add_pad_chord(mut out, 18.00, 19.00, [48.0, 55.0, 60.0, 64.0, 71.0], 0.64)
+    add_pad_chord(mut out, 19.00, 20.00, [48.0, 57.0, 60.0, 65.0, 69.0], 0.66)
+    add_bass(mut out, 18.00, 0.85, 48.0, 0.80)
+    add_bass(mut out, 19.00, 0.44, 48.0, 0.74)
+    add_bass(mut out, 19.50, 0.44, 43.0, 0.76)
+    add_note(mut out, 18.00, .Timpani, 48.0, 0.82, 0.0)
+    add_note(mut out, 18.00, .Bell, 84.0, 0.74, 0.0)
+    add_note(mut out, 18.00, .Pluck, 76.0, 0.58, -0.24)
+    add_note(mut out, 18.25, .Pluck, 79.0, 0.56, 0.24)
+    add_note(mut out, 18.50, .Pluck, 84.0, 0.60, -0.20)
+    add_note(mut out, 18.75, .Pluck, 79.0, 0.54, 0.20)
+    add_note(mut out, 19.00, .Pluck, 81.0, 0.58, -0.22)
+    add_note(mut out, 19.25, .Pluck, 77.0, 0.54, 0.22)
+    add_note(mut out, 19.50, .Celesta, 79.0, 0.78, -0.14)
+    add_note(mut out, 19.625, .Celesta, 81.0, 0.80, 0.0)
+    add_note(mut out, 19.75, .Celesta, 84.0, 0.86, 0.14)
+    add_note(mut out, 19.75, .Bell, 84.0, 0.56, 0.0)
+
+    add_pad_chord(mut out, 20.00, 21.00, [48.0, 55.0, 60.0, 64.0, 67.0], 0.74)
+    add_pad_chord(mut out, 21.00, 22.00, [45.0, 52.0, 57.0, 60.0, 67.0], 0.72)
+    add_bass(mut out, 20.00, 0.44, 36.0, 0.86)
+    add_bass(mut out, 20.50, 0.42, 43.0, 0.76)
+    add_bass(mut out, 21.00, 0.44, 45.0, 0.82)
+    add_bass(mut out, 21.50, 0.42, 52.0, 0.74)
+    add_note(mut out, 20.00, .Timpani, 48.0, 0.78, 0.0)
+    add_note(mut out, 20.50, .RimTick, 76.0, 0.48, 0.16)
+    add_note(mut out, 21.00, .WoodTap, 48.0, 0.66, -0.10)
+    add_note(mut out, 21.50, .RimTick, 76.0, 0.48, 0.16)
+    let rev1: [f32; 8] = [67.0, 72.0, 76.0, 79.0, 76.0, 72.0, 76.0, 81.0]
+    for i in 0u64..8u64 {
+        let at = 20.00 + i.to_f32() * 0.25
+        let pan = if (i & 1u64) == 0u64 { -0.38 } else { 0.38 }
+        add_note(mut out, at, .Pluck, rev1[i], 0.56, pan)
+    }
+    add_lead(mut out, 20.00, 76.0, 0.84, -0.12, true)
+    add_lead(mut out, 20.50, 79.0, 0.86, 0.10, true)
+    add_lead(mut out, 20.75, 81.0, 0.80, -0.06, false)
+    add_lead(mut out, 21.00, 79.0, 0.84, 0.12, true)
+    add_lead(mut out, 21.50, 76.0, 0.80, -0.10, true)
+    add_lead(mut out, 21.75, 72.0, 0.76, 0.08, false)
+
+    add_pad_chord(mut out, 22.00, 23.00, [41.0, 53.0, 57.0, 60.0, 64.0], 0.76)
+    add_pad_chord(mut out, 23.00, 23.96, [43.0, 55.0, 59.0, 62.0, 65.0], 0.78)
+    add_bass(mut out, 22.00, 0.44, 41.0, 0.84)
+    add_bass(mut out, 22.50, 0.42, 48.0, 0.76)
+    add_bass(mut out, 23.00, 0.44, 43.0, 0.84)
+    add_bass(mut out, 23.50, 0.42, 43.0, 0.82)
+    add_note(mut out, 22.00, .WoodTap, 48.0, 0.68, -0.10)
+    add_note(mut out, 22.50, .RimTick, 79.0, 0.50, 0.16)
+    add_note(mut out, 23.00, .Timpani, 43.0, 0.72, 0.0)
+    add_note(mut out, 23.50, .Timpani, 43.0, 0.76, 0.0)
+    let rev2: [f32; 8] = [65.0, 69.0, 72.0, 76.0, 67.0, 71.0, 74.0, 79.0]
+    for i in 0u64..8u64 {
+        let at = 22.00 + i.to_f32() * 0.25
+        let pan = if (i & 1u64) == 0u64 { -0.38 } else { 0.38 }
+        add_note(mut out, at, .Pluck, rev2[i], 0.58, pan)
+    }
+    add_lead(mut out, 22.00, 81.0, 0.86, -0.12, true)
+    add_lead(mut out, 22.50, 79.0, 0.82, 0.10, true)
+    add_lead(mut out, 22.75, 77.0, 0.78, -0.08, false)
+    add_lead(mut out, 23.00, 76.0, 0.84, 0.12, true)
+    add_lead(mut out, 23.25, 74.0, 0.78, -0.08, false)
+    add_lead(mut out, 23.50, 79.0, 0.88, 0.06, true)
+
+    add_pad_chord(mut out, 24.00, 25.25, [48.0, 55.0, 60.0, 62.0, 64.0, 71.0], 0.72)
+    add_bass(mut out, 24.00, 1.35, 36.0, 0.84)
+    add_note(mut out, 24.00, .Timpani, 48.0, 0.82, 0.0)
+    add_note(mut out, 24.00, .Bell, 84.0, 0.86, 0.0)
+    add_note(mut out, 24.00, .Celesta, 84.0, 0.88, -0.12)
+    add_note(mut out, 24.01, .Celesta, 76.0, 0.62, 0.14)
+    add_note(mut out, 24.25, .Pluck, 79.0, 0.50, -0.26)
+    add_note(mut out, 24.50, .Pluck, 76.0, 0.44, 0.26)
+    add_note(mut out, 24.75, .Pluck, 72.0, 0.36, 0.0)
+
+    out.sort_by { a, b => std.Ord.cmp((a.at * SR_F).to_u64(), (b.at * SR_F).to_u64()) }
+    out
+}
+
+priv fn bassoon_patch() -> audio.AnalogPatch {
+    audio.AnalogPatch {
+        osc1_shape: audio.OscShape.Tri
+        osc1_level: 0.78
+        osc2_shape: audio.OscShape.Pulse
+        osc2_pw: 0.36
+        osc2_level: 0.42
+        osc2_detune: 3.0
+        sub_oct: 1u8
+        sub_shape: audio.OscShape.Sine
+        sub_level: 0.14
+        noise_level: 0.0
+        noise_pink: 0.80
+        unison: 1u8
+        lpf_cutoff_hz: 360.0
+        lpf_res: 0.15
+        lpf_drive: 1.12
+        lpf_keytrack: 0.50
+        lpf_vel_oct: 0.90
+        lpf_env_oct: 1.90
+        amp_attack_ms: 8.0
+        amp_decay_ms: 200.0
+        amp_sustain: 0.32
+        amp_release_ms: 110.0
+        mod_attack_ms: 5.0
+        mod_decay_ms: 155.0
+        mod_sustain: 0.14
+        mod_release_ms: 95.0
+        glide_ms: 0.0
+        drift: 0.18
+        drift_cents: 2.5
+        pan_spread: 0.04
+        vel_amp: 0.70
+        gain: 0.50
+    }
+}
+
+priv fn warm_strings_patch() -> audio.AnalogPatch {
+    let base = audio.AnalogPatch.juno_strings()
+    audio.AnalogPatch {
+        noise_level: 0.0
+        lpf_cutoff_hz: 1150.0
+        lpf_res: 0.14
+        lpf_env_oct: 0.85
+        amp_attack_ms: 260.0
+        amp_release_ms: 920.0
+        mod_attack_ms: 340.0
+        gain: 0.24
+        ..base
+    }
+}
+
+priv fn section_dynamics(t: f32) -> f32 {
+    if t < 6.0 {
+        0.68 + 0.16 * std.f32.smoothstep(0.4, 5.8, t)
+    } else if t < 12.0 {
+        let splat_dip = 1.0 - 0.12 * std.f32.smoothstep(8.34, 8.42, t) * (1.0 - std.f32.smoothstep(8.56, 8.80, t))
+        0.86 * splat_dip
+    } else if t < 18.0 {
+        0.84 + 0.24 * std.f32.smoothstep(13.8, 17.9, t)
+    } else {
+        1.08 + 0.10 * std.f32.smoothstep(20.0, 23.8, t)
+    }
+}
+
+priv fn synth_score_buffer(dur_ns: u64) -> audio.Buffer {
+    let total = audio.ns_to_frame(dur_ns, SR)
+    let buf = audio.Buffer.silent(SR, total)
+
+    let plucks = audio.new_pluck_pool(18)
+    let celestas: Vec<audio.ModalVoice> = []
+    for _ in 0u64..16u64 { celestas.push(audio.ModalVoice.new()) }
+    let marimbas: Vec<audio.ModalVoice> = []
+    for _ in 0u64..12u64 { marimbas.push(audio.ModalVoice.new()) }
+    let bells: Vec<audio.ModalVoice> = []
+    for _ in 0u64..8u64 { bells.push(audio.ModalVoice.new()) }
+    let woods: Vec<audio.ModalVoice> = []
+    for _ in 0u64..8u64 { woods.push(audio.ModalVoice.new()) }
+
+    let bass = audio.AnalogPolySynth.with_config(bassoon_patch(), 3, SR_F, 19u64)
+    let pad = audio.AnalogPolySynth.with_config(warm_strings_patch(), 12, SR_F, 31u64)
+    let chorus = audio.EnsembleChorus.new(audio.EnsembleMode.JunoI, 0.40)
+    let drum = audio.CinemaDrum.new()
+
+    let hall = audio.HouseholderFdnReverb.new(1.75, 16.0, 0.50)
+    hall.set_early_level(0.32)
+    hall.set_size(0.74)
+
+    let sat = audio.TapeSaturator.new()
+    let mono_bass = audio.MonoBassCrossover.new(130.0)
+    let dc_l = audio.Hp4.new(44.0)
+    let dc_r = audio.Hp4.new(44.0)
+    let pad_lp_l = audio.CytomicSvf.new(2100.0, 0.65)
+    let pad_lp_r = audio.CytomicSvf.new(2100.0, 0.65)
+
+    let notes = compose_score()
+    let next: u64 = 0
+    let seed: u64 = 0xD001u64
+
+    for fi in 0u64..total {
+        let t = fi.to_f32() / SR_F
+        while next < notes.len() && (notes[next].at * SR_F).to_u64() <= fi {
+            let n = notes[next]
+            let hz = audio.midi_to_hz(n.midi)
+            next += 1
+            seed += 1
+            match n.part {
+                .Celesta => {
+                    let v = audio.pick_modal_voice(celestas)
+                    celestas[v].trigger(audio.ModalMaterial.Glass, hz, n.vel, n.pan, 0.44, 0.40, seed)
+                    let mv = audio.pick_modal_voice(marimbas)
+                    marimbas[mv].trigger(audio.ModalMaterial.Wood, hz, n.vel * 0.86, n.pan * 0.6, 0.36, 0.34, seed + 17u64)
+                }
+                .Bell => {
+                    let v = audio.pick_modal_voice(bells)
+                    bells[v].trigger(audio.ModalMaterial.Bell, hz, n.vel, n.pan, 0.28, 0.42, seed)
+                }
+                .Pluck => {
+                    let v = audio.pick_pluck_voice(plucks)
+                    plucks[v].trigger(hz, n.vel, n.pan, 0.48, 0.24, 0.50, 0.32, seed)
+                }
+                .BassOn => bass.note_on_midi(n.midi, n.vel)
+                .BassOff => bass.note_off_midi(n.midi)
+                .PadOn => pad.note_on_midi(n.midi, n.vel)
+                .PadOff => pad.note_off_midi(n.midi)
+                .WoodTap => {
+                    let v = audio.pick_modal_voice(woods)
+                    woods[v].trigger(audio.ModalMaterial.Wood, hz * 2.0, n.vel, n.pan, 0.72, 0.42, seed)
+                    drum.trigger(108.0, n.vel * 0.28, 82.0, 0.48, 0.06, 0.20, seed, audio.SubPhaseLock {})
+                }
+                .RimTick => {
+                    let v = audio.pick_modal_voice(woods)
+                    woods[v].trigger(audio.ModalMaterial.Wood, hz * 3.0, n.vel * 0.72, n.pan, 0.88, 0.56, seed)
+                }
+                .Timpani => {
+                    drum.trigger(hz, n.vel * 0.56, 300.0, 0.42, 0.08, 0.46, seed, audio.SubPhaseLock {})
+                }
+            }
+        }
+
+        let plk_l: f32 = 0.0
+        let plk_r: f32 = 0.0
+        for k in 0u64..plucks.len() {
+            let (x, y) = plucks[k].step()
+            plk_l += x
+            plk_r += y
+        }
+        let cel_l: f32 = 0.0
+        let cel_r: f32 = 0.0
+        for k in 0u64..celestas.len() {
+            let (x, y) = celestas[k].step(false)
+            cel_l += x
+            cel_r += y
+        }
+        let mar_l: f32 = 0.0
+        let mar_r: f32 = 0.0
+        for k in 0u64..marimbas.len() {
+            let (x, y) = marimbas[k].step(false)
+            mar_l += x
+            mar_r += y
+        }
+        let bel_l: f32 = 0.0
+        let bel_r: f32 = 0.0
+        for k in 0u64..bells.len() {
+            let (x, y) = bells[k].step(false)
+            bel_l += x
+            bel_r += y
+        }
+        let wd_l: f32 = 0.0
+        let wd_r: f32 = 0.0
+        for k in 0u64..woods.len() {
+            let (x, y) = woods[k].step(false)
+            wd_l += x
+            wd_r += y
+        }
+
+        let (dl, dr, dsend_l, dsend_r) = drum.step(false)
+        let (bl, br) = bass.step_stereo()
+        let (pr_l, pr_r) = pad.step_stereo()
+        let (ch_l, ch_r) = chorus.step(pr_l, pr_r)
+        let sp_l = pad_lp_l.step(audio.SvfMode.LowPass, ch_l)
+        let sp_r = pad_lp_r.step(audio.SvfMode.LowPass, ch_r)
+
+        let dry_l = plk_l * 0.44 + cel_l * 0.56 + mar_l * 0.64 + bel_l * 0.42 + wd_l * 0.30 + dl * 0.48 + bl * 0.66 + sp_l * 0.46
+        let dry_r = plk_r * 0.44 + cel_r * 0.56 + mar_r * 0.64 + bel_r * 0.42 + wd_r * 0.30 + dr * 0.48 + br * 0.66 + sp_r * 0.46
+
+        let send_l = plk_l * 0.16 + cel_l * 0.30 + mar_l * 0.22 + bel_l * 0.40 + sp_l * 0.24 + dsend_l * 0.28
+        let send_r = plk_r * 0.16 + cel_r * 0.30 + mar_r * 0.22 + bel_r * 0.40 + sp_r * 0.24 + dsend_r * 0.28
+        let (wl, wr) = hall.step(send_l, send_r, false)
+
+        let (sat_l, sat_r) = sat.step(dry_l + wl * 0.42, dry_r + wr * 0.42, 0.12, 0.36)
+        let (mb_l, mb_r) = mono_bass.step(sat_l, sat_r)
+        let clean_l = dc_l.step(mb_l)
+        let clean_r = dc_r.step(mb_r)
+
+        let fade_in = std.f32.smoothstep(0.04, 0.22, t)
+        let fade_out = 1.0 - std.f32.smoothstep(24.75, 25.88, t)
+        let env = fade_in * fade_out * section_dynamics(t)
+        buf.samples[fi * 2] = clean_l * env
+        buf.samples[fi * 2 + 1] = clean_r * env
+    }
+
+    buf
+}
+
+priv fn add_reservoir_bubbles(mut tr: audio.sfx.Track) {
+    let times_ms: [f64; 7] = [280.0, 960.0, 1740.0, 2680.0, 3540.0, 4420.0, 5280.0]
+    let freqs: [f64; 7] = [310.0, 420.0, 360.0, 480.0, 340.0, 450.0, 390.0]
+    for i in 0u64..7u64 {
+        tr.glide_tone(audio.ms_to_ns(times_ms[i]), 62.0, freqs[i], freqs[i] * 1.95, -0.64, -0.60, 0.065)
+    }
+}
+
 priv fn build_audio(audio_dir: str, out_wav: str) needs { std.sys.Fs } fails { bloodshot.Error } {
     let dur = fns(TOTAL_FRAMES)
-    let tr = audio.sfx.Track.new(dur, 48000u32)
+    let score = synth_score_buffer(dur)
+
+    let mix = bloodshot.MixGraph.new(dur, SR)
+    mix.target_lufs = -15.5
+    mix.max_dbtp = -1.5
+    mix.early_reflections_mix = 0.14
+    mix.add_music(score, 0u64, 0u64, dur, -3.2)
 
     let drip = bloodshot.read_wav("$audio_dir/drip_spawn.wav")?
     let flt = bloodshot.read_wav("$audio_dir/float_open.wav")?
@@ -91,35 +621,50 @@ priv fn build_audio(audio_dir: str, out_wav: str) needs { std.sys.Fs } fails { b
     let ping = bloodshot.read_wav("$audio_dir/skill_assign.wav")?
     let win = bloodshot.read_wav("$audio_dir/level_win.wav")?
 
-    tr.sample_hit(drip, fns(14), -2.5, -0.18, 1.00)
-    tr.sample_hit(flt, fns(22), -4.5, -0.22, 1.02)
-    tr.sample_hit(drip, fns(62), -2.0, -0.18, 0.96)
-    tr.sample_hit(flt, fns(70), -4.0, -0.12, 0.98)
-    tr.sample_hit(drip, fns(110), -2.5, -0.18, 1.04)
-    tr.sample_hit(flt, fns(118), -4.5, -0.24, 1.01)
+    add_reservoir_bubbles(mut mix.foley)
 
-    tr.sample_hit(land, fns(178), -3.5, 0.26, 1.00)
-    tr.sample_hit(splat, fns(202), -2.0, 0.24, 1.12)
-    tr.sample_hit(land, fns(230), -4.5, 0.22, 1.18)
-    tr.sample_hit(land, fns(240), -3.5, 0.30, 0.96)
-    tr.sample_hit(land, fns(266), -3.5, 0.44, 1.04)
+    mix.foley.sample_hit(drip, fns(9), -1.2, -0.18, 0.98)
+    mix.foley.sample_hit(flt, fns(28), -2.4, -0.22, 1.02)
+    mix.foley.sample_hit(drip, fns(57), -0.8, -0.18, 0.95)
+    mix.foley.sample_hit(flt, fns(76), -2.2, -0.12, 0.98)
+    mix.foley.sample_hit(drip, fns(105), -1.2, -0.18, 1.04)
+    mix.foley.sample_hit(flt, fns(124), -2.4, -0.24, 1.01)
 
-    tr.sample_hit(block, fns(312), -1.5, 0.26, 0.98)
-    tr.sample_hit(climb, fns(352), -4.0, -0.58, 0.98)
-    tr.sample_hit(climb, fns(366), -4.5, -0.58, 1.02)
-    tr.sample_hit(land, fns(374), -11.0, 0.32, 1.08)
-    tr.sample_hit(climb, fns(380), -4.5, -0.58, 0.96)
-    tr.sample_hit(land, fns(384), -11.0, 0.42, 0.95)
-    tr.sample_hit(climb, fns(394), -4.5, -0.58, 1.04)
-    tr.sample_hit(climb, fns(408), -5.0, -0.58, 1.01)
-    tr.sample_hit(climb, fns(422), -5.5, -0.58, 1.05)
+    mix.foley.sample_hit(land, fns(178), -1.5, 0.26, 1.00)
+    mix.foley.sample_hit(splat, fns(202), 0.5, 0.24, 1.10)
+    mix.foley.sample_hit(land, fns(230), -2.0, 0.22, 1.22)
+    mix.foley.sample_hit(land, fns(242), -2.0, 0.18, 1.04)
+    mix.foley.sample_hit(land, fns(246), -1.8, 0.34, 0.97)
+    mix.foley.sample_hit(land, fns(270), -1.8, 0.46, 1.05)
 
-    tr.sample_hit(climb, fns(450), -4.0, -0.05, 1.06)
-    tr.sample_hit(ping, fns(468), -3.5, 0.0, 1.08)
-    tr.sample_hit(land, fns(492), -3.0, 0.0, 1.00)
-    tr.sample_hit(win, fns(566), -1.5, 0.0, 1.00)
+    mix.foley.sample_hit(block, fns(312), 0.4, 0.26, 0.98)
+    mix.foley.sample_hit(climb, fns(352), -1.6, -0.58, 0.96)
+    mix.foley.sample_hit(climb, fns(366), -1.8, -0.58, 1.00)
+    mix.foley.sample_hit(land, fns(374), -7.5, 0.32, 1.08)
+    mix.foley.sample_hit(climb, fns(380), -1.8, -0.58, 1.02)
+    mix.foley.sample_hit(climb, fns(394), -1.8, -0.58, 1.06)
+    mix.foley.sample_hit(land, fns(400), -7.5, 0.36, 0.96)
+    mix.foley.sample_hit(climb, fns(408), -2.2, -0.58, 1.09)
+    mix.foley.sample_hit(climb, fns(422), -2.4, -0.58, 1.12)
 
-    bloodshot.write_wav_i16(out_wav, tr.master_clean(-21.5, -2.5))?
+    mix.foley.sample_hit(climb, fns(444), -1.8, -0.05, 1.08)
+    mix.foley.sample_hit(ping, fns(468), -1.2, 0.0, 1.04)
+    mix.foley.sample_hit(land, fns(492), -1.4, 0.0, 1.00)
+    mix.foley.sample_hit(win, fns(566), -0.6, 0.0, 1.00)
+    mix.foley.sample_hit(drip, fns(594), -4.5, -0.10, 1.06)
+
+    let bounced = mix.bounce_report()
+    let total = bounced.buffer.frames()
+    let sr_f = SR.to_f32()
+    for fi in 0u64..total {
+        let t = fi.to_f32() / sr_f
+        let fi_env = std.f32.smoothstep(0.02, 0.14, t)
+        let fo_env = 1.0 - std.f32.smoothstep(25.15, 25.92, t)
+        let env = fi_env * fo_env
+        bounced.buffer.samples[fi * 2] = bounced.buffer.samples[fi * 2] * env
+        bounced.buffer.samples[fi * 2 + 1] = bounced.buffer.samples[fi * 2 + 1] * env
+    }
+    bloodshot.write_wav_i16(out_wav, bounced.buffer)?
 }
 
 priv fn make_scene(s1: bloodshot.StreamPlate, s2: bloodshot.StreamPlate, s3: bloodshot.StreamPlate, s4: bloodshot.StreamPlate, root: str) -> bloodshot.Scene<IntroRig> needs { std.sys.Fs } fails { bloodshot.Error } {
