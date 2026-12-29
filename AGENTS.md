@@ -9,6 +9,7 @@ A browser puzzle game: guide a crowd of blood droplets through a glass-cased pla
 - **Python ONLY for Blender animations:** Python runs exclusively inside Blender for skeletal rigging and animation (`art/droplet/build.py`) where Blood/Baku lacks animation export. Never write Python for static/rigid geometry, plaster/clay sculpts, GLB post-processing, layout generation, or texture optimization.
 - **JavaScript ONLY as a thin browser shell:** `web/*.js` handles only WebGL2 rendering/shaders, GLB/WASM loading, WASM memory/FFI bridging, raw DOM input forwarding, canvas text/texture uploads from Blood data, and Web Audio playback. Never put game state, camera controllers, console state, cabinet state, raypicking, kinematics, level metadata, or particle simulation in JS.
 - **Faithful implementation of the lemmings core gameplay and mechanics** Do not add or invent mechanics. Do not port their visuals, we own those with the dropplet theme.
+- **Inspect live gameplay screenshots and recordings before declaring done:** Never rely solely on headless tests, code inspection, or offline asset renders to validate visual, animation, camera, collision, or UI changes. Capture and visually inspect close-up screenshots and motion recordings/frame sequences of the running browser game exercising the changed mechanics (spawning, skills, transitions, wall/prop alignment, and clipping) before committing.
 
 ## Reference projects
 
@@ -43,3 +44,14 @@ Droplets faithfully reproduces classic Amiga Lemmings mechanics inside a photogr
 - **Required classic mechanics:** Add 1–4 drip-chamber spawners fed by a horizontal brass manifold rail along the tank roof (using verified Lemmini/Original Lemmings release order), 1–4 glass exit vials sharing the saved count (including drops landing directly on an exit floor), directional one-way terrain cells (`OneWayLeft`, `OneWayRight`) shaded as inlaid brass chevron arrows pressed into the plaster face, variable-width recessed dark liquid hazard troughs for water/lava/acid pits, `MAX_TRAPS = 32` with Lemmini single-victim cooldown behavior on triggered traps, per-level time limits (`1–9` minutes), and `100`-droplet readout support.
 - **Data-driven Blood level pack:** Build a Blood tool (`tools/levels.blood`) that reads the NeoLemmix Original Lemmings `.nxlv` structural masks and metadata, deduplicates the `80` unique terrains across `120` level records (with per-level overrides for steel/objects, backwall sculpture niches, trap mappings, and cabinet brass-plate titles), and writes a compact RLE-compressed `web/levels.bin` loaded by `web/engine.js` into `game/`. Import collision geometry and coordinates only—render every surface exclusively in Droplets' plaster, riveted steel, glass, and brass aesthetic.
 - **Tier-by-tier verification and cabinet wiring:** Set `LEVEL_COUNT = 120` so cabinet bays I–IV map 1:1 to Fun, Tricky, Taxing, and Mayhem. Verify each 30-level tier with headless Blood structural invariant checks (clearance, flush floors, unattended-loss checks), deterministic solution replays proving all 120 puzzles solve by their intended classic strategies, and WebGL2 contact-sheet visual inspection.
+
+## Issues/Todo
+
+Use the art agent to fix art related issues and then apply the updated art.
+
+- Levels with detailed geometries like 05's pyramid or 09's floor decorations break colision with the droplets.
+- All animations need to be redone to the new scale and gamespeed. Add all missing transition animations.
+- Fix the hitbox on the skill ampules so they are only clickable in the middle section, so they don't interfere with the loupe clicking on droplets on lower surfaces in the tank.
+- To the right on the tank, add a notebook with a manual on how to play. Clicking on it focus the camera on it, tactile buttons to flip pages, hand written notes with sketches style of manual.
+- There is a leftover "double clict to reset the view" dev keybind that needs to be removed.
+- Ensure 60fps in firefox/chromium
