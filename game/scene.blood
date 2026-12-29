@@ -1597,7 +1597,7 @@ priv fn Scene.apply_fluids(mut s: Scene, dt: f32) -> (bool, bool) {
             }
         }
     }
-    (dyn_shadow, true)
+    (dyn_shadow, dt > 0.0)
 }
 
 priv fn trap_surface_y(t: Terrain, tr: TrapState) -> f32 {
@@ -1724,7 +1724,7 @@ priv fn Scene.apply_traps(mut s: Scene) -> (bool, bool, bool) {
 }
 
 pub fn Scene.step(mut s: Scene, raw_dt: f32, aspect: f32) -> u32 {
-    let dt = std.f32.clamp(raw_dt, 0.001, 0.1)
+    let dt = std.f32.clamp(raw_dt, 0.0, 0.1)
     s.audio.advance(dt)
     if std.f32.abs(aspect - s.aspect) > 1.0e-5 {
         s.aspect = aspect
@@ -1798,7 +1798,7 @@ pub fn Scene.step(mut s: Scene, raw_dt: f32, aspect: f32) -> u32 {
 
     let sim_moved = false
     let crumbs_moving = false
-    if !s.console.paused && !s.camera.cabinet_active && !s.camera.manual_active && s.camera.transition < 0.05 && s.camera.manual_transition < 0.05 {
+    if dt > 0.0 && !s.console.paused && !s.camera.cabinet_active && !s.camera.manual_active && s.camera.transition < 0.05 && s.camera.manual_transition < 0.05 {
         let mult: f32 = if s.console.fast_forward { FAST_FORWARD_MULT } else { 1.0 }
         s.unspent += dt * mult
         while s.unspent >= STEP_SECONDS {

@@ -301,3 +301,36 @@ test "manual focuses camera, flips across all four spreads with turning leaf, an
         assert s.camera.manual_transition <= 0.01
     }
 }
+
+test "zero dt renders initial frame without advancing simulation" {
+    provide { std.sys.Host } {
+        let model = std.sys.Fs.read("../web/models/droplet.glb")?
+        let layout = std.sys.Fs.read("../web/models/cabinet-layout.json")?
+        let pack_bytes = std.sys.Fs.read("../web/levels.bin")?
+        let s = make_empty_scene(model)?
+        s.init(model, layout, pack_bytes, 0, false, false, 0)?
+        let initial_time = s.game.time_remaining
+
+        let first_flags = s.step(0.0, HERO_ASPECT)
+        assert (first_flags & FLAG_REDRAW) != 0
+        assert (first_flags & FLAG_TERRAIN_RESET) != 0
+        assert s.game.tick == 0
+        assert s.game.spawned == 0
+        assert s.unspent == 0.0
+        assert s.game.time_remaining == initial_time
+        assert s.audio.count == 0
+
+        for _ in 0u32..600u32 {
+            let _ = s.step(0.0, HERO_ASPECT)
+        }
+        assert s.game.tick == 0
+        assert s.game.spawned == 0
+        assert s.unspent == 0.0
+        assert s.game.time_remaining == initial_time
+        assert s.audio.count == 0
+
+        for _ in 0u32..20u32 { let _ = s.step(1.0 / 60.0, HERO_ASPECT) }
+        assert s.game.tick >= 19
+        assert s.game.spawned >= 1
+    }
+}

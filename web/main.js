@@ -571,7 +571,6 @@ async function run() {
   function frame(now) {
     const rawDt = (now - last) * 0.001;
     last = now;
-    const dt = introActive ? 0 : rawDt;
 
     const dpr = Math.min(window.devicePixelRatio || 1, MAX_DPR);
     const width = Math.max(1, Math.round(canvas.clientWidth * dpr));
@@ -583,6 +582,12 @@ async function run() {
       resized = true;
     }
 
+    if (introActive && revealed && !resized) {
+      requestAnimationFrame(frame);
+      return;
+    }
+
+    const dt = introActive ? 0 : rawDt;
     const flags = engine.step(dt, width / height);
     const muted = engine.audioMuted();
     if (muted !== lastMuted) {
