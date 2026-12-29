@@ -64,9 +64,5 @@ Droplets faithfully reproduces classic Amiga Lemmings mechanics inside a photogr
 
 Use the art agent to fix art related issues and then apply the updated art.
 
-- Levels with detailed geometries like 05's pyramid or 09's floor decorations break colision with the droplets.
-- All animations need to be redone to the new scale and gamespeed. Add all missing transition animations.
-- Fix the hitbox on the skill ampules so they are only clickable in the middle section, so they don't interfere with the loupe clicking on droplets on lower surfaces in the tank.
 - To the right on the tank, add a notebook with a manual on how to play. Clicking on it focus the camera on it, tactile buttons to flip pages, hand written notes with sketches style of manual.
-- There is a leftover "double clict to reset the view" dev keybind that needs to be removed.
 - Ensure 60fps in firefox/chromium
