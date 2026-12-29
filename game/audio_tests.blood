@@ -180,8 +180,8 @@ test "scene audio handles console clicks, mute suppression, cabinet, and win chi
             unspent: 0.0, aspect: 1.77, dirty: false, dynamic_shadow_needed: false, terrain_sync_needed: false, terrain_reset_needed: false
             last_spawn_x: 0.0, last_spawn_y: 0.0, last_exit_x: 0.0, last_exit_y: 0.0, last_vial_fill: 0.0, last_hide_drop: 0
             move_left: false, move_right: false, move_up: false, move_down: false, zoom_in: false, zoom_out: false
-            rate_hold_dir: 0, rate_hold_timer: 0.0, dragging: false, drag_moved: false, drag_orbit: false
-            drag_start_x: 0.0, drag_start_y: 0.0, drag_x: 0.0, drag_y: 0.0, frame_count: 0
+            rate_hold_dir: 0, rate_hold_timer: 0.0, dragging: false, drag_moved: false, drag_orbit: false, drag_time: 0.0
+            drag_start_x: 0.0, drag_start_y: 0.0, drag_start_nx: 0.0, drag_start_ny: 0.0, drag_x: 0.0, drag_y: 0.0, frame_count: 0
         }
         s.init(model, layout, 0, false, 60)?
         assert s.audio.count == 0

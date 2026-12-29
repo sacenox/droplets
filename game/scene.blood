@@ -98,6 +98,8 @@ priv const SPAWN_REST_Y: f32 = 1.6
 priv const VIAL_REST_X: f32 = 5.82
 priv const VIAL_REST_Y: f32 = -1.76
 priv const STEP_SECONDS: f32 = 1.0 / 60.0
+priv const DRAG_START_PX: f32 = 8.0
+priv const DRAG_PAN_DELAY: f32 = 0.18
 
 priv const UNIT_SCALE: Vec3 = Vec3 { x: 1.0, y: 1.0, z: 1.0 }
 
@@ -152,8 +154,11 @@ pub struct Scene {
     pub dragging: bool
     pub drag_moved: bool
     pub drag_orbit: bool
+    pub drag_time: f32
     pub drag_start_x: f32
     pub drag_start_y: f32
+    pub drag_start_nx: f32
+    pub drag_start_ny: f32
     pub drag_x: f32
     pub drag_y: f32
     pub frame_count: u32
@@ -217,8 +222,11 @@ pub fn Scene.init(
     s.dragging = false
     s.drag_moved = false
     s.drag_orbit = false
+    s.drag_time = 0.0
     s.drag_start_x = 0.0
     s.drag_start_y = 0.0
+    s.drag_start_nx = 0.0
+    s.drag_start_ny = 0.0
     s.drag_x = 0.0
     s.drag_y = 0.0
     s.frame_count = 0
@@ -412,6 +420,23 @@ priv fn Scene.emit_rate_stop(mut s: Scene, dir: i32) {
     s.emit_ui(SoundId.ConsoleKnob, pan, pitch, 0.40)
 }
 
+priv fn Scene.try_assign_at_ray(mut s: Scene, ray: Ray) -> bool {
+    if ray_hit_plane_z(ray, PLAY_PLANE_Z) is .Some(hit) {
+        if std.f32.abs(hit[0]) <= TANK_HIT_X && hit[1] >= -3.4 && hit[1] <= TANK_HIT_Y {
+            if s.console.selected > 0 && s.game.assign_skill(s.console.selected, hit[0], hit[1]) != 0 {
+                if s.console.paused { s.console.paused = false }
+                s.console.spend_pulse = 1.0
+                s.console.reconcile_skill(s.game)
+                s.game.audio.drain_into(mut s.audio, s.console.muted)
+                s.dynamic_shadow_needed = true
+                s.dirty = true
+                return true
+            }
+        }
+    }
+    false
+}
+
 priv fn Scene.handle_click(mut s: Scene, nx: f32, ny: f32) {
     let .Some(ray) = s.camera.pointer_ray(nx, ny, s.aspect) else { return }
     if s.camera.cabinet_active {
@@ -498,13 +523,10 @@ priv fn Scene.handle_click(mut s: Scene, nx: f32, ny: f32) {
                     s.advance_after_end()
                     return
                 }
-                if s.console.selected > 0 && s.game.assign_skill(s.console.selected, hit[0], hit[1]) != 0 {
-                    if s.console.paused { s.console.paused = false }
-                    s.console.spend_pulse = 1.0
-                    s.console.reconcile_skill(s.game)
-                    s.game.audio.drain_into(mut s.audio, s.console.muted)
-                    s.dynamic_shadow_needed = true
-                    s.dirty = true
+                if !s.try_assign_at_ray(ray) {
+                    if s.camera.pointer_ray(s.drag_start_nx, s.drag_start_ny, s.aspect) is .Some(start_ray) {
+                        let _ = s.try_assign_at_ray(start_ray)
+                    }
                 }
                 return
             }
@@ -522,8 +544,11 @@ pub fn Scene.pointer_down(mut s: Scene, px: f32, py: f32, nx: f32, ny: f32, orbi
     s.dragging = true
     s.drag_moved = false
     s.drag_orbit = orbit
+    s.drag_time = 0.0
     s.drag_start_x = px
     s.drag_start_y = py
+    s.drag_start_nx = nx
+    s.drag_start_ny = ny
     s.drag_x = px
     s.drag_y = py
     if !orbit && !s.camera.cabinet_active && s.camera.transition <= 0.1 {
@@ -578,11 +603,18 @@ pub fn Scene.pointer_move(mut s: Scene, px: f32, py: f32, nx: f32, ny: f32) {
         }
         return
     }
+    let moved_far = std.f32.hypot(px - s.drag_start_x, py - s.drag_start_y) >= DRAG_START_PX
+    if !s.drag_moved {
+        if !moved_far || (!s.drag_orbit && s.drag_time < DRAG_PAN_DELAY) {
+            s.drag_x = px
+            s.drag_y = py
+            return
+        }
+        s.drag_moved = true
+        if s.console.set_pressed(-1) { s.dirty = true }
+    }
     let dx = px - s.drag_x
     let dy = py - s.drag_y
-    if !s.drag_moved && std.f32.hypot(px - s.drag_start_x, py - s.drag_start_y) < 5.0 { return }
-    s.drag_moved = true
-    if s.console.set_pressed(-1) { s.dirty = true }
     s.drag_x = px
     s.drag_y = py
     s.camera.drag(dx, dy, s.drag_orbit)
@@ -595,12 +627,14 @@ pub fn Scene.pointer_up(mut s: Scene, nx: f32, ny: f32, primary_button: bool) {
     let dragged = s.drag_moved
     let was_click = !dragged && primary_button
     s.dragging = false
+    s.drag_time = 0.0
     if dragged { s.loupe.clear_hover() }
     if was_click { s.handle_click(nx, ny) }
 }
 
 pub fn Scene.pointer_cancel(mut s: Scene) {
     s.dragging = false
+    s.drag_time = 0.0
     s.loupe.clear_hover()
     if s.console.set_pressed(-1) { s.dirty = true }
 }
@@ -746,6 +780,7 @@ pub fn Scene.blur(mut s: Scene) {
     s.rate_hold_dir = 0
     s.rate_hold_timer = 0.0
     s.dragging = false
+    s.drag_time = 0.0
     s.loupe.clear_hover()
     let _ = s.console.set_pressed(-1)
 }
@@ -1112,6 +1147,16 @@ pub fn Scene.step(mut s: Scene, raw_dt: f32, aspect: f32) -> u32 {
     }
 
     let flags: u32 = 0
+    if s.dragging && !s.drag_moved {
+        s.drag_time += dt
+        if !s.drag_orbit && s.drag_time >= DRAG_PAN_DELAY
+            && std.f32.hypot(s.drag_x - s.drag_start_x, s.drag_y - s.drag_start_y) >= DRAG_START_PX
+        {
+            s.drag_moved = true
+            if s.console.set_pressed(-1) { s.dirty = true }
+            s.dirty = true
+        }
+    }
     let pan_x = (if s.move_right { 1.0 } else { 0.0 }) - (if s.move_left { 1.0 } else { 0.0 })
     let pan_y = (if s.move_up { 1.0 } else { 0.0 }) - (if s.move_down { 1.0 } else { 0.0 })
     let zoom_dir = (if s.zoom_out { 1.0 } else { 0.0 }) - (if s.zoom_in { 1.0 } else { 0.0 })
