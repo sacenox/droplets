@@ -11,6 +11,15 @@
   #loader.done { opacity: 0 }
   #intro { position: fixed; inset: 0; width: 100%; height: 100%; object-fit: cover; background: #06080c; z-index: 1; opacity: 1; transition: opacity 0.45s ease; cursor: pointer }
   #intro.done { opacity: 0; pointer-events: none }
+  #intro-controls { position: fixed; right: 20px; bottom: 18px; z-index: 2; display: flex; align-items: center; gap: 16px; padding: 7px 12px; background: rgba(14, 13, 11, 0.76); border: 1px solid rgba(232, 224, 207, 0.18); border-radius: 3px; opacity: 1; transition: opacity 0.45s ease }
+  #intro-controls[hidden] { display: none }
+  #intro-controls.done { opacity: 0; pointer-events: none }
+  #intro-controls button { appearance: none; background: none; border: 0; padding: 2px; margin: 0; display: inline-flex; align-items: center; gap: 6px; color: #e8e0cf; font: 500 14px/1 system-ui, -apple-system, sans-serif; cursor: pointer; opacity: 0.88; transition: opacity 0.15s ease }
+  #intro-controls button:hover, #intro-controls button:focus-visible { opacity: 1 }
+  #intro-controls button:focus-visible { outline: 1px solid #e8e0cf; outline-offset: 3px }
+  #intro-controls svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round }
+  #intro-mute[aria-pressed="true"] .icon-sound { display: none }
+  #intro-mute[aria-pressed="false"] .icon-muted { display: none }
   #loader svg { width: clamp(88px, 16vmin, 128px); height: auto; overflow: visible }
   #loader .meniscus { transform-origin: 0 0; animation: meniscus 1.9s infinite }
   #loader .neck { transform-origin: 0 0; animation: neck 1.9s infinite }
@@ -80,6 +89,17 @@
 </style>
 <canvas id="view" aria-label="Droplets glass-cased plaster diorama"></canvas>
 <video id="intro" playsinline preload="auto" hidden></video>
+<div id="intro-controls" hidden>
+  <button id="intro-mute" type="button" aria-pressed="true">
+    <svg class="icon-muted" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 5.8h2.7L9 2.6v10.8L5.2 10.2H2.5zM11.2 6l3 4m0-4l-3 4"/></svg>
+    <svg class="icon-sound" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 5.8h2.7L9 2.6v10.8L5.2 10.2H2.5zM11.3 5.5a3.5 3.5 0 0 1 0 5M13.2 3.8a5.8 5.8 0 0 1 0 8.4"/></svg>
+    <span>Unmute</span>
+  </button>
+  <button id="intro-skip" type="button">
+    <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 3.2L9.4 8 3 12.8zM10.4 3.2v9.6"/></svg>
+    <span>Skip</span>
+  </button>
+</div>
 <div id="loader" role="status" aria-label="Loading">
   <svg viewBox="0 0 96 156" aria-hidden="true">
     <defs>

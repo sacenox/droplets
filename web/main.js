@@ -314,14 +314,36 @@ async function run() {
     || (params.get('intro') !== '0' && !params.has('level') && !params.has('view') && !params.has('warmup'));
 
   const introEl = document.getElementById('intro');
+  const introControls = document.getElementById('intro-controls');
+  const introMuteBtn = document.getElementById('intro-mute');
+  const introMuteLabel = introMuteBtn?.querySelector('span');
+  const introSkipBtn = document.getElementById('intro-skip');
   let introActive = false;
   let introDismissed = false;
   let onIntroGesture = null;
+  function syncIntroMute() {
+    if (!introEl || !introMuteBtn) return;
+    const muted = introEl.muted;
+    introMuteBtn.setAttribute('aria-pressed', muted ? 'true' : 'false');
+    if (introMuteLabel) introMuteLabel.textContent = muted ? 'Unmute' : 'Mute';
+  }
+  function toggleIntroMute() {
+    if (!introEl) return;
+    if (onIntroGesture) onIntroGesture();
+    introEl.muted = !introEl.muted;
+    if (!introEl.muted) introEl.play().catch(() => {});
+    syncIntroMute();
+  }
   function dismissIntro() {
     if (introDismissed) return;
     introDismissed = true;
     introActive = false;
     if (onIntroGesture) onIntroGesture();
+    if (introControls) {
+      introControls.classList.add('done');
+      introControls.addEventListener('transitionend', () => introControls.remove(), { once: true });
+      setTimeout(() => introControls.remove(), 550);
+    }
     if (!introEl) return;
     introEl.pause();
     introEl.classList.add('done');
@@ -332,24 +354,38 @@ async function run() {
     introActive = true;
     introEl.src = 'intro.mp4';
     introEl.hidden = false;
+    if (introControls) introControls.hidden = false;
     introEl.addEventListener('ended', dismissIntro, { once: true });
     introEl.addEventListener('error', dismissIntro, { once: true });
-    introEl.addEventListener('pointerdown', () => {
+    introEl.addEventListener('volumechange', syncIntroMute);
+    introEl.addEventListener('click', () => {
       if (onIntroGesture) onIntroGesture();
       if (introEl.muted) {
         introEl.muted = false;
         introEl.play().catch(() => {});
+        syncIntroMute();
         return;
       }
       dismissIntro();
     });
-    introEl.play().catch(() => {
+    introMuteBtn?.addEventListener('click', e => {
+      e.stopPropagation();
+      toggleIntroMute();
+    });
+    introSkipBtn?.addEventListener('click', e => {
+      e.stopPropagation();
+      dismissIntro();
+    });
+    syncIntroMute();
+    introEl.play().then(syncIntroMute).catch(() => {
       if (introDismissed) return;
       introEl.muted = true;
+      syncIntroMute();
       introEl.play().catch(() => dismissIntro());
     });
-  } else if (introEl) {
-    introEl.remove();
+  } else {
+    introEl?.remove();
+    introControls?.remove();
   }
 
   const fallbacks = createFallbackTextures(gl);
@@ -532,8 +568,7 @@ async function run() {
       audio.unlock();
       e.preventDefault();
       if ((e.key === 'm' || e.key === 'M') && introEl) {
-        introEl.muted = !introEl.muted;
-        if (!introEl.muted) introEl.play().catch(() => {});
+        toggleIntroMute();
         return;
       }
       dismissIntro();
