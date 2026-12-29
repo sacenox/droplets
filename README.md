@@ -6,7 +6,7 @@ A browser puzzle game inspired by classic Amiga Lemmings. Guide a crowd of blood
 
 ## Run locally
 
-Building `web/droplets.wasm` requires the Blood compiler (`blood`). Serving the app requires Python 3 and a WebGL2-capable browser.
+Building `web/droplets.wasm` requires the Blood compiler (`blood`). Serving the app locally requires `caddy` and a WebGL2-capable browser.
 
 ```sh
 ./scripts/build.sh
@@ -47,6 +47,6 @@ Interact directly with the 3D brass console, specimen cabinet, and optical loupe
 - `game/` — 60 Hz simulation, destructible terrain mask, cutaway plaster mesh, traps, rig, scene/camera/console/cabinet/loupe controllers, and WebAssembly exports written in Blood
 - `web/` — Thin WebGL2 browser shell: renderer, shaders, GLB loader, WASM bridge, and exported `.glb` models
 - `tools/` — Blood asset pipeline tools for compiling the 120-level pack, synthesizing SFX, GLB pivot baking, cabinet layout generation, and texture optimization
-- `art/` — Baku (Blood) and Blender (`droplet`) asset pipelines for `environment`, `lamp`, `console`, `minimap`, `props`, `traps`, `cabinet`, and `droplet`
+- `art/` — Baku (Blood) asset pipelines for `environment`, `lamp`, `console`, `minimap`, `props`, `traps`, `cabinet`, and `droplet`
 - `docs/concepts/` — Concept art and visual targets for gameplay, console, specimen cabinet, intro sequence, and droplet animations
 - `scripts/` — Build (`build.sh`), static server (`serve.sh`), Baku wrapper (`baku.sh`), Blood tool runner (`tool.sh`), droplet renders (`droplet.sh`), screenshots (`shots.sh`), and art delegation (`art.sh`)

@@ -1,0 +1,777 @@
+use baku;
+
+pub const STRIDE: f32 = 0.262
+pub const LIFT: f32 = 0.075
+pub const FACING_YAW: f32 = 0.6981317007977318
+
+pub const CLIMB_STRIDE: f32 = 0.186
+pub const CLIMB_YAW: f32 = 0.8377580409572781
+pub const CLIMB_LEAN: f32 = 21.0
+pub const CLIMB_CENTER: V3 = V3 { x: -0.325, y: 0.0, z: 0.295 }
+pub const CLIMB_PEEL: f32 = 0.12
+pub const CLIMB_SPLAY: f32 = 14.0
+pub const CLIMB_SPREAD: f32 = 0.135
+pub const SOLE: V3 = V3 { x: 0.111, y: -0.040, z: 0.0 }
+
+pub const FLOAT_YAW: f32 = 0.47123889803846897
+pub const FLOAT_DROOP: f32 = 26.0
+pub const FLOAT_SPLAY: f32 = 12.0
+pub const FLOAT_HIP: V3 = V3 { x: 0.0, y: 0.0, z: 0.09 }
+pub const FLOAT_TUCK: V3 = V3 { x: -0.012, y: 0.022, z: 0.142 }
+pub const FLOAT_RAISE: f32 = 0.066
+pub const BUBBLE_CENTER: V3 = V3 { x: 0.0, y: 0.0, z: 0.58 }
+pub const BUBBLE_RADIUS: f32 = 0.58
+pub const BUBBLE_CLEARANCE: f32 = 0.08
+pub const FLOAT_FLOOR: f32 = 0.08
+pub const FLOAT_TIP: f32 = 1.04
+
+pub const BOMB_STANCE: f32 = 0.145
+pub const BOMB_SPLAY: f32 = 12.0
+pub const BOMB_WIDTH_MIN: f32 = 1.32
+pub const BOMB_WIDTH_MAX: f32 = 1.65
+
+pub const BLOCK_STANCE: f32 = 0.15
+pub const BLOCK_SPLAY: f32 = 10.0
+pub const BLOCK_WIDTH_MIN: f32 = 0.95
+pub const BLOCK_WIDTH_MAX: f32 = 1.15
+
+pub const BUILD_STEP_X: f32 = 0.20
+pub const BUILD_STEP_Z: f32 = 0.10
+pub const BUILD_RISER_X: f32 = 0.10
+pub const BUILD_LIFT: f32 = 0.06
+pub const BUILD_PIVOT: f32 = 0.30
+pub const BUILD_ADVANCE: [[f32; 2]; 7] = [[0.0, 0.0], [3.0, 0.012], [5.0, 0.0], [7.0, 0.028], [10.0, 0.100], [12.0, 0.158], [14.0, 0.190]]
+pub const BUILD_RISE: [[f32; 2]; 7] = [[0.0, 0.022], [3.0, 0.022], [5.0, 0.050], [7.0, 0.080], [10.0, 0.082], [12.0, 0.120], [14.0, 0.130]]
+pub const BUILD_NOD: [[f32; 2]; 6] = [[0.0, 4.0], [3.0, 21.0], [5.0, 7.0], [7.0, -1.0], [10.0, 7.0], [13.0, 9.0]]
+pub const BUILD_SQUASH: [[f32; 2]; 7] = [[0.0, 0.05], [3.0, 0.50], [5.0, 0.05], [7.0, -0.20], [10.0, 0.12], [12.0, -0.15], [14.0, 0.05]]
+
+pub const BASH_WALL_X: f32 = 0.28
+pub const BASH_BORE_Z: f32 = 0.46
+pub const BASH_BORE_RADIUS: f32 = 0.27
+pub const BASH_YAW: f32 = 1.0471975511965976
+pub const BASH_BELLY: V3 = V3 { x: 0.0, y: 0.0, z: 0.42 }
+pub const BASH_LEAD: V3 = V3 { x: -0.03, y: 0.075, z: 0.0 }
+pub const BASH_TRAIL: V3 = V3 { x: -0.385, y: -0.10, z: 0.0 }
+pub const BASH_PLANT: i32 = 10
+pub const BASH_HOP: V3 = V3 { x: -0.045, y: 0.0, z: 0.085 }
+pub const BASH_LEAN: [[f32; 2]; 8] = [[0.0, 67.0], [2.0, 59.0], [4.0, 55.0], [6.0, 63.0], [8.5, 76.0], [10.0, 75.0], [11.5, 71.0], [13.0, 73.0]]
+pub const BASH_DRIVE: [[f32; 2]; 7] = [[0.0, -0.125], [2.0, -0.185], [4.0, -0.215], [6.0, -0.15], [8.7, 0.012], [10.0, -0.02], [13.0, -0.080]]
+pub const BASH_HEIGHT: [[f32; 2]; 8] = [[0.0, 0.40], [4.0, 0.385], [6.0, 0.39], [8.5, 0.415], [10.0, 0.412], [11.5, 0.424], [13.0, 0.402], [14.5, 0.412]]
+pub const BASH_HEEL: [[f32; 2]; 6] = [[0.0, 34.0], [4.0, 22.0], [6.0, 36.0], [8.0, 54.0], [10.0, 52.0], [13.0, 42.0]]
+pub const BASH_SQUASH: [[f32; 2]; 8] = [[0.0, 0.02], [2.0, -0.20], [4.0, -0.35], [6.0, -0.42], [8.6, 0.10], [10.0, 0.48], [11.5, 0.05], [13.0, -0.05]]
+pub const BASH_SCOOP: [[f32; 2]; 7] = [[0.0, -4.0], [4.0, -9.0], [6.0, -9.0], [8.0, -10.0], [9.5, -7.0], [11.5, 1.0], [14.0, -2.0]]
+pub const BASH_SCRAPE: [[f32; 2]; 6] = [[0.0, 0.0], [4.0, -4.0], [7.0, -7.0], [9.0, 9.0], [11.0, -9.0], [13.0, 5.0]]
+
+pub const MINE_SLOPE: f32 = 0.7853981633974483
+pub const MINE_POCKET_X: f32 = 0.18
+pub const MINE_POCKET_Z: f32 = 0.35
+pub const MINE_RADIUS: f32 = 0.36
+pub const MINE_YAW: f32 = 0.5061454830783556
+pub const MINE_LEAN: f32 = 43.0
+pub const MINE_BELLY: V3 = V3 { x: 0.0, y: 0.0, z: 0.40 }
+pub const MINE_SEAT: f32 = -0.165
+pub const MINE_REACH: f32 = 0.328
+pub const MINE_KICK: [[f32; 2]; 7] = [[0.0, -0.045], [3.0, -0.125], [4.5, -0.075], [6.0, 0.0], [8.0, 0.0], [11.0, -0.012], [14.0, -0.035]]
+pub const MINE_FLEX: [[f32; 2]; 5] = [[0.0, 4.0], [3.0, 24.0], [6.0, 0.0], [8.0, 0.0], [12.0, 0.0]]
+pub const MINE_DRIVE: [[f32; 2]; 6] = [[0.0, -0.006], [3.0, -0.050], [6.0, 0.008], [8.0, -0.006], [11.0, -0.050], [14.0, 0.008]]
+pub const MINE_SQUASH: [[f32; 2]; 10] = [[0.0, 0.12], [1.5, -0.12], [3.0, -0.05], [4.5, -0.28], [6.0, 0.48], [8.0, 0.12], [9.5, -0.12], [11.0, -0.05], [12.5, -0.28], [14.0, 0.48]]
+pub const MINE_WHIP: [[f32; 2]; 10] = [[0.0, 3.0], [1.5, -4.0], [4.0, 7.0], [6.0, -3.0], [7.0, -9.0], [8.0, 3.0], [9.5, -4.0], [12.0, 7.0], [14.0, -3.0], [15.0, -9.0]]
+
+pub const DIG_SHAFT_RADIUS: f32 = 0.42
+pub const DIG_RIM_Z: f32 = 0.34
+pub const DIG_STANCE: f32 = 0.115
+pub const DIG_SPLAY: f32 = 8.0
+pub const DIG_COCK: f32 = 0.096
+pub const DIG_TOE: f32 = 22.0
+pub const DIG_SCRAPE: f32 = 0.025
+pub const DIG_BELLY: V3 = V3 { x: 0.0, y: 0.0, z: 0.42 }
+pub const DIG_PLUNGE: [[f32; 2]; 10] = [[0.0, 0.022], [2.2, 0.070], [4.5, -0.006], [5.2, -0.008], [6.7, 0.014], [8.0, 0.022], [10.2, 0.070], [12.5, -0.006], [13.2, -0.008], [14.7, 0.014]]
+pub const DIG_SQUASH: [[f32; 2]; 10] = [[0.0, -0.02], [2.2, -0.26], [4.5, 0.36], [5.2, 0.36], [6.7, 0.06], [8.0, -0.02], [10.2, -0.26], [12.5, 0.36], [13.2, 0.36], [14.7, 0.06]]
+pub const DIG_TWIST: [[f32; 2]; 10] = [[0.0, -5.0], [2.2, -13.0], [4.5, 12.0], [5.2, 14.0], [6.7, 9.0], [8.0, 5.0], [10.2, 13.0], [12.5, -12.0], [13.2, -14.0], [14.7, -9.0]]
+pub const DIG_ROLL: [[f32; 2]; 10] = [[0.0, -1.0], [2.2, -6.0], [4.5, 7.0], [5.2, 7.0], [6.7, 3.0], [8.0, 1.0], [10.2, 6.0], [12.5, -7.0], [13.2, -7.0], [14.7, -3.0]]
+pub const DIG_WHIP: [[f32; 2]; 10] = [[0.0, 2.0], [2.0, 5.0], [4.0, -7.0], [5.0, -5.0], [6.5, 6.0], [8.0, -2.0], [10.0, -5.0], [12.0, 7.0], [13.0, 5.0], [14.5, -6.0]]
+pub const DIG_NOD: [[f32; 2]; 10] = [[0.0, 0.0], [2.0, -4.0], [4.0, 7.0], [5.0, 3.0], [6.5, -3.0], [8.0, 0.0], [10.0, -4.0], [12.0, 7.0], [13.0, 3.0], [14.5, -3.0]]
+
+pub const FALL_SQUASH: f32 = 0.57
+pub const FALL_PITCH: f32 = 6.0
+pub const FALL_STRETCH: f32 = 0.018
+pub const FALL_STANCE: f32 = 0.135
+pub const FALL_SPLAY: f32 = 24.0
+pub const FALL_KICK: V3 = V3 { x: 0.030, y: 0.080, z: 0.050 }
+pub const FALL_WIDTH: f32 = 0.96
+
+pub const SPLAT_ROOT: [[f32; 2]; 3] = [[0.0, 0.15], [1.0, 0.075], [2.0, 0.0]]
+pub const SPLAT_SQUASH: [[f32; 2]; 16] = [[0.0, -0.60], [1.0, -0.62], [2.0, -0.35], [3.0, 1.35], [4.0, 2.55], [5.0, 3.02], [6.0, 3.12], [7.0, 2.40], [8.0, 2.36], [9.0, 3.00], [10.0, 3.06], [11.0, 2.74], [12.0, 2.80], [13.0, 2.98], [14.0, 2.98], [16.0, 2.95]]
+pub const SPLAT_SINK: [[f32; 2]; 13] = [[0.0, 0.0], [2.0, -0.01], [3.0, -0.065], [4.0, -0.112], [5.0, -0.130], [6.0, -0.132], [7.0, -0.106], [8.0, -0.104], [9.0, -0.129], [10.0, -0.131], [11.0, -0.120], [12.0, -0.122], [14.0, -0.130]]
+pub const SPLAT_FLOP: [[f32; 2]; 11] = [[0.0, 0.0], [2.0, 0.0], [3.0, 0.16], [4.0, 0.62], [5.0, 1.0], [6.0, 1.10], [7.5, 0.84], [9.0, 1.05], [11.0, 0.94], [13.0, 1.01], [15.0, 1.0]]
+pub const SPLAT_ROLL: [[f32; 2]; 8] = [[0.0, 0.0], [3.0, 0.0], [5.0, 2.0], [7.0, -5.0], [8.5, 4.0], [10.0, -2.5], [11.5, 1.2], [13.0, 0.0]]
+pub const SPLAT_SPREAD: [[f32; 2]; 5] = [[0.0, 0.0], [2.0, 0.05], [3.0, 0.42], [4.0, 0.80], [5.0, 1.0]]
+pub const SPLAT_TOE: [[f32; 2]; 3] = [[0.0, 38.0], [1.0, 26.0], [2.0, 0.0]]
+pub const SPLAT_STANCE: f32 = 0.33
+pub const SPLAT_SPLAY: f32 = 58.0
+pub const SPLAT_HEIGHT: f32 = 0.48
+pub const SPLAT_WIDTH: f32 = 1.30
+
+pub const EXIT_CENTER: V3 = V3 { x: 0.0, y: 0.0, z: 0.42 }
+pub const EXIT_APPROACH: f32 = -0.96
+pub const EXIT_GLIDE_A: f32 = 3.5
+pub const EXIT_GLIDE_B: f32 = 10.5
+pub const EXIT_PEAK: f32 = 2.48
+pub const EXIT_DRIFT: f32 = 0.08
+pub const EXIT_Z: [[f32; 2]; 15] = [[0.0, 0.0], [3.0, 0.0], [4.0, 1.30], [5.0, 2.13], [6.0, 2.37], [7.0, 2.48], [8.0, 2.53], [9.0, 2.46], [10.0, 2.18], [11.0, 1.72], [12.0, 1.26], [13.0, 0.88], [14.0, 0.60], [15.0, 0.42], [16.0, 0.35]]
+pub const EXIT_YAW: [[f32; 2]; 4] = [[0.0, 30.0], [6.0, 30.0], [12.0, 8.0], [16.0, 4.0]]
+pub const EXIT_LEAN: [[f32; 2]; 8] = [[0.0, 0.0], [3.0, 0.0], [4.0, 2.0], [5.0, 0.0], [6.5, 4.0], [8.0, 9.0], [9.0, 8.0], [10.5, 0.0]]
+pub const EXIT_NOD: [[f32; 2]; 4] = [[0.0, 3.0], [2.0, 12.0], [3.0, 9.0], [4.0, 0.0]]
+pub const EXIT_SINK: [[f32; 2]; 4] = [[0.0, -0.004], [2.0, -0.034], [3.0, -0.024], [4.0, 0.0]]
+pub const EXIT_SQUASH: [[f32; 2]; 12] = [[0.0, 0.10], [2.0, 0.55], [2.8, 0.50], [4.0, -1.20], [5.0, -1.20], [6.0, -0.70], [8.0, -0.10], [9.0, -0.18], [10.5, -0.55], [13.0, -0.52], [14.5, -0.22], [16.0, -0.12]]
+pub const EXIT_WHIP: [[f32; 2]; 12] = [[0.0, -5.0], [2.0, -11.0], [3.0, -14.0], [4.5, 5.0], [6.0, 3.0], [8.0, -15.0], [9.0, -17.0], [10.5, -4.0], [12.0, 2.0], [13.5, -3.0], [15.0, 5.0], [16.0, 4.0]]
+pub const EXIT_TUCK: [[f32; 2]; 11] = [[0.0, 0.0], [3.0, 0.0], [4.0, -0.045], [5.0, 0.0], [6.0, 0.050], [7.0, 0.070], [9.0, 0.065], [10.0, 0.035], [11.0, -0.01], [14.0, -0.02], [16.0, 0.0]]
+pub const EXIT_TOE: [[f32; 2]; 9] = [[0.0, 0.0], [3.0, 0.0], [4.0, 46.0], [6.0, 30.0], [8.0, 8.0], [10.0, 22.0], [11.5, 36.0], [14.0, 26.0], [16.0, 14.0]]
+pub const EXIT_KICK: [[f32; 2]; 8] = [[0.0, 0.0], [3.5, 0.0], [5.0, 0.7], [7.0, 1.0], [9.0, 1.0], [10.5, 0.15], [13.0, 0.25], [16.0, 0.10]]
+
+pub const SPAWN_SNAP: i32 = 9
+pub const SPAWN_SNAP_F: f32 = 9.0
+pub const SPAWN_CROWN: f32 = 0.033
+pub const SPAWN_DROP: f32 = -1.86
+pub const SPAWN_FLOOR: f32 = -0.92
+pub const SPAWN_HELD_MIN: f32 = -0.90
+pub const SPAWN_HELD_MAX: f32 = -0.84
+pub const SPAWN_SCALE: [[f32; 2]; 6] = [[0.0, 0.16], [3.0, 0.40], [6.0, 0.60], [9.0, 0.708], [10.0, 0.93], [11.0, 1.0]]
+pub const SPAWN_SQUASH: [[f32; 2]; 11] = [[0.0, 0.15], [2.0, 0.05], [4.0, -0.25], [6.0, -0.62], [8.0, -0.90], [9.0, -0.96], [10.0, 0.46], [11.0, 0.40], [12.0, 0.14], [13.5, -0.34], [16.0, -0.54]]
+pub const SPAWN_NECK: [[f32; 2]; 9] = [[0.0, 0.0], [3.0, 0.02], [5.0, 0.05], [7.0, 0.075], [9.0, 0.09], [10.0, -0.01], [11.0, -0.03], [12.5, 0.02], [16.0, 0.03]]
+pub const SPAWN_PINCH: [[f32; 2]; 6] = [[0.0, 0.0], [2.0, 0.15], [6.0, 0.8], [9.0, 1.0], [10.0, 0.35], [11.0, 0.0]]
+pub const SPAWN_REACH: [f32; 3] = [-0.23, 0.05, 1.0]
+pub const SPAWN_TWIST: [f32; 3] = [0.0, 0.0, 104.0]
+pub const SPAWN_UNCURL: [f32; 3] = [3.7, 11.3, 18.9]
+pub const SPAWN_STRAIGHT: [[f32; 2]; 6] = [[0.0, 1.0], [9.0, 1.0], [10.0, 0.85], [11.0, 0.10], [12.5, 0.35], [16.0, 0.0]]
+pub const SPAWN_WHIP: [[f32; 2]; 6] = [[9.0, 0.0], [10.0, -2.0], [11.0, 13.0], [12.2, -10.0], [13.6, 6.0], [15.0, 0.0]]
+pub const SPAWN_SWING: [[f32; 2]; 6] = [[0.0, 0.0], [4.0, 0.0], [6.0, 2.0], [8.0, -1.6], [9.0, -0.8], [11.0, 0.0]]
+pub const SPAWN_NOD: [[f32; 2]; 6] = [[0.0, 0.0], [4.0, 0.0], [8.0, 5.0], [9.0, 4.0], [11.0, 8.0], [16.0, 6.0]]
+pub const SPAWN_BUD: [[f32; 2]; 3] = [[2.8, 0.0], [5.0, 0.62], [7.0, 1.0]]
+pub const SPAWN_TUCK: V3 = V3 { x: -0.055, y: 0.040, z: 0.20 }
+pub const SPAWN_DROOP: f32 = 34.0
+pub const SPAWN_SPLAY: f32 = 16.0
+pub const SPAWN_KICK: [[f32; 2]; 6] = [[4.0, 0.0], [6.0, 0.8], [7.4, -1.0], [9.0, 1.0], [10.5, -0.6], [12.0, 0.0]]
+
+pub const HOIST_DROP: V3 = V3 { x: 0.0, y: 0.0, z: -0.40 }
+pub const HOIST_ADVANCE: V3 = V3 { x: 0.20, y: 0.0, z: 0.0 }
+pub const HOIST_YAW: f32 = 0.767944870877505
+pub const HOIST_X: [[f32; 2]; 8] = [[0.0, -0.33], [3.0, -0.355], [5.0, -0.31], [7.0, -0.17], [9.0, 0.03], [11.0, 0.12], [13.0, 0.145], [16.0, 0.20]]
+pub const HOIST_Z: [[f32; 2]; 8] = [[0.0, -0.09], [2.5, -0.135], [5.0, 0.10], [7.0, 0.30], [9.0, 0.38], [11.0, 0.375], [13.0, 0.40], [16.0, 0.42]]
+pub const HOIST_LEAN: [[f32; 2]; 8] = [[0.0, -21.0], [2.5, -17.0], [5.0, 14.0], [7.0, 36.0], [9.0, 22.0], [11.0, 9.0], [13.0, 3.0], [16.0, 6.0]]
+pub const HOIST_SQUASH: [[f32; 2]; 8] = [[0.0, 0.2], [2.5, 0.72], [5.0, -0.50], [7.0, -0.32], [9.0, 0.0], [11.0, 0.55], [13.5, -0.10], [16.0, -0.2]]
+pub const HOIST_WHIP: [f32; 3] = [0.55, 0.8, 1.1]
+pub const HOIST_PLANT: i32 = 10
+pub const HOIST_BRACE: V3 = V3 { x: 0.0, y: 0.0, z: 0.37 }
+
+pub fn mod_pos(x: f32, m: f32) -> f32 {
+    x - (x / m).floor() * m
+}
+
+pub fn slope_axes() -> (V3, V3) {
+    (v3(MINE_SLOPE.cos(), 0.0, -MINE_SLOPE.sin()), v3(MINE_SLOPE.sin(), 0.0, MINE_SLOPE.cos()))
+}
+
+priv fn foot_path(phase: f32) -> (f32, f32, f32) {
+    if phase < 0.5 {
+        return (STRIDE * (0.5 - phase / 0.5), 0.0, 0.0)
+    }
+    let swing = (phase - 0.5) / 0.5
+    let reach = STRIDE * (-0.5 + smoothstep(0.0, 1.0, swing))
+    (reach, LIFT * powf((PI * swing).sin(), 1.2), 26.0 * (TAU * swing).sin())
+}
+
+pub fn walk_pose(phase: f32, heading: f32) -> ClipSample {
+    let yaw = q4_z(heading * FACING_YAW)
+    let travel = q4_rot(q4_inv(yaw), v3(heading, 0.0, 0.0))
+    let across = v3(-travel.y, travel.x, 0.0)
+    let beat = 2.0 * TAU * phase
+    let sway = (TAU * phase).sin()
+    let left_side: f32 = if across.x > 0.0 { 1.0 } else { -1.0 }
+    let pose = POSE_ID
+    pose.bones[B_ROOT] = BonePose { rot: yaw, off: V3_ZERO }
+    pose.bones[B_BODY] = BonePose {
+        rot: q4_mul(tilt(travel, 5.0 + 2.0 * (beat - 0.6).sin()), tilt(across, 3.5 * sway * left_side))
+        off: v3_add(v3(0.0, 0.0, -0.020 * (beat - 0.35).cos()), v3_mul(across, 0.018 * sway * left_side))
+    }
+    let rests: [f32; 3] = [5.0, 9.0, 13.0]
+    let swings: [f32; 3] = [4.0, 7.0, 11.0]
+    for i in 0u64..3u64 {
+        let fi = i.to_f32()
+        let bend = tilt(travel, -rests[i] + swings[i] * (beat - (1.5 + 0.75 * fi)).sin())
+        let side = tilt(across, -(3.0 + 3.0 * fi) * (TAU * phase - 0.9 - 0.45 * fi).sin() * left_side)
+        pose.bones[B_TIP1 + i] = BonePose { rot: q4_mul(bend, side), off: V3_ZERO }
+    }
+    let (rl, ll, pl) = foot_path(mod_pos(phase, 1.0))
+    pose.bones[B_FOOT_L] = BonePose { rot: tilt(travel, pl), off: v3_add(v3_mul(travel, rl), v3(0.0, 0.0, ll)) }
+    let (rr, lr, pr) = foot_path(mod_pos(phase + 0.5, 1.0))
+    pose.bones[B_FOOT_R] = BonePose { rot: tilt(travel, pr), off: v3_add(v3_mul(travel, rr), v3(0.0, 0.0, lr)) }
+    ClipSample { pose, squash: 0.27 * (beat - 0.45).cos(), swell: 0.0 }
+}
+
+priv fn climb_foot(phase: f32) -> (f32, f32, f32) {
+    if phase < 0.5 {
+        return (CLIMB_STRIDE * (0.5 - phase / 0.5), 0.0, 0.0)
+    }
+    let swing = (phase - 0.5) / 0.5
+    let reach = CLIMB_STRIDE * (-0.5 + powf(smoothstep(0.0, 1.0, swing), 1.8))
+    (reach, CLIMB_PEEL * (PI * swing).sin(), 60.0 * (PI * swing).sin())
+}
+
+pub fn climb_pose(phase: f32) -> ClipSample {
+    let beat = 2.0 * TAU * phase
+    let sway = (TAU * phase).sin()
+    let away = v3(-1.0, 0.0, 0.0)
+    let turn = q4_mul(tilt(away, CLIMB_LEAN), q4_z(CLIMB_YAW))
+    let into = q4_inv(turn)
+    let root = v3_sub(CLIMB_CENTER, q4_rot(turn, v3(0.0, 0.0, 0.4)))
+    let back = v3(0.0, 1.0, 0.0)
+    let across = v3(1.0, 0.0, 0.0)
+    let pose = POSE_ID
+    pose.bones[B_ROOT] = BonePose { rot: turn, off: root }
+    pose.bones[B_BODY] = BonePose {
+        rot: q4_mul(q4_mul(q4_z(5.0 * sway * DEG), tilt(back, 2.5 * (beat - 0.6).sin())), tilt(across, 4.0 * sway))
+        off: q4_rot(into, v3(0.006 * (beat - 0.35).cos(), 0.014 * sway, -0.024 * (beat - 0.35).cos()))
+    }
+    let rests: [f32; 3] = [-4.0, -1.0, 8.0]
+    let swings: [f32; 3] = [3.0, 5.0, 9.0]
+    for i in 0u64..3u64 {
+        let fi = i.to_f32()
+        let bend = tilt(back, rests[i] + swings[i] * (beat - (1.5 + 0.75 * fi)).sin())
+        let side = tilt(across, -(3.0 + 3.0 * fi) * (TAU * phase - 0.9 - 0.45 * fi).sin())
+        pose.bones[B_TIP1 + i] = BonePose { rot: q4_mul(bend, side), off: V3_ZERO }
+    }
+    let base_q = q4_from_cols(v3(0.0, 1.0, 0.0), v3(0.0, 0.0, -1.0), v3(-1.0, 0.0, 0.0))
+    let flat = q4_mul(q4_x(CLIMB_SPLAY * DEG), base_q)
+    for k in 0u64..2u64 {
+        let side: f32 = if k == 0u64 { 1.0 } else { -1.0 }
+        let offset: f32 = if k == 0u64 { 0.0 } else { 0.5 }
+        let (reach, peel, pitch) = climb_foot(mod_pos(phase + offset, 1.0))
+        let sole = v3(side * SOLE.x, SOLE.y, SOLE.z)
+        let ankle = v3(side * FOOT_X, 0.0, ANKLE_Z)
+        let facing = q4_mul(flat, tilt(v3(0.0, -1.0, 0.0), pitch))
+        let planted = v3_add(v3(-peel, side * CLIMB_SPREAD, reach), q4_rot(facing, v3_sub(ankle, sole)))
+        let bone_idx = if k == 0u64 { B_FOOT_L } else { B_FOOT_R }
+        pose.bones[bone_idx] = BonePose {
+            rot: q4_mul(into, facing)
+            off: v3_sub(q4_rot(into, v3_sub(planted, root)), ankle)
+        }
+    }
+    ClipSample { pose, squash: 0.25 * (beat - 0.45).cos(), swell: 0.0 }
+}
+
+pub fn float_pose(phase: f32) -> ClipSample {
+    let beat = TAU * phase
+    let yaw = q4_z(FLOAT_YAW)
+    let right = q4_rot(q4_inv(yaw), v3(1.0, 0.0, 0.0))
+    let front = v3(0.0, -1.0, 0.0)
+    let pose = POSE_ID
+    pose.bones[B_ROOT] = BonePose { rot: yaw, off: V3_ZERO }
+    pose.bones[B_BODY] = BonePose {
+        rot: q4_mul(tilt(right, 5.0 * (beat - 0.7).sin()), tilt(front, 1.5 * (beat - 1.6).sin()))
+        off: v3_add(v3_mul(right, 0.014 * beat.sin()), v3(0.0, 0.0, FLOAT_RAISE + 0.012 * (beat - PI * 0.5).sin()))
+    }
+    let rests: [f32; 3] = [3.0, 6.0, 10.0]
+    let swings: [f32; 3] = [2.5, 4.5, 7.0]
+    for i in 0u64..3u64 {
+        let fi = i.to_f32()
+        pose.bones[B_TIP1 + i] = BonePose {
+            rot: q4_mul(tilt(right, -rests[i] + swings[i] * (beat - (1.4 + 0.6 * fi)).sin()), tilt(front, 0.4 * swings[i] * (beat - (2.2 + 0.6 * fi)).sin()))
+            off: V3_ZERO
+        }
+    }
+    for k in 0u64..2u64 {
+        let side: f32 = if k == 0u64 { 1.0 } else { -1.0 }
+        let delay: f32 = if k == 0u64 { 0.5 } else { 0.5 + PI }
+        let kick = (beat - delay).sin()
+        let splay = q4_z(side * FLOAT_SPLAY * DEG)
+        let turn = q4_mul(splay, tilt(front, FLOAT_DROOP - 9.0 * (beat - (delay + 0.5)).sin()))
+        let tuck = v3(side * FLOAT_TUCK.x, FLOAT_TUCK.y - 0.024 * kick, FLOAT_TUCK.z + 0.012 * kick)
+        let off = v3_add(v3_add(v3_sub(FLOAT_HIP, q4_rot(turn, FLOAT_HIP)), tuck), v3_mul(right, 0.014 * (beat - 0.3).sin()))
+        pose.bones[if k == 0u64 { B_FOOT_L } else { B_FOOT_R }] = BonePose { rot: turn, off }
+    }
+    ClipSample { pose, squash: 0.24 + 0.08 * (beat - 1.1).sin(), swell: 0.0 }
+}
+
+pub fn bomb_pose(progress: f32) -> ClipSample {
+    let frame = progress * CYCLE_F
+    let fill = smoothstep(1.0, 9.5, frame)
+    let strain = smoothstep(8.0, 11.0, frame)
+    let throb = strain * (TAU * (frame - 10.0) / 3.0).cos()
+    let fear = 0.12 + 0.63 * smoothstep(2.0, 10.0, frame) + 0.25 * smoothstep(10.0, 16.0, frame)
+    let crouch = 1.0 - smoothstep(1.0, 7.0, frame)
+    let swell = fill + 0.005 * strain + 0.05 * throb
+    let front = v3(0.0, -1.0, 0.0)
+    let right = v3(1.0, 0.0, 0.0)
+    let pose = POSE_ID
+    pose.bones[B_ROOT] = BONE_ID
+    let s2 = fear * (TAU * frame / 2.0).cos()
+    let s23 = fear * (TAU * frame / 2.3).cos()
+    let s27 = fear * (TAU * frame / 2.7).cos()
+    pose.bones[B_BODY] = BonePose {
+        rot: q4_mul(q4_mul(q4_z(3.5 * s2 * DEG), tilt(right, 3.0 * s23)), tilt(front, 1.6 * s27 + 3.0 * crouch))
+        off: v3(0.008 * s23, 0.0, 0.010 * throb - 0.012 * crouch)
+    }
+    let leans: [f32; 3] = [4.0, 11.0, 19.0]
+    let whips: [f32; 3] = [2.0, 4.0, 9.0]
+    for i in 0u64..3u64 {
+        let delay = 0.35 * (i.to_f32() + 1.0)
+        let sh23 = fear * (TAU * (frame - delay) / 2.3).cos()
+        let sh27 = fear * (TAU * (frame - delay) / 2.7).cos()
+        let turn = q4_mul(tilt(right, leans[i] - whips[i] * sh23), tilt(front, 0.7 * whips[i] * sh27))
+        let z = TIP_JOINTS[i]
+        let joint = v3(0.0, curl_at(z), z)
+        let pivot = v3_mul(v3_sub(swell_point(joint), joint), swell)
+        pose.bones[B_TIP1 + i] = BonePose { rot: turn, off: v3_sub(pivot, q4_rot(turn, pivot)) }
+    }
+    pose.bones[B_FOOT_L] = BonePose { rot: q4_z(BOMB_SPLAY * DEG), off: v3(BOMB_STANCE - FOOT_X, 0.0, 0.0) }
+    pose.bones[B_FOOT_R] = BonePose { rot: q4_z(-BOMB_SPLAY * DEG), off: v3(-(BOMB_STANCE - FOOT_X), 0.0, 0.0) }
+    ClipSample { pose, squash: 0.30 * crouch - 0.05 * throb, swell }
+}
+
+priv fn brace_wave(beat: f32, delay: f32) -> f32 {
+    let sw = (beat - delay).sin()
+    sw * (1.5 - 0.5 * sw * sw)
+}
+
+pub fn block_pose(phase: f32) -> ClipSample {
+    let beat = TAU * phase
+    let front = v3(0.0, -1.0, 0.0)
+    let right = v3(1.0, 0.0, 0.0)
+    let pose = POSE_ID
+    pose.bones[B_ROOT] = BONE_ID
+    pose.bones[B_BODY] = BonePose {
+        rot: q4_mul(q4_mul(q4_z(4.5 * brace_wave(beat, 0.35) * DEG), tilt(right, 3.0 * brace_wave(beat, 0.0))), tilt(front, 1.5))
+        off: v3(0.010 * brace_wave(beat, 0.0), 0.0, 0.0)
+    }
+    let leans: [f32; 3] = [3.0, 8.0, 17.0]
+    let drags: [f32; 3] = [0.5, 0.8, 1.1]
+    for i in 0u64..3u64 {
+        pose.bones[B_TIP1 + i] = BonePose { rot: tilt(right, -leans[i] - drags[i] * brace_wave(beat, 0.35 + 0.1 * i.to_f32())), off: V3_ZERO }
+    }
+    pose.bones[B_FOOT_L] = BonePose { rot: q4_z(BLOCK_SPLAY * DEG), off: v3(BLOCK_STANCE - FOOT_X, 0.0, 0.0) }
+    pose.bones[B_FOOT_R] = BonePose { rot: q4_z(-BLOCK_SPLAY * DEG), off: v3(-(BLOCK_STANCE - FOOT_X), 0.0, 0.0) }
+    ClipSample { pose, squash: 0.085 - 0.02 * (2.0 * beat).cos(), swell: 0.0 }
+}
+
+priv fn build_foot(frame: f32, lift: f32, push: f32, land: f32) -> (V3, f32) {
+    let t = ((frame - lift) / (land - lift)).max(0.0).min(1.0)
+    let reach = BUILD_STEP_X * smoothstep(push, land, frame)
+    let s = (PI * t).sin()
+    let height = BUILD_STEP_Z * smoothstep(0.0, 0.45, t) + BUILD_LIFT * s
+    (v3(reach, 0.0, height), -18.0 * s * s)
+}
+
+pub fn build_pose(progress: f32) -> ClipSample {
+    let frame = progress * CYCLE_F
+    let yaw = q4_z(FACING_YAW)
+    let into = q4_inv(yaw)
+    let travel = q4_rot(into, v3(1.0, 0.0, 0.0))
+    let root = v3(cyclic(BUILD_ADVANCE, frame, BUILD_STEP_X), 0.0, BUILD_STEP_Z * progress)
+    let lean = cyclic(BUILD_NOD, frame, 0.0)
+    let crouch = v3(0.0, 0.0, cyclic(BUILD_RISE, frame, BUILD_STEP_Z) - root.z)
+    let pose = POSE_ID
+    pose.bones[B_ROOT] = BonePose { rot: yaw, off: root }
+    pose.bones[B_BODY] = BonePose {
+        rot: tilt(travel, lean)
+        off: v3_sub(crouch, v3_mul(travel, BUILD_PIVOT * (lean * DEG).sin()))
+    }
+    let rests: [f32; 3] = [4.0, 8.0, 12.0]
+    let drags: [f32; 3] = [60.0, 110.0, 170.0]
+    for i in 0u64..3u64 {
+        let fi = i.to_f32()
+        let whip = 0.45 * (cyclic(BUILD_NOD, frame - 0.9 * (fi + 1.0), 0.0) - cyclic(BUILD_NOD, frame - 0.9 * fi, 0.0))
+        let delay = 0.8 * (fi + 1.0)
+        let spd = cyclic(BUILD_ADVANCE, frame - delay + 0.5, BUILD_STEP_X) - cyclic(BUILD_ADVANCE, frame - delay - 0.5, BUILD_STEP_X)
+        pose.bones[B_TIP1 + i] = BonePose { rot: tilt(travel, whip - rests[i] - drags[i] * spd), off: V3_ZERO }
+    }
+    let (off_l, pitch_l) = build_foot(frame, 4.0, 5.0, 10.0)
+    pose.bones[B_FOOT_L] = BonePose { rot: tilt(travel, pitch_l), off: q4_rot(into, v3_sub(v3_add(off_l, v3(-0.09, 0.0, 0.0)), root)) }
+    let (off_r, pitch_r) = build_foot(frame, 10.0, 10.0, 16.0)
+    pose.bones[B_FOOT_R] = BonePose { rot: tilt(travel, pitch_r), off: q4_rot(into, v3_sub(v3_add(off_r, v3(0.02, 0.0, 0.0)), root)) }
+    ClipSample { pose, squash: cyclic(BUILD_SQUASH, frame, 0.0), swell: 0.0 }
+}
+
+priv fn toe_drop(degrees: f32) -> f32 {
+    let angle = degrees * DEG
+    let along = (0.098 * angle.sin()).max(1e-6)
+    let depth = 0.052 * angle.cos()
+    let down = (depth / hypot2(along, depth)).min(0.034 / 0.052)
+    0.098 * angle.sin() * (1.0 - down * down).sqrt() + depth * down
+}
+
+pub fn bash_pose(phase: f32) -> ClipSample {
+    let frame = phase * CYCLE_F
+    let yaw = q4_z(BASH_YAW)
+    let into = q4_inv(yaw)
+    let travel = q4_rot(into, v3(1.0, 0.0, 0.0))
+    let across = q4_rot(into, v3(0.0, 1.0, 0.0))
+    let lean = tilt(travel, cyclic(BASH_LEAN, frame, 0.0))
+    let belly = q4_rot(into, v3(cyclic(BASH_DRIVE, frame, 0.0), 0.0, cyclic(BASH_HEIGHT, frame, 0.0)))
+    let joint = v3(0.0, 0.0, 0.2)
+    let pose = POSE_ID
+    pose.bones[B_ROOT] = BonePose { rot: yaw, off: V3_ZERO }
+    pose.bones[B_BODY] = BonePose { rot: lean, off: v3_sub(v3_sub(belly, joint), q4_rot(lean, v3_sub(BASH_BELLY, joint))) }
+    let scoops: [f32; 3] = [0.6, 1.0, 1.4]
+    let scrapes: [f32; 3] = [0.5, 0.9, 1.4]
+    for i in 0u64..3u64 {
+        let delay = 0.35 * i.to_f32()
+        let bend = tilt(travel, -scoops[i] * cyclic(BASH_SCOOP, frame - delay, 0.0))
+        let side = tilt(across, scrapes[i] * cyclic(BASH_SCRAPE, frame - delay, 0.0))
+        pose.bones[B_TIP1 + i] = BonePose { rot: q4_mul(bend, side), off: V3_ZERO }
+    }
+    let front = v3(0.0, -1.0, 0.0)
+    let heel = cyclic(BASH_HEEL, frame, 0.0)
+    for k in 0u64..2u64 {
+        let side: f32 = if k == 0u64 { 1.0 } else { -1.0 }
+        let stand = if k == 0u64 { BASH_LEAD } else { BASH_TRAIL }
+        let base_pitch: f32 = if k == 0u64 { 0.0 } else { heel }
+        let lift: f32 = if k == 0u64 { 10.0 } else { 12.5 }
+        let land: f32 = if k == 0u64 { 13.0 } else { 16.0 }
+        let ankle = v3(side * FOOT_X, 0.0, ANKLE_Z)
+        let middle = v3(side * FOOT_X * 1.06, -0.040, 0.034)
+        let st = (PI * ((frame - lift) / (land - lift)).max(0.0).min(1.0)).sin()
+        let step = st * st
+        let pitch = base_pitch + 14.0 * step
+        let turn = tilt(front, pitch)
+        let roll = pitch * DEG
+        let planted = v3_add(
+            v3_add(q4_rot(into, v3_add(stand, v3_mul(BASH_HOP, step))), v3(0.0, 0.0, toe_drop(pitch))),
+            v3_mul(front, 0.074 - 0.074 * roll.cos())
+        )
+        pose.bones[if k == 0u64 { B_FOOT_L } else { B_FOOT_R }] = BonePose {
+            rot: turn
+            off: v3_sub(v3_add(planted, q4_rot(turn, v3_sub(ankle, middle))), ankle)
+        }
+    }
+    ClipSample { pose, squash: cyclic(BASH_SQUASH, frame, 0.0), swell: 0.0 }
+}
+
+pub fn mine_pose(phase: f32) -> ClipSample {
+    let frame = phase * CYCLE_F
+    let (along, normal) = slope_axes()
+    let pocket = v3(MINE_POCKET_X, 0.0, MINE_POCKET_Z)
+    let turn = q4_mul(tilt(v3(-1.0, 0.0, 0.0), MINE_LEAN), q4_z(MINE_YAW))
+    let into = q4_inv(turn)
+    let root = v3_sub(v3_add(pocket, v3_mul(along, MINE_SEAT)), q4_rot(turn, MINE_BELLY))
+    let hang = q4_rot(into, v3_neg(normal))
+    let across = q4_rot(into, v3(0.0, -1.0, 0.0))
+    let sway = (TAU * (phase - 0.05)).sin()
+    let lean = q4_mul(q4_z(4.0 * sway * DEG), tilt(hang, 2.5 * sway))
+    let joint = v3(0.0, 0.0, 0.2)
+    let belly = v3_add(MINE_BELLY, q4_rot(into, v3_mul(along, cyclic(MINE_DRIVE, frame, 0.0))))
+    let pose = POSE_ID
+    pose.bones[B_ROOT] = BonePose { rot: turn, off: root }
+    pose.bones[B_BODY] = BonePose { rot: lean, off: v3_sub(v3_sub(belly, joint), q4_rot(lean, v3_sub(MINE_BELLY, joint))) }
+    let rests: [f32; 3] = [-5.0, 1.0, 23.0]
+    let whips: [f32; 3] = [0.5, 0.8, 1.2]
+    for i in 0u64..3u64 {
+        let fi = i.to_f32()
+        let delay = 0.5 * fi
+        let bend = tilt(hang, rests[i] + whips[i] * cyclic(MINE_WHIP, frame - delay, 0.0))
+        let side = tilt(across, (2.0 + 2.0 * fi) * (TAU * (phase - 0.12 - 0.04 * fi)).sin())
+        pose.bones[B_TIP1 + i] = BonePose { rot: q4_mul(bend, side), off: V3_ZERO }
+    }
+    for k in 0u64..2u64 {
+        let side: f32 = if k == 0u64 { 1.0 } else { -1.0 }
+        let splay: f32 = if k == 0u64 { 28.0 } else { -27.0 }
+        let toe: f32 = if k == 0u64 { 50.0 } else { 18.0 }
+        let depth: f32 = if k == 0u64 { 0.050 } else { -0.060 }
+        let offset: f32 = if k == 0u64 { 0.0 } else { 0.5 }
+        let angle = splay * DEG
+        let flare = toe * DEG
+        let beat = frame - offset * CYCLE_F
+        let press = v3_add(v3_mul(along, angle.cos()), v3_mul(normal, angle.sin()))
+        let rise = v3_sub(v3_mul(normal, angle.cos()), v3_mul(along, angle.sin()))
+        let point = v3_add(v3_mul(v3(0.0, -1.0, 0.0), flare.cos()), v3_mul(rise, flare.sin()))
+        let facing0 = q4_from_cols(v3_cross(point, press), v3_neg(point), v3_neg(press))
+        let facing = q4_mul(facing0, tilt(v3(0.0, -1.0, 0.0), -cyclic(MINE_FLEX, beat, 0.0)))
+        let middle = v3(side * FOOT_X * 1.06, -0.040, 0.034)
+        let ankle = v3(side * FOOT_X, 0.0, ANKLE_Z)
+        let planted = v3_add(
+            v3_add(v3_add(pocket, v3_mul(press, MINE_REACH - middle.z)), v3(0.0, depth, 0.0)),
+            v3_mul(along, cyclic(MINE_KICK, beat, 0.0))
+        )
+        pose.bones[if k == 0u64 { B_FOOT_L } else { B_FOOT_R }] = BonePose {
+            rot: q4_mul(into, facing)
+            off: v3_sub(q4_rot(into, v3_sub(v3_add(planted, q4_rot(facing, v3_sub(ankle, middle))), root)), ankle)
+        }
+    }
+    ClipSample { pose, squash: cyclic(MINE_SQUASH, frame, 0.0), swell: 0.0 }
+}
+
+priv fn dig_foot(frame: f32) -> (f32, f32) {
+    let beat = mod_pos(frame + 6.0, CYCLE_F) - 6.0
+    let lift = smoothstep(-2.0, 2.0, beat) * (1.0 - smoothstep(2.5, 4.5, beat))
+    let drag = if beat > 2.0 { smoothstep(3.5, 8.0, beat) } else { 1.0 - smoothstep(-2.0, 2.0, beat) }
+    (lift, drag)
+}
+
+pub fn dig_pose(phase: f32) -> ClipSample {
+    let frame = phase * CYCLE_F
+    let front = v3(0.0, -1.0, 0.0)
+    let right = v3(1.0, 0.0, 0.0)
+    let roll = cyclic(DIG_ROLL, frame, 0.0)
+    let turn = q4_mul(q4_mul(q4_z(cyclic(DIG_TWIST, frame, 0.0) * DEG), tilt(right, roll)), tilt(front, -4.0))
+    let joint = v3(0.0, 0.0, 0.2)
+    let belly = v3_add(DIG_BELLY, v3(0.0016 * roll, 0.0, cyclic(DIG_PLUNGE, frame, 0.0)))
+    let pose = POSE_ID
+    pose.bones[B_ROOT] = BONE_ID
+    pose.bones[B_BODY] = BonePose { rot: turn, off: v3_sub(v3_sub(belly, joint), q4_rot(turn, v3_sub(DIG_BELLY, joint))) }
+    let leans: [f32; 3] = [4.0, 12.0, 24.0]
+    let whips: [f32; 3] = [0.4, 0.8, 1.3]
+    for i in 0u64..3u64 {
+        let delay = 0.5 * (i.to_f32() + 1.0)
+        let side = tilt(right, whips[i] * cyclic(DIG_WHIP, frame - delay, 0.0) - leans[i])
+        pose.bones[B_TIP1 + i] = BonePose { rot: q4_mul(side, tilt(front, whips[i] * cyclic(DIG_NOD, frame - delay, 0.0))), off: V3_ZERO }
+    }
+    for k in 0u64..2u64 {
+        let side: f32 = if k == 0u64 { 1.0 } else { -1.0 }
+        let offset: f32 = if k == 0u64 { 0.0 } else { 8.0 }
+        let (lift, drag) = dig_foot(frame - offset)
+        let splay = q4_z(side * DIG_SPLAY * DEG)
+        let reach = v3(side * (DIG_STANCE - FOOT_X), DIG_SCRAPE * (2.0 * drag - 1.0), DIG_COCK * lift)
+        pose.bones[if k == 0u64 { B_FOOT_L } else { B_FOOT_R }] = BonePose { rot: q4_mul(splay, tilt(front, DIG_TOE * lift)), off: reach }
+    }
+    ClipSample { pose, squash: cyclic(DIG_SQUASH, frame, 0.0), swell: 0.0 }
+}
+
+pub fn fall_pose(phase: f32) -> ClipSample {
+    let beat = TAU * phase
+    let front = v3(0.0, -1.0, 0.0)
+    let right = v3(1.0, 0.0, 0.0)
+    let squash = -FALL_SQUASH - 0.06 * (2.0 * beat - 0.6).sin()
+    let pose = POSE_ID
+    pose.bones[B_ROOT] = BonePose {
+        rot: q4_z(5.0 * (beat - 0.4).sin() * DEG)
+        off: v3(0.012 * beat.sin(), 0.0, 0.010 * (2.0 * beat - 1.1).sin())
+    }
+    pose.bones[B_BODY] = BonePose {
+        rot: q4_mul(tilt(right, 5.0 * (beat - 0.3).sin() + 2.0 * (3.0 * beat - 0.9).sin()), tilt(front, FALL_PITCH + 2.0 * (2.0 * beat - 0.5).sin()))
+        off: v3(0.0, 0.0, 0.008 * (2.0 * beat - 2.0).sin())
+    }
+    let leans: [f32; 3] = [2.0, 4.0, 6.0]
+    let whips: [f32; 3] = [3.0, 6.5, 12.0]
+    for i in 0u64..3u64 {
+        let fi = i.to_f32()
+        let side = tilt(right, whips[i] * (3.0 * beat - (1.0 + 0.8 * fi)).sin() - 0.8 * leans[i] * (beat - 0.9).sin())
+        let bend = tilt(front, -leans[i] + 0.45 * whips[i] * (2.0 * beat - (1.4 + 0.7 * fi)).sin())
+        pose.bones[B_TIP1 + i] = tip_turn(i, squash, q4_mul(side, bend), v3(0.0, 0.0, FALL_STRETCH))
+    }
+    for k in 0u64..2u64 {
+        let side: f32 = if k == 0u64 { 1.0 } else { -1.0 }
+        let delay: f32 = if k == 0u64 { 0.0 } else { PI }
+        let stroke = (2.0 * beat - delay).sin()
+        let lift = (2.0 * beat - (delay - PI * 0.5)).sin()
+        let turn = q4_mul(q4_z(side * FALL_SPLAY * DEG), tilt(front, 20.0 - 14.0 * lift))
+        let reach = v3(side * (FALL_STANCE - FOOT_X + FALL_KICK.x * lift), -0.012 - FALL_KICK.y * stroke, 0.026 + FALL_KICK.z * lift)
+        pose.bones[if k == 0u64 { B_FOOT_L } else { B_FOOT_R }] = BonePose { rot: turn, off: reach }
+    }
+    ClipSample { pose, squash, swell: 0.0 }
+}
+
+pub fn splat_pose(progress: f32) -> ClipSample {
+    let frame = progress * CYCLE_F
+    let front = v3(0.0, -1.0, 0.0)
+    let right = v3(1.0, 0.0, 0.0)
+    let squash = eased(SPLAT_SQUASH, frame)
+    let spread = eased(SPLAT_SPREAD, frame)
+    let pose = POSE_ID
+    pose.bones[B_ROOT] = BonePose { rot: Q4_ID, off: v3(0.0, 0.0, eased(SPLAT_ROOT, frame)) }
+    pose.bones[B_BODY] = BonePose {
+        rot: q4_mul(tilt(right, eased(SPLAT_ROLL, frame)), tilt(front, 5.0 * (1.0 - spread)))
+        off: v3(0.0, 0.0, eased(SPLAT_SINK, frame))
+    }
+    let side_dir = v3_unit(v3(0.96, -0.28, 0.0))
+    let bends: [f32; 3] = [1.0, 15.0, 46.0]
+    let slides: [f32; 3] = [0.0, 0.030, 0.045]
+    let sinks: [f32; 3] = [-0.012, -0.026, -0.024]
+    for i in 0u64..3u64 {
+        let flop = eased(SPLAT_FLOP, frame - 0.3 * i.to_f32())
+        let shift = v3_mul(v3_add(v3_mul(side_dir, slides[i]), v3(0.0, 0.0, sinks[i])), flop)
+        pose.bones[B_TIP1 + i] = tip_turn(i, squash, tilt(side_dir, bends[i] * flop), shift)
+    }
+    let toe = eased(SPLAT_TOE, frame)
+    for k in 0u64..2u64 {
+        let side: f32 = if k == 0u64 { 1.0 } else { -1.0 }
+        let turn = q4_z(side * SPLAT_SPLAY * spread * DEG)
+        pose.bones[if k == 0u64 { B_FOOT_L } else { B_FOOT_R }] = BonePose {
+            rot: q4_mul(turn, tilt(front, toe))
+            off: v3(side * (SPLAT_STANCE - FOOT_X) * spread, -0.05 * spread, 0.0)
+        }
+    }
+    ClipSample { pose, squash, swell: 0.0 }
+}
+
+pub fn exit_pose(progress: f32) -> ClipSample {
+    let frame = progress * CYCLE_F
+    let right = v3(1.0, 0.0, 0.0)
+    let front = v3(0.0, -1.0, 0.0)
+    let yaw = q4_z(eased(EXIT_YAW, frame) * DEG)
+    let travel = q4_rot(q4_inv(yaw), right)
+    let turn = q4_mul(tilt(right, eased(EXIT_LEAN, frame)), yaw)
+    let squash = eased(EXIT_SQUASH, frame)
+    let stand = v3(0.0, 0.0, eased(EXIT_Z, frame))
+    let pose = POSE_ID
+    pose.bones[B_ROOT] = BonePose { rot: turn, off: v3_add(stand, v3_sub(EXIT_CENTER, q4_rot(turn, EXIT_CENTER))) }
+    pose.bones[B_BODY] = BonePose { rot: tilt(travel, eased(EXIT_NOD, frame)), off: v3(0.0, 0.0, eased(EXIT_SINK, frame)) }
+    let whips: [f32; 3] = [0.5, 1.0, 1.5]
+    for i in 0u64..3u64 {
+        pose.bones[B_TIP1 + i] = tip_turn(i, squash, tilt(travel, whips[i] * eased(EXIT_WHIP, frame - 0.5 * i.to_f32())), V3_ZERO)
+    }
+    let kick = eased(EXIT_KICK, frame) * (TAU * (frame - 3.5) / 5.0).sin()
+    let toe = eased(EXIT_TOE, frame)
+    let tuck = eased(EXIT_TUCK, frame)
+    for k in 0u64..2u64 {
+        let side: f32 = if k == 0u64 { 1.0 } else { -1.0 }
+        let swing = side * kick
+        pose.bones[if k == 0u64 { B_FOOT_L } else { B_FOOT_R }] = BonePose {
+            rot: tilt(front, toe - 16.0 * swing)
+            off: v3(0.0, -0.045 * swing, tuck + 0.022 * swing)
+        }
+    }
+    ClipSample { pose, squash, swell: 0.0 }
+}
+
+priv fn crown_of(pose: Pose, squash: f32) -> V3 {
+    let pt = squash_point(v3(0.0, curl_at(BODY_TOP), BODY_TOP), 0.20 * squash)
+    let idx: [u64; 4] = [B_TIP3, B_TIP2, B_TIP1, B_BODY]
+    for k in 0u64..4u64 {
+        let b_id = idx[k]
+        let joint = if b_id == B_BODY {
+            v3(0.0, 0.0, 0.2)
+        } else {
+            let z = TIP_JOINTS[b_id - B_TIP1]
+            v3(0.0, curl_at(z), z)
+        }
+        let bp = pose.bones[b_id]
+        pt = v3_add(v3_add(joint, bp.off), q4_rot(bp.rot, v3_sub(pt, joint)))
+    }
+    pt
+}
+
+priv fn cling_pose(frame: f32) -> ClipSample {
+    let front = v3(0.0, -1.0, 0.0)
+    let right = v3(1.0, 0.0, 0.0)
+    let squash = eased(SPAWN_SQUASH, frame)
+    let neck = eased(SPAWN_NECK, frame)
+    let straight = eased(SPAWN_STRAIGHT, frame)
+    let pinch = eased(SPAWN_PINCH, frame)
+    let swing = eased(SPAWN_SWING, frame)
+    let nod = eased(SPAWN_NOD, frame)
+    let pose = POSE_ID
+    pose.bones[B_BODY] = BonePose { rot: tilt(front, nod), off: V3_ZERO }
+    let before = tilt(front, nod * straight)
+    let whips: [f32; 3] = [0.4, 0.8, 1.4]
+    for i in 0u64..3u64 {
+        let after = q4_mul(q4_z(SPAWN_TWIST[i] * pinch * DEG), tilt(front, SPAWN_UNCURL[i] * straight))
+        let side = tilt(right, whips[i] * eased(SPAWN_WHIP, frame - 0.3 * i.to_f32()))
+        let rot = q4_mul(q4_mul(side, q4_inv(before)), after)
+        pose.bones[B_TIP1 + i] = tip_turn(i, squash, rot, v3(0.0, 0.0, neck * SPAWN_REACH[i]))
+        before = after
+    }
+    let bud = eased(SPAWN_BUD, frame)
+    let kick = eased(SPAWN_KICK, frame)
+    for k in 0u64..2u64 {
+        let side: f32 = if k == 0u64 { 1.0 } else { -1.0 }
+        let stroke = side * kick
+        let flare = 5.0 + 24.0 * (1.0 + stroke) * 0.5
+        let turn = q4_mul(
+            q4_mul(tilt(right, -side * flare * bud), q4_z(side * SPAWN_SPLAY * bud * DEG)),
+            tilt(front, (SPAWN_DROOP - 20.0 * stroke) * bud)
+        )
+        let dangle = v3_add(v3_sub(FLOAT_HIP, q4_rot(turn, FLOAT_HIP)), v3(0.0, -0.030 * stroke, -0.036 + 0.020 * stroke))
+        let tuck = v3(side * SPAWN_TUCK.x, SPAWN_TUCK.y, SPAWN_TUCK.z)
+        pose.bones[if k == 0u64 { B_FOOT_L } else { B_FOOT_R }] = BonePose { rot: turn, off: v3_lerp(tuck, dangle, bud) }
+    }
+    let turn = tilt(right, swing)
+    let root_off = v3_sub(v3(0.0, 0.0, SPAWN_CROWN), v3_mul(q4_rot(turn, crown_of(pose, squash)), eased(SPAWN_SCALE, frame)))
+    pose.bones[B_ROOT] = BonePose { rot: turn, off: root_off }
+    ClipSample { pose, squash, swell: 0.0 }
+}
+
+pub fn spawn_pose(progress: f32) -> ClipSample {
+    let frame = progress * CYCLE_F
+    let base = cling_pose(frame)
+    if frame <= SPAWN_SNAP_F {
+        return base
+    }
+    let drop = (frame - SPAWN_SNAP_F) / (CYCLE_F - SPAWN_SNAP_F)
+    let blend = smoothstep(11.0, CYCLE_F, frame)
+    let falling = fall_pose(mod_pos(progress, 1.0))
+    let held = cling_pose(SPAWN_SNAP_F).pose.bones[B_ROOT].off
+    let pose = base.pose
+    pose.bones[B_ROOT].off = held
+    for i in 0u64..BONE_COUNT {
+        pose.bones[i] = BonePose {
+            rot: q4_slerp(pose.bones[i].rot, falling.pose.bones[i].rot, blend)
+            off: v3_lerp(pose.bones[i].off, falling.pose.bones[i].off, blend)
+        }
+    }
+    pose.bones[B_ROOT].off.z = held.z + (SPAWN_DROP + falling.pose.bones[B_ROOT].off.z - held.z) * (0.2 * drop + 0.8 * drop * drop)
+    ClipSample { pose, squash: base.squash + (falling.squash - base.squash) * blend, swell: 0.0 }
+}
+
+priv fn hoist_reach(start_bp: BonePose, end_bp: BonePose, frame: f32, lift: f32, land: f32, peel: f32, hop: f32, flare: f32) -> BonePose {
+    let t = ((frame - lift) / (land - lift)).max(0.0).min(1.0)
+    let over = smoothstep(0.25, 0.95, t)
+    let up = smoothstep(0.0, 0.60, t)
+    let sp = (PI * (t / 0.7).min(1.0)).sin()
+    let st = (PI * t).sin()
+    let arc = v3(-peel * sp * sp, flare * st * st, hop * st * st)
+    let a = start_bp.off
+    let b = end_bp.off
+    BonePose {
+        rot: q4_slerp(start_bp.rot, end_bp.rot, smoothstep(0.1, 0.7, t))
+        off: v3_add(v3(a.x + (b.x - a.x) * over, a.y + (b.y - a.y) * over, a.z + (b.z - a.z) * up), arc)
+    }
+}
+
+pub fn hoist_pose(progress: f32) -> ClipSample {
+    let frame = progress * CYCLE_F
+    let right = v3(1.0, 0.0, 0.0)
+    let climb_s = climb_pose(mod_pos(progress, 1.0))
+    let walk_s = walk_pose(mod_pos(progress + 0.25, 1.0), 1.0)
+    let climbed = v3_add(HOIST_DROP, v3(0.0, 0.0, 2.0 * CLIMB_STRIDE * progress))
+    let walked = v3_add(HOIST_ADVANCE, v3(2.0 * STRIDE * (progress - 1.0), 0.0, 0.0))
+    let wall = placed(climb_s.pose, climbed)
+    let ledge = placed(walk_s.pose, walked)
+    let grip = placed(climb_pose(0.0).pose, HOIST_DROP)
+    let stand = placed(walk_pose(0.25, 1.0).pose, HOIST_ADVANCE)
+    let enter = smoothstep(0.0, 3.0, frame)
+    let leave = smoothstep(11.0, 16.0, frame)
+    let facing0 = q4_mul(tilt(right, eased(HOIST_LEAN, frame)), q4_z(HOIST_YAW))
+    let facing = q4_slerp(q4_slerp(wall.body.rot, facing0, enter), ledge.body.rot, leave)
+    let belly0 = v3(eased(HOIST_X, frame), 0.0, eased(HOIST_Z, frame))
+    let belly = v3_lerp(v3_lerp(wall.body.off, belly0, enter), ledge.body.off, leave)
+    let sq0 = climb_s.squash + (eased(HOIST_SQUASH, frame) - climb_s.squash) * enter
+    let squash = sq0 + (walk_s.squash - sq0) * leave
+    let step = ((frame - 0.5) / (5.5 - 0.5)).max(0.0).min(1.0)
+    let st = (PI * step).sin()
+    let flex = tilt(right, -35.0 * st * st)
+    let brace = BonePose {
+        rot: q4_mul(flex, grip.foot_r.rot)
+        off: v3_sub(v3_add(grip.foot_r.off, v3_mul(HOIST_BRACE, smoothstep(0.0, 1.0, step))), v3_mul(right, 0.09 * st * st))
+    }
+    let parts = PlacedParts {
+        body: BonePose { rot: facing, off: belly }
+        foot_l: hoist_reach(grip.foot_l, stand.foot_l, frame, 4.5, 10.0, 0.07, 0.07, 0.10)
+        foot_r: hoist_reach(brace, ledge.foot_r, frame, 7.0, 14.5, 0.04, 0.03, 0.0)
+    }
+    let settle = smoothstep(0.0, CYCLE_F, frame)
+    let turn = q4_slerp(climb_s.pose.bones[B_ROOT].rot, walk_s.pose.bones[B_ROOT].rot, settle)
+    let root = v3_lerp(v3_add(climb_s.pose.bones[B_ROOT].off, climbed), v3_add(walk_s.pose.bones[B_ROOT].off, walked), settle)
+    let pose = rooted(turn, root, parts)
+    let tr_raw = q4_rot(q4_inv(facing), right)
+    let travel = v3_unit(v3(tr_raw.x, tr_raw.y, 0.0))
+    let loose = smoothstep(0.0, 3.0, frame) * (1.0 - smoothstep(13.0, CYCLE_F, frame))
+    for i in 0u64..3u64 {
+        let fi = i.to_f32()
+        let drag = HOIST_WHIP[i] * loose * (eased(HOIST_LEAN, frame - 0.9 * (fi + 1.0)) - eased(HOIST_LEAN, frame - 0.9 * fi))
+        pose.bones[B_TIP1 + i] = BonePose {
+            rot: q4_mul(tilt(travel, drag), q4_slerp(climb_s.pose.bones[B_TIP1 + i].rot, walk_s.pose.bones[B_TIP1 + i].rot, settle))
+            off: V3_ZERO
+        }
+    }
+    ClipSample { pose, squash, swell: 0.0 }
+}

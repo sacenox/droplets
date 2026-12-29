@@ -1,0 +1,367 @@
+use baku;
+
+pub const PI: f32 = 3.141592653589793
+pub const TAU: f32 = 6.283185307179586
+pub const DEG: f32 = 0.017453292519943295
+pub const RAD_TO_DEG: f32 = 57.29577951308232
+
+pub const FPS: u32 = 24u32
+pub const CYCLE: i32 = 16
+pub const CYCLE_F: f32 = 16.0
+
+pub const B_ROOT: u64 = 0u64
+pub const B_BODY: u64 = 1u64
+pub const B_TIP1: u64 = 2u64
+pub const B_TIP2: u64 = 3u64
+pub const B_TIP3: u64 = 4u64
+pub const B_FOOT_L: u64 = 5u64
+pub const B_FOOT_R: u64 = 6u64
+pub const BONE_COUNT: u64 = 7u64
+
+pub const BODY_BOTTOM: f32 = 0.12
+pub const BODY_TOP: f32 = 1.0
+pub const BODY_RADIUS: f32 = 0.40
+pub const TAPER: f32 = 1.35
+pub const FOOT_X: f32 = 0.105
+pub const ANKLE_Z: f32 = 0.07
+pub const TIP_JOINTS: [f32; 3] = [0.47, 0.64, 0.81]
+pub const SWELL_WIDTH: f32 = 0.43
+
+@derive(Copy)
+pub struct V3 { pub x: f32, pub y: f32, pub z: f32 }
+
+@derive(Copy)
+pub struct Q4 { pub w: f32, pub x: f32, pub y: f32, pub z: f32 }
+
+@derive(Copy)
+pub struct BonePose { pub rot: Q4, pub off: V3 }
+
+@derive(Copy)
+pub struct Pose { pub bones: [BonePose; 7] }
+
+@derive(Copy)
+pub struct ClipSample { pub pose: Pose, pub squash: f32, pub swell: f32 }
+
+pub const V3_ZERO: V3 = V3 { x: 0.0, y: 0.0, z: 0.0 }
+pub const Q4_ID: Q4 = Q4 { w: 1.0, x: 0.0, y: 0.0, z: 0.0 }
+pub const BONE_ID: BonePose = BonePose { rot: Q4_ID, off: V3_ZERO }
+pub const POSE_ID: Pose = Pose { bones: [BONE_ID; 7] }
+
+pub fn v3(x: f32, y: f32, z: f32) -> V3 { V3 { x, y, z } }
+pub fn v3_add(a: V3, b: V3) -> V3 { V3 { x: a.x + b.x, y: a.y + b.y, z: a.z + b.z } }
+pub fn v3_sub(a: V3, b: V3) -> V3 { V3 { x: a.x - b.x, y: a.y - b.y, z: a.z - b.z } }
+pub fn v3_neg(a: V3) -> V3 { V3 { x: -a.x, y: -a.y, z: -a.z } }
+pub fn v3_mul(a: V3, s: f32) -> V3 { V3 { x: a.x * s, y: a.y * s, z: a.z * s } }
+pub fn v3_dot(a: V3, b: V3) -> f32 { a.x * b.x + a.y * b.y + a.z * b.z }
+pub fn v3_cross(a: V3, b: V3) -> V3 { V3 { x: a.y * b.z - a.z * b.y, y: a.z * b.x - a.x * b.z, z: a.x * b.y - a.y * b.x } }
+pub fn v3_len(a: V3) -> f32 { v3_dot(a, a).sqrt() }
+
+pub fn v3_unit(a: V3) -> V3 {
+    let l = v3_len(a)
+    if l <= 1e-12 { V3_ZERO } else { v3_mul(a, 1.0 / l) }
+}
+
+pub fn v3_lerp(a: V3, b: V3, t: f32) -> V3 {
+    V3 { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t, z: a.z + (b.z - a.z) * t }
+}
+
+pub fn powf(base: f32, exp: f32) -> f32 {
+    if base <= 0.0 { 0.0 } else { (base.ln() * exp).exp() }
+}
+
+pub fn hypot2(a: f32, b: f32) -> f32 { (a * a + b * b).sqrt() }
+
+pub fn smoothstep(a: f32, b: f32, x: f32) -> f32 {
+    let t = ((x - a) / (b - a)).max(0.0).min(1.0)
+    t * t * (3.0 - 2.0 * t)
+}
+
+pub fn q4_norm(q: Q4) -> Q4 {
+    let l = (q.w * q.w + q.x * q.x + q.y * q.y + q.z * q.z).sqrt()
+    if l <= 1e-12 { Q4_ID } else { Q4 { w: q.w / l, x: q.x / l, y: q.y / l, z: q.z / l } }
+}
+
+pub fn q4_inv(q: Q4) -> Q4 {
+    let n = q4_norm(q)
+    Q4 { w: n.w, x: -n.x, y: -n.y, z: -n.z }
+}
+
+pub fn q4_mul(a: Q4, b: Q4) -> Q4 {
+    Q4 {
+        w: a.w * b.w - a.x * b.x - a.y * b.y - a.z * b.z
+        x: a.w * b.x + a.x * b.w + a.y * b.z - a.z * b.y
+        y: a.w * b.y - a.x * b.z + a.y * b.w + a.z * b.x
+        z: a.w * b.z + a.x * b.y - a.y * b.x + a.z * b.w
+    }
+}
+
+pub fn q4_rot(q: Q4, v: V3) -> V3 {
+    let u = v3(q.x, q.y, q.z)
+    let t = v3_mul(v3_cross(u, v), 2.0)
+    v3_add(v3_add(v, v3_mul(t, q.w)), v3_cross(u, t))
+}
+
+pub fn q4_axis(axis: V3, rad: f32) -> Q4 {
+    let u = v3_unit(axis)
+    let h = rad * 0.5
+    let s = h.sin()
+    Q4 { w: h.cos(), x: u.x * s, y: u.y * s, z: u.z * s }
+}
+
+pub fn q4_z(rad: f32) -> Q4 {
+    let h = rad * 0.5
+    Q4 { w: h.cos(), x: 0.0, y: 0.0, z: h.sin() }
+}
+
+pub fn q4_x(rad: f32) -> Q4 {
+    let h = rad * 0.5
+    Q4 { w: h.cos(), x: h.sin(), y: 0.0, z: 0.0 }
+}
+
+pub fn q4_slerp(a_in: Q4, b_in: Q4, t: f32) -> Q4 {
+    let a = q4_norm(a_in)
+    let b = q4_norm(b_in)
+    let dot = a.w * b.w + a.x * b.x + a.y * b.y + a.z * b.z
+    let bx = if dot < 0.0 { -b.x } else { b.x }
+    let by = if dot < 0.0 { -b.y } else { b.y }
+    let bz = if dot < 0.0 { -b.z } else { b.z }
+    let bw = if dot < 0.0 { -b.w } else { b.w }
+    let d = dot.abs().min(1.0)
+    if d > 0.9999 {
+        return q4_norm(Q4 {
+            w: a.w + (bw - a.w) * t
+            x: a.x + (bx - a.x) * t
+            y: a.y + (by - a.y) * t
+            z: a.z + (bz - a.z) * t
+        })
+    }
+    let theta = (1.0 - d * d).sqrt().atan2(d)
+    let s = theta.sin()
+    let w0 = ((1.0 - t) * theta).sin() / s
+    let w1 = (t * theta).sin() / s
+    q4_norm(Q4 {
+        w: a.w * w0 + bw * w1
+        x: a.x * w0 + bx * w1
+        y: a.y * w0 + by * w1
+        z: a.z * w0 + bz * w1
+    })
+}
+
+pub fn q4_from_cols(c0: V3, c1: V3, c2: V3) -> Q4 {
+    let m00 = c0.x
+    let m10 = c0.y
+    let m20 = c0.z
+    let m01 = c1.x
+    let m11 = c1.y
+    let m21 = c1.z
+    let m02 = c2.x
+    let m12 = c2.y
+    let m22 = c2.z
+    let tr = m00 + m11 + m22
+    if tr > 0.0 {
+        let s = (tr + 1.0).sqrt() * 2.0
+        return q4_norm(Q4 { w: 0.25 * s, x: (m21 - m12) / s, y: (m02 - m20) / s, z: (m10 - m01) / s })
+    }
+    if m00 > m11 && m00 > m22 {
+        let s = (1.0 + m00 - m11 - m22).sqrt() * 2.0
+        return q4_norm(Q4 { w: (m21 - m12) / s, x: 0.25 * s, y: (m01 + m10) / s, z: (m02 + m20) / s })
+    }
+    if m11 > m22 {
+        let s = (1.0 + m11 - m00 - m22).sqrt() * 2.0
+        return q4_norm(Q4 { w: (m02 - m20) / s, x: (m01 + m10) / s, y: 0.25 * s, z: (m12 + m21) / s })
+    }
+    let s = (1.0 + m22 - m00 - m11).sqrt() * 2.0
+    q4_norm(Q4 { w: (m10 - m01) / s, x: (m02 + m20) / s, y: (m12 + m21) / s, z: 0.25 * s })
+}
+
+pub fn q4_rot_diff(from_v: V3, to_v: V3) -> Q4 {
+    let a = v3_unit(from_v)
+    let b = v3_unit(to_v)
+    let d = v3_dot(a, b)
+    if d < -0.999999 {
+        let ortho = v3_cross(v3(1.0, 0.0, 0.0), a)
+        let axis = if v3_len(ortho) < 1e-4 { v3_cross(v3(0.0, 1.0, 0.0), a) } else { ortho }
+        return q4_axis(axis, PI)
+    }
+    let c = v3_cross(a, b)
+    q4_norm(Q4 { w: 1.0 + d, x: c.x, y: c.y, z: c.z })
+}
+
+pub fn tilt(direction: V3, degrees: f32) -> Q4 {
+    q4_axis(v3(-direction.y, direction.x, 0.0), degrees * DEG)
+}
+
+pub fn curl_at(z: f32) -> f32 {
+    let t = (((z - BODY_BOTTOM) / (BODY_TOP - BODY_BOTTOM) - 0.4) / 0.6).max(0.0)
+    0.11 * t * t
+}
+
+pub fn squash_point(co: V3, amount: f32) -> V3 {
+    let free = smoothstep(0.10, 0.26, co.z)
+    let wide = 1.0 + amount * 0.62 * free * (1.0 - smoothstep(0.55, 0.95, co.z))
+    v3(co.x * wide, co.y * wide, co.z - (co.z - 0.12) * amount * free)
+}
+
+pub fn swell_point(co: V3) -> V3 {
+    let dome = if co.z < 0.72 {
+        let d = (co.z - 0.46) / 0.26
+        1.0 - 0.06 * d * d
+    } else {
+        0.94
+    }
+    let neck = 0.26 * smoothstep(0.70, 0.88, co.z) * (1.0 - smoothstep(0.90, 1.02, co.z))
+    let wide = 1.0 + SWELL_WIDTH * smoothstep(0.09, 0.22, co.z) * dome * (1.0 - smoothstep(0.67, 0.90, co.z)) - neck
+    let axis = curl_at(co.z)
+    let lift = 0.055 * smoothstep(0.10, 0.28, co.z) + 0.085 * smoothstep(0.24, 0.74, co.z) + 0.05 * smoothstep(0.72, 1.0, co.z)
+    v3(co.x * wide, axis + (co.y - axis) * wide, co.z + lift)
+}
+
+pub fn cyclic(keys: [[f32; 2]], frame_in: f32, advance: f32) -> f32 {
+    let cyc = (frame_in / CYCLE_F).floor()
+    let frame = frame_in - cyc * CYCLE_F
+    let pts: Vec<[f32; 2]> = []
+    for turn in -1i32..=2i32 {
+        let tf = turn.to_f32()
+        for kv in keys {
+            pts.push([kv[0] + CYCLE_F * tf, kv[1] + advance * tf])
+        }
+    }
+    let idx: u64 = 0u64
+    for n in 0u64..pts.len() {
+        if pts[n][0] <= frame { idx = n }
+    }
+    let before = pts[idx - 1u64]
+    let start_p = pts[idx]
+    let end_p = pts[idx + 1u64]
+    let after = pts[idx + 2u64]
+    let span = end_p[0] - start_p[0]
+    let t = (frame - start_p[0]) / span
+    let leave = (end_p[1] - before[1]) / (end_p[0] - before[0]) * span
+    let arrive = (after[1] - start_p[1]) / (after[0] - start_p[0]) * span
+    let a = start_p[1]
+    let b = end_p[1]
+    let curve = a + leave * t + (3.0 * (b - a) - 2.0 * leave - arrive) * t * t + (2.0 * (a - b) + leave + arrive) * t * t * t
+    curve + advance * cyc
+}
+
+pub fn eased(keys: [[f32; 2]], frame_in: f32) -> f32 {
+    let n_keys = keys.len
+    let frame = frame_in.max(keys[0u64][0]).min(keys[n_keys - 1u64][0])
+    let idx: u64 = 0u64
+    for n in 0u64..n_keys {
+        if keys[n][0] <= frame { idx = n }
+    }
+    if idx > n_keys - 2u64 { idx = n_keys - 2u64 }
+    let slopes: Vec<f32> = []
+    for k in 0u64..(n_keys - 1u64) {
+        slopes.push((keys[k + 1u64][1] - keys[k][1]) / (keys[k + 1u64][0] - keys[k][0]))
+    }
+    let tan0: f32 = if idx == 0u64 || idx == n_keys - 1u64 || slopes[idx - 1u64] * slopes[idx] <= 0.0 {
+        0.0
+    } else {
+        2.0 * slopes[idx - 1u64] * slopes[idx] / (slopes[idx - 1u64] + slopes[idx])
+    }
+    let next_i = idx + 1u64
+    let tan1: f32 = if next_i == 0u64 || next_i == n_keys - 1u64 || slopes[next_i - 1u64] * slopes[next_i] <= 0.0 {
+        0.0
+    } else {
+        2.0 * slopes[next_i - 1u64] * slopes[next_i] / (slopes[next_i - 1u64] + slopes[next_i])
+    }
+    let start = keys[idx][0]
+    let a = keys[idx][1]
+    let end = keys[next_i][0]
+    let b = keys[next_i][1]
+    let span = end - start
+    let t = (frame - start) / span
+    let leave = tan0 * span
+    let arrive = tan1 * span
+    a + leave * t + (3.0 * (b - a) - 2.0 * leave - arrive) * t * t + (2.0 * (a - b) + leave + arrive) * t * t * t
+}
+
+pub fn tip_turn(index: u64, squash: f32, turn: Q4, shift: V3) -> BonePose {
+    let z = TIP_JOINTS[index]
+    let joint = v3(0.0, curl_at(z), z)
+    let pivot = v3_sub(squash_point(joint, 0.20 * squash), joint)
+    BonePose { rot: turn, off: v3_add(v3_sub(pivot, q4_rot(turn, pivot)), shift) }
+}
+
+pub fn mirrored(pose: Pose) -> Pose {
+    let out = POSE_ID
+    for i in 0u64..BONE_COUNT {
+        let dst = if i == B_FOOT_L { B_FOOT_R } else if i == B_FOOT_R { B_FOOT_L } else { i }
+        let b = pose.bones[i]
+        out.bones[dst] = BonePose {
+            rot: Q4 { w: b.rot.w, x: b.rot.x, y: -b.rot.y, z: -b.rot.z }
+            off: v3(-b.off.x, b.off.y, b.off.z)
+        }
+    }
+    out
+}
+
+@derive(Copy)
+pub struct PlacedParts {
+    pub body: BonePose
+    pub foot_l: BonePose
+    pub foot_r: BonePose
+}
+
+pub fn placed(pose: Pose, shift: V3) -> PlacedParts {
+    let turn = pose.bones[B_ROOT].rot
+    let root = pose.bones[B_ROOT].off
+    let body_j = v3(0.0, 0.0, 0.2)
+    let body_a = v3(0.0, 0.0, 0.42)
+    let fl_j = v3(FOOT_X, 0.0, ANKLE_Z)
+    let fr_j = v3(-FOOT_X, 0.0, ANKLE_Z)
+    let bp = pose.bones[B_BODY]
+    let lp = pose.bones[B_FOOT_L]
+    let rp = pose.bones[B_FOOT_R]
+    PlacedParts {
+        body: BonePose {
+            rot: q4_mul(turn, bp.rot)
+            off: v3_add(v3_add(root, shift), q4_rot(turn, v3_add(v3_add(body_j, bp.off), q4_rot(bp.rot, v3_sub(body_a, body_j)))))
+        }
+        foot_l: BonePose {
+            rot: q4_mul(turn, lp.rot)
+            off: v3_add(v3_add(root, shift), q4_rot(turn, v3_add(fl_j, lp.off)))
+        }
+        foot_r: BonePose {
+            rot: q4_mul(turn, rp.rot)
+            off: v3_add(v3_add(root, shift), q4_rot(turn, v3_add(fr_j, rp.off)))
+        }
+    }
+}
+
+pub fn rooted(turn: Q4, root: V3, parts: PlacedParts) -> Pose {
+    let into = q4_inv(turn)
+    let out = POSE_ID
+    out.bones[B_ROOT] = BonePose { rot: turn, off: root }
+    let body_j = v3(0.0, 0.0, 0.2)
+    let body_a = v3(0.0, 0.0, 0.42)
+    let local_body = q4_mul(into, parts.body.rot)
+    out.bones[B_BODY] = BonePose {
+        rot: local_body
+        off: v3_sub(v3_sub(q4_rot(into, v3_sub(parts.body.off, root)), body_j), q4_rot(local_body, v3_sub(body_a, body_j)))
+    }
+    let fl_j = v3(FOOT_X, 0.0, ANKLE_Z)
+    let local_fl = q4_mul(into, parts.foot_l.rot)
+    out.bones[B_FOOT_L] = BonePose {
+        rot: local_fl
+        off: v3_sub(q4_rot(into, v3_sub(parts.foot_l.off, root)), fl_j)
+    }
+    let fr_j = v3(-FOOT_X, 0.0, ANKLE_Z)
+    let local_fr = q4_mul(into, parts.foot_r.rot)
+    out.bones[B_FOOT_R] = BonePose {
+        rot: local_fr
+        off: v3_sub(q4_rot(into, v3_sub(parts.foot_r.off, root)), fr_j)
+    }
+    out
+}
+
+pub fn rest_local_quat_xyzw(q: Q4) -> [f32; 4] {
+    let n = q4_norm(q)
+    [n.x, n.z, -n.y, n.w]
+}
+
+pub fn rest_local_loc(v: V3) -> [f32; 3] {
+    [v.x, v.z, -v.y]
+}

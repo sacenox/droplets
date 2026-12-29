@@ -5,8 +5,7 @@ Scope and hard rules:
 - Never access paths outside the current working directory.
 - Never invent or alter game mechanics, rules, UI layouts, or engine architecture. This game clones classic Amiga Lemmings mechanics inside a 3D glass-and-plaster miniature diorama.
 - Follow `docs/concepts/style.txt` and the concept art in `docs/concepts/` closely for proportions, materials, lighting, and tone.
-- Author animated characters and rigs in Blender scripts (`blender --factory-startup -b --python-exit-code 1 -P art/<asset>/build.py -- ...`). Export animated GLBs from Blender, not Baku. Never use Python for rigid props, plaster/clay sculpts, GLB post-processing, layout JSON, or texture scripts.
-- Author rigid props, plaster/clay geometry, materials, GLB post-processing, and Cycles preview renders in Blood / Baku via `./scripts/baku.sh` (run `./scripts/baku.sh guide` when needed).
+- Author all 3D geometry, skeletal rigs, shape keys, animations, materials, GLB exports, GLB post-processing, and Cycles preview renders in Blood / Baku via `./scripts/baku.sh` (run `./scripts/baku.sh guide` when needed). Never use Python or Blender.
 - Always render preview PNGs into `build/` and inspect them with `Read` before finishing. Fix visual defects you spot.
 - Write clean, minimal scripts with zero comments (shebangs excluded).
 - Finish with a short factual summary listing produced files, triangle/bone/clip counts, and preview paths.

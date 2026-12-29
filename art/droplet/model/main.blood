@@ -1,0 +1,86 @@
+use baku;
+
+priv fn key_all_clips(arm: baku.Obj, body: baku.Obj, eyes: baku.Obj, staggered: bool) needs { baku.Baku, baku.BakuExt } fails { baku.BaError } {
+    let bone_names: [str; 7] = ["root", "body", "tip1", "tip2", "tip3", "foot.L", "foot.R"]
+    let shape_names: [str; 2] = ["Squash", "Swell"]
+    let n_frames = CYCLE.to_u64() + 1u64
+    for cid in 0u32..CLIP_COUNT {
+        let name = clip_name(cid)
+        let start = if staggered { clip_film_start(cid) } else { 0 }
+        let frames: Vec<f32> = []
+        let quats: Vec<f32> = []
+        let locs: Vec<f32> = []
+        let scales: Vec<f32> = []
+        let weights: Vec<f32> = []
+        for f in 0u64..n_frames {
+            let ff = f.to_f32()
+            frames.push(start.to_f32() + ff)
+            let sample = clip_pose(cid, ff / CYCLE_F)
+            for b in 0u64..BONE_COUNT {
+                let bp = sample.pose.bones[b]
+                let q = rest_local_quat_xyzw(bp.rot)
+                quats.push(q[0u64]); quats.push(q[1u64]); quats.push(q[2u64]); quats.push(q[3u64])
+                let l = rest_local_loc(bp.off)
+                locs.push(l[0u64]); locs.push(l[1u64]); locs.push(l[2u64])
+                if cid == CLIP_SPAWN {
+                    let sc = if b == B_ROOT { eased(SPAWN_SCALE, ff) } else { 1.0 }
+                    scales.push(sc); scales.push(sc); scales.push(sc)
+                }
+            }
+            weights.push(sample.squash)
+            weights.push(sample.swell)
+        }
+        arm.key_bones_ex(
+            name,
+            baku.BONE_LAYER_REPLACE,
+            baku.NLA_EXTEND_NOTHING,
+            frames.view_of(),
+            bone_names,
+            quats.view_of(),
+            locs.view_of(),
+            scales.view_of(),
+        )?
+        body.key_shape_keys(name, baku.BONE_LAYER_REPLACE, baku.NLA_EXTEND_NOTHING, frames.view_of(), shape_names, weights.view_of())?
+        eyes.key_shape_keys(name, baku.BONE_LAYER_REPLACE, baku.NLA_EXTEND_NOTHING, frames.view_of(), shape_names, weights.view_of())?
+    }
+}
+
+pub fn run(s: baku.Scene) needs { baku.Baku, baku.BakuExt, std.sys.Host } fails { baku.BaError } {
+    let detail = baku.arg_str("detail", "game")
+    let out = baku.arg_str("out", if detail == "film" { "build/droplet-film.blend" } else { "web/models/droplet.glb" })
+    let run_checks = baku.arg_u32("checks", 1u32) != 0u32
+    let is_film = detail == "film"
+    s.fps(FPS)?
+    s.frame_range(0, CYCLE)?
+    let body = build_body_mesh(s, if is_film { FILM_TRIANGLES } else { GAME_TRIANGLES })?
+    let eyes = build_eye_mesh(s, body, if is_film { 32u32 } else { 12u32 }, if is_film { 20u32 } else { 8u32 })?
+    let blood_mat = s.material("Blood", baku.Pbr { base_color: [0.42, 0.004, 0.012], roughness: 0.5 })?
+    let eye_mat = s.material("Eye", baku.Pbr { base_color: [0.004, 0.003, 0.004], roughness: 0.5 })?
+    let _ = body.mat(blood_mat)?
+    let _ = eyes.mat(eye_mat)?
+    let arm = build_rig(s)?
+    bind_body(body, arm)?
+    bind_eyes(eyes, arm)?
+    if !out.ends_with(".glb") || run_checks {
+        key_all_clips(arm, body, eyes, true)?
+    }
+    if run_checks {
+        run_all_checks(s, body, eyes, detail)?
+    }
+    if out.ends_with(".glb") {
+        key_all_clips(arm, body, eyes, false)?
+        s.set_subframe(-1, 0.0)?
+        s.export_asset_ex(out, baku.ExportOptions {
+            animations: true
+            animation_mode: baku.AnimationMode.NlaTracks
+            apply_modifiers: true
+            cameras: false
+            lights: false
+            objects: ["Body", "Eyes"]
+        })?
+        check_export(out)?
+    } else {
+        s.frame(0u32)?
+        s.save_blend_current(out)?
+    }
+}

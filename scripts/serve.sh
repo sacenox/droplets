@@ -1,4 +1,4 @@
 #!/bin/sh
 set -eu
 cd "$(dirname "$0")/.."
-exec python3 -m http.server "${1:-4188}" --bind 127.0.0.1 -d web
+exec caddy file-server --root web --listen "127.0.0.1:${1:-4188}"

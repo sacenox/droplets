@@ -1,0 +1,530 @@
+use baku;
+
+pub const CLIP_WALK_RIGHT: u32 = 0u32
+pub const CLIP_WALK_LEFT: u32 = 1u32
+pub const CLIP_CLIMB_RIGHT: u32 = 2u32
+pub const CLIP_CLIMB_LEFT: u32 = 3u32
+pub const CLIP_FLOAT_RIGHT: u32 = 4u32
+pub const CLIP_FLOAT_LEFT: u32 = 5u32
+pub const CLIP_BOMB: u32 = 6u32
+pub const CLIP_BLOCK: u32 = 7u32
+pub const CLIP_BUILD_RIGHT: u32 = 8u32
+pub const CLIP_BUILD_LEFT: u32 = 9u32
+pub const CLIP_BASH_RIGHT: u32 = 10u32
+pub const CLIP_BASH_LEFT: u32 = 11u32
+pub const CLIP_MINE_RIGHT: u32 = 12u32
+pub const CLIP_MINE_LEFT: u32 = 13u32
+pub const CLIP_DIG: u32 = 14u32
+pub const CLIP_FALL: u32 = 15u32
+pub const CLIP_SPLAT: u32 = 16u32
+pub const CLIP_EXIT_RIGHT: u32 = 17u32
+pub const CLIP_EXIT_LEFT: u32 = 18u32
+pub const CLIP_SPAWN: u32 = 19u32
+pub const CLIP_HOIST_RIGHT: u32 = 20u32
+pub const CLIP_HOIST_LEFT: u32 = 21u32
+pub const CLIP_TURN_RL: u32 = 22u32
+pub const CLIP_TURN_LR: u32 = 23u32
+pub const CLIP_LAND_RIGHT: u32 = 24u32
+pub const CLIP_LAND_LEFT: u32 = 25u32
+pub const CLIP_FALL_ENTER_RIGHT: u32 = 26u32
+pub const CLIP_FALL_ENTER_LEFT: u32 = 27u32
+pub const CLIP_FLOAT_OPEN_RIGHT: u32 = 28u32
+pub const CLIP_FLOAT_OPEN_LEFT: u32 = 29u32
+pub const CLIP_CLIMB_ENTER_RIGHT: u32 = 30u32
+pub const CLIP_CLIMB_ENTER_LEFT: u32 = 31u32
+pub const CLIP_CLIMB_FALL_RIGHT: u32 = 32u32
+pub const CLIP_CLIMB_FALL_LEFT: u32 = 33u32
+pub const CLIP_BLOCK_ENTER: u32 = 34u32
+pub const CLIP_BUILD_END_RIGHT: u32 = 35u32
+pub const CLIP_BUILD_END_LEFT: u32 = 36u32
+pub const CLIP_DIG_ENTER: u32 = 37u32
+pub const CLIP_BASH_ENTER_RIGHT: u32 = 38u32
+pub const CLIP_BASH_ENTER_LEFT: u32 = 39u32
+pub const CLIP_MINE_ENTER_RIGHT: u32 = 40u32
+pub const CLIP_MINE_ENTER_LEFT: u32 = 41u32
+pub const CLIP_STAND: u32 = 99u32
+pub const CLIP_COUNT: u32 = 42u32
+
+pub const MK_TURN: u32 = 0u32
+pub const MK_LAND: u32 = 1u32
+pub const MK_FALL_ENTER: u32 = 2u32
+pub const MK_FLOAT_OPEN: u32 = 3u32
+pub const MK_CLIMB_ENTER: u32 = 4u32
+pub const MK_CLIMB_FALL: u32 = 5u32
+pub const MK_BLOCK_ENTER: u32 = 6u32
+pub const MK_BUILD_END: u32 = 7u32
+pub const MK_DIG_ENTER: u32 = 8u32
+pub const MK_BASH_ENTER: u32 = 9u32
+pub const MK_MINE_ENTER: u32 = 10u32
+
+pub const LAG_TURN: [f32; 3] = [0.35, 0.65, 0.95]
+pub const LAG_DRAG: [f32; 3] = [45.0, 90.0, 150.0]
+pub const LAG_LIMIT: [f32; 3] = [7.0, 14.0, 26.0]
+pub const LAG_DELAY: f32 = 0.8
+
+@derive(Copy)
+pub struct TransSpec {
+    pub kind: u32
+    pub heading: f32
+    pub source: u32
+    pub target: u32
+}
+
+@derive(Copy)
+pub struct FootStep {
+    pub lift: f32
+    pub land: f32
+    pub hop: f32
+    pub along: f32
+    pub across: f32
+}
+
+@derive(Copy)
+pub struct FootPlant {
+    pub x: f32
+    pub y: f32
+    pub yaw: f32
+}
+
+pub fn clip_name(id: u32) -> str {
+    match id {
+        0u32 => "walk.right"
+        1u32 => "walk.left"
+        2u32 => "climb.right"
+        3u32 => "climb.left"
+        4u32 => "float.right"
+        5u32 => "float.left"
+        6u32 => "bomb"
+        7u32 => "block"
+        8u32 => "build.right"
+        9u32 => "build.left"
+        10u32 => "bash.right"
+        11u32 => "bash.left"
+        12u32 => "mine.right"
+        13u32 => "mine.left"
+        14u32 => "dig"
+        15u32 => "fall"
+        16u32 => "splat"
+        17u32 => "exit.right"
+        18u32 => "exit.left"
+        19u32 => "spawn"
+        20u32 => "hoist.right"
+        21u32 => "hoist.left"
+        22u32 => "turn.right_to_left"
+        23u32 => "turn.left_to_right"
+        24u32 => "land.right"
+        25u32 => "land.left"
+        26u32 => "fall.enter.right"
+        27u32 => "fall.enter.left"
+        28u32 => "float.open.right"
+        29u32 => "float.open.left"
+        30u32 => "climb.enter.right"
+        31u32 => "climb.enter.left"
+        32u32 => "climb.fall.right"
+        33u32 => "climb.fall.left"
+        34u32 => "block.enter"
+        35u32 => "build.end.right"
+        36u32 => "build.end.left"
+        37u32 => "dig.enter"
+        38u32 => "bash.enter.right"
+        39u32 => "bash.enter.left"
+        40u32 => "mine.enter.right"
+        _ => "mine.enter.left"
+    }
+}
+
+pub fn clip_film_start(id: u32) -> i32 {
+    if id == CLIP_WALK_RIGHT { return 0 }
+    if id == CLIP_WALK_LEFT { return 1312 }
+    (id.to_i32() - 1) * 32
+}
+
+pub fn trans_spec(id: u32) -> TransSpec {
+    match id {
+        22u32 => TransSpec { kind: MK_TURN, heading: 1.0, source: CLIP_WALK_RIGHT, target: CLIP_WALK_LEFT }
+        23u32 => TransSpec { kind: MK_TURN, heading: -1.0, source: CLIP_WALK_LEFT, target: CLIP_WALK_RIGHT }
+        24u32 => TransSpec { kind: MK_LAND, heading: 1.0, source: CLIP_FALL, target: CLIP_WALK_RIGHT }
+        25u32 => TransSpec { kind: MK_LAND, heading: -1.0, source: CLIP_FALL, target: CLIP_WALK_LEFT }
+        26u32 => TransSpec { kind: MK_FALL_ENTER, heading: 1.0, source: CLIP_WALK_RIGHT, target: CLIP_FALL }
+        27u32 => TransSpec { kind: MK_FALL_ENTER, heading: -1.0, source: CLIP_WALK_LEFT, target: CLIP_FALL }
+        28u32 => TransSpec { kind: MK_FLOAT_OPEN, heading: 1.0, source: CLIP_FALL, target: CLIP_FLOAT_RIGHT }
+        29u32 => TransSpec { kind: MK_FLOAT_OPEN, heading: -1.0, source: CLIP_FALL, target: CLIP_FLOAT_LEFT }
+        30u32 => TransSpec { kind: MK_CLIMB_ENTER, heading: 1.0, source: CLIP_WALK_RIGHT, target: CLIP_CLIMB_RIGHT }
+        31u32 => TransSpec { kind: MK_CLIMB_ENTER, heading: -1.0, source: CLIP_WALK_LEFT, target: CLIP_CLIMB_LEFT }
+        32u32 => TransSpec { kind: MK_CLIMB_FALL, heading: 1.0, source: CLIP_CLIMB_RIGHT, target: CLIP_FALL }
+        33u32 => TransSpec { kind: MK_CLIMB_FALL, heading: -1.0, source: CLIP_CLIMB_LEFT, target: CLIP_FALL }
+        34u32 => TransSpec { kind: MK_BLOCK_ENTER, heading: 1.0, source: CLIP_STAND, target: CLIP_BLOCK }
+        35u32 => TransSpec { kind: MK_BUILD_END, heading: 1.0, source: CLIP_BUILD_RIGHT, target: CLIP_WALK_RIGHT }
+        36u32 => TransSpec { kind: MK_BUILD_END, heading: -1.0, source: CLIP_BUILD_LEFT, target: CLIP_WALK_LEFT }
+        37u32 => TransSpec { kind: MK_DIG_ENTER, heading: 1.0, source: CLIP_STAND, target: CLIP_DIG }
+        38u32 => TransSpec { kind: MK_BASH_ENTER, heading: 1.0, source: CLIP_WALK_RIGHT, target: CLIP_BASH_RIGHT }
+        39u32 => TransSpec { kind: MK_BASH_ENTER, heading: -1.0, source: CLIP_WALK_LEFT, target: CLIP_BASH_LEFT }
+        40u32 => TransSpec { kind: MK_MINE_ENTER, heading: 1.0, source: CLIP_WALK_RIGHT, target: CLIP_MINE_RIGHT }
+        _ => TransSpec { kind: MK_MINE_ENTER, heading: -1.0, source: CLIP_WALK_LEFT, target: CLIP_MINE_LEFT }
+    }
+}
+
+priv fn move_timing(kind: u32) -> (f32, f32, f32, f32, f32, bool) {
+    match kind {
+        0u32 => (2.0, 10.0, 0.0, 8.0, 12.0, false)
+        1u32 => (0.0, 9.0, 0.0, 9.0, 12.0, true)
+        2u32 => (4.0, 12.0, 0.0, 0.0, 0.0, false)
+        3u32 => (2.0, 9.0, 16.0, 0.0, 0.0, false)
+        4u32 => (3.0, 12.0, 0.0, 12.0, 16.0, false)
+        5u32 => (3.0, 14.0, 0.0, 4.0, 4.0, false)
+        6u32 => (6.0, 12.0, 0.0, 12.0, 16.0, false)
+        7u32 => (9.0, 14.0, 0.0, 11.0, 13.0, false)
+        8u32 => (8.0, 14.0, 0.0, 12.0, 16.0, false)
+        9u32 => (5.5, 13.0, 0.0, 13.0, 16.0, false)
+        _ => (4.0, 13.0, 0.0, 13.0, 16.0, false)
+    }
+}
+
+priv fn move_x(kind: u32, frame: f32) -> f32 {
+    match kind {
+        2u32 => eased([[0.0, 0.0], [3.0, 0.060], [6.0, 0.085], [12.0, 0.0]], frame)
+        4u32 => eased([[0.0, 0.0], [2.6, -0.415], [5.0, -0.375], [12.0, 0.0]], frame)
+        5u32 => eased([[0.0, 0.0], [1.8, -0.085], [3.5, -0.110], [6.5, -0.225], [9.5, -0.235], [13.0, -0.060], [16.0, 0.0]], frame)
+        9u32 => eased([[0.0, 0.0], [4.5, -0.090], [9.0, -0.040], [14.0, 0.0]], frame)
+        10u32 => eased([[0.0, 0.0], [3.0, 0.010], [8.0, -0.030], [14.0, 0.0]], frame)
+        _ => 0.0
+    }
+}
+
+priv fn move_yaw(kind: u32, frame: f32) -> f32 {
+    match kind {
+        0u32 => eased([[0.0, 0.0], [2.0, 13.0], [4.5, 0.0], [9.5, -20.0], [12.5, 5.0], [15.0, 0.0]], frame)
+        4u32 => eased([[0.0, 0.0], [4.0, 0.0], [8.0, 10.0], [12.0, 0.0]], frame)
+        5u32 => eased([[0.0, 0.0], [3.0, 0.0], [8.0, -26.0], [14.0, 0.0]], frame)
+        7u32 => eased([[0.0, 0.0], [2.5, 0.0], [4.2, 24.0], [6.4, -24.0], [8.6, 17.0], [10.8, -4.0], [13.0, 0.0]], frame)
+        8u32 => eased([[0.0, 0.0], [8.0, 0.0], [10.0, 9.0], [12.2, -8.0], [15.0, 0.0]], frame)
+        _ => 0.0
+    }
+}
+
+priv fn move_lean(kind: u32, frame: f32) -> f32 {
+    match kind {
+        0u32 => eased([[0.0, 0.0], [2.0, 9.0], [5.0, -3.0], [9.0, -7.0], [12.0, 2.0], [15.0, 0.0]], frame)
+        1u32 => eased([[0.0, 0.0], [3.0, 1.0], [6.5, -6.0], [10.0, 4.0], [14.0, 0.0]], frame)
+        2u32 => eased([[0.0, 0.0], [1.5, -7.0], [4.0, 21.0], [7.5, 12.0], [11.0, -5.0], [15.0, 0.0]], frame)
+        3u32 => eased([[0.0, 0.0], [3.0, 7.0], [6.0, -9.0], [10.0, 5.0], [13.0, -1.0], [16.0, 0.0]], frame)
+        4u32 => eased([[0.0, 0.0], [1.0, 10.0], [2.8, -14.0], [5.5, 7.0], [9.0, -6.0], [12.0, 2.0], [15.0, 0.0]], frame)
+        5u32 => eased([[0.0, 0.0], [1.8, 2.0], [6.5, -25.0], [11.0, 13.0], [14.0, -3.0], [16.0, 0.0]], frame)
+        6u32 => 0.0
+        7u32 => eased([[0.0, 0.0], [2.5, -9.0], [10.0, -4.0], [12.0, 3.0], [15.0, 0.0]], frame)
+        8u32 => 0.0
+        9u32 => eased([[0.0, 0.0], [1.5, 6.0], [5.0, -20.0], [9.0, -8.0], [12.5, 5.0], [16.0, 0.0]], frame)
+        _ => eased([[0.0, 0.0], [2.5, 9.0], [7.0, -8.0], [10.5, 5.0], [14.0, 0.0]], frame)
+    }
+}
+
+priv fn move_roll(kind: u32, frame: f32) -> f32 {
+    match kind {
+        0u32 => eased([[0.0, 0.0], [2.0, 0.0], [5.5, 7.0], [9.0, 0.0]], frame)
+        2u32 => eased([[0.0, 0.0], [4.0, -5.0], [8.0, 6.0], [12.0, 0.0]], frame)
+        5u32 => eased([[0.0, 0.0], [3.0, 0.0], [7.0, 9.0], [11.0, -7.0], [15.0, 0.0]], frame)
+        7u32 => eased([[0.0, 0.0], [2.5, 0.0], [4.2, 5.0], [6.4, -5.0], [8.6, 3.0], [11.0, 0.0]], frame)
+        _ => 0.0
+    }
+}
+
+priv fn move_front(kind: u32, frame: f32) -> f32 {
+    match kind {
+        6u32 => eased([[0.0, 0.0], [2.5, 9.0], [5.5, -7.0], [8.5, 8.0], [12.0, -2.0], [15.0, 0.0]], frame)
+        8u32 => eased([[0.0, 0.0], [2.0, 7.0], [5.0, -5.0], [9.5, 11.0], [12.0, 6.0], [16.0, 0.0]], frame)
+        _ => 0.0
+    }
+}
+
+priv fn move_z(kind: u32, frame: f32) -> f32 {
+    match kind {
+        0u32 => eased([[0.0, 0.0], [2.0, -0.050], [5.5, 0.055], [9.0, -0.035], [12.0, 0.010], [15.0, 0.0]], frame)
+        1u32 => eased([[0.0, 0.0], [1.0, -0.025], [2.6, -0.080], [6.0, 0.085], [9.5, -0.018], [13.0, 0.0]], frame)
+        2u32 => eased([[0.0, 0.0], [2.0, -0.030], [5.5, 0.095], [10.0, 0.045], [15.0, 0.0]], frame)
+        3u32 => eased([[0.0, 0.0], [2.0, -0.040], [5.0, 0.060], [8.5, -0.035], [12.0, 0.010], [16.0, 0.0]], frame)
+        4u32 => eased([[0.0, 0.0], [1.2, 0.045], [2.8, 0.010], [4.2, -0.045], [7.5, 0.115], [12.0, 0.095], [16.0, 0.0]], frame)
+        5u32 => eased([[0.0, 0.0], [1.6, 0.060], [3.0, -0.020], [6.0, -0.060], [9.5, -0.110], [16.0, 0.0]], frame)
+        6u32 => eased([[0.0, 0.0], [2.5, -0.065], [5.6, 0.215], [8.0, 0.0], [9.2, -0.055], [12.0, 0.018], [15.0, 0.0]], frame)
+        7u32 => eased([[0.0, 0.0], [1.2, -0.020], [3.6, 0.065], [8.4, 0.045], [10.0, -0.025], [13.0, 0.0]], frame)
+        8u32 => eased([[0.0, 0.0], [2.0, -0.050], [5.0, 0.150], [7.6, 0.0], [9.2, -0.062], [12.5, -0.020], [16.0, 0.0]], frame)
+        9u32 => eased([[0.0, 0.0], [1.5, 0.010], [4.8, -0.045], [9.0, 0.040], [13.0, 0.0]], frame)
+        _ => eased([[0.0, 0.0], [2.5, -0.050], [6.5, 0.110], [10.5, -0.015], [14.0, 0.0]], frame)
+    }
+}
+
+priv fn move_squash(kind: u32, frame: f32) -> f32 {
+    match kind {
+        0u32 => eased([[0.0, 0.0], [2.0, 0.52], [5.5, -0.65], [9.0, 0.50], [12.0, -0.20], [15.0, 0.0]], frame)
+        1u32 => eased([[0.0, 0.0], [1.0, 0.25], [2.6, 2.35], [6.0, -0.80], [9.5, 0.50], [12.0, -0.12], [15.0, 0.0]], frame)
+        2u32 => eased([[0.0, 0.0], [2.2, 0.75], [6.0, -0.55], [10.0, -0.30], [15.0, 0.0]], frame)
+        3u32 => eased([[0.0, 0.0], [2.5, -0.45], [5.5, 0.85], [9.0, -0.32], [12.5, 0.14], [16.0, 0.0]], frame)
+        4u32 => eased([[0.0, 0.0], [0.8, 0.35], [2.0, -0.35], [4.2, 0.95], [7.5, -0.55], [10.5, 0.35], [13.0, -0.08], [15.0, 0.0]], frame)
+        5u32 => eased([[0.0, 0.0], [0.8, -0.35], [2.0, 1.60], [4.5, 0.10], [8.0, 0.85], [9.5, 0.80], [13.0, -0.15], [16.0, 0.0]], frame)
+        6u32 => eased([[0.0, 0.0], [2.5, 1.05], [5.4, -0.95], [7.6, -0.35], [9.2, 1.35], [12.0, -0.22], [14.0, 0.05], [16.0, 0.0]], frame)
+        7u32 => eased([[0.0, 0.0], [1.2, 0.35], [3.6, -0.60], [8.4, -0.42], [10.0, 0.55], [12.5, -0.10], [15.0, 0.0]], frame)
+        8u32 => eased([[0.0, 0.0], [2.0, 0.80], [5.0, -0.75], [7.4, -0.20], [9.2, 1.30], [12.5, 0.45], [16.0, 0.0]], frame)
+        9u32 => eased([[0.0, 0.0], [1.8, -0.20], [4.8, 0.95], [9.0, -0.45], [12.5, 0.40], [16.0, 0.0]], frame)
+        _ => eased([[0.0, 0.0], [2.5, 0.85], [6.5, -0.60], [10.5, 0.55], [13.5, -0.10], [16.0, 0.0]], frame)
+    }
+}
+
+priv fn move_plant(kind: u32, is_left: bool) -> FootPlant {
+    match kind {
+        1u32 => if is_left { FootPlant { x: 0.155, y: -0.010, yaw: 24.0 } } else { FootPlant { x: -0.155, y: -0.010, yaw: -24.0 } }
+        2u32 => FootPlant { x: 0.265, y: 0.065, yaw: 40.0 }
+        4u32 => if is_left { FootPlant { x: -0.255, y: 0.050, yaw: 44.0 } } else { FootPlant { x: -0.500, y: -0.055, yaw: 44.0 } }
+        8u32 => if is_left { FootPlant { x: 0.066, y: 0.0, yaw: 0.0 } } else { FootPlant { x: -0.066, y: 0.0, yaw: 0.0 } }
+        _ => FootPlant { x: 0.0, y: 0.0, yaw: 0.0 }
+    }
+}
+
+priv fn move_steps(kind: u32, is_left: bool) -> Vec<FootStep> {
+    let out: Vec<FootStep> = []
+    match kind {
+        0u32 => {
+            if is_left {
+                out.push(FootStep { lift: 7.0, land: 13.0, hop: 0.09, along: 0.0, across: -0.05 })
+            } else {
+                out.push(FootStep { lift: 3.0, land: 8.0, hop: 0.10, along: 0.03, across: 0.05 })
+            }
+        }
+        1u32 => {
+            out.push(FootStep { lift: 0.0, land: 1.0, hop: 0.0, along: 0.0, across: 0.0 })
+            if is_left {
+                out.push(FootStep { lift: 9.5, land: 16.0, hop: 0.04, along: 0.0, across: 0.0 })
+            } else {
+                out.push(FootStep { lift: 6.5, land: 11.0, hop: 0.07, along: 0.0, across: 0.0 })
+            }
+        }
+        2u32 => {
+            if is_left {
+                out.push(FootStep { lift: 0.5, land: 3.5, hop: 0.045, along: 0.0, across: 0.0 })
+                out.push(FootStep { lift: 4.5, land: 11.0, hop: 0.09, along: 0.03, across: 0.0 })
+            } else {
+                out.push(FootStep { lift: 4.0, land: 11.0, hop: 0.12, along: -0.10, across: 0.0 })
+            }
+        }
+        3u32 => {
+            if is_left {
+                out.push(FootStep { lift: 1.5, land: 6.0, hop: 0.075, along: 0.0, across: -0.02 })
+            } else {
+                out.push(FootStep { lift: 2.0, land: 6.5, hop: 0.075, along: 0.0, across: -0.02 })
+            }
+        }
+        4u32 => {
+            if is_left {
+                out.push(FootStep { lift: 0.0, land: 2.6, hop: 0.06, along: 0.0, across: 0.0 })
+                out.push(FootStep { lift: 4.6, land: 9.0, hop: 0.05, along: -0.07, across: 0.0 })
+            } else {
+                out.push(FootStep { lift: 0.4, land: 3.2, hop: 0.06, along: 0.0, across: 0.0 })
+                out.push(FootStep { lift: 9.5, land: 16.0, hop: 0.10, along: -0.05, across: 0.0 })
+            }
+        }
+        5u32 => {
+            if is_left {
+                out.push(FootStep { lift: 3.4, land: 13.5, hop: 0.02, along: -0.30, across: -0.03 })
+            } else {
+                out.push(FootStep { lift: 2.6, land: 12.5, hop: 0.0, along: -0.28, across: 0.0 })
+            }
+        }
+        6u32 => {
+            out.push(FootStep { lift: 3.0, land: 8.0, hop: 0.19, along: 0.0, across: 0.0 })
+        }
+        7u32 => {
+            if is_left {
+                out.push(FootStep { lift: 11.5, land: 16.0, hop: 0.03, along: 0.0, across: 0.0 })
+            } else {
+                out.push(FootStep { lift: 8.5, land: 12.5, hop: 0.06, along: 0.0, across: 0.0 })
+            }
+        }
+        8u32 => {
+            out.push(FootStep { lift: 2.5, land: 7.2, hop: 0.14, along: 0.0, across: 0.0 })
+            if is_left {
+                out.push(FootStep { lift: 11.0, land: 16.0, hop: 0.05, along: 0.0, across: 0.0 })
+            } else {
+                out.push(FootStep { lift: 9.5, land: 12.5, hop: 0.03, along: 0.0, across: 0.0 })
+            }
+        }
+        9u32 => {
+            if is_left {
+                out.push(FootStep { lift: 6.5, land: 10.5, hop: 0.10, along: 0.0, across: 0.0 })
+            } else {
+                out.push(FootStep { lift: 2.0, land: 6.0, hop: 0.08, along: 0.0, across: 0.0 })
+            }
+        }
+        _ => {
+            if is_left {
+                out.push(FootStep { lift: 3.0, land: 8.5, hop: 0.07, along: 0.0, across: 0.0 })
+            } else {
+                out.push(FootStep { lift: 5.5, land: 11.5, hop: 0.07, along: 0.0, across: 0.0 })
+            }
+        }
+    }
+    out
+}
+
+priv fn source_pose(id: u32, frame: f32) -> ClipSample {
+    if id == CLIP_STAND {
+        return ClipSample { pose: POSE_ID, squash: 0.0, swell: 0.0 }
+    }
+    clip_pose(id, frame / CYCLE_F)
+}
+
+@derive(Copy)
+priv struct TransitBodyRes {
+    pub body: BonePose
+    pub squash: f32
+    pub root: BonePose
+    pub tip1: BonePose
+    pub tip2: BonePose
+    pub tip3: BonePose
+}
+
+priv fn transit_body(id: u32, frame: f32) -> TransitBodyRes {
+    let spec = trans_spec(id)
+    let (sa, sb, hold, body_roll, _, _) = move_timing(spec.kind)
+    let leave = source_pose(spec.source, frame.min(hold))
+    let arrive = source_pose(spec.target, frame.max(body_roll) - CYCLE_F)
+    let settle = smoothstep(sa, sb, frame)
+    let start_b = placed(leave.pose, V3_ZERO).body
+    let end_b = placed(arrive.pose, V3_ZERO).body
+    let right = v3(1.0, 0.0, 0.0)
+    let t0 = q4_mul(q4_z(spec.heading * move_yaw(spec.kind, frame) * DEG), tilt(right, spec.heading * move_lean(spec.kind, frame)))
+    let turn = q4_mul(q4_mul(t0, tilt(v3(0.0, 1.0, 0.0), spec.heading * move_roll(spec.kind, frame))), tilt(v3(0.0, -1.0, 0.0), move_front(spec.kind, frame)))
+    let belly = v3_add(v3_lerp(start_b.off, end_b.off, settle), v3(spec.heading * move_x(spec.kind, frame), 0.0, move_z(spec.kind, frame)))
+    let squash = leave.squash + (arrive.squash - leave.squash) * settle + move_squash(spec.kind, frame)
+    TransitBodyRes {
+        body: BonePose { rot: q4_mul(turn, q4_slerp(start_b.rot, end_b.rot, settle)), off: belly }
+        squash
+        root: BonePose { rot: q4_slerp(leave.pose.bones[B_ROOT].rot, arrive.pose.bones[B_ROOT].rot, settle), off: v3_lerp(leave.pose.bones[B_ROOT].off, arrive.pose.bones[B_ROOT].off, settle) }
+        tip1: BonePose { rot: q4_slerp(leave.pose.bones[B_TIP1].rot, arrive.pose.bones[B_TIP1].rot, settle), off: v3_lerp(leave.pose.bones[B_TIP1].off, arrive.pose.bones[B_TIP1].off, settle) }
+        tip2: BonePose { rot: q4_slerp(leave.pose.bones[B_TIP2].rot, arrive.pose.bones[B_TIP2].rot, settle), off: v3_lerp(leave.pose.bones[B_TIP2].off, arrive.pose.bones[B_TIP2].off, settle) }
+        tip3: BonePose { rot: q4_slerp(leave.pose.bones[B_TIP3].rot, arrive.pose.bones[B_TIP3].rot, settle), off: v3_lerp(leave.pose.bones[B_TIP3].off, arrive.pose.bones[B_TIP3].off, settle) }
+    }
+}
+
+priv fn is_swapped_target(target: u32) -> bool {
+    target == CLIP_CLIMB_RIGHT || target == CLIP_CLIMB_LEFT || target == CLIP_BASH_RIGHT || target == CLIP_BASH_LEFT || target == CLIP_MINE_RIGHT || target == CLIP_MINE_LEFT || target == CLIP_FLOAT_RIGHT || target == CLIP_FLOAT_LEFT
+}
+
+priv fn transit_foot(id: u32, is_left: bool, frame: f32) -> BonePose {
+    let spec = trans_spec(id)
+    let (_, _, _, _, foot_roll, square) = move_timing(spec.kind)
+    let role_left = if spec.heading < 0.0 && is_swapped_target(spec.target) { !is_left } else { is_left }
+    let src_parts = placed(source_pose(spec.source, 0.0).pose, V3_ZERO)
+    let dst_parts = placed(source_pose(spec.target, frame.max(foot_roll) - CYCLE_F).pose, V3_ZERO)
+    let cur = if is_left { src_parts.foot_l } else { src_parts.foot_r }
+    let goal = if is_left { dst_parts.foot_l } else { dst_parts.foot_r }
+    let facing = cur.rot
+    let spot = cur.off
+    let steps = move_steps(spec.kind, role_left)
+    let n_steps = steps.len()
+    for i in 0u64..n_steps {
+        let st = steps[i]
+        if frame <= st.lift { break }
+        let stop = if i + 1u64 < n_steps {
+            let pl = move_plant(spec.kind, role_left)
+            let side = if square { 1.0 } else { spec.heading }
+            BonePose { rot: q4_z(side * pl.yaw * DEG), off: v3(side * pl.x, pl.y, ANKLE_Z) }
+        } else {
+            goal
+        }
+        let t = ((frame - st.lift) / (st.land - st.lift)).min(1.0)
+        let ease = smoothstep(0.0, 1.0, t)
+        let arc = (PI * t).sin()
+        facing = q4_slerp(facing, stop.rot, ease)
+        spot = v3_add(v3_lerp(spot, stop.off, ease), v3(spec.heading * st.along * arc, spec.heading * st.across * arc, st.hop * powf(arc, 1.5)))
+    }
+    BonePose { rot: facing, off: spot }
+}
+
+pub fn transit_pose(id: u32, progress: f32) -> ClipSample {
+    let frame = progress * CYCLE_F
+    let tb = transit_body(id, frame)
+    let parts = PlacedParts {
+        body: tb.body
+        foot_l: transit_foot(id, true, frame)
+        foot_r: transit_foot(id, false, frame)
+    }
+    let pose = rooted(tb.root.rot, tb.root.off, parts)
+    let into = q4_inv(tb.body.rot)
+    let loose = smoothstep(0.0, 2.0, frame) * (1.0 - smoothstep(12.0, CYCLE_F, frame))
+    let trail: [BonePose; 4] = [
+        tb.body
+        transit_body(id, (frame - LAG_DELAY).max(0.0)).body
+        transit_body(id, (frame - 2.0 * LAG_DELAY).max(0.0)).body
+        transit_body(id, (frame - 3.0 * LAG_DELAY).max(0.0)).body
+    ]
+    let blends: [BonePose; 3] = [tb.tip1, tb.tip2, tb.tip3]
+    for i in 0u64..3u64 {
+        let cur = trail[i]
+        let prev = trail[i + 1u64]
+        let lag = q4_slerp(Q4_ID, q4_mul(q4_inv(cur.rot), prev.rot), (LAG_TURN[i] * loose).min(1.0))
+        let wind_raw = q4_rot(into, v3_sub(prev.off, cur.off))
+        let wind = v3(wind_raw.x, wind_raw.y, 0.0)
+        let wlen = v3_len(wind)
+        let bend = if wlen > 1e-6 {
+            tilt(v3_mul(wind, 1.0 / wlen), (LAG_DRAG[i] * wlen).min(LAG_LIMIT[i]) * loose)
+        } else {
+            Q4_ID
+        }
+        let rest_bp = blends[i]
+        let z = TIP_JOINTS[i]
+        let joint = v3(0.0, curl_at(z), z)
+        let pivot = v3_sub(squash_point(joint, 0.20 * tb.squash), joint)
+        let whip = q4_mul(lag, bend)
+        pose.bones[B_TIP1 + i] = BonePose {
+            rot: q4_mul(whip, rest_bp.rot)
+            off: v3_add(rest_bp.off, v3_sub(pivot, q4_rot(whip, pivot)))
+        }
+    }
+    ClipSample { pose, squash: tb.squash, swell: 0.0 }
+}
+
+pub fn clip_pose(id: u32, progress: f32) -> ClipSample {
+    if id >= CLIP_TURN_RL {
+        return transit_pose(id, progress)
+    }
+    if id == CLIP_BOMB { return bomb_pose(progress) }
+    if id == CLIP_BUILD_RIGHT { return build_pose(progress) }
+    if id == CLIP_BUILD_LEFT {
+        let s = build_pose(progress)
+        return ClipSample { pose: mirrored(s.pose), squash: s.squash, swell: 0.0 }
+    }
+    if id == CLIP_SPLAT { return splat_pose(progress) }
+    if id == CLIP_EXIT_RIGHT { return exit_pose(progress) }
+    if id == CLIP_EXIT_LEFT {
+        let s = exit_pose(progress)
+        return ClipSample { pose: mirrored(s.pose), squash: s.squash, swell: 0.0 }
+    }
+    if id == CLIP_SPAWN { return spawn_pose(progress) }
+    if id == CLIP_HOIST_RIGHT { return hoist_pose(progress) }
+    if id == CLIP_HOIST_LEFT {
+        let s = hoist_pose(progress)
+        return ClipSample { pose: mirrored(s.pose), squash: s.squash, swell: 0.0 }
+    }
+    let phase = mod_pos(progress, 1.0)
+    if id == CLIP_FALL { return fall_pose(phase) }
+    if id == CLIP_BLOCK { return block_pose(phase) }
+    if id == CLIP_DIG { return dig_pose(phase) }
+    if id == CLIP_WALK_RIGHT { return walk_pose(phase, 1.0) }
+    if id == CLIP_WALK_LEFT { return walk_pose(phase, -1.0) }
+    if id == CLIP_CLIMB_RIGHT { return climb_pose(phase) }
+    if id == CLIP_CLIMB_LEFT {
+        let s = climb_pose(phase)
+        return ClipSample { pose: mirrored(s.pose), squash: s.squash, swell: 0.0 }
+    }
+    if id == CLIP_FLOAT_RIGHT { return float_pose(phase) }
+    if id == CLIP_FLOAT_LEFT {
+        let s = float_pose(phase)
+        return ClipSample { pose: mirrored(s.pose), squash: s.squash, swell: 0.0 }
+    }
+    if id == CLIP_BASH_RIGHT { return bash_pose(phase) }
+    if id == CLIP_BASH_LEFT {
+        let s = bash_pose(phase)
+        return ClipSample { pose: mirrored(s.pose), squash: s.squash, swell: 0.0 }
+    }
+    if id == CLIP_MINE_RIGHT { return mine_pose(phase) }
+    let s = mine_pose(phase)
+    ClipSample { pose: mirrored(s.pose), squash: s.squash, swell: 0.0 }
+}

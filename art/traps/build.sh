@@ -17,7 +17,7 @@ pair() {
 surroundings() {
     [ -f build/clay.blend ] || ./art/environment/build.sh clay
     [ -f build/environment-parts.blend ] || ./art/environment/build.sh model
-    [ -f build/droplet-film.blend ] || blender --factory-startup -b --python-exit-code 1 -P art/droplet/build.py -- film build/droplet-film.blend > "$log" 2>&1 || { cat "$log"; exit 1; }
+    [ -f build/droplet-film.blend ] || { baku run art/droplet/model/ --session "droplet-film-$$" --no-qa -- detail=film out="$PWD/build/droplet-film.blend"; baku --session "droplet-film-$$" session.shutdown; }
 }
 model() { baku run art/traps/model/ --session "traps-model-$$" --no-qa; baku --session "traps-model-$$" session.shutdown; }
 bake() {

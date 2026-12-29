@@ -1,0 +1,1348 @@
+use baku;
+
+priv const SPOUT_OUTER: [[f32; 2]; 14] = [
+    [0.0, 0.039], [0.103, 0.039], [0.133, 0.042], [0.165, 0.049], [0.196, 0.059], [0.226, 0.073], [0.252, 0.089]
+    [0.274, 0.109], [0.290, 0.131], [0.327, 0.185], [0.375, 0.227], [0.432, 0.257], [0.526, 0.274], [0.863, 0.274]
+]
+priv const VIAL_LIP: f32 = 2.16
+priv const VIAL_OUTER: [[f32; 2]; 7] = [[0.0, 0.56], [1.69, 0.56], [1.80, 0.482], [2.04, 0.482], [2.05, 0.432], [2.13, 0.49], [2.16, 0.49]]
+priv const VIAL_INNER: [[f32; 2]; 4] = [[0.0, 0.50], [1.62, 0.50], [1.80, 0.38], [2.16, 0.38]]
+priv const VIAL_CLAMP: V3 = V3 { x: 0.66, y: 0.21, z: 0.0 }
+priv const TRANSIT_RUSH: f32 = 0.35
+priv const CLIMB_CLEAR: f32 = 3.0
+priv const CLIMB_FREE: f32 = 9.0
+priv const CLIMB_ROOF: f32 = 0.90
+priv const BUBBLE_FULL: f32 = 7.0
+
+@derive(Copy)
+priv struct Affine3 {
+    pub r: Q4
+    pub t: V3
+    pub s: f32
+}
+
+priv fn af_mul(a: Affine3, b: Affine3) -> Affine3 {
+    Affine3 {
+        r: q4_mul(a.r, b.r)
+        t: v3_add(a.t, v3_mul(q4_rot(a.r, b.t), a.s))
+        s: a.s * b.s
+    }
+}
+
+priv fn af_apply(a: Affine3, p: V3) -> V3 {
+    v3_add(a.t, v3_mul(q4_rot(a.r, p), a.s))
+}
+
+priv struct SkinVert {
+    pub p: V3
+    pub sq_d: V3
+    pub sw_d: V3
+    pub w: [f32; 6]
+}
+
+priv struct RestData {
+    pub body: Vec<SkinVert>
+    pub eyes: Vec<SkinVert>
+    pub body_pts: Vec<V3>
+    pub eyes_pts: Vec<V3>
+    pub eye_patch_l: Vec<[u64; 3]>
+    pub eye_patch_r: Vec<[u64; 3]>
+    pub soles_all: Vec<u64>
+    pub soles_l: Vec<u64>
+    pub soles_r: Vec<u64>
+    pub low_l: Vec<u64>
+    pub low_r: Vec<u64>
+    pub belly_idx: Vec<u64>
+    pub rest_width: f32
+    pub belly_width: f32
+}
+
+priv struct EvalFrame {
+    pub skin: Vec<V3>
+    pub beads: Vec<V3>
+    pub bones: [Affine3; 7]
+    pub squash: f32
+    pub swell: f32
+}
+
+priv fn fail_msg(msg: str) needs { baku.Baku, std.sys.Host } fails { baku.BaError } {
+    baku.set_last_error(msg)
+    std.sys.Stdio.eprintln(msg)
+    fail baku.BaError { status: baku.BA_INVALID_ARGUMENT }
+}
+
+priv fn bone_rest_head(b: u64) -> V3 {
+    match b {
+        0u64 => v3(0.0, 0.0, 0.0)
+        1u64 => v3(0.0, 0.0, 0.2)
+        2u64 => v3(0.0, curl_at(TIP_JOINTS[0u64]), TIP_JOINTS[0u64])
+        3u64 => v3(0.0, curl_at(TIP_JOINTS[1u64]), TIP_JOINTS[1u64])
+        4u64 => v3(0.0, curl_at(TIP_JOINTS[2u64]), TIP_JOINTS[2u64])
+        5u64 => v3(FOOT_X, 0.0, ANKLE_Z)
+        _ => v3(-FOOT_X, 0.0, ANKLE_Z)
+    }
+}
+
+priv fn bone_parent(b: u64) -> i32 {
+    match b {
+        0u64 => -1
+        1u64 => 0
+        2u64 => 1
+        3u64 => 2
+        4u64 => 3
+        5u64 => 0
+        _ => 0
+    }
+}
+
+priv fn q4_nlerp(a: Q4, b: Q4, t: f32) -> Q4 {
+    let dot = a.w * b.w + a.x * b.x + a.y * b.y + a.z * b.z
+    let s: f32 = if dot < 0.0 { -1.0 } else { 1.0 }
+    q4_norm(Q4 {
+        w: a.w + (b.w * s - a.w) * t
+        x: a.x + (b.x * s - a.x) * t
+        y: a.y + (b.y * s - a.y) * t
+        z: a.z + (b.z * s - a.z) * t
+    })
+}
+
+priv fn eval_clip(rest: RestData, cid: u32, frame: i32, part: f32) -> EvalFrame {
+    let f0 = if frame < 0 { 0 } else if frame > CYCLE { CYCLE } else { frame }
+    let f1 = if f0 + 1 > CYCLE { CYCLE } else { f0 + 1 }
+    let s0 = if cid == CLIP_STAND { ClipSample { pose: POSE_ID, squash: 0.0, swell: 0.0 } } else { clip_pose(cid, f0.to_f32() / CYCLE_F) }
+    let s1 = if part <= 0.0 || f0 == f1 || cid == CLIP_STAND { s0 } else { clip_pose(cid, f1.to_f32() / CYCLE_F) }
+    let sc0 = if cid == CLIP_SPAWN { eased(SPAWN_SCALE, f0.to_f32()) } else { 1.0 }
+    let sc1 = if cid == CLIP_SPAWN { eased(SPAWN_SCALE, f1.to_f32()) } else { 1.0 }
+    let root_scale = sc0 + (sc1 - sc0) * part
+    let squash = (s0.squash + (s1.squash - s0.squash) * part).max(-1.5).min(3.5)
+    let swell = (s0.swell + (s1.swell - s0.swell) * part).max(0.0).min(1.5)
+    let id_af = Affine3 { r: Q4_ID, t: V3_ZERO, s: 1.0 }
+    let world: [Affine3; 7] = [id_af; 7]
+    let skin_m: [Affine3; 7] = [id_af; 7]
+    for b in 0u64..BONE_COUNT {
+        let bp0 = s0.pose.bones[b]
+        let bp1 = s1.pose.bones[b]
+        let rot = if part <= 0.0 || f0 == f1 { q4_norm(bp0.rot) } else { q4_nlerp(q4_norm(bp0.rot), q4_norm(bp1.rot), part) }
+        let off = if part <= 0.0 || f0 == f1 { bp0.off } else { v3_lerp(bp0.off, bp1.off, part) }
+        let sc = if b == B_ROOT { root_scale } else { 1.0 }
+        let head = bone_rest_head(b)
+        let par = bone_parent(b)
+        let local = if par < 0 {
+            Affine3 { r: rot, t: v3_add(head, off), s: sc }
+        } else {
+            let phead = bone_rest_head(par.to_u64())
+            Affine3 { r: rot, t: v3_add(v3_sub(head, phead), off), s: sc }
+        }
+        world[b] = if par < 0 { local } else { af_mul(world[par.to_u64()], local) }
+        skin_m[b] = af_mul(world[b], Affine3 { r: Q4_ID, t: v3_neg(head), s: 1.0 })
+    }
+    let skin: Vec<V3> = []
+    for sv in rest.body.view_of() {
+        let p = v3_add(v3_add(sv.p, v3_mul(sv.sq_d, squash)), v3_mul(sv.sw_d, swell))
+        let acc = V3_ZERO
+        for k in 0u64..6u64 {
+            let wk = sv.w[k]
+            if wk > 0.0 {
+                acc = v3_add(acc, v3_mul(af_apply(skin_m[k + 1u64], p), wk))
+            }
+        }
+        skin.push(acc)
+    }
+    let beads: Vec<V3> = []
+    for sv in rest.eyes.view_of() {
+        let p = v3_add(v3_add(sv.p, v3_mul(sv.sq_d, squash)), v3_mul(sv.sw_d, swell))
+        beads.push(af_apply(skin_m[B_BODY], p))
+    }
+    EvalFrame { skin, beads, bones: world, squash, swell }
+}
+
+priv fn width_of_pts(pts: [V3]) -> f32 {
+    let lo: f32 = 1e9
+    let hi: f32 = -1e9
+    for p in pts {
+        if p.x < lo { lo = p.x }
+        if p.x > hi { hi = p.x }
+    }
+    hi - lo
+}
+
+priv fn travel_of_pts(pts: [V3]) -> f32 {
+    let min_x: f32 = 1e9
+    let max_x: f32 = -1e9
+    let min_y: f32 = 1e9
+    let max_y: f32 = -1e9
+    let min_z: f32 = 1e9
+    let max_z: f32 = -1e9
+    for p in pts {
+        if p.x < min_x { min_x = p.x }
+        if p.x > max_x { max_x = p.x }
+        if p.y < min_y { min_y = p.y }
+        if p.y > max_y { max_y = p.y }
+        if p.z < min_z { min_z = p.z }
+        if p.z > max_z { max_z = p.z }
+    }
+    v3_len(v3(max_x - min_x, max_y - min_y, max_z - min_z))
+}
+
+priv fn max_gap(a: [V3], b: [V3]) -> f32 {
+    let worst: f32 = 0.0
+    for i in 0u64..a.len {
+        let d = v3_len(v3_sub(a[i], b[i]))
+        if d > worst { worst = d }
+    }
+    worst
+}
+
+priv fn max_gap_shift(a: [V3], b: [V3], shift: V3) -> f32 {
+    let worst: f32 = 0.0
+    for i in 0u64..a.len {
+        let d = v3_len(v3_sub(v3_sub(a[i], b[i]), shift))
+        if d > worst { worst = d }
+    }
+    worst
+}
+
+priv fn build_rest_data(body: baku.Obj, eyes: baku.Obj) -> RestData needs { baku.Baku } fails { baku.BaError } {
+    let bm = body.read_mesh()?
+    let em = eyes.read_mesh()?
+    let bn = bm.positions.len() / 3u64
+    let en = em.positions.len() / 3u64
+    let body_sv: Vec<SkinVert> = []
+    let body_pts: Vec<V3> = []
+    let soles_all: Vec<u64> = []
+    let soles_l: Vec<u64> = []
+    let soles_r: Vec<u64> = []
+    let low_l: Vec<u64> = []
+    let low_r: Vec<u64> = []
+    let belly_idx: Vec<u64> = []
+    let belly_pts: Vec<V3> = []
+    for i in 0u64..bn {
+        let p = v3(bm.positions[i * 3u64], bm.positions[i * 3u64 + 1u64], bm.positions[i * 3u64 + 2u64])
+        body_pts.push(p)
+        let raw_w = body_weights_at(p)
+        let wsum: f32 = 0.0
+        let clean: [f32; 6] = [0.0; 6]
+        for k in 0u64..6u64 {
+            if raw_w[k] > 0.001 { clean[k] = raw_w[k]; wsum = wsum + raw_w[k] }
+        }
+        if wsum > 0.0 {
+            for k in 0u64..6u64 { clean[k] = clean[k] / wsum }
+        }
+        body_sv.push(SkinVert { p, sq_d: v3_sub(squash_point(p, 0.20), p), sw_d: v3_sub(swell_point(p), p), w: clean })
+        if p.z < 0.004 {
+            soles_all.push(i)
+            if p.x > 0.0 { soles_l.push(i) } else if p.x < 0.0 { soles_r.push(i) }
+        }
+        if p.z < 0.10 {
+            if p.x > 0.0 { low_l.push(i) } else if p.x < 0.0 { low_r.push(i) }
+        }
+        if p.z > 0.30 && p.z < 0.60 {
+            belly_idx.push(i)
+            belly_pts.push(p)
+        }
+    }
+    let eyes_pts: Vec<V3> = []
+    let sum_l = V3_ZERO
+    let cnt_l: f32 = 0.0
+    let sum_r = V3_ZERO
+    let cnt_r: f32 = 0.0
+    for i in 0u64..en {
+        let p = v3(em.positions[i * 3u64], em.positions[i * 3u64 + 1u64], em.positions[i * 3u64 + 2u64])
+        eyes_pts.push(p)
+        if p.x > 0.0 { sum_l = v3_add(sum_l, p); cnt_l = cnt_l + 1.0 } else { sum_r = v3_add(sum_r, p); cnt_r = cnt_r + 1.0 }
+    }
+    let bead_l = v3_mul(sum_l, 1.0 / cnt_l.max(1.0))
+    let bead_r = v3_mul(sum_r, 1.0 / cnt_r.max(1.0))
+    let shift_l = v3_sub(swell_point(bead_l), bead_l)
+    let shift_r = v3_sub(swell_point(bead_r), bead_r)
+    let eyes_sv: Vec<SkinVert> = []
+    for i in 0u64..en {
+        let p = eyes_pts[i]
+        let sh = if p.x > 0.0 { shift_l } else { shift_r }
+        eyes_sv.push(SkinVert { p, sq_d: v3_sub(squash_point(p, 0.20), p), sw_d: sh, w: [1.0, 0.0, 0.0, 0.0, 0.0, 0.0] })
+    }
+    let eye_patch_l: Vec<[u64; 3]> = []
+    let eye_patch_r: Vec<[u64; 3]> = []
+    let n_tris = bm.triangles.len() / 3u64
+    for t in 0u64..n_tris {
+        let ia = bm.corner_points[bm.triangles[t * 3u64].to_u64()].to_u64()
+        let ib = bm.corner_points[bm.triangles[t * 3u64 + 1u64].to_u64()].to_u64()
+        let ic = bm.corner_points[bm.triangles[t * 3u64 + 2u64].to_u64()].to_u64()
+        let c = v3_mul(v3_add(v3_add(body_pts[ia], body_pts[ib]), body_pts[ic]), 1.0 / 3.0)
+        if v3_len(v3_sub(c, bead_l)) < 0.11 {
+            eye_patch_l.push([ia, ib, ic])
+        }
+        if v3_len(v3_sub(c, bead_r)) < 0.11 {
+            eye_patch_r.push([ia, ib, ic])
+        }
+    }
+    let rest_width = width_of_pts(body_pts.view_of())
+    let belly_width = width_of_pts(belly_pts.view_of())
+    RestData { body: body_sv, eyes: eyes_sv, body_pts, eyes_pts, eye_patch_l, eye_patch_r, soles_all, soles_l, soles_r, low_l, low_r, belly_idx, rest_width, belly_width }
+}
+
+priv fn closest_point_tri(p: V3, a: V3, b: V3, c: V3) -> V3 {
+    let ab = v3_sub(b, a)
+    let ac = v3_sub(c, a)
+    let ap = v3_sub(p, a)
+    let d1 = v3_dot(ab, ap)
+    let d2 = v3_dot(ac, ap)
+    if d1 <= 0.0 && d2 <= 0.0 { return a }
+    let bp = v3_sub(p, b)
+    let d3 = v3_dot(ab, bp)
+    let d4 = v3_dot(ac, bp)
+    if d3 >= 0.0 && d4 <= d3 { return b }
+    let vc = d1 * d4 - d3 * d2
+    if vc <= 0.0 && d1 >= 0.0 && d3 <= 0.0 {
+        let v = d1 / (d1 - d3)
+        return v3_add(a, v3_mul(ab, v))
+    }
+    let cp = v3_sub(p, c)
+    let d5 = v3_dot(ab, cp)
+    let d6 = v3_dot(ac, cp)
+    if d6 >= 0.0 && d5 <= d6 { return c }
+    let vb = d5 * d2 - d1 * d6
+    if vb <= 0.0 && d2 >= 0.0 && d6 <= 0.0 {
+        let w = d2 / (d2 - d6)
+        return v3_add(a, v3_mul(ac, w))
+    }
+    let va = d3 * d6 - d5 * d4
+    if va <= 0.0 && (d4 - d3) >= 0.0 && (d5 - d6) >= 0.0 {
+        let w = (d4 - d3) / ((d4 - d3) + (d5 - d6))
+        return v3_add(b, v3_mul(v3_sub(c, b), w))
+    }
+    let denom = 1.0 / (va + vb + vc)
+    let v = vb * denom
+    let w = vc * denom
+    v3_add(v3_add(a, v3_mul(ab, v)), v3_mul(ac, w))
+}
+
+priv fn eye_side_contact(patch: [[u64; 3]], skin: [V3], rest_eyes: [V3], beads: [V3], want_left: bool) -> (f32, f32) {
+    let proud: f32 = -1e9
+    let sunk: f32 = 1e9
+    let nt = patch.len
+    let tri_n: Vec<V3> = []
+    let tri_c: Vec<V3> = []
+    let tri_r: Vec<f32> = []
+    for t in 0u64..nt {
+        let tri = patch[t]
+        let a = skin[tri[0u64]]
+        let b = skin[tri[1u64]]
+        let c = skin[tri[2u64]]
+        let ctr = v3_mul(v3_add(v3_add(a, b), c), 1.0 / 3.0)
+        let r = v3_len(v3_sub(a, ctr)).max(v3_len(v3_sub(b, ctr))).max(v3_len(v3_sub(c, ctr)))
+        tri_n.push(v3_unit(v3_cross(v3_sub(b, a), v3_sub(c, a))))
+        tri_c.push(ctr)
+        tri_r.push(r)
+    }
+    for i in 0u64..beads.len {
+        let is_l = rest_eyes[i].x > 0.0
+        if is_l != want_left { continue }
+        let p = beads[i]
+        let best_d: f32 = 1e9
+        let best_surf = V3_ZERO
+        let best_n = V3_ZERO
+        for t in 0u64..nt {
+            let dc = v3_len(v3_sub(p, tri_c[t]))
+            if dc - tri_r[t] >= best_d { continue }
+            let tri = patch[t]
+            let q = closest_point_tri(p, skin[tri[0u64]], skin[tri[1u64]], skin[tri[2u64]])
+            let d = v3_len(v3_sub(p, q))
+            if d < best_d {
+                best_d = d
+                best_surf = q
+                best_n = tri_n[t]
+            }
+        }
+        let h = v3_dot(v3_sub(p, best_surf), best_n)
+        if h > proud { proud = h }
+        if h < sunk { sunk = h }
+    }
+    (proud, sunk)
+}
+
+priv fn eye_contact(rest: RestData, skin: [V3], beads: [V3]) -> (f32, f32) {
+    let (pl, sl) = eye_side_contact(rest.eye_patch_l.view_of(), skin, rest.eyes_pts.view_of(), beads, true)
+    let (pr, sr) = eye_side_contact(rest.eye_patch_r.view_of(), skin, rest.eyes_pts.view_of(), beads, false)
+    (pl.min(pr), sl.max(sr))
+}
+
+priv fn slide_eval(rest: RestData, soles: [u64], cid: u32, travel: V3, first: i32, frames: i32) -> f32 {
+    let worst: f32 = 0.0
+    let start_pts: Vec<V3> = []
+    for f in first..=(first + frames) {
+        let ev = eval_clip(rest, cid, f, 0.0)
+        let ff = f.to_f32()
+        if f == first {
+            for idx in soles {
+                start_pts.push(v3_add(ev.skin[idx], v3_mul(travel, ff)))
+            }
+        } else {
+            for k in 0u64..soles.len {
+                let p = v3_add(ev.skin[soles[k]], v3_mul(travel, ff))
+                let d = v3_len(v3_sub(p, start_pts[k]))
+                if d > worst { worst = d }
+            }
+        }
+    }
+    worst
+}
+
+priv fn radius_at(profile: [[f32; 2]], z: f32) -> f32 {
+    let n = profile.len
+    let idx: u64 = n - 2u64
+    for i in 0u64..(n - 1u64) {
+        if z <= profile[i + 1u64][0] {
+            idx = i
+            break
+        }
+    }
+    let low = profile[idx][0]
+    let a = profile[idx][1]
+    let high = profile[idx + 1u64][0]
+    let b = profile[idx + 1u64][1]
+    a + (b - a) * (z - low) / (high - low)
+}
+
+priv fn vial_gap(p: V3, heading: f32) -> f32 {
+    let r = hypot2(p.x, p.y)
+    if p.z > VIAL_LIP {
+        return if r >= 0.38 && r <= 0.56 { p.z - VIAL_LIP } else { 1e9 }
+    }
+    let zc = p.z.max(0.0)
+    let outside = r - radius_at(VIAL_OUTER, zc)
+    if -p.x * heading > 0.0 && p.y.abs() < VIAL_CLAMP.y && p.z >= 1.81 && p.z <= 2.03 && outside > 0.0 {
+        outside = -p.x * heading - VIAL_CLAMP.x
+    }
+    outside.max(radius_at(VIAL_INNER, zc) - r)
+}
+
+priv fn trough_distance(p: V3, heading: f32) -> f32 {
+    let (along, _) = slope_axes()
+    let v = v3(p.x * heading - MINE_POCKET_X, p.y.max(0.0), p.z - MINE_POCKET_Z)
+    let d = v3_dot(v, along).min(0.0)
+    v3_len(v3_sub(v, v3_mul(along, d)))
+}
+
+priv fn check_baku_eval(s: baku.Scene, body: baku.Obj, eyes: baku.Obj, rest: RestData) needs { baku.Baku, baku.BakuExt, std.sys.Host } fails { baku.BaError } {
+    let pairs: [[i32; 2]; 6] = [
+        [CLIP_WALK_RIGHT.to_i32(), 4]
+        [CLIP_CLIMB_RIGHT.to_i32(), 8]
+        [CLIP_BOMB.to_i32(), 12]
+        [CLIP_SPLAT.to_i32(), 6]
+        [CLIP_SPAWN.to_i32(), 9]
+        [CLIP_HOIST_RIGHT.to_i32(), 7]
+    ]
+    for pair in pairs {
+        let cid = pair[0u64].to_u32()
+        let f = pair[1u64]
+        let base = clip_film_start(cid)
+        s.set_subframe(base + f, 0.0)?
+        let bm = body.read_evaluated_mesh()?
+        let em = eyes.read_evaluated_mesh()?
+        let ev = eval_clip(rest, cid, f, 0.0)
+        let db: f32 = 0.0
+        for i in 0u64..ev.skin.len() {
+            let p = v3(bm.positions[i * 3u64], bm.positions[i * 3u64 + 1u64], bm.positions[i * 3u64 + 2u64])
+            db = db.max(v3_len(v3_sub(p, ev.skin[i])))
+        }
+        let de: f32 = 0.0
+        for i in 0u64..ev.beads.len() {
+            let p = v3(em.positions[i * 3u64], em.positions[i * 3u64 + 1u64], em.positions[i * 3u64 + 2u64])
+            de = de.max(v3_len(v3_sub(p, ev.beads[i])))
+        }
+        let cname = clip_name(cid)
+        std.sys.Stdio.eprintln("baku_eval $cname f$f: body_delta=$db eyes_delta=$de")
+        if db > 0.005 || de > 0.005 {
+            fail_msg("Baku evaluator diverges on $cname f$f: body=$db eyes=$de")?
+        }
+    }
+}
+
+priv fn check_walk(body: baku.Obj, rest: RestData, detail: str) needs { baku.Baku, std.sys.Host } fails { baku.BaError } {
+    let worst = slide_eval(rest, rest.soles_l.view_of(), CLIP_WALK_RIGHT, v3(2.0 * STRIDE / CYCLE_F, 0.0, 0.0), 0, CYCLE / 2)
+    let soles_n = rest.soles_l.len()
+    let faces = body.poly_count()?
+    std.sys.Stdio.eprintln("droplet $detail: $faces faces, $soles_n sole points, planted foot slides $worst")
+    if worst > 0.01 { fail_msg("Planted foot slides $worst units. Match foot_path to STRIDE.")? }
+}
+
+priv fn check_climb(rest: RestData) needs { baku.Baku, std.sys.Host } fails { baku.BaError } {
+    let speed = v3(0.0, 0.0, 2.0 * CLIMB_STRIDE / CYCLE_F)
+    let clips: [u32; 2] = [CLIP_CLIMB_RIGHT, CLIP_CLIMB_LEFT]
+    let headings: [f32; 2] = [1.0, -1.0]
+    for ci in 0u64..2u64 {
+        let cid = clips[ci]
+        let heading = headings[ci]
+        let s0 = if heading > 0.0 { rest.soles_l.view_of() } else { rest.soles_r.view_of() }
+        let s1 = if heading > 0.0 { rest.soles_r.view_of() } else { rest.soles_l.view_of() }
+        let worst = slide_eval(rest, s0, cid, speed, 0, CYCLE / 2).max(slide_eval(rest, s1, cid, speed, CYCLE / 2, CYCLE / 2))
+        let deepest: f32 = -1e9
+        let loosest: f32 = 0.0
+        for f in 0..=CYCLE {
+            let ev = eval_clip(rest, cid, f, 0.0)
+            let reach: f32 = -1e9
+            for p in ev.skin.view_of() { reach = reach.max(p.x * heading) }
+            for p in ev.beads.view_of() { reach = reach.max(p.x * heading) }
+            if reach > deepest { deepest = reach }
+            if reach < loosest { loosest = reach }
+        }
+        let cname = clip_name(cid)
+        let gap = -loosest
+        std.sys.Stdio.eprintln("$cname: planted foot slides $worst, deepest wall reach $deepest, widest gap $gap")
+        if worst > 0.01 { fail_msg("$cname planted foot slides $worst")? }
+        if deepest > 0.015 { fail_msg("$cname reaches $deepest into wall")? }
+        if loosest < -0.01 { fail_msg("$cname floats $gap off wall")? }
+    }
+}
+
+priv fn check_float(rest: RestData) needs { baku.Baku, std.sys.Host } fails { baku.BaError } {
+    let clips: [u32; 2] = [CLIP_FLOAT_RIGHT, CLIP_FLOAT_LEFT]
+    for ci in 0u64..2u64 {
+        let cid = clips[ci]
+        let tightest: f32 = 1e9
+        let lowest: f32 = 1e9
+        let tip: f32 = -1e9
+        let drift: f32 = 0.0
+        for f in 0..=CYCLE {
+            let ev = eval_clip(rest, cid, f, 0.0)
+            let max_r: f32 = 0.0
+            for p in ev.skin.view_of() {
+                max_r = max_r.max(v3_len(v3_sub(p, BUBBLE_CENTER)))
+                lowest = lowest.min(p.z)
+                tip = tip.max(p.z)
+            }
+            for p in ev.beads.view_of() {
+                max_r = max_r.max(v3_len(v3_sub(p, BUBBLE_CENTER)))
+                lowest = lowest.min(p.z)
+                tip = tip.max(p.z)
+            }
+            tightest = tightest.min(BUBBLE_RADIUS - max_r)
+            drift = drift.max(v3_len(ev.bones[B_ROOT].t))
+        }
+        let cname = clip_name(cid)
+        std.sys.Stdio.eprintln("$cname: min bubble clearance $tightest, lowest foot $lowest, highest tip $tip, root drift $drift")
+        if tightest < BUBBLE_CLEARANCE { fail_msg("$cname bubble clearance $tightest < $BUBBLE_CLEARANCE")? }
+        if lowest < FLOAT_FLOOR { fail_msg("$cname lowest foot $lowest < $FLOAT_FLOOR")? }
+        if tip > FLOAT_TIP { fail_msg("$cname highest tip $tip > $FLOAT_TIP")? }
+        if drift > 0.0001 { fail_msg("$cname root drift $drift > 0.0001")? }
+    }
+}
+
+priv fn check_bomb(rest: RestData) needs { baku.Baku, std.sys.Host } fails { baku.BaError } {
+    let worst = slide_eval(rest, rest.soles_l.view_of(), CLIP_BOMB, V3_ZERO, 0, CYCLE).max(slide_eval(rest, rest.soles_r.view_of(), CLIP_BOMB, V3_ZERO, 0, CYCLE))
+    let min_low: f32 = 1e9
+    let max_low: f32 = -1e9
+    let peak: f32 = 0.0
+    let proud: f32 = 1e9
+    let sunk: f32 = -1e9
+    for f in 0..=CYCLE {
+        let ev = eval_clip(rest, CLIP_BOMB, f, 0.0)
+        let lo: f32 = 1e9
+        for idx in rest.soles_all.view_of() { lo = lo.min(ev.skin[idx].z) }
+        min_low = min_low.min(lo)
+        max_low = max_low.max(lo)
+        if f >= 10 {
+            peak = peak.max(width_of_pts(ev.skin.view_of()) / rest.rest_width)
+            let (pr, sk) = eye_contact(rest, ev.skin.view_of(), ev.beads.view_of())
+            proud = proud.min(pr)
+            sunk = sunk.max(sk)
+        }
+    }
+    std.sys.Stdio.eprintln("bomb: peak swell $peak, slide $worst, soles $min_low..$max_low, eyes proud $proud sunk $sunk")
+    if worst > 0.01 { fail_msg("bomb planted foot slides $worst")? }
+    if min_low < -0.008 || max_low > 0.012 { fail_msg("bomb soles span $min_low..$max_low")? }
+    if peak < BOMB_WIDTH_MIN || peak >= BOMB_WIDTH_MAX { fail_msg("bomb peak swell $peak out of range")? }
+    if proud < 0.01 { fail_msg("bomb eye proud $proud < 0.01")? }
+    if sunk > 0.0 { fail_msg("bomb eye floats $sunk > 0.0")? }
+}
+
+priv fn check_block(rest: RestData) needs { baku.Baku, std.sys.Host } fails { baku.BaError } {
+    let worst = slide_eval(rest, rest.soles_l.view_of(), CLIP_BLOCK, V3_ZERO, 0, CYCLE).max(slide_eval(rest, rest.soles_r.view_of(), CLIP_BLOCK, V3_ZERO, 0, CYCLE))
+    let min_low: f32 = 1e9
+    let max_low: f32 = -1e9
+    let min_w: f32 = 1e9
+    let max_w: f32 = 0.0
+    let ev0 = eval_clip(rest, CLIP_BLOCK, 0, 0.0)
+    let ev1 = eval_clip(rest, CLIP_BLOCK, CYCLE, 0.0)
+    for f in 0..=CYCLE {
+        let ev = eval_clip(rest, CLIP_BLOCK, f, 0.0)
+        let lo: f32 = 1e9
+        for idx in rest.soles_all.view_of() { lo = lo.min(ev.skin[idx].z) }
+        min_low = min_low.min(lo)
+        max_low = max_low.max(lo)
+        let w = width_of_pts(ev.skin.view_of()) / rest.rest_width
+        min_w = min_w.min(w)
+        max_w = max_w.max(w)
+    }
+    let seam = max_gap(ev0.skin.view_of(), ev1.skin.view_of()).max(max_gap(ev0.beads.view_of(), ev1.beads.view_of()))
+    std.sys.Stdio.eprintln("block: slide $worst, soles $min_low..$max_low, width $min_w..$max_w, seam $seam")
+    if worst > 0.01 { fail_msg("block foot slides $worst")? }
+    if min_low < -0.008 || max_low > 0.012 { fail_msg("block soles $min_low..$max_low")? }
+    if min_w < BLOCK_WIDTH_MIN || max_w > BLOCK_WIDTH_MAX { fail_msg("block width $min_w..$max_w")? }
+    if seam >= 0.001 { fail_msg("block seam $seam >= 0.001")? }
+}
+
+priv fn check_build(rest: RestData) needs { baku.Baku, std.sys.Host } fails { baku.BaError } {
+    let clips: [u32; 2] = [CLIP_BUILD_RIGHT, CLIP_BUILD_LEFT]
+    let headings: [f32; 2] = [1.0, -1.0]
+    for ci in 0u64..2u64 {
+        let cid = clips[ci]
+        let heading = headings[ci]
+        let lead_soles = if heading > 0.0 { rest.soles_l.view_of() } else { rest.soles_r.view_of() }
+        let trail_soles = if heading > 0.0 { rest.soles_r.view_of() } else { rest.soles_l.view_of() }
+        let wt = slide_eval(rest, trail_soles, cid, V3_ZERO, 0, 10)
+        let wl0 = slide_eval(rest, lead_soles, cid, V3_ZERO, 0, 4)
+        let wl1 = slide_eval(rest, lead_soles, cid, V3_ZERO, 10, 6)
+        let worst = wt.max(wl0).max(wl1)
+        let low0: f32 = 1e9
+        let high0: f32 = -1e9
+        let low1: f32 = 1e9
+        let high1: f32 = -1e9
+        let floor: f32 = 1e9
+        let tread: f32 = 1e9
+        let ev0 = eval_clip(rest, cid, 0, 0.0)
+        let ev1 = eval_clip(rest, cid, CYCLE, 0.0)
+        for f in 0..=CYCLE {
+            let ev = eval_clip(rest, cid, f, 0.0)
+            if f <= 10 {
+                for idx in trail_soles { low0 = low0.min(ev.skin[idx].z); high0 = high0.max(ev.skin[idx].z) }
+            }
+            if f <= 4 {
+                for idx in lead_soles { low0 = low0.min(ev.skin[idx].z); high0 = high0.max(ev.skin[idx].z) }
+            }
+            if f >= 10 {
+                for idx in lead_soles { low1 = low1.min(ev.skin[idx].z); high1 = high1.max(ev.skin[idx].z) }
+            }
+            for p in ev.skin.view_of() {
+                floor = floor.min(p.z)
+                if p.x * heading > BUILD_RISER_X + 0.015 { tread = tread.min(p.z) }
+            }
+        }
+        let stride = v3(heading * BUILD_STEP_X, 0.0, BUILD_STEP_Z)
+        let seam = max_gap_shift(ev1.skin.view_of(), ev0.skin.view_of(), stride).max(max_gap_shift(ev1.beads.view_of(), ev0.beads.view_of(), stride))
+        let clip = (BUILD_STEP_Z - tread).max(0.0)
+        let cname = clip_name(cid)
+        std.sys.Stdio.eprintln("$cname: slide $worst, step0 $low0..$high0, step1 $low1..$high1, floor $floor, clip $clip, seam $seam")
+        if seam >= 0.001 { fail_msg("$cname seam $seam >= 0.001")? }
+        if worst >= 0.01 { fail_msg("$cname slide $worst >= 0.01")? }
+        if low0 < -0.008 || high0 > 0.012 { fail_msg("$cname step0 soles $low0..$high0")? }
+        if low1 < BUILD_STEP_Z - 0.008 || high1 > BUILD_STEP_Z + 0.012 { fail_msg("$cname step1 soles $low1..$high1")? }
+        if floor < -0.012 { fail_msg("$cname floor $floor < -0.012")? }
+        if tread < BUILD_STEP_Z - 0.015 { fail_msg("$cname riser clip $clip")? }
+    }
+}
+
+priv fn check_bash(rest: RestData) needs { baku.Baku, std.sys.Host } fails { baku.BaError } {
+    let clips: [u32; 2] = [CLIP_BASH_RIGHT, CLIP_BASH_LEFT]
+    let headings: [f32; 2] = [1.0, -1.0]
+    for ci in 0u64..2u64 {
+        let cid = clips[ci]
+        let heading = headings[ci]
+        let lead = if heading > 0.0 { rest.soles_l.view_of() } else { rest.soles_r.view_of() }
+        let trail = if heading > 0.0 { rest.low_r.view_of() } else { rest.low_l.view_of() }
+        let worst = slide_eval(rest, lead, cid, V3_ZERO, 0, BASH_PLANT)
+        let min_sole: f32 = 1e9
+        let max_sole: f32 = -1e9
+        let min_toe: f32 = 1e9
+        let max_toe: f32 = -1e9
+        let floor: f32 = 1e9
+        let clearance: f32 = 1e9
+        let peak: f32 = -1e9
+        let min_reach: f32 = 1e9
+        let peak_frame: i32 = 0
+        let lift_front: f32 = -1e9
+        let lift_back: f32 = -1e9
+        let ev0 = eval_clip(rest, cid, 0, 0.0)
+        let ev1 = eval_clip(rest, cid, CYCLE, 0.0)
+        for f in 0..=CYCLE {
+            let ev = eval_clip(rest, cid, f, 0.0)
+            let lf: f32 = 1e9
+            for idx in lead { lf = lf.min(ev.skin[idx].z) }
+            let lb: f32 = 1e9
+            for idx in trail { lb = lb.min(ev.skin[idx].z) }
+            if f <= BASH_PLANT {
+                for idx in lead { min_sole = min_sole.min(ev.skin[idx].z); max_sole = max_sole.max(ev.skin[idx].z) }
+                min_toe = min_toe.min(lb)
+                max_toe = max_toe.max(lb)
+            }
+            if f >= BASH_PLANT {
+                lift_front = lift_front.max(lf)
+                lift_back = lift_back.max(lb)
+            }
+            let r: f32 = -1e9
+            let max_in: f32 = 0.0
+            for p in ev.skin.view_of() {
+                floor = floor.min(p.z)
+                r = r.max(p.x * heading)
+                if p.x * heading > BASH_WALL_X + 0.01 { max_in = max_in.max(hypot2(p.y, p.z - BASH_BORE_Z)) }
+            }
+            for p in ev.beads.view_of() {
+                floor = floor.min(p.z)
+                r = r.max(p.x * heading)
+                if p.x * heading > BASH_WALL_X + 0.01 { max_in = max_in.max(hypot2(p.y, p.z - BASH_BORE_Z)) }
+            }
+            if r > peak { peak = r; peak_frame = f }
+            min_reach = min_reach.min(r)
+            clearance = clearance.min(BASH_BORE_RADIUS - max_in)
+        }
+        let seam = max_gap(ev0.skin.view_of(), ev1.skin.view_of()).max(max_gap(ev0.beads.view_of(), ev1.beads.view_of()))
+        let stroke = peak - min_reach
+        let cname = clip_name(cid)
+        std.sys.Stdio.eprintln("$cname: seam $seam, slide $worst, sole $min_sole..$max_sole, toe $min_toe..$max_toe, floor $floor, peak $peak f$peak_frame, stroke $stroke, clr $clearance, hops $lift_front/$lift_back")
+        if seam >= 0.001 { fail_msg("$cname seam $seam >= 0.001")? }
+        if worst >= 0.01 { fail_msg("$cname slide $worst >= 0.01")? }
+        if min_sole < -0.008 || max_sole > 0.012 { fail_msg("$cname front sole $min_sole..$max_sole")? }
+        if min_toe < -0.012 || max_toe > 0.025 { fail_msg("$cname back toe $min_toe..$max_toe")? }
+        if floor < -0.012 { fail_msg("$cname floor $floor < -0.012")? }
+        if peak < BASH_WALL_X + 0.18 { fail_msg("$cname peak $peak too short")? }
+        if peak_frame != 8 && peak_frame != 9 { fail_msg("$cname peak at frame $peak_frame")? }
+        if lift_front.min(lift_back) < 0.05 { fail_msg("$cname recovery hop < 0.05")? }
+        if stroke < 0.10 { fail_msg("$cname stroke $stroke < 0.10")? }
+        if clearance < 0.01 { fail_msg("$cname bore clearance $clearance < 0.01")? }
+    }
+}
+
+priv fn check_mine(rest: RestData) needs { baku.Baku, std.sys.Host } fails { baku.BaError } {
+    let (along, _) = slope_axes()
+    let clips: [u32; 2] = [CLIP_MINE_RIGHT, CLIP_MINE_LEFT]
+    let headings: [f32; 2] = [1.0, -1.0]
+    for ci in 0u64..2u64 {
+        let cid = clips[ci]
+        let heading = headings[ci]
+        let clr: f32 = 1e9
+        let peak: f32 = -1e9
+        let min_fl: f32 = 1e9
+        let max_fl: f32 = -1e9
+        let min_fr: f32 = 1e9
+        let max_fr: f32 = -1e9
+        let min_b: f32 = 1e9
+        let max_b: f32 = -1e9
+        let ev0 = eval_clip(rest, cid, 0, 0.0)
+        let ev1 = eval_clip(rest, cid, CYCLE, 0.0)
+        for f in 0..=CYCLE {
+            let ev = eval_clip(rest, cid, f, 0.0)
+            let max_td: f32 = 0.0
+            let max_dp: f32 = -1e9
+            for p in ev.skin.view_of() {
+                max_td = max_td.max(trough_distance(p, heading))
+                max_dp = max_dp.max(v3_dot(v3(p.x * heading - MINE_POCKET_X, p.y, p.z - MINE_POCKET_Z), along))
+            }
+            for p in ev.beads.view_of() {
+                max_td = max_td.max(trough_distance(p, heading))
+                max_dp = max_dp.max(v3_dot(v3(p.x * heading - MINE_POCKET_X, p.y, p.z - MINE_POCKET_Z), along))
+            }
+            clr = clr.min(MINE_RADIUS - max_td)
+            peak = peak.max(max_dp)
+            let hfl = ev.bones[B_FOOT_L].t
+            let dfl = v3_dot(v3(hfl.x * heading - MINE_POCKET_X, hfl.y, hfl.z - MINE_POCKET_Z), along)
+            min_fl = min_fl.min(dfl); max_fl = max_fl.max(dfl)
+            let hfr = ev.bones[B_FOOT_R].t
+            let dfr = v3_dot(v3(hfr.x * heading - MINE_POCKET_X, hfr.y, hfr.z - MINE_POCKET_Z), along)
+            min_fr = min_fr.min(dfr); max_fr = max_fr.max(dfr)
+            let hb = ev.bones[B_BODY].t
+            let db = v3_dot(v3(hb.x * heading - MINE_POCKET_X, hb.y, hb.z - MINE_POCKET_Z), along)
+            min_b = min_b.min(db); max_b = max_b.max(db)
+        }
+        let seam = max_gap(ev0.skin.view_of(), ev1.skin.view_of()).max(max_gap(ev0.beads.view_of(), ev1.beads.view_of()))
+        let sfl = max_fl - min_fl
+        let sfr = max_fr - min_fr
+        let sb = max_b - min_b
+        let cname = clip_name(cid)
+        std.sys.Stdio.eprintln("$cname: seam $seam, clr $clr, peak $peak, feet $sfl/$sfr, belly $sb")
+        if seam >= 0.001 { fail_msg("$cname seam $seam >= 0.001")? }
+        if clr < 0.008 { fail_msg("$cname trough clearance $clr < 0.008")? }
+        if peak < MINE_RADIUS - 0.07 { fail_msg("$cname peak $peak too shallow")? }
+        if sfl.min(sfr) < 0.07 { fail_msg("$cname foot stroke $sfl/$sfr < 0.07")? }
+        if sb < 0.035 { fail_msg("$cname belly travel $sb < 0.035")? }
+    }
+}
+
+priv fn check_dig(rest: RestData) needs { baku.Baku, std.sys.Host } fails { baku.BaError } {
+    let floor: f32 = 1e9
+    let clr: f32 = 1e9
+    let eye_low: f32 = 1e9
+    let min_fl: f32 = 1e9
+    let max_fl: f32 = -1e9
+    let min_fr: f32 = 1e9
+    let max_fr: f32 = -1e9
+    let min_b: f32 = 1e9
+    let max_b: f32 = -1e9
+    let tips: Vec<V3> = []
+    let ev0 = eval_clip(rest, CLIP_DIG, 0, 0.0)
+    let ev1 = eval_clip(rest, CLIP_DIG, CYCLE, 0.0)
+    let tip3_len = BODY_TOP - TIP_JOINTS[2u64]
+    for f in 0..=CYCLE {
+        let ev = eval_clip(rest, CLIP_DIG, f, 0.0)
+        let max_r: f32 = 0.0
+        for p in ev.skin.view_of() {
+            floor = floor.min(p.z)
+            if p.z < DIG_RIM_Z + 0.02 { max_r = max_r.max(hypot2(p.x, p.y)) }
+        }
+        for p in ev.beads.view_of() {
+            floor = floor.min(p.z)
+            eye_low = eye_low.min(p.z)
+            if p.z < DIG_RIM_Z + 0.02 { max_r = max_r.max(hypot2(p.x, p.y)) }
+        }
+        clr = clr.min(DIG_SHAFT_RADIUS - max_r)
+        tips.push(af_apply(ev.bones[B_TIP3], v3(0.0, 0.0, tip3_len)))
+        let zfl = ev.bones[B_FOOT_L].t.z
+        min_fl = min_fl.min(zfl); max_fl = max_fl.max(zfl)
+        let zfr = ev.bones[B_FOOT_R].t.z
+        min_fr = min_fr.min(zfr); max_fr = max_fr.max(zfr)
+        let zb = ev.bones[B_BODY].t.z
+        min_b = min_b.min(zb); max_b = max_b.max(zb)
+    }
+    let seam = max_gap(ev0.skin.view_of(), ev1.skin.view_of()).max(max_gap(ev0.beads.view_of(), ev1.beads.view_of()))
+    let sfl = max_fl - min_fl
+    let sfr = max_fr - min_fr
+    let sb = max_b - min_b
+    let whip = travel_of_pts(tips.view_of())
+    std.sys.Stdio.eprintln("dig: seam $seam, floor $floor, clr $clr, eye_low $eye_low, feet $sfl/$sfr, body $sb, tip $whip")
+    if seam >= 0.001 { fail_msg("dig seam $seam >= 0.001")? }
+    if floor < -0.012 || floor > 0.015 { fail_msg("dig floor $floor")? }
+    if clr < 0.008 { fail_msg("dig shaft clearance $clr < 0.008")? }
+    if eye_low < DIG_RIM_Z + 0.005 { fail_msg("dig eye_low $eye_low")? }
+    if sfl.min(sfr) < 0.07 { fail_msg("dig feet $sfl/$sfr < 0.07")? }
+    if sb < 0.04 { fail_msg("dig body travel $sb < 0.04")? }
+    if whip < 0.06 { fail_msg("dig tip travel $whip < 0.06")? }
+}
+
+priv fn check_fall(rest: RestData) needs { baku.Baku, std.sys.Host } fails { baku.BaError } {
+    let peak_top: f32 = -1e9
+    let max_w: f32 = 0.0
+    let tails: Vec<V3> = []
+    let fl_pts: Vec<V3> = []
+    let fr_pts: Vec<V3> = []
+    let ev0 = eval_clip(rest, CLIP_FALL, 0, 0.0)
+    let ev1 = eval_clip(rest, CLIP_FALL, CYCLE, 0.0)
+    let tip3_len = BODY_TOP - TIP_JOINTS[2u64]
+    let min_tail_z: f32 = 1e9
+    for f in 0..=CYCLE {
+        let ev = eval_clip(rest, CLIP_FALL, f, 0.0)
+        for p in ev.skin.view_of() { peak_top = peak_top.max(p.z) }
+        let b_lo: f32 = 1e9
+        let b_hi: f32 = -1e9
+        for idx in rest.belly_idx.view_of() {
+            b_lo = b_lo.min(ev.skin[idx].x)
+            b_hi = b_hi.max(ev.skin[idx].x)
+        }
+        max_w = max_w.max((b_hi - b_lo) / rest.belly_width)
+        let t3 = af_apply(ev.bones[B_TIP3], v3(0.0, 0.0, tip3_len))
+        tails.push(t3)
+        min_tail_z = min_tail_z.min(t3.z)
+        fl_pts.push(ev.bones[B_FOOT_L].t)
+        fr_pts.push(ev.bones[B_FOOT_R].t)
+    }
+    let seam = max_gap(ev0.skin.view_of(), ev1.skin.view_of()).max(max_gap(ev0.beads.view_of(), ev1.beads.view_of()))
+    let kl = travel_of_pts(fl_pts.view_of())
+    let kr = travel_of_pts(fr_pts.view_of())
+    let flutter = travel_of_pts(tails.view_of())
+    std.sys.Stdio.eprintln("fall: seam $seam, peak $peak_top, belly $max_w, feet $kl/$kr, tip $flutter, tail_z $min_tail_z")
+    if seam >= 0.001 { fail_msg("fall seam $seam >= 0.001")? }
+    if peak_top <= 1.08 { fail_msg("fall peak $peak_top <= 1.08")? }
+    if max_w >= FALL_WIDTH { fail_msg("fall belly width $max_w >= $FALL_WIDTH")? }
+    if kl.min(kr) <= 0.12 { fail_msg("fall feet travel $kl/$kr <= 0.12")? }
+    if flutter <= 0.08 { fail_msg("fall tip travel $flutter <= 0.08")? }
+    if min_tail_z <= 0.95 { fail_msg("fall tail z $min_tail_z <= 0.95")? }
+}
+
+priv fn check_splat(rest: RestData) needs { baku.Baku, std.sys.Host } fails { baku.BaError } {
+    let top0: f32 = 0.0
+    let settled: f32 = 0.0
+    let max_w: f32 = 0.0
+    let min_floor: f32 = 1e9
+    let max_floor: f32 = -1e9
+    let proud: f32 = 1e9
+    let sunk: f32 = -1e9
+    for f in 0..=CYCLE {
+        let ev = eval_clip(rest, CLIP_SPLAT, f, 0.0)
+        let top: f32 = -1e9
+        let lo: f32 = 1e9
+        for p in ev.skin.view_of() { top = top.max(p.z); lo = lo.min(p.z) }
+        for p in ev.beads.view_of() { lo = lo.min(p.z) }
+        if f == 0 { top0 = top }
+        if f >= 12 { settled = settled.max(top) }
+        if f >= 3 { min_floor = min_floor.min(lo); max_floor = max_floor.max(lo) }
+        max_w = max_w.max(width_of_pts(ev.skin.view_of()) / rest.rest_width)
+        if f >= 12 {
+            let (pr, sk) = eye_contact(rest, ev.skin.view_of(), ev.beads.view_of())
+            proud = proud.min(pr)
+            sunk = sunk.max(sk)
+        }
+    }
+    for f in 2..6 {
+        let a = clip_pose(CLIP_SPLAT, f.to_f32() / CYCLE_F).squash
+        let b = clip_pose(CLIP_SPLAT, (f + 1).to_f32() / CYCLE_F).squash
+        if b <= a { fail_msg("splat crunch reverses between frames $f and next")? }
+    }
+    std.sys.Stdio.eprintln("splat: top0 $top0, settled $settled, peak_w $max_w, floor $min_floor..$max_floor, eyes proud $proud sunk $sunk")
+    if top0 <= 0.95 { fail_msg("splat top0 $top0 <= 0.95")? }
+    if settled >= SPLAT_HEIGHT { fail_msg("splat settled $settled >= $SPLAT_HEIGHT")? }
+    if max_w < SPLAT_WIDTH { fail_msg("splat width $max_w < $SPLAT_WIDTH")? }
+    if min_floor < -0.015 || max_floor > 0.020 { fail_msg("splat floor $min_floor..$max_floor")? }
+    if proud < 0.008 { fail_msg("splat eye proud $proud < 0.008")? }
+    if sunk > 0.002 { fail_msg("splat eye sunk $sunk > 0.002")? }
+}
+
+priv fn check_exit(rest: RestData) needs { baku.Baku, std.sys.Host } fails { baku.BaError } {
+    let clips: [u32; 2] = [CLIP_EXIT_RIGHT, CLIP_EXIT_LEFT]
+    let headings: [f32; 2] = [1.0, -1.0]
+    for ci in 0u64..2u64 {
+        let cid = clips[ci]
+        let heading = headings[ci]
+        let min_stand: f32 = 1e9
+        let max_stand: f32 = -1e9
+        let nearest: f32 = -1e9
+        let neck: f32 = 0.0
+        let peak: f32 = -1e9
+        let tightest: f32 = 1e9
+        let max_drift: f32 = 0.0
+        let last_reach: f32 = 0.0
+        let last_low: f32 = 1e9
+        let last_high: f32 = -1e9
+        for step in 0..=(4 * CYCLE) {
+            let f = step / 4
+            let part = (step % 4).to_f32() * 0.25
+            let t_f = step.to_f32() * 0.25
+            let glide = v3(heading * EXIT_APPROACH * (1.0 - smoothstep(EXIT_GLIDE_A, EXIT_GLIDE_B, t_f)), 0.0, 0.0)
+            let ev = eval_clip(rest, cid, f, part)
+            let root_h = ev.bones[B_ROOT].t
+            peak = peak.max(root_h.z)
+            max_drift = max_drift.max(root_h.x.abs())
+            if step <= 8 {
+                for idx in rest.soles_all.view_of() {
+                    let z = ev.skin[idx].z + glide.z
+                    min_stand = min_stand.min(z)
+                    max_stand = max_stand.max(z)
+                }
+            }
+            let r_end: f32 = 0.0
+            let lo_end: f32 = 1e9
+            let hi_end: f32 = -1e9
+            for p0 in ev.skin.view_of() {
+                let p = v3_add(p0, glide)
+                tightest = tightest.min(vial_gap(p, heading))
+                if step <= 8 && p.z < VIAL_LIP { nearest = nearest.max(p.x * heading) }
+                if f >= 11 && p.z >= 1.80 && p.z <= VIAL_LIP { neck = neck.max(hypot2(p.x, p.y)) }
+                if step == 4 * CYCLE { r_end = r_end.max(hypot2(p.x, p.y)); lo_end = lo_end.min(p.z); hi_end = hi_end.max(p.z) }
+            }
+            for p0 in ev.beads.view_of() {
+                let p = v3_add(p0, glide)
+                tightest = tightest.min(vial_gap(p, heading))
+                if step <= 8 && p.z < VIAL_LIP { nearest = nearest.max(p.x * heading) }
+                if f >= 11 && p.z >= 1.80 && p.z <= VIAL_LIP { neck = neck.max(hypot2(p.x, p.y)) }
+                if step == 4 * CYCLE { r_end = r_end.max(hypot2(p.x, p.y)); lo_end = lo_end.min(p.z); hi_end = hi_end.max(p.z) }
+            }
+            if step == 4 * CYCLE { last_reach = r_end; last_low = lo_end; last_high = hi_end }
+        }
+        let cname = clip_name(cid)
+        std.sys.Stdio.eprintln("$cname: drift $max_drift, peak $peak, stand $min_stand..$max_stand, nearest $nearest, vial_gap $tightest, neck $neck, end r=$last_reach z=$last_low..$last_high")
+        if min_stand < -0.012 || max_stand > 0.015 { fail_msg("$cname stand soles $min_stand..$max_stand")? }
+        if max_drift >= EXIT_DRIFT { fail_msg("$cname root drift $max_drift >= $EXIT_DRIFT")? }
+        if peak < EXIT_PEAK { fail_msg("$cname peak $peak < $EXIT_PEAK")? }
+        if nearest >= -0.57 { fail_msg("$cname nearest $nearest >= -0.57")? }
+        if tightest <= 0.0 { fail_msg("$cname cuts vial by $tightest")? }
+        if neck >= 0.35 { fail_msg("$cname neck $neck >= 0.35")? }
+        if last_reach >= 0.49 || last_low < 0.15 || last_high > 1.55 { fail_msg("$cname settle bounds r=$last_reach z=$last_low..$last_high")? }
+    }
+}
+
+priv fn check_spawn(rest: RestData) needs { baku.Baku, std.sys.Host } fails { baku.BaError } {
+    let tops: Vec<f32> = []
+    let lowest: Vec<f32> = []
+    let heights: Vec<f32> = []
+    let widths: Vec<f32> = []
+    let roots: Vec<f32> = []
+    let scales: Vec<f32> = []
+    let squashes: Vec<f32> = []
+    let max_overhang: f32 = -1e9
+    let proud: f32 = 1e9
+    let sunk: f32 = -1e9
+    let end_ev = eval_clip(rest, CLIP_SPAWN, CYCLE, 0.0)
+    for f in 0..=CYCLE {
+        let ev = eval_clip(rest, CLIP_SPAWN, f, 0.0)
+        let top: f32 = -1e9
+        let lo_b: f32 = 1e9
+        let lo: f32 = 1e9
+        for p in ev.skin.view_of() {
+            top = top.max(p.z)
+            lo_b = lo_b.min(p.z)
+            lo = lo.min(p.z)
+            if p.z > 0.0 { max_overhang = max_overhang.max(hypot2(p.x, p.y) - radius_at(SPOUT_OUTER, p.z)) }
+        }
+        for p in ev.beads.view_of() {
+            lo = lo.min(p.z)
+            if p.z > 0.0 { max_overhang = max_overhang.max(hypot2(p.x, p.y) - radius_at(SPOUT_OUTER, p.z)) }
+        }
+        let sc = ev.bones[B_ROOT].s
+        tops.push(top)
+        lowest.push(lo)
+        widths.push(width_of_pts(ev.skin.view_of()) / rest.rest_width)
+        roots.push(ev.bones[B_ROOT].t.z)
+        scales.push(sc)
+        heights.push((top - lo_b) / sc)
+        squashes.push(ev.squash)
+        if f >= 7 {
+            let (pr, sk) = eye_contact(rest, ev.skin.view_of(), ev.beads.view_of())
+            proud = proud.min(pr)
+            sunk = sunk.max(sk)
+        }
+    }
+    let fall0 = eval_clip(rest, CLIP_FALL, 0, 0.0)
+    let seam = max_gap_shift(end_ev.skin.view_of(), fall0.skin.view_of(), v3(0.0, 0.0, SPAWN_DROP)).max(max_gap_shift(end_ev.beads.view_of(), fall0.beads.view_of(), v3(0.0, 0.0, SPAWN_DROP)))
+    let min_lo_cling: f32 = 1e9
+    let min_top_cling: f32 = 1e9
+    let max_top_cling: f32 = -1e9
+    for f in 0u64..10u64 {
+        min_lo_cling = min_lo_cling.min(lowest[f])
+        min_top_cling = min_top_cling.min(tops[f])
+        max_top_cling = max_top_cling.max(tops[f])
+    }
+    let min_h_stretch: f32 = 1e9
+    let min_sq_pre: f32 = 1e9
+    for f in 7u64..10u64 {
+        min_h_stretch = min_h_stretch.min(heights[f])
+        min_sq_pre = min_sq_pre.min(squashes[f])
+    }
+    let max_sq_post: f32 = -1e9
+    for f in 10u64..14u64 { max_sq_post = max_sq_post.max(squashes[f]) }
+    let recoil = max_sq_post - min_sq_pre
+    let min_scale_late: f32 = 1e9
+    for f in 11u64..17u64 { min_scale_late = min_scale_late.min(scales[f]) }
+    std.sys.Stdio.eprintln("spawn: bead_w ${widths[0u64]}, crown $min_top_cling..$max_top_cling, overhang $max_overhang, stretch $min_h_stretch, recoil $recoil, seam $seam, eyes $proud/$sunk")
+    if min_lo_cling < SPAWN_FLOOR { fail_msg("spawn clings too low $min_lo_cling < $SPAWN_FLOOR")? }
+    if roots[9u64] < SPAWN_HELD_MIN || roots[9u64] > SPAWN_HELD_MAX { fail_msg("spawn held root ${roots[9u64]}")? }
+    if scales[0u64] > 0.20 || widths[0u64] > 0.32 { fail_msg("spawn bead too big")? }
+    if min_top_cling < -0.02 || max_top_cling > 0.035 { fail_msg("spawn crown $min_top_cling..$max_top_cling")? }
+    if max_overhang > 0.0 { fail_msg("spawn cuts spout by $max_overhang")? }
+    if min_scale_late < 0.99 { fail_msg("spawn late scale $min_scale_late < 0.99")? }
+    if min_h_stretch < 1.18 { fail_msg("spawn stretch $min_h_stretch < 1.18")? }
+    if tops[11u64] >= -0.05 { fail_msg("spawn crown f11 ${tops[11u64]} >= -0.05")? }
+    if recoil < 0.50 { fail_msg("spawn recoil $recoil < 0.50")? }
+    for f in 0u64..16u64 {
+        if roots[f + 1u64] >= roots[f] { fail_msg("spawn root climbs at frame $f")? }
+    }
+    if (scales[16u64] - 1.0).abs() > 0.0001 || roots[16u64] > -1.65 || tops[16u64] > -0.45 || squashes[16u64] > -0.45 {
+        fail_msg("spawn end state out of range")?
+    }
+    if seam > 0.005 { fail_msg("spawn fall seam $seam > 0.005")? }
+    if proud < 0.008 || sunk > 0.002 { fail_msg("spawn eye contact $proud/$sunk")? }
+}
+
+priv fn check_hoist(rest: RestData) needs { baku.Baku, std.sys.Host } fails { baku.BaError } {
+    let clips: [u32; 2] = [CLIP_HOIST_RIGHT, CLIP_HOIST_LEFT]
+    let headings: [f32; 2] = [1.0, -1.0]
+    let climbs: [u32; 2] = [CLIP_CLIMB_RIGHT, CLIP_CLIMB_LEFT]
+    let walks: [u32; 2] = [CLIP_WALK_RIGHT, CLIP_WALK_LEFT]
+    let walk_frames: [i32; 2] = [4, 12]
+    for ci in 0u64..2u64 {
+        let cid = clips[ci]
+        let heading = headings[ci]
+        let h0 = eval_clip(rest, cid, 0, 0.0)
+        let c0 = eval_clip(rest, climbs[ci], 0, 0.0)
+        let seam_c = max_gap_shift(h0.skin.view_of(), c0.skin.view_of(), HOIST_DROP).max(max_gap_shift(h0.beads.view_of(), c0.beads.view_of(), HOIST_DROP))
+        let h1 = eval_clip(rest, cid, CYCLE, 0.0)
+        let w1 = eval_clip(rest, walks[ci], walk_frames[ci], 0.0)
+        let adv = v3(heading * HOIST_ADVANCE.x, 0.0, 0.0)
+        let seam_w = max_gap_shift(h1.skin.view_of(), w1.skin.view_of(), adv).max(max_gap_shift(h1.beads.view_of(), w1.beads.view_of(), adv))
+        let soles = if heading > 0.0 { rest.soles_l.view_of() } else { rest.soles_r.view_of() }
+        let worst = slide_eval(rest, soles, cid, V3_ZERO, 0, 4).max(slide_eval(rest, soles, cid, V3_ZERO, HOIST_PLANT, CYCLE - HOIST_PLANT))
+        let cut: f32 = -1e9
+        let low: f32 = 1e9
+        let high: f32 = -1e9
+        let edge: f32 = 1e9
+        let proud: f32 = 1e9
+        let sunk: f32 = -1e9
+        for step in 0..=(4 * CYCLE) {
+            let f = step / 4
+            let part = (step % 4).to_f32() * 0.25
+            let ev = eval_clip(rest, cid, f, part)
+            for p in ev.skin.view_of() { cut = cut.max((p.x * heading).min(-p.z)) }
+            for p in ev.beads.view_of() { cut = cut.max((p.x * heading).min(-p.z)) }
+            if step % 4 == 0 || rest.body.len() <= 5000u64 {
+                let (pr, sk) = eye_contact(rest, ev.skin.view_of(), ev.beads.view_of())
+                proud = proud.min(pr)
+                sunk = sunk.max(sk)
+            }
+            if f >= HOIST_PLANT {
+                for idx in soles {
+                    low = low.min(ev.skin[idx].z)
+                    high = high.max(ev.skin[idx].z)
+                    edge = edge.min(ev.skin[idx].x * heading)
+                }
+            }
+        }
+        let cname = clip_name(cid)
+        std.sys.Stdio.eprintln("$cname: seams $seam_c/$seam_w, slide $worst, sole $low..$high edge $edge, cut $cut, eyes $proud/$sunk")
+        if seam_c.max(seam_w) > 0.002 { fail_msg("$cname seam > 0.002")? }
+        if cut > 0.015 { fail_msg("$cname ledge cut $cut > 0.015")? }
+        if worst > 0.01 { fail_msg("$cname slide $worst > 0.01")? }
+        if low < -0.008 || high > 0.012 || edge <= 0.0 { fail_msg("$cname lead sole $low..$high edge $edge")? }
+        if proud < 0.008 || sunk > 0.002 { fail_msg("$cname eyes $proud/$sunk")? }
+    }
+}
+
+priv fn grounded_window(kind: u32) -> (bool, f32, f32) {
+    match kind {
+        0u32 => (true, 0.0, 16.0)
+        1u32 => (true, 1.0, 16.0)
+        4u32 => (true, 0.0, 12.0)
+        6u32 => (true, 0.0, 16.0)
+        7u32 => (true, 0.0, 16.0)
+        8u32 => (true, 0.0, 16.0)
+        9u32 => (true, 0.0, 16.0)
+        10u32 => (true, 0.0, 16.0)
+        _ => (false, 0.0, 16.0)
+    }
+}
+
+priv fn check_transitions(rest: RestData) needs { baku.Baku, std.sys.Host } fails { baku.BaError } {
+    for cid in CLIP_TURN_RL..CLIP_COUNT {
+        let spec = trans_spec(cid)
+        let ev_s = eval_clip(rest, cid, 0, 0.0)
+        let ev_src = eval_clip(rest, spec.source, 0, 0.0)
+        let enter = max_gap(ev_s.skin.view_of(), ev_src.skin.view_of()).max(max_gap(ev_s.beads.view_of(), ev_src.beads.view_of()))
+        let ev_e = eval_clip(rest, cid, CYCLE, 0.0)
+        let ev_dst = eval_clip(rest, spec.target, 0, 0.0)
+        let leave = max_gap(ev_e.skin.view_of(), ev_dst.skin.view_of()).max(max_gap(ev_e.beads.view_of(), ev_dst.beads.view_of()))
+        let (is_grounded, g_first, g_last) = grounded_window(spec.kind)
+        let floor: f32 = 1e9
+        let proud: f32 = 1e9
+        let sunk: f32 = -1e9
+        let rush: f32 = 0.0
+        let prev_b: Vec<V3> = []
+        let prev_e: Vec<V3> = []
+        let ce_cut: f32 = -1e9
+        let cf_cut: f32 = -1e9
+        let cf_crown: f32 = -1e9
+        let fo_room: f32 = 1e9
+        for step in 0..=(4 * CYCLE) {
+            let f = step / 4
+            let part = (step % 4).to_f32() * 0.25
+            let tf = step.to_f32() * 0.25
+            let ev = eval_clip(rest, cid, f, part)
+            if step % 4 == 0 {
+                if f > 0 {
+                    rush = rush.max(max_gap(prev_b.view_of(), ev.skin.view_of()).max(max_gap(prev_e.view_of(), ev.beads.view_of())))
+                }
+                prev_b = ev.skin.clone()
+                prev_e = ev.beads.clone()
+            }
+            if step % 4 == 0 || rest.body.len() <= 5000u64 {
+                let (pr, sk) = eye_contact(rest, ev.skin.view_of(), ev.beads.view_of())
+                proud = proud.min(pr)
+                sunk = sunk.max(sk)
+            }
+            if tf >= g_first && tf <= g_last {
+                for p in ev.skin.view_of() { floor = floor.min(p.z) }
+                for p in ev.beads.view_of() { floor = floor.min(p.z) }
+            }
+            if spec.kind == MK_CLIMB_ENTER && tf >= CLIMB_CLEAR {
+                for p in ev.skin.view_of() { ce_cut = ce_cut.max(p.x * spec.heading) }
+                for p in ev.beads.view_of() { ce_cut = ce_cut.max(p.x * spec.heading) }
+            }
+            if spec.kind == MK_CLIMB_FALL && tf <= CLIMB_FREE {
+                for p in ev.skin.view_of() { cf_cut = cf_cut.max(p.x * spec.heading); cf_crown = cf_crown.max(p.z) }
+                for p in ev.beads.view_of() { cf_cut = cf_cut.max(p.x * spec.heading); cf_crown = cf_crown.max(p.z) }
+            }
+            if spec.kind == MK_FLOAT_OPEN && tf >= BUBBLE_FULL {
+                let max_r: f32 = 0.0
+                for p in ev.skin.view_of() { max_r = max_r.max(v3_len(v3_sub(p, BUBBLE_CENTER))) }
+                for p in ev.beads.view_of() { max_r = max_r.max(v3_len(v3_sub(p, BUBBLE_CENTER))) }
+                fo_room = fo_room.min(BUBBLE_RADIUS - max_r)
+            }
+        }
+        let cname = clip_name(cid)
+        std.sys.Stdio.eprintln("$cname: start $enter, end $leave, rush $rush, floor $floor, eyes $proud/$sunk")
+        if enter.max(leave) > 0.015 { fail_msg("$cname seam $enter/$leave > 0.015")? }
+        if is_grounded && floor < -0.012 { fail_msg("$cname floor $floor < -0.012")? }
+        if rush > TRANSIT_RUSH { fail_msg("$cname rush $rush > $TRANSIT_RUSH")? }
+        if proud < 0.008 || sunk > 0.002 { fail_msg("$cname eyes $proud/$sunk")? }
+        if spec.kind == MK_CLIMB_ENTER && ce_cut > 0.015 { fail_msg("$cname wall cut $ce_cut > 0.015")? }
+        if spec.kind == MK_CLIMB_FALL && (cf_crown > CLIMB_ROOF || cf_cut > 0.015) { fail_msg("$cname peel cut=$cf_cut crown=$cf_crown")? }
+        if spec.kind == MK_FLOAT_OPEN && fo_room < 0.03 { fail_msg("$cname bubble room $fo_room < 0.03")? }
+        if spec.kind == MK_TURN {
+            let f0: f32 = 0.0
+            let f16: f32 = 0.0
+            let max_abs: f32 = 0.0
+            for f in 0..=CYCLE {
+                let ev = eval_clip(rest, cid, f, 0.0)
+                let facing = q4_rot(ev.bones[B_BODY].r, v3(0.0, -1.0, 0.0))
+                let deg = (facing.x * spec.heading).atan2(-facing.y) * RAD_TO_DEG
+                if f == 0 { f0 = deg }
+                if f == CYCLE { f16 = deg }
+                max_abs = max_abs.max(deg.abs())
+            }
+            if f0 <= 30.0 || f16 >= -30.0 || max_abs > 90.0 {
+                fail_msg("$cname yaw $f0..$f16 max=$max_abs")?
+            }
+        }
+    }
+}
+
+priv fn check_zero_swell() needs { baku.Baku, std.sys.Host } fails { baku.BaError } {
+    for cid in 0u32..CLIP_COUNT {
+        if cid == CLIP_BOMB { continue }
+        for f in 0..=CYCLE {
+            let sw = clip_pose(cid, f.to_f32() / CYCLE_F).swell
+            if sw != 0.0 {
+                let cname = clip_name(cid)
+                fail_msg("$cname swells to $sw at frame $f")?
+            }
+        }
+    }
+}
+
+pub fn run_all_checks(s: baku.Scene, body: baku.Obj, eyes: baku.Obj, detail: str) needs { baku.Baku, baku.BakuExt, std.sys.Host } fails { baku.BaError } {
+    let rest = build_rest_data(body, eyes)?
+    check_baku_eval(s, body, eyes, rest)?
+    check_zero_swell()?
+    check_walk(body, rest, detail)?
+    check_climb(rest)?
+    check_float(rest)?
+    check_bomb(rest)?
+    check_block(rest)?
+    check_build(rest)?
+    check_bash(rest)?
+    check_mine(rest)?
+    check_dig(rest)?
+    check_fall(rest)?
+    check_splat(rest)?
+    check_exit(rest)?
+    check_spawn(rest)?
+    check_hoist(rest)?
+    check_transitions(rest)?
+}
+
+priv fn u32_le(bytes: [u8], at: u64) -> u32 {
+    bytes[at].to_u32() | (bytes[at + 1u64].to_u32() << 8u32) | (bytes[at + 2u64].to_u32() << 16u32) | (bytes[at + 3u64].to_u32() << 24u32)
+}
+
+priv fn f32_le(bytes: [u8], at: u64) -> f32 {
+    std.f32.from_bits(u32_le(bytes, at))
+}
+
+priv fn glb_accessor_floats(bytes: [u8], bin_start: u64, doc: std.json.Cursor, acc_idx: u64, width: u64) -> Vec<f32> fails { std.json.Bad } {
+    let acc = doc.field("accessors")?.index(acc_idx)?
+    let bv_idx = acc.field("bufferView")?.as_u64()?
+    let count = acc.field("count")?.as_u64()?
+    let acc_off = match acc.opt_field("byteOffset")? { .Some(v) => v.as_u64()?, .None => 0u64 }
+    let bv = doc.field("bufferViews")?.index(bv_idx)?
+    let bv_off = match bv.opt_field("byteOffset")? { .Some(v) => v.as_u64()?, .None => 0u64 }
+    let base = bin_start + bv_off + acc_off
+    let total = count * width
+    let out: Vec<f32> = []
+    for i in 0u64..total {
+        out.push(f32_le(bytes, base + i * 4u64))
+    }
+    out
+}
+
+pub fn check_export(path: str) needs { baku.Baku, std.sys.Host } fails { baku.BaError } {
+    let bytes = std.sys.Fs.read(path) catch { _ => { fail_msg("Failed to read exported GLB $path")?; [] } }
+    if bytes.len() < 28u64 { fail_msg("$path is too short to be a GLB")? }
+    let json_len = u32_le(bytes.view_of(), 12u64).to_u64()
+    let json_start: u64 = 20u64
+    let json_end = json_start + json_len
+    let bin_start = json_end + 8u64
+    let doc = std.json.Cursor.new(bytes[json_start..json_end])
+    try {
+        let meshes = doc.field("meshes")?
+        let mesh_count: u64 = 0u64
+        while meshes.next_elem()? is .Some(_) {
+            mesh_count = mesh_count + 1u64
+        }
+        let nodes = doc.field("nodes")?
+        let has_body = false
+        let has_eyes = false
+        while nodes.next_elem()? is .Some(n) {
+            if n.opt_field("mesh")? is .Some(_) {
+                let nname = n.str_or("name", "")?
+                if nname == "Body" { has_body = true }
+                if nname == "Eyes" { has_eyes = true }
+            }
+        }
+        if mesh_count != 2u64 || !has_body || !has_eyes {
+            fail_msg("$path must contain only Body and Eyes meshes, got $mesh_count")?
+        }
+        let anims = doc.field("animations")?
+        let anim_count: u64 = 0u64
+        let found_clips: Vec<bool> = Vec.filled(CLIP_COUNT.to_u64(), false)
+        while anims.next_elem()? is .Some(anim) {
+            let aname = anim.field("name")?.as_str()?
+            anim_count = anim_count + 1u64
+            let cid: u32 = 999u32
+            for k in 0u32..CLIP_COUNT {
+                if clip_name(k) == aname { cid = k; found_clips[k.to_u64()] = true }
+            }
+            let channels = anim.field("channels")?
+            let weight_tracks: u64 = 0u64
+            let scale_tracks: u64 = 0u64
+            while channels.next_elem()? is .Some(ch) {
+                let target = ch.field("target")?
+                let ch_path = target.field("path")?.as_str()?
+                let node_idx = target.field("node")?.as_u64()?
+                let node_name = doc.field("nodes")?.index(node_idx)?.str_or("name", "")?
+                let sampler = anim.field("samplers")?.index(ch.field("sampler")?.as_u64()?)?
+                let out_acc = sampler.field("output")?.as_u64()?
+                if ch_path == "scale" {
+                    if cid != CLIP_SPAWN || node_name != "root" {
+                        fail_msg("$path exports unexpected scale track on $aname / $node_name")?
+                    }
+                    scale_tracks = scale_tracks + 1u64
+                    let vals = glb_accessor_floats(bytes.view_of(), bin_start, doc, out_acc, 3u64)?
+                    if vals.len() != 3u64 * (CYCLE.to_u64() + 1u64) {
+                        fail_msg("$path spawn scale count mismatch")?
+                    }
+                    let drift: f32 = 0.0
+                    for f in 0u64..17u64 {
+                        let expected = eased(SPAWN_SCALE, f.to_f32())
+                        for axis in 0u64..3u64 {
+                            drift = drift.max((vals[f * 3u64 + axis] - expected).abs())
+                        }
+                    }
+                    if drift > 0.001 {
+                        fail_msg("$path spawn root scale drifts $drift > 0.001")?
+                    }
+                }
+                if ch_path == "weights" && (cid == CLIP_SPLAT || cid == CLIP_SPAWN) {
+                    weight_tracks = weight_tracks + 1u64
+                    let vals = glb_accessor_floats(bytes.view_of(), bin_start, doc, out_acc, 1u64)?
+                    let drift: f32 = 0.0
+                    let peak_sw: f32 = 0.0
+                    for f in 0u64..17u64 {
+                        let expected = clip_pose(cid, f.to_f32() / CYCLE_F).squash
+                        drift = drift.max((vals[f * 2u64] - expected).abs())
+                        peak_sw = peak_sw.max(vals[f * 2u64 + 1u64].abs())
+                    }
+                    if drift > 0.001 {
+                        fail_msg("$path $aname Squash drifts $drift > 0.001")?
+                    }
+                    if peak_sw > 0.0001 {
+                        fail_msg("$path $aname Swell nonzero $peak_sw")?
+                    }
+                }
+            }
+            if (cid == CLIP_SPLAT || cid == CLIP_SPAWN) && weight_tracks != 2u64 {
+                fail_msg("$path $aname has $weight_tracks weight tracks, expected 2")?
+            }
+            if cid == CLIP_SPAWN && scale_tracks != 1u64 {
+                fail_msg("$path spawn has $scale_tracks scale tracks, expected 1")?
+            }
+        }
+        if anim_count != CLIP_COUNT.to_u64() {
+            fail_msg("$path has $anim_count clips, expected $CLIP_COUNT")?
+        }
+        for k in 0u32..CLIP_COUNT {
+            if !found_clips[k.to_u64()] {
+                let missing = clip_name(k)
+                fail_msg("$path missing clip $missing")?
+            }
+        }
+        std.sys.Stdio.eprintln("export: $anim_count clips verified in $path")
+    } catch {
+        std.json.Bad { .. } => fail_msg("$path contains invalid glTF JSON")?
+        _ => ?
+    }
+}

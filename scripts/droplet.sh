@@ -3,7 +3,10 @@ set -eu
 cd "$(dirname "$0")/.."
 mkdir -p build web/models
 build() {
-  blender --factory-startup -b --python-exit-code 1 -P art/droplet/build.py -- "$1" "$PWD/$2"
+  session="droplet-$1-$$"
+  scripts/baku.sh run ./art/droplet/model/ --session "$session" --no-qa -- "detail=$1" "out=$PWD/$2"
+  scripts/baku.sh --session "$session" session.shutdown >/dev/null 2>&1 || true
+  [ -f "$2" ] && chmod 644 "$2"
 }
 build film build/droplet-film.blend
 build game web/models/droplet.glb
