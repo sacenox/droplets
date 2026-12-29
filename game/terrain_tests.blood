@@ -69,7 +69,7 @@ test "chunk mesher emits bounded finite geometry across representative tiers" {
         let back_verts: [f32; 49152] = [0.0; 49152]
         let back_idxs: [u32; 32768] = [0; 32768]
 
-        let sample: [u32; 8] = [0, 1, 10, 16, 49, 72, 90, 119]
+        let sample: [u32; 12] = [0, 1, 4, 8, 10, 16, 20, 21, 43, 49, 72, 119]
         for lvl in sample {
             let t = pack_terrain(pack, lvl)
             let active = t.active_chunk_count()

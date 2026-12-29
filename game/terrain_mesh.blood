@@ -502,6 +502,56 @@ priv fn emit_case_cell(
     }
 }
 
+priv fn emit_thin_plaster_wall(
+    t: Terrain, mut vertices: [f32], mut indices: [u32], mut out: VertexOut,
+    x0: f32, y0: f32, x1: f32, y1: f32, nx: f32, ny: f32, mat: f32
+) {
+    let wx0 = world_x_of_grid(x0)
+    let wy0 = world_y_of_grid(y0)
+    let wx1 = world_x_of_grid(x1)
+    let wy1 = world_y_of_grid(y1)
+    let fz0 = front_trowel_z(wx0, wy0)
+    let fz1 = front_trowel_z(wx1, wy1)
+    let bz0 = back_wall_z(t, wx0, wy0) - 0.06
+    let bz1 = back_wall_z(t, wx1, wy1) - 0.06
+    let wall_mat = if mat > 3.5 { 0.0 } else { mat }
+    let nor = vec3(nx, ny, 0.14).unit()
+    let a = push_v(mut vertices, mut out, vec3(wx0, wy0, fz0), nor, 0.94, wall_mat)
+    let b = push_v(mut vertices, mut out, vec3(wx0, wy0, bz0), nor, 0.62, wall_mat)
+    let c = push_v(mut vertices, mut out, vec3(wx1, wy1, bz1), nor, 0.62, wall_mat)
+    let d = push_v(mut vertices, mut out, vec3(wx1, wy1, fz1), nor, 0.94, wall_mat)
+    push_quad(mut indices, mut out, a, b, c, d)
+}
+
+priv fn emit_thin_plaster_cell(
+    t: Terrain, mut vertices: [f32], mut indices: [u32], mut out: VertexOut,
+    cx: i32, cy: i32, mat: f32
+) {
+    let fx = cx.to_f32()
+    let fy = cy.to_f32()
+    let wx0 = world_x_of_grid(fx)
+    let wx1 = world_x_of_grid(fx + 1.0)
+    let wy0 = world_y_of_grid(fy)
+    let wy1 = world_y_of_grid(fy + 1.0)
+    let a = push_v(mut vertices, mut out, vec3(wx0, wy0, front_trowel_z(wx0, wy0)), front_trowel_normal(wx0, wy0), 1.0, mat)
+    let b = push_v(mut vertices, mut out, vec3(wx1, wy0, front_trowel_z(wx1, wy0)), front_trowel_normal(wx1, wy0), 1.0, mat)
+    let c = push_v(mut vertices, mut out, vec3(wx1, wy1, front_trowel_z(wx1, wy1)), front_trowel_normal(wx1, wy1), 1.0, mat)
+    let d = push_v(mut vertices, mut out, vec3(wx0, wy1, front_trowel_z(wx0, wy1)), front_trowel_normal(wx0, wy1), 1.0, mat)
+    push_quad(mut indices, mut out, a, b, c, d)
+    if !t.is_solid(cx, cy + 1) {
+        emit_thin_plaster_wall(t, mut vertices, mut indices, mut out, fx + 1.0, fy + 1.0, fx, fy + 1.0, 0.0, 1.0, mat)
+    }
+    if !t.is_solid(cx, cy - 1) {
+        emit_thin_plaster_wall(t, mut vertices, mut indices, mut out, fx, fy, fx + 1.0, fy, 0.0, -1.0, mat)
+    }
+    if !t.is_solid(cx + 1, cy) {
+        emit_thin_plaster_wall(t, mut vertices, mut indices, mut out, fx + 1.0, fy, fx + 1.0, fy + 1.0, 1.0, 0.0, mat)
+    }
+    if !t.is_solid(cx - 1, cy) {
+        emit_thin_plaster_wall(t, mut vertices, mut indices, mut out, fx, fy + 1.0, fx, fy, -1.0, 0.0, mat)
+    }
+}
+
 priv fn emit_box(
     mut vertices: [f32], mut indices: [u32], mut out: VertexOut,
     x0: f32, x1: f32, y0: f32, y1: f32, z0: f32, z1: f32, ao: f32, mat: f32
@@ -641,6 +691,9 @@ pub fn build_terrain_chunk(
                     if cell_is_plaster_like(kind) {
                         emit_seam_walls(t, mut vertices, mut indices, mut out, cx, cy, d00, d10, d11, d01, mat)
                     }
+                } else if cell_is_plaster_like(kind) {
+                    let mat = cell_plaster_mat(t, cx, cy)
+                    emit_thin_plaster_cell(t, mut vertices, mut indices, mut out, cx, cy, mat)
                 }
                 lx += 1
             }

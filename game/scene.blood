@@ -1348,6 +1348,20 @@ priv fn Scene.apply_fluids(mut s: Scene, dt: f32) -> (bool, bool) {
     (dyn_shadow, true)
 }
 
+priv fn trap_surface_y(t: Terrain, tr: TrapState) -> f32 {
+    if tr.kind == TrapKind.Trough { return tr.y.to_f32() / 1000.0 }
+    let cx = milli_to_cell_x(tr.x)
+    let cy = milli_to_cell_y(tr.y)
+    if !t.is_solid(cx, cy) { return tr.y.to_f32() / 1000.0 }
+    let top = cy
+    let lim = std.num.min(cy + 6, TERRAIN_H.to_i32() - 1)
+    while top < lim && t.is_solid(cx, top) {
+        top += 1
+    }
+    if t.is_solid(cx, top) { return tr.y.to_f32() / 1000.0 }
+    cell_top_milli_y(top - 1).to_f32() / 1000.0
+}
+
 priv fn Scene.apply_traps(mut s: Scene) -> (bool, bool, bool) {
     let static_changed = false
     let dynamic_changed = false
@@ -1368,7 +1382,7 @@ priv fn Scene.apply_traps(mut s: Scene) -> (bool, bool, bool) {
         for ti in 0u64..n {
             let tr = s.game.traps[ti]
             let wx = tr.x.to_f32() / 1000.0 - s.tank_scroll_x
-            let wy = tr.y.to_f32() / 1000.0
+            let wy = trap_surface_y(s.game.terrain, tr)
             let half_w = tr.half_x.to_f32() / 1000.0
             let visible = wx + half_w >= -8.55 && wx - half_w <= 8.55
             if tr.kind == TrapKind.Pins && pi < TRAP_PINS_SLOTS {
@@ -1445,7 +1459,7 @@ priv fn Scene.apply_traps(mut s: Scene) -> (bool, bool, bool) {
             if std.f32.abs(dy - s.last_press_dy[ri]) > 0.0005 {
                 s.last_press_dy[ri] = dy
                 let wx = tr.x.to_f32() / 1000.0 - s.tank_scroll_x
-                let wy = tr.y.to_f32() / 1000.0
+                let wy = trap_surface_y(s.game.terrain, tr)
                 if s.node_hidden[NODE_TRAP_PRESS_HAMMER_BASE + ri] == 0u8 {
                     s.place_node_world(NODE_TRAP_PRESS_HAMMER_BASE + ri, vec3(wx, wy + dy, PLAY_Z), .None, ts)
                     dynamic_changed = true

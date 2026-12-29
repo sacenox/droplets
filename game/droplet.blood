@@ -65,6 +65,14 @@ pub const BUBBLE_RADIUS_MILLI: i32 = 300
 pub const BUBBLE_CENTER_Y_MILLI: i32 = 210
 pub const FALL_PUSH_MILLI: i32 = 32
 pub const FLOAT_PUSH_MILLI: i32 = 24
+pub const TURN_TRANS_STEPS: i32 = 12
+pub const LAND_TRANS_STEPS: i32 = 14
+pub const CLIMB_ENTER_STEPS: i32 = 12
+pub const BLOCK_ENTER_STEPS: i32 = 14
+pub const FALL_ENTER_STEPS: i32 = 10
+pub const DIG_ENTER_STEPS: i32 = 10
+pub const BASH_ENTER_STEPS: i32 = 10
+pub const MINE_ENTER_STEPS: i32 = 10
 pub const MOST_DROPLETS: u64 = 100
 pub const TANK_MIN_X_MILLI: i32 = ORIGIN_X_MILLI + BODY_RADIUS_MILLI
 
@@ -97,12 +105,28 @@ pub enum Action {
     Exit { x: i32, y: i32 }
 }
 
+@repr(C, u8)
+@derive(Copy, Eq)
+pub enum Transition {
+    None
+    Turn
+    Land
+    ClimbEnter
+    BlockEnter
+    FallEnter
+    DigEnter
+    BashEnter
+    MineEnter
+}
+
 @repr(C)
 @derive(Copy)
 pub struct Droplet {
     pub action: Action
     pub heading: Heading
     pub step: i32
+    pub trans: Transition
+    pub trans_step: i32
     pub climber: bool
     pub floater: bool
     pub nuked: bool
@@ -113,6 +137,8 @@ pub const NOBODY: Droplet = Droplet {
     action: Action.Gone
     heading: Heading.Right
     step: 0
+    trans: Transition.None
+    trans_step: 0
     climber: false
     floater: false
     nuked: false
@@ -142,10 +168,40 @@ pub fn Droplet.spawned(x: i32, nozzle_y: i32) -> Droplet {
         action: Action.Spawn { x, nozzle_y }
         heading: Heading.Right
         step: 0
+        trans: Transition.None
+        trans_step: 0
         climber: false
         floater: false
         nuked: false
         fuse: 0
+    }
+}
+
+pub fn Droplet.start_transition(mut d: Droplet, trans: Transition) {
+    d.trans = trans
+    d.trans_step = 0
+}
+
+priv fn transition_duration(t: Transition) -> i32 {
+    match t {
+        Transition.None => 0
+        Transition.Turn => TURN_TRANS_STEPS
+        Transition.Land => LAND_TRANS_STEPS
+        Transition.ClimbEnter => CLIMB_ENTER_STEPS
+        Transition.BlockEnter => BLOCK_ENTER_STEPS
+        Transition.FallEnter => FALL_ENTER_STEPS
+        Transition.DigEnter => DIG_ENTER_STEPS
+        Transition.BashEnter => BASH_ENTER_STEPS
+        Transition.MineEnter => MINE_ENTER_STEPS
+    }
+}
+
+priv fn advance_transition(mut d: Droplet) {
+    if d.trans == Transition.None { return }
+    d.trans_step += 1
+    if d.trans_step >= transition_duration(d.trans) {
+        d.trans = Transition.None
+        d.trans_step = 0
     }
 }
 
@@ -271,10 +327,24 @@ priv fn cell_right_milli_x(cx: i32) -> i32 {
     ORIGIN_X_MILLI + (cx + 1) * CELL_MILLI
 }
 
-priv fn column_step_up(t: Terrain, cx: i32, foot_cy: i32) -> i32 {
-    for up in 0..=MAX_STEP_UP_CELLS {
-        if !t.is_solid(cx, foot_cy + up) {
-            return up
+priv fn is_natural_solid(t: Terrain, cx: i32, cy: i32) -> bool {
+    let c = t.cell_at(cx, cy)
+    c != Cell.Air && c != Cell.Brick
+}
+
+priv fn column_step_up(t: Terrain, cx: i32, foot_cy: i32, dir: i32) -> i32 {
+    if !t.is_solid(cx, foot_cy) { return 0 }
+    for up in 1i32..=MAX_STEP_UP_CELLS {
+        let cand_cy = foot_cy + up
+        if !t.is_solid(cx, cand_cy) {
+            let solid_cap = is_natural_solid(t, cx, cand_cy + 1)
+                && is_natural_solid(t, cx, cand_cy + 2)
+                && is_natural_solid(t, cx, cand_cy + 3)
+            let into_lattice = !t.is_solid(cx + dir, cand_cy)
+                && (is_natural_solid(t, cx + dir, cand_cy + 1) || is_natural_solid(t, cx + dir, cand_cy + 2))
+            if up == 1 || !(solid_cap && into_lattice) || t.cell_at(cx, cand_cy - 1) == Cell.Brick {
+                return up
+            }
         }
     }
     -1
@@ -292,6 +362,7 @@ priv fn try_start_climb(mut d: Droplet, t: Terrain, x: i32, y: i32, foot_cy: i32
     if t.is_solid(air_cx, foot_cy + 7) || t.is_solid(milli_to_cell_x(x), foot_cy + 7) { return false }
     d.action = Action.Climb { x: climb_x, y }
     d.step = 0
+    d.start_transition(Transition.ClimbEnter)
     true
 }
 
@@ -305,22 +376,24 @@ priv fn step_walk(mut d: Droplet, t: Terrain, x: i32, y: i32) {
     if next_x < TANK_MIN_X_MILLI || next_x > max_walk_x(t) {
         d.heading = d.heading.flip()
         d.action = Action.Walk { x, y }
+        d.start_transition(Transition.Turn)
         return
     }
     let cx = milli_to_cell_x(next_x)
     let foot_cy = milli_to_cell_y(y)
-    let center_up = column_step_up(t, cx, foot_cy)
+    let center_up = column_step_up(t, cx, foot_cy, dir)
     if center_up < 0 {
         if try_start_climb(mut d, t, x, y, foot_cy, cx) { return }
         d.heading = d.heading.flip()
         d.action = Action.Walk { x, y }
+        d.start_transition(Transition.Turn)
         return
     }
     if center_up > 0 {
         d.action = Action.Walk { x: next_x, y: cell_top_milli_y(foot_cy + center_up - 1) }
         return
     }
-    for down in 1..=MAX_STEP_DOWN_CELLS {
+    for down in 1i32..=MAX_STEP_DOWN_CELLS {
         let test_y = foot_cy - down
         if body_hits_floor(t, next_x, test_y) {
             d.action = Action.Walk { x: next_x, y: cell_top_milli_y(test_y) }
@@ -329,15 +402,18 @@ priv fn step_walk(mut d: Droplet, t: Terrain, x: i32, y: i32) {
     }
     d.action = Action.Fall { x: next_x, y, fallen: 0 }
     d.step = 0
+    d.start_transition(Transition.FallEnter)
 }
 
 priv fn land_from_fall(mut d: Droplet, x: i32, cy: i32, fallen: i32, mut audio: SoundQueue) {
     let land_y = cell_top_milli_y(cy)
     if fallen >= FATAL_FALL_MILLI {
         d.action = Action.Splat { x, y: land_y }
+        d.start_transition(Transition.None)
         audio.push_world(SoundId.Splat, x, 1.0, 0.95)
     } else {
         d.action = Action.Walk { x, y: land_y }
+        d.start_transition(Transition.Land)
         if fallen >= 200 {
             audio.push_world(SoundId.DropLand, x, 1.0, 0.55)
         }
@@ -435,9 +511,23 @@ priv fn step_climb(mut d: Droplet, t: Terrain, x: i32, y: i32, mut audio: SoundQ
             top_cy -= 1
         }
         if !t.is_solid(wall_cx, top_cy - 1) {
+            if t.has_solid_box(wall_cx, next_foot_cy, wall_cx, next_foot_cy + 7) {
+                if d.step == 15 || d.step == 45 {
+                    audio.push_world(SoundId.ClimbGrip, x, 1.0, 0.45)
+                }
+                d.action = Action.Climb { x, y: next_y }
+                return
+            }
             d.heading = d.heading.flip()
             d.action = Action.Fall { x: fall_x, y, fallen: 0 }
             d.step = 0
+            return
+        }
+        if t.has_solid_box(wall_cx, top_cy + 1, wall_cx, top_cy + 5) {
+            if d.step == 15 || d.step == 45 {
+                audio.push_world(SoundId.ClimbGrip, x, 1.0, 0.45)
+            }
+            d.action = Action.Climb { x, y: next_y }
             return
         }
         let ledge_y = cell_top_milli_y(top_cy - 1)
@@ -831,7 +921,11 @@ priv fn trigger_fuse_bomb(mut d: Droplet, mut t: Terrain, mut audio: SoundQueue)
 
 pub fn Droplet.step_terrain(mut d: Droplet, mut t: Terrain, mut audio: SoundQueue) -> StepOutcome {
     if d.action is Action.Gone { return StepOutcome.Alive }
-    if trigger_fuse_bomb(mut d, mut t, mut audio) { return StepOutcome.Alive }
+    advance_transition(mut d)
+    if trigger_fuse_bomb(mut d, mut t, mut audio) {
+        d.start_transition(Transition.None)
+        return StepOutcome.Alive
+    }
     match d.action {
         Action.Gone => StepOutcome.Alive
         Action.Spawn { x, nozzle_y } => {
@@ -848,6 +942,7 @@ pub fn Droplet.step_terrain(mut d: Droplet, mut t: Terrain, mut audio: SoundQueu
                     }
                     d.action = Action.Walk { x, y: cell_top_milli_y(cy) }
                     d.step = 0
+                    d.start_transition(Transition.Land)
                     audio.push_world(SoundId.DropLand, x, 1.0, 0.50)
                     return StepOutcome.Alive
                 }
@@ -1064,6 +1159,85 @@ pub fn Droplet.pose(d: Droplet, rig: Rig, ahead: f32, scroll_x: f32) -> Pose {
         let weight = u * u * (3.0 - 2.0 * u)
         return rig.pose_blend_scaled(climb_clip, climb_phase, climb_place, hoist_clip, hoist_phase, hoist_place, weight, DROPLET_SCALE)
     }
+    if d.action is Action.Float { open, .. } && open < FLOAT_OPEN_STEPS {
+        let open_clip = match d.heading {
+            Heading.Right => rig.float_open_right
+            Heading.Left => rig.float_open_left
+        }
+        let open_phase = std.f32.clamp((open.to_f32() + ahead) / FLOAT_OPEN_STEPS.to_f32(), 0.0, 1.0)
+        return rig.pose_scaled(open_clip, open_phase, d.place(ahead, scroll_x), DROPLET_SCALE)
+    }
+    let place = d.place(ahead, scroll_x)
+    if d.trans != Transition.None {
+        let dur = transition_duration(d.trans)
+        if dur > 0 {
+            let tphase = std.f32.clamp((d.trans_step.to_f32() + ahead) / dur.to_f32(), 0.0, 1.0)
+            match d.trans {
+                Transition.Turn => if d.action is Action.Walk { .. } {
+                    let tclip = match d.heading {
+                        Heading.Right => rig.turn_right
+                        Heading.Left => rig.turn_left
+                    }
+                    return rig.pose_scaled(tclip, tphase, place, DROPLET_SCALE)
+                }
+                Transition.Land => if d.action is Action.Walk { .. } {
+                    let tclip = match d.heading {
+                        Heading.Right => rig.land_right
+                        Heading.Left => rig.land_left
+                    }
+                    return rig.pose_scaled(tclip, tphase, place, DROPLET_SCALE)
+                }
+                Transition.ClimbEnter => if d.action is Action.Climb { .. } {
+                    let tclip = match d.heading {
+                        Heading.Right => rig.climb_enter_right
+                        Heading.Left => rig.climb_enter_left
+                    }
+                    return rig.pose_scaled(tclip, tphase, place, DROPLET_SCALE)
+                }
+                Transition.BlockEnter => if d.action is Action.Block { .. } {
+                    let tclip = match d.heading {
+                        Heading.Right => rig.block_enter_right
+                        Heading.Left => rig.block_enter_left
+                    }
+                    return rig.pose_scaled(tclip, tphase, place, DROPLET_SCALE)
+                }
+                Transition.FallEnter => if d.action is Action.Fall { .. } {
+                    let tclip = match d.heading {
+                        Heading.Right => rig.fall_enter_right
+                        Heading.Left => rig.fall_enter_left
+                    }
+                    return rig.pose_scaled(tclip, tphase, place, DROPLET_SCALE)
+                }
+                Transition.DigEnter => if d.action is Action.Dig { .. } {
+                    let blend_u = std.f32.clamp((d.trans_step.to_f32() + ahead) / 4.0, 0.0, 1.0)
+                    if blend_u < 1.0 {
+                        let wclip = match d.heading {
+                            Heading.Right => rig.walk_right
+                            Heading.Left => rig.walk_left
+                        }
+                        let w = blend_u * blend_u * (3.0 - 2.0 * blend_u)
+                        return rig.pose_blend_scaled(wclip, 0.0, place, rig.dig_enter, tphase, place, w, DROPLET_SCALE)
+                    }
+                    return rig.pose_scaled(rig.dig_enter, tphase, place, DROPLET_SCALE)
+                }
+                Transition.BashEnter => if d.action is Action.Bash { .. } {
+                    let tclip = match d.heading {
+                        Heading.Right => rig.bash_enter_right
+                        Heading.Left => rig.bash_enter_left
+                    }
+                    return rig.pose_scaled(tclip, tphase, place, DROPLET_SCALE)
+                }
+                Transition.MineEnter => if d.action is Action.Mine { .. } {
+                    let tclip = match d.heading {
+                        Heading.Right => rig.mine_enter_right
+                        Heading.Left => rig.mine_enter_left
+                    }
+                    return rig.pose_scaled(tclip, tphase, place, DROPLET_SCALE)
+                }
+                Transition.None => {}
+            }
+        }
+    }
     let clip = match d.action {
         Action.Gone => rig.walk_right
         Action.Spawn { .. } => rig.spawn
@@ -1097,7 +1271,10 @@ pub fn Droplet.pose(d: Droplet, rig: Rig, ahead: f32, scroll_x: f32) -> Pose {
             Heading.Right => rig.build_right
             Heading.Left => rig.build_left
         }
-        Action.BuildEnd { .. } => rig.block
+        Action.BuildEnd { .. } => match d.heading {
+            Heading.Right => rig.build_end_right
+            Heading.Left => rig.build_end_left
+        }
         Action.Block { .. } => rig.block
         Action.Bomb { .. } => rig.bomb
         Action.Splat { .. } => rig.splat
@@ -1106,5 +1283,5 @@ pub fn Droplet.pose(d: Droplet, rig: Rig, ahead: f32, scroll_x: f32) -> Pose {
             Heading.Left => rig.exit_left
         }
     }
-    rig.pose_scaled(clip, d.phase(ahead), d.place(ahead, scroll_x), DROPLET_SCALE)
+    rig.pose_scaled(clip, d.phase(ahead), place, DROPLET_SCALE)
 }

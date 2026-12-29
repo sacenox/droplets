@@ -42,6 +42,25 @@ pub struct Rig {
     pub exit_right: Clip
     pub exit_left: Clip
     pub spawn: Clip
+    pub build_end_right: Clip
+    pub build_end_left: Clip
+    pub turn_right: Clip
+    pub turn_left: Clip
+    pub land_right: Clip
+    pub land_left: Clip
+    pub float_open_right: Clip
+    pub float_open_left: Clip
+    pub climb_enter_right: Clip
+    pub climb_enter_left: Clip
+    pub block_enter_right: Clip
+    pub block_enter_left: Clip
+    pub fall_enter_right: Clip
+    pub fall_enter_left: Clip
+    pub dig_enter: Clip
+    pub bash_enter_right: Clip
+    pub bash_enter_left: Clip
+    pub mine_enter_right: Clip
+    pub mine_enter_left: Clip
 }
 
 pub struct Pose { pub joints: [Affine; 7], pub squash: f32, pub swell: f32 }
@@ -174,6 +193,25 @@ pub fn Rig.read(bytes: [u8]) -> Rig fails { ModelError, std.json.Bad } {
         exit_right: read_clip(glb, bytes, doc, "exit.right", joint_of, body)?
         exit_left: read_clip(glb, bytes, doc, "exit.left", joint_of, body)?
         spawn: read_clip(glb, bytes, doc, "spawn", joint_of, body)?
+        build_end_right: read_clip(glb, bytes, doc, "build.end.right", joint_of, body)?
+        build_end_left: read_clip(glb, bytes, doc, "build.end.left", joint_of, body)?
+        turn_right: read_clip(glb, bytes, doc, "turn.right", joint_of, body)?
+        turn_left: read_clip(glb, bytes, doc, "turn.left", joint_of, body)?
+        land_right: read_clip(glb, bytes, doc, "land.right", joint_of, body)?
+        land_left: read_clip(glb, bytes, doc, "land.left", joint_of, body)?
+        float_open_right: read_clip(glb, bytes, doc, "float.open.right", joint_of, body)?
+        float_open_left: read_clip(glb, bytes, doc, "float.open.left", joint_of, body)?
+        climb_enter_right: read_clip(glb, bytes, doc, "climb.enter.right", joint_of, body)?
+        climb_enter_left: read_clip(glb, bytes, doc, "climb.enter.left", joint_of, body)?
+        block_enter_right: read_clip(glb, bytes, doc, "block.enter.right", joint_of, body)?
+        block_enter_left: read_clip(glb, bytes, doc, "block.enter.left", joint_of, body)?
+        fall_enter_right: read_clip(glb, bytes, doc, "fall.enter.right", joint_of, body)?
+        fall_enter_left: read_clip(glb, bytes, doc, "fall.enter.left", joint_of, body)?
+        dig_enter: read_clip(glb, bytes, doc, "dig.enter", joint_of, body)?
+        bash_enter_right: read_clip(glb, bytes, doc, "bash.enter.right", joint_of, body)?
+        bash_enter_left: read_clip(glb, bytes, doc, "bash.enter.left", joint_of, body)?
+        mine_enter_right: read_clip(glb, bytes, doc, "mine.enter.right", joint_of, body)?
+        mine_enter_left: read_clip(glb, bytes, doc, "mine.enter.left", joint_of, body)?
     }
 }
 
