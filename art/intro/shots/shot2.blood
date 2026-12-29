@@ -1,0 +1,133 @@
+use baku;
+
+pub fn run_shot2(s: baku.Scene, film: baku.Film, mode: str, start_f: u32, end_f: u32, out_dir: str, out_file: str) needs { baku.Baku } fails { baku.BaError } {
+    let _ = s.import_asset("build/environment-parts.blend")?
+    let _ = s.import_asset("build/lamp-parts.blend")?
+    for name in ["Clay", "ClayHigh", "TankGlassFront"] {
+        let _ = s.object(name)?.hide()?
+    }
+
+    let plaster_mat = bone_plaster(s)?
+    let _ = build_shot2_plaster(s, plaster_mat)?
+    let _ = s.box("StudioWall", 160.0, 0.4, 90.0)?.at(0.0, 19.0, 10.0)?.mat(build_slate_wall(s)?)?
+    s.sky(0.015, 0.014, 0.013)?
+    let _ = s.light(baku.area(4200.0, 3.2).at(-14.5, -13.5, 9.5).look_at(0.5, -1.5, -1.0).temperature(3200.0))?.hide_from_camera()?
+    let _ = s.light(baku.area(260.0, 5.5).at(6.5, -12.0, 0.8).look_at(-1.0, -1.5, -1.2).temperature(4100.0))?.hide_from_camera()?
+
+    let mats = make_droplet_mats(s)?
+    let dust_mat = dust_plaster_mat(s)?
+    let mask = (1u32 << CLIP_WALK_LEFT.to_u32()) | (1u32 << CLIP_FLOAT_LEFT.to_u32()) | (1u32 << CLIP_FALL.to_u32())
+    let bank = load_pose_bank(s, mask)?
+
+    let walkers: Vec<DropletActor> = []
+    for i in 0u32..5u32 {
+        walkers.push(spawn_actor(s, bank, "s2_w$i", mats.blood, mats, false, false)?)
+    }
+    let floaters: Vec<DropletActor> = [
+        spawn_actor(s, bank, "s2_f0", mats.blood, mats, false, true)?
+        spawn_actor(s, bank, "s2_f1", mats.blood, mats, false, true)?
+        spawn_actor(s, bank, "s2_f2", mats.blood, mats, false, true)?
+    ]
+    let tumbler = spawn_actor(s, bank, "s2_tumble", mats.blood, mats, false, false)?
+
+    let dust: Vec<baku.Obj> = []
+    for i in 0u32..12u32 {
+        let puff = s.sphere("S2Dust_$i", 0.025 + (i % 3u32).to_f32() * 0.014, 10)?.smooth(180.0)?.at(0.0, 0.0, -90.0)?.mat(dust_mat)?
+        dust.push(puff)
+    }
+
+    setup_color_and_render(s, -0.08)?
+
+    let floor_z: f32 = -2.35
+    let play_y: f32 = -1.72
+    let dscale: f32 = 0.96
+    let walk_speed: f32 = 0.044
+
+    for f in start_f..(end_f + 1u32) {
+        let ff = f.to_f32()
+        let u = ff / 143.0
+
+        for i in 0u64..5u64 {
+            let x0 = -0.55 - i.to_f32() * 1.52
+            let x = x0 - (ff - 72.0) * walk_speed
+            if x > -8.6 && x < 7.8 {
+                let phase = ff * 0.72 + i.to_f32() * 3.7
+                walkers[i].pose(bank, CLIP_WALK_LEFT, phase, true, [x, play_y, floor_z], [0.0, 0.0, 0.0], [dscale, dscale, dscale], 0.0)?
+            } else {
+                walkers[i].park_hidden()?
+            }
+        }
+
+        let f_land: [f32; 3] = [34.0, 96.0, 122.0]
+        let f_xs: [f32; 3] = [2.65, 3.25, 4.55]
+        for i in 0u64..3u64 {
+            let lf = f_land[i]
+            if ff < lf {
+                let rem = lf - ff
+                let z = floor_z + rem * 0.075
+                if z < 3.4 {
+                    let sway = 0.22 * (ff * 0.09 + i.to_f32() * 1.9).sin()
+                    let bsc = if rem < 4.0 { clamp01(rem / 4.0) } else { 1.0 }
+                    floaters[i].pose(bank, CLIP_FLOAT_LEFT, ff * 0.58 + i.to_f32() * 5.0, true, [f_xs[i] + sway, play_y, z], [0.0, 0.0, 0.0], [dscale, dscale, dscale], bsc)?
+                } else {
+                    floaters[i].park_hidden()?
+                }
+            } else {
+                let dt = ff - lf
+                let x = f_xs[i] - dt * walk_speed
+                if x > -8.6 {
+                    let sq = if dt < 5.0 { 1.0 - 0.14 * (dt / 5.0 * PI).sin() } else { 1.0 }
+                    let sx = dscale * (1.0 + (1.0 - sq) * 0.6)
+                    floaters[i].pose(bank, CLIP_WALK_LEFT, dt * 0.72, true, [x, play_y, floor_z], [0.0, 0.0, 0.0], [sx, sx, dscale * sq], 0.0)?
+                } else {
+                    floaters[i].park_hidden()?
+                }
+            }
+        }
+
+        let tx: f32 = 2.45
+        if ff < 44.0 {
+            tumbler.park_hidden()?
+        } else if ff < 58.0 {
+            let p = (ff - 44.0) / 14.0
+            let z = floor_z + 4.8 * (1.0 - p * p)
+            tumbler.pose(bank, CLIP_FALL, ff * 0.8, true, [tx, play_y - 0.05, z], [0.0, -0.35 * p, 0.0], [dscale, dscale, dscale], 0.0)?
+        } else if ff < 86.0 {
+            let p = (ff - 58.0) / 28.0
+            let kick = 0.12 * (ff * 0.85).sin()
+            let squ = 1.0 - 0.22 * (1.0 - smoothstep(0.0, 0.35, p))
+            let roll = 1.85 + kick
+            tumbler.pose(bank, CLIP_FALL, ff * 0.95, true, [tx + 0.12 * smoothstep(0.0, 0.25, p), play_y - 0.05, floor_z + 0.36 * squ], [0.0, roll, 0.0], [dscale * 1.12, dscale * 1.08, dscale * 0.82 * squ], 0.0)?
+        } else if ff < 98.0 {
+            let p = (ff - 86.0) / 12.0
+            let hop = 0.42 * (p * PI).sin()
+            let roll = lerp(1.85, 0.0, ease_out_cubic(p))
+            tumbler.pose(bank, CLIP_WALK_LEFT, ff * 0.72, true, [tx + 0.12 - 0.45 * p, play_y - 0.05, floor_z + hop], [0.0, roll, 0.0], [dscale, dscale, dscale], 0.0)?
+        } else {
+            let dt = ff - 98.0
+            let x = tx - 0.33 - dt * walk_speed * 1.25
+            tumbler.pose(bank, CLIP_WALK_LEFT, dt * 0.92, true, [x, play_y - 0.05, floor_z], [0.0, 0.0, 0.0], [dscale, dscale, dscale], 0.0)?
+        }
+
+        if ff >= 58.0 && ff < 88.0 {
+            let dp = (ff - 58.0) / 30.0
+            let fade = 1.0 - smoothstep(0.65, 1.0, dp)
+            for i in 0u64..12u64 {
+                let ang = i.to_f32() * TAU / 12.0 + 0.25
+                let spread = (0.38 + (i % 4u64).to_f32() * 0.18) * ease_out_cubic(dp)
+                let lift = (0.18 + (i % 3u64).to_f32() * 0.10) * (dp * PI).sin()
+                let sc = (0.85 + 0.35 * ease_out_cubic(dp)) * fade
+                let _ = dust[i].at(tx + ang.cos() * spread, play_y - 0.15 + ang.sin() * spread * 0.25, floor_z + 0.04 + lift)?.scale(sc, sc, sc)?
+            }
+        } else {
+            for i in 0u64..12u64 {
+                let _ = dust[i].at(0.0, 0.0, -90.0)?
+            }
+        }
+
+        let cam_x = lerp(0.35, -0.35, ease_in_out_cubic(u))
+        let cam = baku.camera(58.0).at(cam_x, -17.6, -0.32).look_at(cam_x, play_y, -0.32).dof(15.9, 5.6)
+        s.shot(baku.Shot { frame: 0u32, name: "Shot2", camera: cam })?
+        render_frame_out(s, film, mode.clone(), out_dir.clone(), out_file.clone(), f)?
+    }
+}

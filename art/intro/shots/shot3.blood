@@ -1,0 +1,103 @@
+use baku;
+
+priv fn valley_z(x: f32) -> f32 {
+    if x >= 0.35 { return -0.75 }
+    if x <= -3.35 { return -2.35 }
+    let u = clamp01((x + 3.35) / 3.70)
+    lerp(-2.35, -0.75, u * u * (3.0 - 2.0 * u))
+}
+
+pub fn run_shot3(s: baku.Scene, film: baku.Film, mode: str, start_f: u32, end_f: u32, out_dir: str, out_file: str) needs { baku.Baku } fails { baku.BaError } {
+    let _ = s.import_asset("build/environment-parts.blend")?
+    let _ = s.import_asset("build/lamp-parts.blend")?
+    for name in ["Clay", "ClayHigh", "TankGlassFront"] {
+        let _ = s.object(name)?.hide()?
+    }
+
+    let plaster_mat = bone_plaster(s)?
+    let _ = build_shot3_plaster(s, plaster_mat)?
+    let _ = s.box("StudioWall", 160.0, 0.4, 90.0)?.at(0.0, 19.0, 10.0)?.mat(build_slate_wall(s)?)?
+    s.sky(0.015, 0.014, 0.013)?
+    let _ = s.light(baku.area(4200.0, 3.0).at(-14.5, -13.5, 9.8).look_at(0.0, -1.5, -0.8).temperature(3200.0))?.hide_from_camera()?
+    let _ = s.light(baku.area(220.0, 4.5).at(6.2, -11.0, 1.0).look_at(-1.2, -1.5, -0.8).temperature(4100.0))?.hide_from_camera()?
+
+    let mats = make_droplet_mats(s)?
+    let mask = (1u32 << CLIP_WALK_RIGHT.to_u32()) | (1u32 << CLIP_WALK_LEFT.to_u32()) | (1u32 << CLIP_CLIMB_LEFT.to_u32()) | (1u32 << CLIP_BLOCK.to_u32())
+    let bank = load_pose_bank(s, mask)?
+
+    let climber = spawn_actor(s, bank, "s3_climber", mats.blood, mats, true, false)?
+    let blocker_wet = spawn_actor(s, bank, "s3_blocker_wet", mats.blood, mats, false, false)?
+    let blocker_dry = spawn_actor(s, bank, "s3_blocker_dry", mats.crust, mats, false, false)?
+    let w0 = spawn_actor(s, bank, "s3_w0", mats.blood, mats, false, false)?
+    let w1 = spawn_actor(s, bank, "s3_w1", mats.blood, mats, false, false)?
+
+    setup_color_and_render(s, -0.08)?
+
+    let play_y: f32 = -1.72
+    let dscale: f32 = 0.98
+    let wall_x: f32 = -4.92
+    let block_x: f32 = 1.68
+
+    for f in start_f..(end_f + 1u32) {
+        let ff = f.to_f32()
+        let u = ff / 143.0
+
+        if ff < 64.0 {
+            let p = ff / 64.0
+            let cx = lerp(1.55, wall_x + 0.36, p)
+            let cz = valley_z(cx)
+            climber.pose(bank, CLIP_WALK_LEFT, ff * 0.85, true, [cx, play_y, cz], [0.0, 0.0, 0.0], [dscale, dscale, dscale], 0.0)?
+        } else {
+            let dt = ff - 64.0
+            let cz = -2.25 + dt * 0.072
+            if cz < 3.9 {
+                climber.pose(bank, CLIP_CLIMB_LEFT, dt * 0.68, true, [wall_x + 0.30, play_y, cz], [0.0, 0.0, 0.0], [dscale, dscale, dscale], 0.0)?
+            } else {
+                climber.park_hidden()?
+            }
+        }
+
+        if ff < 24.0 {
+            let bx = lerp(3.45, block_x, ff / 24.0)
+            blocker_wet.pose(bank, CLIP_WALK_LEFT, ff * 0.78, true, [bx, play_y, -0.75], [0.0, 0.0, 0.0], [dscale, dscale, dscale], 0.0)?
+            blocker_dry.park_hidden()?
+        } else {
+            blocker_wet.park_hidden()?
+            let dt = ff - 24.0
+            let pulse = if dt < 8.0 { 1.0 + 0.06 * (dt / 8.0 * PI).sin() } else { 1.0 }
+            blocker_dry.pose(bank, CLIP_BLOCK, dt * 0.35, true, [block_x, play_y, -0.75], [0.0, 0.0, 0.0], [dscale * pulse, dscale * pulse, dscale], 0.0)?
+        }
+
+        let w0_turn: f32 = 86.0
+        if ff < w0_turn {
+            let x = lerp(6.25, block_x + 1.25, ff / w0_turn)
+            w0.pose(bank, CLIP_WALK_LEFT, ff * 0.72, true, [x, play_y, -0.75], [0.0, 0.0, 0.0], [dscale, dscale, dscale], 0.0)?
+        } else {
+            let dt = ff - w0_turn
+            let x = (block_x + 1.25) + dt * 0.038
+            if x < 8.2 {
+                w0.pose(bank, CLIP_WALK_RIGHT, dt * 0.72, true, [x, play_y, -0.75], [0.0, 0.0, 0.0], [dscale, dscale, dscale], 0.0)?
+            } else {
+                w0.park_hidden()?
+            }
+        }
+
+        let w1_turn: f32 = 96.0
+        if ff < 16.0 {
+            w1.park_hidden()?
+        } else if ff < w1_turn {
+            let x = lerp(7.65, block_x + 2.85, (ff - 16.0) / (w1_turn - 16.0))
+            w1.pose(bank, CLIP_WALK_LEFT, ff * 0.72 + 4.0, true, [x, play_y, -0.75], [0.0, 0.0, 0.0], [dscale, dscale, dscale], 0.0)?
+        } else {
+            let dt = ff - w1_turn
+            let x = (block_x + 2.85) + dt * 0.044
+            w1.pose(bank, CLIP_WALK_RIGHT, dt * 0.72 + 4.0, true, [x, play_y, -0.75], [0.0, 0.0, 0.0], [dscale, dscale, dscale], 0.0)?
+        }
+
+        let cam_x = lerp(-0.35, -0.95, ease_in_out_cubic(u))
+        let cam_z = lerp(-0.42, 0.05, ease_in_out_cubic(clamp01((ff - 55.0) / 88.0)))
+        let cam = baku.camera(60.0).at(cam_x, -16.4, cam_z).look_at(cam_x, play_y, cam_z).dof(14.7, 5.6)
+        s.shot(baku.Shot { frame: 0u32, name: "Shot3", camera: cam })?
+        render_frame_out(s, film, mode.clone(), out_dir.clone(), out_file.clone(), f)?
+    }
+}

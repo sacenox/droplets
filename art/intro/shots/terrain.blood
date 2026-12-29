@@ -1,0 +1,229 @@
+use baku;
+
+priv fn bool_diff(s: baku.Scene, target: baku.Obj, cutter: baku.Obj) needs { baku.Baku } fails { baku.BaError } {
+    let _ = target.boolean("difference", cutter)?
+    let _ = target.apply_modifiers()?
+    s.object_remove(cutter)?
+}
+
+priv fn bool_union(s: baku.Scene, target: baku.Obj, part: baku.Obj) needs { baku.Baku } fails { baku.BaError } {
+    let _ = target.boolean("union", part)?
+    let _ = target.apply_modifiers()?
+    s.object_remove(part)?
+}
+
+priv fn finish_plaster(o: baku.Obj, voxel: f32, disp_h: f32, disp_scale: f32, mat: baku.Mat) -> baku.Obj needs { baku.Baku } fails { baku.BaError } {
+    let _ = o.remesh(voxel)?
+    let _ = o.smooth_verts(0.45, 3)?
+    if disp_h > 0.001 {
+        let _ = o.displace(disp_h, disp_scale, 3)?
+        let _ = o.smooth_verts(0.35, 2)?
+    }
+    let _ = o.recalc_normals(false)?
+    o.smooth(42.0)?.mat(mat)?
+}
+
+pub fn build_shot1_plaster(s: baku.Scene, mat: baku.Mat) -> baku.Obj needs { baku.Baku } fails { baku.BaError } {
+    let base = s.box("S1Plaster", 16.7, 6.1, 2.25)?.at(0.0, 0.0, -2.32)?
+    let hole = s.cylinder("S1Hole", 2.55, 4.4, 32)?.scale(1.25, 0.88, 1.0)?.at(-4.95, -1.65, -1.85)?
+    bool_diff(s, base, hole)?
+    let cavity = s.rounded_box("S1Cav", 6.4, 3.8, 2.0, 0.45, 3)?.at(-4.8, -1.55, -2.55)?
+    bool_diff(s, base, cavity)?
+    finish_plaster(base, 0.072, 0.11, 1.2, mat)?
+}
+
+pub fn build_shot2_plaster(s: baku.Scene, mat: baku.Mat) -> baku.Obj needs { baku.Baku } fails { baku.BaError } {
+    let base = s.box("S2Plaster", 16.76, 6.1, 6.75)?.at(0.0, 0.05, -0.05)?
+    let lower_hall = s.rounded_box("S2Lower", 15.0, 4.7, 2.45, 0.26, 3)?.at(0.0, -1.45, -1.18)?
+    bool_diff(s, base, lower_hall)?
+    let upper_cave = s.rounded_box("S2Upper", 13.8, 4.5, 2.75, 0.55, 3)?.at(0.2, -1.25, 0.85)?
+    bool_diff(s, base, upper_cave)?
+    let niche_a = s.sphere("S2NicheA", 2.0, 24)?.scale(1.3, 0.55, 0.85)?.at(-0.6, 0.85, 0.85)?
+    bool_diff(s, base, niche_a)?
+    let niche_b = s.sphere("S2NicheB", 1.6, 22)?.scale(1.4, 0.55, 0.78)?.at(-4.6, 0.80, 0.95)?
+    bool_diff(s, base, niche_b)?
+    let niche_c = s.sphere("S2NicheC", 1.75, 22)?.scale(1.15, 0.55, 0.88)?.at(3.6, 0.85, 0.45)?
+    bool_diff(s, base, niche_c)?
+    let back_seal = s.box("S2BackSeal", 16.76, 1.35, 6.75)?.at(0.0, 2.42, -0.05)?
+    bool_union(s, base, back_seal)?
+    let mid_ledge = s.rounded_box("S2Ledge", 8.0, 2.4, 0.78, 0.22, 3)?.at(-3.2, -0.35, -0.25)?
+    bool_union(s, base, mid_ledge)?
+    let flat_floor = s.box("S2Floor", 16.6, 4.8, 1.15)?.at(0.0, -0.8, -2.925)?
+    bool_union(s, base, flat_floor)?
+
+    let xs: [f32; 11] = [-5.4, -4.5, -3.6, -2.7, -1.8, -1.0, -0.2, 0.7, 1.4, 2.2, 3.1]
+    let lens: [f32; 11] = [0.68, 0.44, 0.96, 0.52, 0.78, 0.46, 0.90, 0.58, 1.08, 0.68, 0.50]
+    for i in 0u64..11u64 {
+        let st = s.cone("S2Stal_$i", 0.16 + (i % 2u64).to_f32() * 0.05, lens[i], 10)?.rot(PI, 0.0, 0.0)?.at(xs[i], -2.25 + (i % 3u64).to_f32() * 0.35, 2.22 - lens[i] * 0.46)?
+        bool_union(s, base, st)?
+    }
+
+    finish_plaster(base, 0.072, 0.15, 0.95, mat)?
+}
+
+pub fn build_shot3_plaster(s: baku.Scene, mat: baku.Mat) -> baku.Obj needs { baku.Baku } fails { baku.BaError } {
+    let base = s.box("S3Plaster", 16.76, 6.1, 6.75)?.at(0.0, 0.05, -0.05)?
+    let main_cut = s.rounded_box("S3MainCut", 13.8, 4.9, 6.3, 0.25, 3)?.at(1.8, -1.45, 0.65)?
+    bool_diff(s, base, main_cut)?
+    let niche_a = s.sphere("S3NicheA", 2.5, 24)?.scale(1.35, 0.52, 0.88)?.at(-0.8, 0.88, 0.45)?
+    bool_diff(s, base, niche_a)?
+    let niche_b = s.sphere("S3NicheB", 2.0, 22)?.scale(1.2, 0.52, 0.84)?.at(3.4, 0.85, 0.85)?
+    bool_diff(s, base, niche_b)?
+    let back_seal = s.box("S3BackSeal", 16.76, 1.35, 6.75)?.at(0.0, 2.42, -0.05)?
+    bool_union(s, base, back_seal)?
+
+    let left_wall = s.box("S3LeftWall", 3.5, 5.4, 6.9)?.at(-6.75, -0.5, 0.0)?
+    bool_union(s, base, left_wall)?
+    let right_ridge = s.rounded_box("S3RightRidge", 8.6, 4.4, 2.75, 0.28, 3)?.at(4.3, -1.1, -2.125)?
+    bool_union(s, base, right_ridge)?
+    let slope = s.box("S3Slope", 4.6, 4.2, 2.15)?.rot(0.0, -0.44, 0.0)?.at(-1.25, -1.1, -2.44)?
+    bool_union(s, base, slope)?
+    let basin_floor = s.box("S3Basin", 6.4, 4.4, 1.15)?.at(-3.2, -1.1, -2.925)?
+    bool_union(s, base, basin_floor)?
+
+    let wall_shave = s.box("S3WallShave", 1.2, 4.8, 5.4)?.at(-4.4, -1.45, 0.75)?
+    bool_diff(s, base, wall_shave)?
+
+    finish_plaster(base, 0.070, 0.14, 0.95, mat)?
+}
+
+priv fn add_bar(s: baku.Scene, root: baku.Obj, name: str, cx: f32, cy: f32, cz: f32, sx: f32, sy: f32, sz: f32) needs { baku.Baku } fails { baku.BaError } {
+    let b = s.rounded_box(name, sx, sy, sz, 0.07, 2)?.at(cx, cy, cz)?
+    bool_union(s, root, b)?
+}
+
+priv fn add_cyl_y(s: baku.Scene, root: baku.Obj, name: str, cx: f32, cy: f32, cz: f32, rx: f32, rz: f32, depth: f32, subtract: bool) needs { baku.Baku } fails { baku.BaError } {
+    let c = s.cylinder(name, 1.0, depth, 28)?.scale(rx, rz, 1.0)?.rot(PI * 0.5, 0.0, 0.0)?.at(cx, cy, cz)?
+    if subtract { bool_diff(s, root, c)? } else { bool_union(s, root, c)? }
+}
+
+priv fn build_letter_d(s: baku.Scene, cx: f32, cy: f32, z0: f32, h: f32, d: f32) -> baku.Obj needs { baku.Baku } fails { baku.BaError } {
+    let zc = z0 + h * 0.5
+    let stem = s.rounded_box("LD_stem", 0.56, d, h - 0.16, 0.08, 2)?.at(cx - 0.48, cy, zc - 0.04)?
+    let bowl = s.cylinder("LD_bowl", 1.0, d, 32)?.scale(0.95, h * 0.5, 1.0)?.rot(PI * 0.5, 0.0, 0.0)?.at(cx - 0.22, cy, zc)?
+    let clip_left = s.box("LD_clip", 1.5, d + 0.4, h + 0.4)?.at(cx - 1.25, cy, zc)?
+    bool_diff(s, bowl, clip_left)?
+    bool_union(s, stem, bowl)?
+    let crown = s.cylinder("LD_crown", 1.0, d * 0.96, 28)?.scale(0.62, 0.22, 1.0)?.rot(PI * 0.5, 0.0, 0.0)?.at(cx - 0.16, cy, z0 + h - 0.16)?
+    bool_union(s, stem, crown)?
+    let hole = s.cylinder("LD_hole", 1.0, d + 0.5, 28)?.scale(0.56, h * 0.34, 1.0)?.rot(PI * 0.5, 0.0, 0.0)?.at(cx - 0.24, cy, zc)?
+    let hole_clip = s.box("LD_hclip", 1.0, d + 0.8, h)?.at(cx - 0.72, cy, zc)?
+    bool_diff(s, hole, hole_clip)?
+    bool_diff(s, stem, hole)?
+    stem
+}
+
+priv fn build_letter_r(s: baku.Scene, cx: f32, cy: f32, z0: f32, h: f32, d: f32) -> baku.Obj needs { baku.Baku } fails { baku.BaError } {
+    let zc = z0 + h * 0.5
+    let root = s.rounded_box("LR_stem", 0.52, d, h, 0.07, 2)?.at(cx - 0.46, cy, zc)?
+    let bowl_z = z0 + h * 0.72
+    let bowl_r = h * 0.28
+    let bowl = s.cylinder("LR_bowl", 1.0, d, 28)?.scale(0.84, bowl_r, 1.0)?.rot(PI * 0.5, 0.0, 0.0)?.at(cx - 0.16, cy, bowl_z)?
+    let bclip = s.box("LR_bclip", 1.2, d + 0.4, h)?.at(cx - 1.06, cy, bowl_z)?
+    bool_diff(s, bowl, bclip)?
+    bool_union(s, root, bowl)?
+    let hole = s.cylinder("LR_hole", 1.0, d + 0.5, 24)?.scale(0.42, bowl_r * 0.54, 1.0)?.rot(PI * 0.5, 0.0, 0.0)?.at(cx - 0.18, cy, bowl_z)?
+    let hclip = s.box("LR_hclip", 1.0, d + 0.8, h)?.at(cx - 0.70, cy, bowl_z)?
+    bool_diff(s, hole, hclip)?
+    bool_diff(s, root, hole)?
+    let leg = s.rounded_box("LR_leg", 0.50, d, h * 0.56, 0.06, 2)?.rot(0.0, -0.44, 0.0)?.at(cx + 0.16, cy, z0 + h * 0.24)?
+    bool_union(s, root, leg)?
+    let foot_trim = s.box("LR_ftrim", 2.2, d + 0.6, 0.8)?.at(cx, cy, z0 - 0.40)?
+    bool_diff(s, root, foot_trim)?
+    root
+}
+
+priv fn build_letter_o(s: baku.Scene, cx: f32, cy: f32, z0: f32, h: f32, d: f32) -> baku.Obj needs { baku.Baku } fails { baku.BaError } {
+    let zc = z0 + h * 0.5
+    let root = s.cylinder("LO_outer", 1.0, d, 36)?.scale(0.76, h * 0.5, 1.0)?.rot(PI * 0.5, 0.0, 0.0)?.at(cx, cy, zc)?
+    add_cyl_y(s, root, "LO_inner", cx, cy, zc, 0.35, h * 0.33, d + 0.5, true)?
+    root
+}
+
+priv fn build_letter_p(s: baku.Scene, cx: f32, cy: f32, z0: f32, h: f32, d: f32) -> baku.Obj needs { baku.Baku } fails { baku.BaError } {
+    let zc = z0 + h * 0.5
+    let root = s.rounded_box("LP_stem", 0.52, d, h, 0.07, 2)?.at(cx - 0.44, cy, zc)?
+    let bowl_z = z0 + h * 0.72
+    let bowl_r = h * 0.28
+    let bowl = s.cylinder("LP_bowl", 1.0, d, 28)?.scale(0.82, bowl_r, 1.0)?.rot(PI * 0.5, 0.0, 0.0)?.at(cx - 0.14, cy, bowl_z)?
+    let bclip = s.box("LP_bclip", 1.2, d + 0.4, h)?.at(cx - 1.04, cy, bowl_z)?
+    bool_diff(s, bowl, bclip)?
+    bool_union(s, root, bowl)?
+    let hole = s.cylinder("LP_hole", 1.0, d + 0.5, 24)?.scale(0.40, bowl_r * 0.54, 1.0)?.rot(PI * 0.5, 0.0, 0.0)?.at(cx - 0.16, cy, bowl_z)?
+    let hclip = s.box("LP_hclip", 1.0, d + 0.8, h)?.at(cx - 0.68, cy, bowl_z)?
+    bool_diff(s, hole, hclip)?
+    bool_diff(s, root, hole)?
+    root
+}
+
+priv fn build_letter_l(s: baku.Scene, cx: f32, cy: f32, z0: f32, h: f32, d: f32) -> baku.Obj needs { baku.Baku } fails { baku.BaError } {
+    let root = s.rounded_box("LL_stem", 0.52, d, h, 0.07, 2)?.at(cx - 0.36, cy, z0 + h * 0.5)?
+    add_bar(s, root, "LL_foot", cx + 0.06, cy, z0 + 0.27, 1.32, d, 0.54)?
+    root
+}
+
+priv fn build_letter_e(s: baku.Scene, cx: f32, cy: f32, z0: f32, h: f32, d: f32) -> baku.Obj needs { baku.Baku } fails { baku.BaError } {
+    let root = s.rounded_box("LE_stem", 0.52, d, h, 0.07, 2)?.at(cx - 0.40, cy, z0 + h * 0.5)?
+    add_bar(s, root, "LE_top", cx + 0.05, cy, z0 + h - 0.26, 1.36, d, 0.52)?
+    add_bar(s, root, "LE_mid", cx - 0.02, cy, z0 + h * 0.52, 1.18, d, 0.48)?
+    add_bar(s, root, "LE_bot", cx + 0.05, cy, z0 + 0.26, 1.36, d, 0.52)?
+    root
+}
+
+priv fn build_letter_t(s: baku.Scene, cx: f32, cy: f32, z0: f32, h: f32, d: f32) -> baku.Obj needs { baku.Baku } fails { baku.BaError } {
+    let root = s.rounded_box("LT_stem", 0.54, d, h, 0.07, 2)?.at(cx, cy, z0 + h * 0.5)?
+    add_bar(s, root, "LT_top", cx, cy, z0 + h - 0.27, 1.56, d, 0.54)?
+    root
+}
+
+priv fn build_letter_s(s: baku.Scene, cx: f32, cy: f32, z0: f32, h: f32, d: f32) -> baku.Obj needs { baku.Baku } fails { baku.BaError } {
+    let r_top = h * 0.285
+    let z_top = z0 + h - r_top
+    let r_bot = h * 0.295
+    let z_bot = z0 + r_bot
+
+    let top = s.cylinder("LS_top", 1.0, d, 28)?.scale(0.68, r_top, 1.0)?.rot(PI * 0.5, 0.0, 0.0)?.at(cx, cy, z_top)?
+    add_cyl_y(s, top, "LS_thole", cx, cy, z_top, 0.28, r_top * 0.52, d + 0.5, true)?
+    let tcut = s.box("LS_tcut", 0.85, d + 0.5, r_top * 1.1)?.at(cx + 0.46, cy, z_top - r_top * 0.42)?
+    bool_diff(s, top, tcut)?
+
+    let bot = s.cylinder("LS_bot", 1.0, d, 28)?.scale(0.72, r_bot, 1.0)?.rot(PI * 0.5, 0.0, 0.0)?.at(cx, cy, z_bot)?
+    add_cyl_y(s, bot, "LS_bhole", cx, cy, z_bot, 0.30, r_bot * 0.54, d + 0.5, true)?
+    let bcut = s.box("LS_bcut", 0.88, d + 0.5, r_bot * 1.1)?.at(cx - 0.48, cy, z_bot + r_bot * 0.42)?
+    bool_diff(s, bot, bcut)?
+
+    bool_union(s, top, bot)?
+    let waist = s.rounded_box("LS_waist", 1.15, d, 0.52, 0.08, 2)?.rot(0.0, 0.44, 0.0)?.at(cx, cy, z0 + h * 0.51)?
+    bool_union(s, top, waist)?
+    top
+}
+
+pub fn build_shot4_title(s: baku.Scene, mat: baku.Mat) -> baku.Obj needs { baku.Baku } fails { baku.BaError } {
+    let floor_slab = s.rounded_box("TitleFloor", 16.5, 5.2, 0.92, 0.08, 2)?.at(0.0, -0.35, -3.01)?
+    let _ = finish_plaster(floor_slab, 0.075, 0.032, 1.4, mat)?
+
+    let z0: f32 = -2.56
+    let h: f32 = 4.12
+    let cy: f32 = -1.15
+    let d: f32 = 1.12
+
+    let ld = build_letter_d(s, -6.12, cy, z0, h, d)?
+    let lr = build_letter_r(s, -4.30, cy, z0, h, d)?
+    let lo = build_letter_o(s, -2.52, cy, z0, h, d)?
+    let lp = build_letter_p(s, -0.74, cy, z0, h, d)?
+    let ll = build_letter_l(s, 0.96, cy, z0, h, d)?
+    let le = build_letter_e(s, 2.66, cy, z0, h, d)?
+    let lt = build_letter_t(s, 4.44, cy, z0, h, d)?
+    let ls = build_letter_s(s, 6.18, cy, z0, h, d)?
+
+    let _ = ld.join([lr, lo, lp, ll, le, lt, ls])?
+    let title = finish_plaster(ld, 0.052, 0.026, 1.8, mat)?
+
+    for k in 0u32..5u32 {
+        let kf = k.to_f32()
+        let w = 0.72 - kf * 0.11
+        let _ = s.rounded_box("TitleBrick_$k", w, 0.56, 0.18, 0.02, 2)?.at(0.86 + w * 0.5, cy - 0.12, z0 + 0.56 + kf * 0.185)?.mat(mat)?
+    }
+
+    title
+}

@@ -1,0 +1,82 @@
+use baku;
+
+pub fn run_shot1(s: baku.Scene, film: baku.Film, mode: str, start_f: u32, end_f: u32, out_dir: str, out_file: str) needs { baku.Baku } fails { baku.BaError } {
+    let _ = s.import_asset("build/environment-parts.blend")?
+    let _ = s.import_asset("build/lamp-parts.blend")?
+    let _ = s.import_asset("build/props-parts.blend")?
+    let _ = s.import_asset("build/cabinet-game-assembly.blend")?
+
+    for name in ["Clay", "ClayHigh", "BuilderBrick", "BrickHigh", "ExitVialGlass", "ExitVialCollar", "ExitVialFill", "ExitVialMeniscus", "ExitVialRipple", "ExitVialBubble", "ExitVialPlug", "LoupeMount", "LoupeArmOuter", "LoupeArmInner", "LoupeArmStage1", "LoupeArmStage2", "LoupeArmStage3", "LoupeArmStage4", "LoupeArmStage5", "LoupeRing", "LoupeLens"] {
+        let _ = s.object(name)?.hide()?
+    }
+
+    let plaster_mat = bone_plaster(s)?
+    let _ = build_shot1_plaster(s, plaster_mat)?
+    build_room(s, true)?
+    let _ = s.light(baku.area(1800.0, 2.5).at(-9.2, -5.5, 4.2).look_at(-5.2, -2.1, 0.5).temperature(3100.0))?.hide_from_camera()?
+
+    apply_prop_fluids(s, 0.3)?
+    move_spawner(s, -5.25, 2.35)?
+    let src_bubbles = spawn_source_bubbles(s)?
+
+    let mats = make_droplet_mats(s)?
+    let mask = (1u32 << CLIP_SPAWN.to_u32()) | (1u32 << CLIP_FALL.to_u32()) | (1u32 << CLIP_FLOAT_LEFT.to_u32())
+    let bank = load_pose_bank(s, mask)?
+    let actors: Vec<DropletActor> = [
+        spawn_actor(s, bank, "s1_d0", mats.blood, mats, false, true)?
+        spawn_actor(s, bank, "s1_d1", mats.blood, mats, false, true)?
+        spawn_actor(s, bank, "s1_d2", mats.blood, mats, false, true)?
+    ]
+
+    setup_color_and_render(s, 0.05)?
+
+    let spw_x: f32 = -5.25
+    let spw_y: f32 = -2.15
+    let nozzle_z: f32 = 1.98
+    let dscale: f32 = 0.98
+
+    for f in start_f..(end_f + 1u32) {
+        let t = f.to_f32() / 24.0
+        let u = f.to_f32() / 143.0
+        update_source_bubbles(src_bubbles, t)?
+
+        let needle_a = 0.14 * (t * 3.1).sin() + 0.06 * (t * 7.8).cos()
+        let _ = s.object("SourceVialNeedle")?.rot(0.0, needle_a, 0.0)?
+
+        for i in 0u64..3u64 {
+            let cyc = (f.to_f32() + 26.0 + i.to_f32() * 48.0)
+            let local = cyc - (cyc / 144.0).floor() * 144.0
+            if local < 40.0 {
+                let p = local / 40.0
+                let sp_frame = 2.0 + p * 11.5
+                let z = nozzle_z - 0.56 - 0.14 * smoothstep(0.65, 1.0, p)
+                actors[i].pose(bank, CLIP_SPAWN, sp_frame, false, [spw_x, spw_y, z], [0.0, 0.0, 0.0], [dscale, dscale, dscale], 0.0)?
+            } else if local < 54.0 {
+                let p = (local - 40.0) / 14.0
+                let z = (nozzle_z - 0.70) - 0.85 * p * p
+                let sway = -0.14 * p
+                let bsc = smoothstep(0.55, 1.0, p)
+                actors[i].pose(bank, CLIP_FALL, p * 12.0, true, [spw_x + sway, spw_y, z], [0.0, 0.0, 0.0], [dscale, dscale, dscale], bsc)?
+            } else {
+                let p = (local - 54.0) / 90.0
+                let dir: f32 = if i % 2u64 == 0u64 { -1.0 } else { 1.0 }
+                let x = spw_x - 0.14 + dir * 0.95 * ease_out_cubic(p) + 0.24 * (p * TAU * 1.4 + i.to_f32()).sin()
+                let y = spw_y + 0.18 * (p * PI).sin() * dir
+                let z = (nozzle_z - 1.55) - 2.35 * p
+                let bsc = 1.0 + 0.04 * (p * TAU * 2.0).sin()
+                actors[i].pose(bank, CLIP_FLOAT_LEFT, (local - 54.0) * 0.65, true, [x, y, z], [0.0, 0.0, 0.0], [dscale, dscale, dscale], bsc)?
+            }
+        }
+
+        let cam_u = ease_in_out_cubic(u)
+        let eye_x = lerp(-3.65, -4.15, cam_u)
+        let eye_y = lerp(-16.2, -14.8, cam_u)
+        let eye_z = lerp(2.15, 1.85, cam_u)
+        let tgt_x = lerp(-7.35, -7.05, cam_u)
+        let tgt_y = -1.95
+        let tgt_z = lerp(0.85, 0.65, cam_u)
+        let cam = baku.camera(lerp(36.0, 39.0, cam_u)).at(eye_x, eye_y, eye_z).look_at(tgt_x, tgt_y, tgt_z).dof(14.0, 1.4)
+        s.shot(baku.Shot { frame: 0u32, name: "Shot1", camera: cam })?
+        render_frame_out(s, film, mode.clone(), out_dir.clone(), out_file.clone(), f)?
+    }
+}

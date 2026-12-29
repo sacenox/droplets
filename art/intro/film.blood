@@ -1,0 +1,174 @@
+namespace bloodshot.droplets_intro
+
+priv const FPS_N: u32 = 24u32
+priv const S1_FRAMES: u64 = 144
+priv const S2_FRAMES: u64 = 144
+priv const S3_FRAMES: u64 = 144
+priv const S4_FRAMES: u64 = 192
+priv const TOTAL_FRAMES: u64 = 624
+
+priv const C1_FRAME: u64 = 144
+priv const C2_FRAME: u64 = 288
+priv const C3_FRAME: u64 = 432
+
+priv const FADE_IN_MS: u64 = 380
+priv const FADE_OUT_MS: u64 = 750
+
+priv fn fns(frame: u64) -> u64 {
+    bloodshot.frame_to_ns(frame, bloodshot.Fps(FPS_N))
+}
+
+@derive(Copy)
+priv struct IntroRig {
+    s1: bloodshot.StreamPlate
+    s2: bloodshot.StreamPlate
+    s3: bloodshot.StreamPlate
+    s4: bloodshot.StreamPlate
+}
+
+impl bloodshot.Painter for IntroRig {
+    fn draw(r: IntroRig, sample: bloodshot.Sample, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>) {
+        let f = sample.frame
+        let t = sample.t_ns
+        let dur = fns(TOTAL_FRAMES)
+        let fade_in = bloodshot.ramp(t, 0, bloodshot.ms(FADE_IN_MS))
+        let fade_out = 1.0 - bloodshot.ramp(t, dur - bloodshot.ms(FADE_OUT_MS), bloodshot.ms(FADE_OUT_MS))
+        let veil_alpha = 1.0 - fade_in * fade_out
+
+        v.stack("droplets intro", ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Fill }) { mut v =>
+            let shot_ev: f32 = if f < C1_FRAME {
+                stage.stream_plate(r.s1, f, 0.0)
+                0.08
+            } else if f < C2_FRAME {
+                stage.stream_plate(r.s2, f - C1_FRAME, 0.0)
+                0.02
+            } else if f < C3_FRAME {
+                stage.stream_plate(r.s3, f - C2_FRAME, 0.0)
+                0.02
+            } else {
+                let lf = f - C3_FRAME
+                let clamped = if lf < S4_FRAMES { lf } else { S4_FRAMES - 1 }
+                stage.stream_plate(r.s4, clamped, 0.0)
+                0.06
+            }
+
+            stage.set_cinema_grade(bloodshot.gpu.CinemaGrade {
+                agx_ocio: true
+                exposure_ev: shot_ev
+                log_contrast: 1.04
+                bloom_threshold: 1.35
+                bloom_intensity: 0.038
+                bloom_radius_px: 20.0
+                star_intensity: 0.0
+                halation_intensity: 0.055
+                halation_threshold: 1.25
+                vignette: 0.14
+                grain: 0.012
+                grain_seed: (f + 1).to_u32()
+            })
+
+            if veil_alpha > 0.002 {
+                let _ = bloodshot.draw_panel_spec(mut v, "veil", ui.Rect {
+                    x: 0.0, y: 0.0, w: stage.canvas.w, h: stage.canvas.h
+                }, bloodshot.PanelSpec {
+                    fill: ui.Color.srgb(6u8, 8u8, 12u8, veil_alpha)
+                })
+            }
+        }
+    }
+}
+
+priv fn build_audio(audio_dir: str, out_wav: str) needs { std.sys.Fs } fails { bloodshot.Error } {
+    let dur = fns(TOTAL_FRAMES)
+    let tr = audio.sfx.Track.new(dur, 48000u32)
+
+    let drip = bloodshot.read_wav("$audio_dir/drip_spawn.wav")?
+    let flt = bloodshot.read_wav("$audio_dir/float_open.wav")?
+    let land = bloodshot.read_wav("$audio_dir/drop_land.wav")?
+    let splat = bloodshot.read_wav("$audio_dir/splat.wav")?
+    let block = bloodshot.read_wav("$audio_dir/block_harden.wav")?
+    let climb = bloodshot.read_wav("$audio_dir/climb_grip.wav")?
+    let ping = bloodshot.read_wav("$audio_dir/skill_assign.wav")?
+    let win = bloodshot.read_wav("$audio_dir/level_win.wav")?
+
+    tr.sample_hit(drip, fns(14), -2.5, -0.18, 1.00)
+    tr.sample_hit(flt, fns(22), -4.5, -0.22, 1.02)
+    tr.sample_hit(drip, fns(62), -2.0, -0.18, 0.96)
+    tr.sample_hit(flt, fns(70), -4.0, -0.12, 0.98)
+    tr.sample_hit(drip, fns(110), -2.5, -0.18, 1.04)
+    tr.sample_hit(flt, fns(118), -4.5, -0.24, 1.01)
+
+    tr.sample_hit(land, fns(178), -3.5, 0.26, 1.00)
+    tr.sample_hit(splat, fns(202), -2.0, 0.24, 1.12)
+    tr.sample_hit(land, fns(230), -4.5, 0.22, 1.18)
+    tr.sample_hit(land, fns(240), -3.5, 0.30, 0.96)
+    tr.sample_hit(land, fns(266), -3.5, 0.44, 1.04)
+
+    tr.sample_hit(block, fns(312), -1.5, 0.26, 0.98)
+    tr.sample_hit(climb, fns(352), -4.0, -0.58, 0.98)
+    tr.sample_hit(climb, fns(366), -4.5, -0.58, 1.02)
+    tr.sample_hit(land, fns(374), -11.0, 0.32, 1.08)
+    tr.sample_hit(climb, fns(380), -4.5, -0.58, 0.96)
+    tr.sample_hit(land, fns(384), -11.0, 0.42, 0.95)
+    tr.sample_hit(climb, fns(394), -4.5, -0.58, 1.04)
+    tr.sample_hit(climb, fns(408), -5.0, -0.58, 1.01)
+    tr.sample_hit(climb, fns(422), -5.5, -0.58, 1.05)
+
+    tr.sample_hit(climb, fns(450), -4.0, -0.05, 1.06)
+    tr.sample_hit(ping, fns(468), -3.5, 0.0, 1.08)
+    tr.sample_hit(land, fns(492), -3.0, 0.0, 1.00)
+    tr.sample_hit(win, fns(566), -1.5, 0.0, 1.00)
+
+    bloodshot.write_wav_i16(out_wav, tr.master_clean(-21.5, -2.5))?
+}
+
+priv fn make_scene(s1: bloodshot.StreamPlate, s2: bloodshot.StreamPlate, s3: bloodshot.StreamPlate, s4: bloodshot.StreamPlate, root: str) -> bloodshot.Scene<IntroRig> needs { std.sys.Fs } fails { bloodshot.Error } {
+    let seq = bloodshot.Seq.new()
+    let _ = seq.beat("SourceDrip")
+    seq.seek(fns(C1_FRAME))
+    let _ = seq.beat("LandingParade")
+    seq.seek(fns(C2_FRAME))
+    let _ = seq.beat("BlockerClimber")
+    seq.seek(fns(C3_FRAME))
+    let _ = seq.beat("SummitReveal")
+    seq.seek(fns(TOTAL_FRAMES))
+
+    let wav_path = "$root/build/intro/intro.wav"
+    build_audio("$root/web/audio", wav_path)?
+
+    bloodshot.Scene<IntroRig> {
+        title: "Droplets Intro"
+        duration_ns: fns(TOTAL_FRAMES)
+        tl: seq.compile_timeline()?
+        spec: bloodshot.CanvasSpec {
+            width_px: bloodshot.EvenPx(1280u32)
+            height_px: bloodshot.EvenPx(720u32)
+            fps: bloodshot.Fps(FPS_N)
+            scale: bloodshot.BackingScale.OneX
+            shutter_samples: bloodshot.SubSamples(1u8)
+            ..bloodshot.CanvasSpec.hd1080p60()
+        }
+        rig: IntroRig { s1, s2, s3, s4 }
+        audio: [bloodshot.AudioClip.single(wav_path)]
+        cuts: [fns(C1_FRAME), fns(C2_FRAME), fns(C3_FRAME)]
+    }
+}
+
+pub fn main() -> u8 {
+    provide { bloodshot.FilmHost } {
+        try {
+            let root = std.sys.Env.var("DROPLETS_ROOT") ?? "../droplets"
+            let p1 = bloodshot.ExrPlateSource.open_pattern("$root/build/intro/shot1/f%04d.exr", 0i64, S1_FRAMES, "beauty")?
+            defer p1.close()
+            let p2 = bloodshot.ExrPlateSource.open_pattern("$root/build/intro/shot2/f%04d.exr", 0i64, S2_FRAMES, "beauty")?
+            defer p2.close()
+            let p3 = bloodshot.ExrPlateSource.open_pattern("$root/build/intro/shot3/f%04d.exr", 0i64, S3_FRAMES, "beauty")?
+            defer p3.close()
+            let p4 = bloodshot.ExrPlateSource.open_pattern("$root/build/intro/shot4/f%04d.exr", 0i64, S4_FRAMES, "beauty")?
+            defer p4.close()
+            bloodshot.run_cli(make_scene(p1.plate(), p2.plate(), p3.plate(), p4.plate(), root)?)
+        } catch {
+            e => { std.sys.Stdio.eprintln("Droplets Intro: ${e.detail}"); 1u8 }
+        }
+    }
+}

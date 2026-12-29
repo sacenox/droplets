@@ -1,0 +1,36 @@
+use baku;
+
+pub fn run(s: baku.Scene) needs { baku.Baku } fails { baku.BaError } {
+    let shot = baku.arg_u32("shot", 1u32)
+    let mode = baku.arg_str("mode", "still")
+    let spp = baku.arg_u32("spp", 32u32)
+    let width = baku.arg_u32("width", 1280u32)
+    let height = baku.arg_u32("height", 720u32)
+    let engine = baku.arg_str("engine", "CYCLES")
+    let default_end = if shot == 4u32 { 191u32 } else { 143u32 }
+    let frame = baku.arg_u32("frame", 72u32)
+    let start_f = if mode == "still" { frame } else { baku.arg_u32("start", 0u32) }
+    let end_f = if mode == "still" { frame } else { baku.arg_u32("end", default_end) }
+    let out_dir = baku.arg_str("out_dir", "build/intro/shot$shot")
+    let out_file = baku.arg_str("out", "build/intro/check-s$shot-f$frame.png")
+
+    let film = baku.Film {
+        width
+        height
+        samples: spp
+        device: "GPU"
+        engine
+        shutter: 0.0
+        denoise: true
+    }
+
+    if shot == 1u32 {
+        run_shot1(s, film, mode, start_f, end_f, out_dir, out_file)?
+    } else if shot == 2u32 {
+        run_shot2(s, film, mode, start_f, end_f, out_dir, out_file)?
+    } else if shot == 3u32 {
+        run_shot3(s, film, mode, start_f, end_f, out_dir, out_file)?
+    } else {
+        run_shot4(s, film, mode, start_f, end_f, out_dir, out_file)?
+    }
+}

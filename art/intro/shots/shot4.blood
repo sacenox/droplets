@@ -1,0 +1,133 @@
+use baku;
+
+priv fn setup_minimap_title_screen(s: baku.Scene) needs { baku.Baku } fails { baku.BaError } {
+    let g = s.graph("Intro minimap screen")?
+    let tex = g.image_tex("build/intro/minimap-title.png", "sRGB")?
+    let _ = g.bsdf().input("base_color", tex, "color")?.input("emission_color", tex, "color")?.float("emission_strength", 0.72)?.float("roughness", 0.22)?.float("metallic", 0.0)?
+    let _ = s.object("MinimapScreen")?.clear_materials()?.mat(g.mat)?
+}
+
+priv fn setup_console_hero(s: baku.Scene) needs { baku.Baku } fails { baku.BaError } {
+    let _ = s.object("CounterMinTens")?.rotate_by(5.0 * 0.62831853, 0.0, 0.0)?
+    let _ = s.object("CounterRateTens")?.rotate_by(5.0 * 0.62831853, 0.0, 0.0)?
+    for name in ["Ampoule8", "AmpouleInsert8"] {
+        let _ = s.object(name)?.move_by(0.0, 0.0, 0.72)?
+    }
+    let glow = s.find_material("Slot bulb 8")?
+    let _ = glow.graph().bsdf().float("emission_strength", 1.8)?
+    let _ = s.light(baku.point(85.0, 0.14).at(5.0, -5.65, -4.74).temperature(2300.0))?.hide_from_camera()?
+}
+
+pub fn run_shot4(s: baku.Scene, film: baku.Film, mode: str, start_f: u32, end_f: u32, out_dir: str, out_file: str) needs { baku.Baku } fails { baku.BaError } {
+    let _ = s.import_asset("build/environment-parts.blend")?
+    let _ = s.import_asset("build/lamp-parts.blend")?
+    let _ = s.import_asset("build/props-parts.blend")?
+    let _ = s.import_asset("build/console-parts.blend")?
+    let _ = s.import_asset("build/minimap-parts.blend")?
+    let _ = s.import_asset("build/manual-parts.blend")?
+    let _ = s.import_asset("build/cabinet-game-assembly.blend")?
+
+    for name in ["Clay", "ClayHigh", "BuilderBrick", "BrickHigh"] {
+        let _ = s.object(name)?.hide()?
+    }
+
+    let plaster_mat = bone_plaster(s)?
+    let _ = build_shot4_title(s, plaster_mat)?
+    build_room(s, true)?
+    let _ = s.find_material("Game sconce bulb")?.graph().bsdf().float("emission_strength", 2.8)?
+
+    apply_prop_fluids(s, 0.35)?
+    move_spawner(s, -4.65, 2.88)?
+    park_loupe(s, -8.15, -1.65)?
+    for name in ["ExitVialGlass", "ExitVialCollar", "ExitVialFill", "ExitVialMeniscus", "ExitVialRipple", "ExitVialBubble", "ExitVialPlug"] {
+        let _ = s.object(name)?.move_by(1.78, 0.15, -0.78)?
+    }
+
+    setup_minimap_title_screen(s)?
+    setup_console_hero(s)?
+    let src_bubbles = spawn_source_bubbles(s)?
+
+    let mats = make_droplet_mats(s)?
+    let mask = (1u32 << CLIP_HOIST_RIGHT.to_u32()) | (1u32 << CLIP_WALK_RIGHT.to_u32()) | (1u32 << CLIP_WALK_LEFT.to_u32()) | (1u32 << CLIP_FALL.to_u32()) | (1u32 << CLIP_FLOAT_LEFT.to_u32()) | (1u32 << CLIP_BLOCK.to_u32())
+    let bank = load_pose_bank(s, mask)?
+
+    let hero_climber = spawn_actor(s, bank, "s4_hero", mats.blood, mats, true, false)?
+    let title_floater = spawn_actor(s, bank, "s4_float", mats.blood, mats, false, true)?
+    let title_blocker = spawn_actor(s, bank, "s4_block", mats.crust, mats, false, false)?
+    let walkers: Vec<DropletActor> = []
+    for i in 0u32..5u32 {
+        walkers.push(spawn_actor(s, bank, "s4_w$i", mats.blood, mats, false, false)?)
+    }
+
+    setup_color_and_render(s, 0.0)?
+
+    let peak_x: f32 = -6.28
+    let peak_y: f32 = -1.15
+    let peak_z: f32 = 1.56
+    let floor_z: f32 = -2.55
+    let hero_scale: f32 = 0.88
+    let cast_scale: f32 = 0.78
+
+    for f in start_f..(end_f + 1u32) {
+        let ff = f.to_f32()
+        let t = ff / 24.0
+        update_source_bubbles(src_bubbles, t)?
+
+        let needle_a = 0.10 * (t * 2.8).sin()
+        let _ = s.object("SourceVialNeedle")?.rot(0.0, needle_a, 0.0)?
+
+        if ff < 24.0 {
+            let p = ff / 24.0
+            let hx = lerp(peak_x - 0.42, peak_x, ease_out_cubic(p))
+            let hz = lerp(peak_z - 0.35, peak_z, ease_out_cubic(p))
+            hero_climber.pose(bank, CLIP_HOIST_RIGHT, p * 15.0, false, [hx, peak_y, hz], [0.0, 0.0, 0.0], [hero_scale, hero_scale, hero_scale], 0.0)?
+        } else if ff < 36.0 {
+            let p = (ff - 24.0) / 12.0
+            let yaw = lerp(0.70, 0.0, ease_in_out_cubic(p))
+            hero_climber.pose(bank, CLIP_BLOCK, 0.0, false, [peak_x, peak_y, peak_z], [0.0, 0.0, yaw], [hero_scale, hero_scale, hero_scale], 0.0)?
+        } else if ff < 60.0 {
+            let p = (ff - 36.0) / 24.0
+            let hop = 0.34 * (p * PI).sin()
+            let sq = if p < 0.18 { 1.0 - 0.15 * (p / 0.18 * PI).sin() } else if p > 0.84 { 1.0 - 0.12 * ((p - 0.84) / 0.16 * PI).sin() } else { 1.0 + 0.08 * (p * PI).sin() }
+            let sx = hero_scale * (1.0 + (1.0 - sq) * 0.55)
+            hero_climber.pose(bank, CLIP_FALL, 6.0, false, [peak_x, peak_y, peak_z + hop], [0.0, 0.0, 0.0], [sx, sx, hero_scale * sq], 0.0)?
+        } else {
+            let bob = 0.025 * ((t - 2.5) * 4.2).sin().abs()
+            hero_climber.pose(bank, CLIP_BLOCK, 0.0, false, [peak_x, peak_y, peak_z + bob], [0.0, 0.0, 0.0], [hero_scale, hero_scale, hero_scale], 0.0)?
+        }
+
+        let fl_z = 1.62 + 0.16 * (t * 2.1).sin()
+        let fl_x = -2.22 + 0.10 * (t * 1.3).cos()
+        title_floater.pose(bank, CLIP_FLOAT_LEFT, ff * 0.55, true, [fl_x, peak_y - 0.12, fl_z], [0.0, 0.0, 0.0], [cast_scale, cast_scale, cast_scale], 1.0)?
+
+        title_blocker.pose(bank, CLIP_BLOCK, ff * 0.3, true, [6.18, peak_y, 1.56], [0.0, 0.0, 0.0], [cast_scale, cast_scale, cast_scale], 0.0)?
+
+        let w_bases: [f32; 5] = [-5.4, -3.1, -0.2, 3.1, 5.2]
+        let w_dirs: [f32; 5] = [1.0, 1.0, 1.0, -1.0, -1.0]
+        for i in 0u64..5u64 {
+            let wx = w_bases[i] + w_dirs[i] * (t - 5.0) * 0.42
+            let cid = if w_dirs[i] > 0.0 { CLIP_WALK_RIGHT } else { CLIP_WALK_LEFT }
+            walkers[i].pose(bank, cid, ff * 0.65 + i.to_f32() * 3.1, true, [wx, -2.02, floor_z], [0.0, 0.0, 0.0], [cast_scale, cast_scale, cast_scale], 0.0)?
+        }
+
+        let pull = ease_in_out_cubic(clamp01((ff - 58.0) / 90.0))
+        let y_start: f32 = 6.75
+        let y_end: f32 = 48.95
+        let eye_y = -(y_start * ((y_end / y_start).ln() * pull).exp())
+        let frac_y = clamp01((-eye_y - y_start) / (y_end - y_start))
+        let eye_x = lerp(peak_x - 0.14, 0.0, pull)
+        let eye_z = lerp(peak_z + 0.78, 11.8, frac_y)
+        let tgt_x = lerp(peak_x - 0.06, 0.0, pull)
+        let tgt_y = lerp(peak_y, 0.0, frac_y)
+        let tgt_z = lerp(peak_z + 0.66, 5.79, frac_y)
+        let lens = lerp(74.0, 65.0, pull)
+        let focus = lerp(5.60, 47.3, frac_y)
+        let fstop = lerp(1.6, 2.8, pull)
+        let shift_y = lerp(0.0, -0.2507, frac_y)
+
+        let cam = baku.camera(lens).at(eye_x, eye_y, eye_z).look_at(tgt_x, tgt_y, tgt_z).dof(focus, fstop)
+        s.shot(baku.Shot { frame: 0u32, name: "Shot4", camera: cam })?
+        s.camera_ex(baku.CameraEx { shift_y })?
+        render_frame_out(s, film, mode.clone(), out_dir.clone(), out_file.clone(), f)?
+    }
+}
