@@ -1,16 +1,16 @@
 namespace droplets
 
-pub const TERRAIN_W: u64 = 336
-pub const TERRAIN_H: u64 = 135
-pub const TERRAIN_CELLS: u64 = 45360
+pub const MAX_TERRAIN_W: u64 = 1600
+pub const VISIBLE_W: u64 = 400
+pub const TERRAIN_H: u64 = 160
+pub const MAX_TERRAIN_CELLS: u64 = 256000
 pub const CHUNK_SIZE: u64 = 16
-pub const CHUNKS_X: u64 = 21
-pub const CHUNKS_Y: u64 = 9
-pub const CHUNK_COUNT: u64 = 189
-pub const CELL_MILLI: i32 = 50
-pub const ORIGIN_X_MILLI: i32 = -8350
-pub const ORIGIN_Y_MILLI: i32 = -3420
-pub const MAX_X_MILLI: i32 = ORIGIN_X_MILLI + TERRAIN_W.to_i32() * CELL_MILLI
+pub const MAX_CHUNKS_X: u64 = 100
+pub const CHUNKS_Y: u64 = 10
+pub const MAX_CHUNK_COUNT: u64 = 1000
+pub const CELL_MILLI: i32 = 42
+pub const ORIGIN_X_MILLI: i32 = -8400
+pub const ORIGIN_Y_MILLI: i32 = -3400
 pub const MAX_Y_MILLI: i32 = ORIGIN_Y_MILLI + TERRAIN_H.to_i32() * CELL_MILLI
 pub const MOST_CRUMB_EVENTS: u64 = 32
 pub const CELL_KIND_MASK: u8 = 7
@@ -23,6 +23,8 @@ pub enum Cell {
     Plaster
     Brick
     Steel
+    OneWayLeft
+    OneWayRight
 }
 
 @repr(C)
@@ -38,10 +40,13 @@ pub const NO_EVENT: CrumbEvent = CrumbEvent { wx: 0.0, wy: 0.0, wz: 0.0, power: 
 
 @repr(C)
 pub struct Terrain {
-    pub cells: [u8; 45360]
-    pub dirty: [u8; 189]
+    pub cells: [u8; 256000]
+    pub dirty: [u8; 1000]
     pub events: [CrumbEvent; 32]
+    pub niches: [BackwallNiche; 4]
+    pub niche_count: u32
     pub event_count: u32
+    pub width: u32
     pub level: u32
     pub tick: u32
     pub solid_initial: u32
@@ -54,6 +59,8 @@ pub fn Cell.to_u8(c: Cell) -> u8 {
         Cell.Plaster => 1
         Cell.Brick => 2
         Cell.Steel => 3
+        Cell.OneWayLeft => 4
+        Cell.OneWayRight => 5
     }
 }
 
@@ -62,6 +69,8 @@ pub fn cell_from_raw(raw: u8) -> Cell {
         1 => Cell.Plaster
         2 => Cell.Brick
         3 => Cell.Steel
+        4 => Cell.OneWayLeft
+        5 => Cell.OneWayRight
         _ => Cell.Air
     }
 }
@@ -71,21 +80,37 @@ pub fn cell_is_carved(raw: u8) -> bool {
 }
 
 pub fn cell_is_solid(c: Cell) -> bool {
+    c != Cell.Air
+}
+
+pub fn cell_is_plaster_like(c: Cell) -> bool {
+    c == Cell.Plaster || c == Cell.OneWayLeft || c == Cell.OneWayRight
+}
+
+pub fn cell_can_dig(c: Cell) -> bool {
+    c == Cell.Plaster || c == Cell.Brick
+}
+
+pub fn cell_can_bash_or_mine(c: Cell, dir: i32) -> bool {
     match c {
-        Cell.Air => false
         Cell.Plaster => true
         Cell.Brick => true
-        Cell.Steel => true
+        Cell.OneWayLeft => dir < 0
+        Cell.OneWayRight => dir > 0
+        _ => false
     }
 }
 
-pub fn cell_is_destructible(c: Cell) -> bool {
-    match c {
-        Cell.Plaster => true
-        Cell.Brick => true
-        Cell.Air => false
-        Cell.Steel => false
-    }
+pub fn cell_can_bomb(c: Cell) -> bool {
+    c == Cell.Plaster || c == Cell.Brick || c == Cell.OneWayLeft || c == Cell.OneWayRight
+}
+
+pub fn cell_blocks_dig(c: Cell) -> bool {
+    c == Cell.Steel || c == Cell.OneWayLeft || c == Cell.OneWayRight
+}
+
+pub fn cell_blocks_dir(c: Cell, dir: i32) -> bool {
+    c == Cell.Steel || (c == Cell.OneWayLeft && dir > 0) || (c == Cell.OneWayRight && dir < 0)
 }
 
 pub fn milli_to_cell_x(mx: i32) -> i32 {
@@ -114,17 +139,29 @@ pub fn cell_to_world_y(cy: i32) -> f32 {
     (ORIGIN_Y_MILLI + cy * CELL_MILLI + CELL_MILLI / 2).to_f32() / 1000.0
 }
 
-pub fn in_bounds(cx: i32, cy: i32) -> bool {
-    cx >= 0 && cy >= 0 && cx < TERRAIN_W.to_i32() && cy < TERRAIN_H.to_i32()
+pub fn Terrain.max_x_milli(t: Terrain) -> i32 {
+    ORIGIN_X_MILLI + t.width.to_i32() * CELL_MILLI
 }
 
-pub fn cell_index(cx: i32, cy: i32) -> u64 {
-    cy.to_u64() * TERRAIN_W + cx.to_u64()
+pub fn Terrain.chunks_x(t: Terrain) -> u64 {
+    (t.width.to_u64() + CHUNK_SIZE - 1) / CHUNK_SIZE
+}
+
+pub fn Terrain.active_chunk_count(t: Terrain) -> u64 {
+    t.chunks_x() * CHUNKS_Y
+}
+
+pub fn Terrain.in_bounds(t: Terrain, cx: i32, cy: i32) -> bool {
+    cx >= 0 && cy >= 0 && cx < t.width.to_i32() && cy < TERRAIN_H.to_i32()
+}
+
+pub fn Terrain.cell_index(t: Terrain, cx: i32, cy: i32) -> u64 {
+    cy.to_u64() * t.width.to_u64() + cx.to_u64()
 }
 
 pub fn Terrain.raw_at(t: Terrain, cx: i32, cy: i32) -> u8 {
-    if !in_bounds(cx, cy) { return 0 }
-    t.cells[cell_index(cx, cy)]
+    if !t.in_bounds(cx, cy) { return 0 }
+    t.cells[t.cell_index(cx, cy)]
 }
 
 pub fn Terrain.cell_at(t: Terrain, cx: i32, cy: i32) -> Cell {
@@ -144,6 +181,24 @@ pub fn Terrain.hits_steel_box(t: Terrain, x0: i32, y0: i32, x1: i32, y1: i32) ->
     false
 }
 
+pub fn Terrain.hits_dig_block_box(t: Terrain, x0: i32, y0: i32, x1: i32, y1: i32) -> bool {
+    for y in y0..=y1 {
+        for x in x0..=x1 {
+            if cell_blocks_dig(t.cell_at(x, y)) { return true }
+        }
+    }
+    false
+}
+
+pub fn Terrain.hits_dir_block_box(t: Terrain, x0: i32, y0: i32, x1: i32, y1: i32, dir: i32) -> bool {
+    for y in y0..=y1 {
+        for x in x0..=x1 {
+            if cell_blocks_dir(t.cell_at(x, y), dir) { return true }
+        }
+    }
+    false
+}
+
 pub fn Terrain.has_solid_box(t: Terrain, x0: i32, y0: i32, x1: i32, y1: i32) -> bool {
     for y in y0..=y1 {
         for x in x0..=x1 {
@@ -154,13 +209,17 @@ pub fn Terrain.has_solid_box(t: Terrain, x0: i32, y0: i32, x1: i32, y1: i32) -> 
 }
 
 priv fn mark_dirty_around(mut t: Terrain, cx: i32, cy: i32) {
+    let w = t.width.to_i32()
+    if w <= 0 { return }
     let x0 = std.num.max(cx - 2, 0).to_u64() / CHUNK_SIZE
-    let x1 = std.num.min(cx + 2, TERRAIN_W.to_i32() - 1).to_u64() / CHUNK_SIZE
+    let x1 = std.num.min(cx + 2, w - 1).to_u64() / CHUNK_SIZE
     let y0 = std.num.max(cy - 2, 0).to_u64() / CHUNK_SIZE
     let y1 = std.num.min(cy + 2, TERRAIN_H.to_i32() - 1).to_u64() / CHUNK_SIZE
+    let cx_n = t.chunks_x()
     for chy in y0..=y1 {
         for chx in x0..=x1 {
-            t.dirty[chy * CHUNKS_X + chx] = 1
+            let ci = chy * cx_n + chx
+            if ci < MAX_CHUNK_COUNT { t.dirty[ci] = 1 }
         }
     }
 }
@@ -173,8 +232,8 @@ priv fn push_event(mut t: Terrain, cx: i32, cy: i32, wz: f32, power: f32) {
 }
 
 pub fn Terrain.set_cell(mut t: Terrain, cx: i32, cy: i32, kind: Cell, carved: bool) -> bool {
-    if !in_bounds(cx, cy) { return false }
-    let idx = cell_index(cx, cy)
+    if !t.in_bounds(cx, cy) { return false }
+    let idx = t.cell_index(cx, cy)
     let prev = cell_from_raw(t.cells[idx])
     let next_raw = kind.to_u8() | if carved { CELL_CARVED_BIT } else { 0 }
     if t.cells[idx] == next_raw { return false }
@@ -192,8 +251,8 @@ priv fn mark_rim_carved(mut t: Terrain, cx: i32, cy: i32) {
         for dx in -1i32..=1 {
             let nx = cx + dx
             let ny = cy + dy
-            if in_bounds(nx, ny) {
-                let idx = cell_index(nx, ny)
+            if t.in_bounds(nx, ny) {
+                let idx = t.cell_index(nx, ny)
                 if cell_from_raw(t.cells[idx]) == Cell.Plaster && !cell_is_carved(t.cells[idx]) {
                     t.cells[idx] = t.cells[idx] | CELL_CARVED_BIT
                     mark_dirty_around(mut t, nx, ny)
@@ -203,13 +262,23 @@ priv fn mark_rim_carved(mut t: Terrain, cx: i32, cy: i32) {
     }
 }
 
-pub fn Terrain.carve_cell(mut t: Terrain, cx: i32, cy: i32) -> bool {
-    if !in_bounds(cx, cy) { return false }
-    let cur = t.cell_at(cx, cy)
-    if !cell_is_destructible(cur) { return false }
+priv fn carve_if(mut t: Terrain, cx: i32, cy: i32, ok: bool) -> bool {
+    if !ok || !t.in_bounds(cx, cy) { return false }
     let changed = t.set_cell(cx, cy, Cell.Air, false)
     if changed { mark_rim_carved(mut t, cx, cy) }
     changed
+}
+
+pub fn Terrain.carve_cell(mut t: Terrain, cx: i32, cy: i32) -> bool {
+    carve_if(mut t, cx, cy, cell_can_dig(t.cell_at(cx, cy)))
+}
+
+pub fn Terrain.carve_cell_dir(mut t: Terrain, cx: i32, cy: i32, dir: i32) -> bool {
+    carve_if(mut t, cx, cy, cell_can_bash_or_mine(t.cell_at(cx, cy), dir))
+}
+
+pub fn Terrain.carve_cell_bomb(mut t: Terrain, cx: i32, cy: i32) -> bool {
+    carve_if(mut t, cx, cy, cell_can_bomb(t.cell_at(cx, cy)))
 }
 
 @overflow(wrap)
@@ -219,80 +288,59 @@ priv fn hash_i32(x: i32, y: i32, seed: i32) -> i32 {
     ((m ^ (m >> 16u32)) & 255u32).to_i32()
 }
 
-pub fn Terrain.carve_ellipse(mut t: Terrain, cx: i32, cy: i32, rx: i32, ry: i32, rough: bool) -> u32 {
-    let removed: u32 = 0
-    let rx2 = rx * rx
-    let ry2 = ry * ry
-    let limit = rx2 * ry2
-    for dy in -ry..=ry {
-        for dx in -rx..=rx {
-            let jitter = if rough { ((hash_i32(cx + dx, cy + dy, 17) - 128) * limit) / 1400 } else { 0 }
-            if dx * dx * ry2 + dy * dy * rx2 <= limit + jitter {
-                if t.carve_cell(cx + dx, cy + dy) { removed += 1 }
-            }
-        }
-    }
-    if removed > 0 { push_event(mut t, cx, cy, 2.35, std.f32.min(removed.to_f32() / 16.0, 2.0)) }
-    removed
-}
-
 pub fn Terrain.carve_dig_slice(mut t: Terrain, cx: i32, cy: i32) -> u32 {
     let removed: u32 = 0
-    let rx: i32 = 10
-    for dy in 0i32..=2 {
-        for dx in -rx..=rx {
-            if t.carve_cell(cx + dx, cy + dy) { removed += 1 }
-        }
+    for dx in -4i32..=4 {
+        if t.carve_cell(cx + dx, cy) { removed += 1 }
     }
-    if removed > 0 { push_event(mut t, cx, cy, 2.45, 0.75) }
+    if removed > 0 { push_event(mut t, cx, cy, 2.45, 0.55) }
     removed
 }
 
 pub fn Terrain.carve_bash_stroke(mut t: Terrain, cx: i32, cy: i32, dir: i32) -> u32 {
     let removed: u32 = 0
-    let h: i32 = 23
+    let h: i32 = 10
     for dy in 0..h {
-        let trim = if dy == 0 { 1 } else if dy >= h - 2 { dy - (h - 3) } else { 0 }
-        for step in -3..=(10 - trim) {
-            let x = cx + dir * step
-            let y = cy + dy
-            if t.carve_cell(x, y) { removed += 1 }
+        let trim: i32 = if dy == 0 || dy == h - 1 { 1 } else { 0 }
+        for step in -1i32..=(5 - trim) {
+            if t.carve_cell_dir(cx + dir * step, cy + dy, dir) { removed += 1 }
         }
     }
-    if removed > 0 { push_event(mut t, cx + dir * 4, cy + 10, 2.45, 0.85) }
+    if removed > 0 { push_event(mut t, cx + dir * 2, cy + 5, 2.45, 0.65) }
     removed
 }
 
 pub fn Terrain.carve_mine_stroke(mut t: Terrain, cx: i32, cy: i32, dir: i32) -> u32 {
     let removed: u32 = 0
-    for dx in -5i32..=8 {
+    for dx in -2i32..=4 {
         let slope_drop = if dx >= 0 { dx / 2 } else { (dx - 1) / 2 }
-        let y_lo = if dx <= 1 {
-            -slope_drop
-        } else if dx <= 7 {
-            -1
-        } else {
-            0
-        }
-        let top_trim = if dx == -5 {
-            3
-        } else if dx <= -3 {
-            1
-        } else {
-            0
-        }
-        let y_hi = 24 - slope_drop - top_trim
+        let y_lo = if dx <= 1 { -slope_drop } else { -1 }
+        let top_trim = if dx == -2 { 2 } else if dx == -1 { 1 } else { 0 }
+        let y_hi = 11 - slope_drop - top_trim
         for dy in y_lo..=y_hi {
-            if t.carve_cell(cx + dx * dir, cy + dy) { removed += 1 }
+            if t.carve_cell_dir(cx + dx * dir, cy + dy, dir) { removed += 1 }
         }
     }
-    if removed > 0 { push_event(mut t, cx + dir * 2, cy + 8, 2.45, 0.85) }
+    if removed > 0 { push_event(mut t, cx + dir * 2, cy + 4, 2.45, 0.65) }
     removed
 }
 
 pub fn Terrain.carve_bomb_crater(mut t: Terrain, cx: i32, cy: i32) -> u32 {
-    let removed = t.carve_ellipse(cx, cy, 11, 14, true)
-    push_event(mut t, cx, cy, 2.6, 2.2)
+    let removed: u32 = 0
+    let rx: i32 = 8
+    let ry: i32 = 11
+    let rx2 = rx * rx
+    let ry2 = ry * ry
+    let limit = rx2 * ry2
+    for dy in -ry..=ry {
+        for dx in -rx..=rx {
+            let jitter = ((hash_i32(cx + dx, cy + dy, 17) - 128) * limit) / 1600
+            if dx * dx * ry2 + dy * dy * rx2 <= limit + jitter {
+                if t.carve_cell_bomb(cx + dx, cy + dy) { removed += 1 }
+            }
+        }
+    }
+    push_event(mut t, cx, cy, 2.6, 1.4)
     removed
 }
 
@@ -300,375 +348,46 @@ pub fn Terrain.stamp_brick(mut t: Terrain, x: i32, y: i32, dir: i32) -> u32 {
     let added: u32 = 0
     let cy = milli_to_cell_y(y)
     let x0 = if dir >= 0 {
-        milli_to_cell_x(x + BUILD_RISER_X_MILLI + CELL_MILLI / 2)
+        milli_to_cell_x(x + BUILD_RISER_X_MILLI)
     } else {
-        milli_to_cell_x(x - BUILD_RISER_X_MILLI + CELL_MILLI / 2 - 1) - 8
+        milli_to_cell_x(x - BUILD_RISER_X_MILLI) - 5
     }
-    let x1 = x0 + 8
-    for dy in 0i32..4 {
-        for cx in x0..x1 {
-            if in_bounds(cx, cy + dy) && t.cell_at(cx, cy + dy) == Cell.Air {
-                if t.set_cell(cx, cy + dy, Cell.Brick, false) { added += 1 }
-            }
+    let x1 = x0 + 6
+    for cx in x0..x1 {
+        if t.in_bounds(cx, cy) && t.cell_at(cx, cy) == Cell.Air {
+            if t.set_cell(cx, cy, Cell.Brick, false) { added += 1 }
         }
     }
     added
 }
 
-priv fn terrain_smoothstep(a: f32, b: f32, x: f32) -> f32 {
-    let t = std.f32.min(std.f32.max((x - a) / (b - a), 0.0), 1.0)
-    t * t * (3.0 - 2.0 * t)
-}
-
-priv fn terrain_noise(wx: f32, wy: f32) -> f32 {
-    0.045 * std.f32.sin(wx * 1.35 + wy * 0.7) + 0.025 * std.f32.cos(wx * 3.1 - wy * 2.3) + 0.015 * std.f32.sin(wx * 5.7 + wy * 4.1)
-}
-
-priv fn fill_just_dig(mut t: Terrain) {
-    for cy in 0..TERRAIN_H.to_i32() {
-        let wy = cell_to_world_y(cy)
-        for cx in 0..TERRAIN_W.to_i32() {
-            let wx = cell_to_world_x(cx)
-            let n = terrain_noise(wx, wy)
-            let ceil = 2.66 + 0.14 * std.f32.sin(wx * 0.45 + 0.5) + n
-            let upper_floor: f32 = 0.63
-            let lower_base = -0.22 + 0.10 * std.f32.cos(wx * 0.55) + n * 1.1
-            let alcove_arch = 1.95 + 0.12 * std.f32.cos((wx - 5.55) * 0.8) + n * 0.8
-            let alcove_blend = terrain_smoothstep(3.96, 4.28, wx)
-            let lower_ceil = lower_base + (alcove_arch - lower_base) * alcove_blend
-            let lower_floor: f32 = -1.77
-            let west = -7.08 + 0.10 * (wy - 0.5) * (wy - 0.5) + n * 0.8
-            let upper_east = 3.55 - 0.14 * (wy - 1.55) * (wy - 1.55) + n * 0.8
-            let lower_west = -7.02 + 0.12 * (wy + 1.0) * (wy + 1.0) + n * 0.8
-            let east = 7.30 - 0.04 * (wy + 0.4) * (wy + 0.4) + n * 0.8
-            let flank = -4.25 + 0.28 * (wy - 3.1) + n * 0.6
-            let spawner_arm = wx < flank && wy > 2.38 + n * 0.5
-            let spawner_head = wx > west && wx < flank && wy > upper_floor
-            let upper_room = wx > west && wx < upper_east && wy > upper_floor && wy < ceil
-            let lower_room = wx > lower_west && wx < east && wy > lower_floor && wy < lower_ceil
-            let air = spawner_arm || spawner_head || upper_room || lower_room
-            t.cells[cell_index(cx, cy)] = if air { Cell.Air.to_u8() } else { Cell.Plaster.to_u8() }
-        }
-    }
-}
-
-priv fn fill_only_floaters(mut t: Terrain) {
-    for cy in 0..TERRAIN_H.to_i32() {
-        let wy = cell_to_world_y(cy)
-        for cx in 0..TERRAIN_W.to_i32() {
-            let wx = cell_to_world_x(cx)
-            let n = terrain_noise(wx, wy)
-            let overhang = 0.72 * terrain_smoothstep(2.4, 6.8, wx)
-            let ceil = 2.68 + 0.14 * std.f32.sin(wx * 0.42 + 0.3) - overhang + n
-            let upper_floor: f32 = 0.63
-            let lower_floor: f32 = -2.77
-            let west = -7.08 + 0.10 * (wy - 0.5) * (wy - 0.5) + n * 0.8
-            let east = 7.22 - 0.05 * (wy + 0.6) * (wy + 0.6) + n * 0.8
-            let cliff_x = -1.65 - 0.38 * terrain_smoothstep(0.58, -0.35, wy) + n * 0.5
-            let flank = -4.25 + 0.28 * (wy - 3.1) + n * 0.6
-            let spawner_arm = wx < flank && wy > 2.38 + n * 0.5
-            let spawner_head = wx > west && wx < flank && wy > upper_floor
-            let upper_ledge = wx > west && wx < east && wy > upper_floor && wy < ceil
-            let drop_shaft = wx >= cliff_x && wx < east && wy > lower_floor && wy < ceil
-            let air = spawner_arm || spawner_head || upper_ledge || drop_shaft
-            t.cells[cell_index(cx, cy)] = if air { Cell.Air.to_u8() } else { Cell.Plaster.to_u8() }
-        }
-    }
-}
-
-priv fn fill_spawner_cutout(wx: f32, wy: f32, west: f32, start_floor: f32, n: f32) -> bool {
-    let flank = -4.25 + 0.28 * (wy - 3.1) + n * 0.6
-    let spawner_arm = wx < flank && wy > 2.38 + n * 0.5
-    let spawner_head = wx > west && wx < flank && wy > start_floor
-    spawner_arm || spawner_head
-}
-
-priv fn stamp_steel_rect(mut t: Terrain, x0: f32, x1: f32, y0: f32, y1: f32) {
-    let cx0 = std.num.max(milli_to_cell_x((x0 * 1000.0).to_i32()), 0)
-    let cx1 = std.num.min(milli_to_cell_x((x1 * 1000.0).to_i32()), TERRAIN_W.to_i32() - 1)
-    let cy0 = std.num.max(milli_to_cell_y((y0 * 1000.0).to_i32()), 0)
-    let cy1 = std.num.min(milli_to_cell_y((y1 * 1000.0).to_i32()), TERRAIN_H.to_i32() - 1)
-    for cy in cy0..cy1 {
-        for cx in cx0..cx1 {
-            t.cells[cell_index(cx, cy)] = Cell.Steel.to_u8()
-        }
-    }
-}
-
-priv fn fill_tailor_made(mut t: Terrain) {
-    for cy in 0..TERRAIN_H.to_i32() {
-        let wy = cell_to_world_y(cy)
-        for cx in 0..TERRAIN_W.to_i32() {
-            let wx = cell_to_world_x(cx)
-            let n = terrain_noise(wx, wy)
-            let west: f32 = -7.65
-            let east = 7.35 - 0.04 * (wy + 0.6) * (wy + 0.6) + n * 0.6
-            let ceil = 2.72 + 0.12 * std.f32.sin(wx * 0.45 + 0.2) + n * 0.7
-            let shelf1 = wx >= west && wx <= -0.50 && wy >= 0.48 && wy <= 0.63
-            let shelf2 = wx >= -3.60 && wx <= 1.20 && wy >= -1.02 && wy <= -0.87
-            let burner_ledge = wx >= 1.20 && wx <= 3.75 && wy >= -1.32 && wy <= -1.17
-            let main_cavity = wx > west && wx < east && wy > -2.57 && wy < ceil && !shelf1 && !shelf2 && !burner_ledge
-            let west_pit = wx > west && wx < -4.80 && wy > -2.97 && wy <= -2.57
-            let air = fill_spawner_cutout(wx, wy, west, 0.63, n) || main_cavity || west_pit
-            t.cells[cell_index(cx, cy)] = if air { Cell.Air.to_u8() } else { Cell.Plaster.to_u8() }
-        }
-    }
-}
-
-priv fn fill_now_use_miners(mut t: Terrain) {
-    for cy in 0..TERRAIN_H.to_i32() {
-        let wy = cell_to_world_y(cy)
-        for cx in 0..TERRAIN_W.to_i32() {
-            let wx = cell_to_world_x(cx)
-            let n = terrain_noise(wx, wy)
-            let west = -7.08 + 0.08 * (wy - 0.2) * (wy - 0.2) + n * 0.6
-            let east = 7.35 - 0.04 * (wy - 0.6) * (wy - 0.6) + n * 0.6
-            let ceil = 3.04 + 0.06 * std.f32.sin(wx * 0.45) + n * 0.4
-            let upper_room = wx > west && wx < -1.00 && wy > 0.63 && wy < ceil
-            let lower_corridor = wx > -6.80 && wx < 3.90 && wy > -2.27 && wy < -0.12
-            let exit_top = wx >= 0.40 && wx < east && wy > -0.47 && wy < ceil
-            let tower_gap = wx >= 0.40 && wx < 3.90 && wy > -2.27 && wy < ceil
-            let air = fill_spawner_cutout(wx, wy, west, 0.63, n) || upper_room || lower_corridor || exit_top || tower_gap
-            t.cells[cell_index(cx, cy)] = if air { Cell.Air.to_u8() } else { Cell.Plaster.to_u8() }
-        }
-    }
-    stamp_steel_rect(mut t, -6.80, 3.90, -2.87, -2.27)
-}
-
-priv fn fill_use_bashers(mut t: Terrain) {
-    for cy in 0..TERRAIN_H.to_i32() {
-        let wy = cell_to_world_y(cy)
-        for cx in 0..TERRAIN_W.to_i32() {
-            let wx = cell_to_world_x(cx)
-            let n = terrain_noise(wx, wy)
-            let west = -7.08 + 0.08 * (wy + 0.2) * (wy + 0.2) + n * 0.6
-            let east = 7.35 - 0.04 * (wy + 0.4) * (wy + 0.4) + n * 0.6
-            let ceil = 2.66 + 0.14 * std.f32.sin(wx * 0.48 + 0.4) + n * 0.7
-            let wall1 = wx >= -3.05 + n * 0.35 && wx <= -2.35 + n * 0.35
-            let beam_air = wx > west && wx < -0.60 && wy > 0.13 && wy < ceil && !wall1
-            let under_basin = wx > -6.60 && wx < -1.60 && wy > -2.97 && wy < -0.32
-            let slope_y = if wx < 1.50 {
-                0.13
-            } else if wx < 1.88 {
-                -0.25
-            } else if wx < 2.26 {
-                -0.63
-            } else if wx < 2.64 {
-                -1.01
-            } else if wx < 3.02 {
-                -1.39
-            } else {
-                -1.77
-            }
-            let east_hall = wx >= 1.50 && wx < east && wy > slope_y && wy < ceil
-            let air = fill_spawner_cutout(wx, wy, west, 0.13, n) || beam_air || under_basin || east_hall
-            t.cells[cell_index(cx, cy)] = if air { Cell.Air.to_u8() } else { Cell.Plaster.to_u8() }
-        }
-    }
-}
-
-priv fn fill_block_and_bomb(mut t: Terrain) {
-    for cy in 0..TERRAIN_H.to_i32() {
-        let wy = cell_to_world_y(cy)
-        for cx in 0..TERRAIN_W.to_i32() {
-            let wx = cell_to_world_x(cx)
-            let n = terrain_noise(wx, wy)
-            let west = -7.08 + 0.09 * (wy - 0.4) * (wy - 0.4) + n * 0.7
-            let east = 7.35 - 0.04 * (wy + 0.4) * (wy + 0.4) + n * 0.6
-            let ceil = 2.68 + 0.14 * std.f32.sin(wx * 0.46 + 0.3) + n * 0.7
-            let upper_room = wx > west && wx < 1.10 && wy > 0.63 && wy < ceil
-            let burner_pit = wx >= 1.10 && wx < 3.70 && wy > 0.23 && wy < ceil - 0.10
-            let alcove_arch = 2.25 + 0.10 * std.f32.cos((wx - 5.65) * 0.8) + n * 0.5
-            let alcove_blend = terrain_smoothstep(3.85, 4.25, wx)
-            let base_ceil = if wx < 1.05 { 0.38 } else { -0.07 }
-            let lower_ceil = base_ceil + (alcove_arch - base_ceil) * alcove_blend
-            let lower_west = -6.85 + 0.10 * (wy + 0.9) * (wy + 0.9) + n * 0.6
-            let thin_wall = wx >= 2.80 && wx <= 2.92 && (wy < -0.97 || wy > 0.18)
-            let lower_room = wx > lower_west && wx < east && wy > -1.67 && wy < lower_ceil && !thin_wall
-            let air = fill_spawner_cutout(wx, wy, west, 0.63, n) || upper_room || burner_pit || lower_room
-            t.cells[cell_index(cx, cy)] = if air { Cell.Air.to_u8() } else { Cell.Plaster.to_u8() }
-        }
-    }
-}
-
-priv fn fill_builders_help(mut t: Terrain) {
-    for cy in 0..TERRAIN_H.to_i32() {
-        let wy = cell_to_world_y(cy)
-        for cx in 0..TERRAIN_W.to_i32() {
-            let wx = cell_to_world_x(cx)
-            let n = terrain_noise(wx, wy)
-            let west = -7.08 + 0.08 * (wy + 0.4) * (wy + 0.4) + n * 0.6
-            let east = 7.35 - 0.04 * (wy - 0.6) * (wy - 0.6) + n * 0.6
-            let ceil = 2.94 + 0.08 * std.f32.sin(wx * 0.44 + 0.2) + n * 0.5
-            let floor_y = if wx < -2.50 {
-                -2.27
-            } else if wx < -0.30 {
-                -1.47
-            } else if wx < 1.40 {
-                -0.67
-            } else if wx < 3.70 {
-                -2.97
-            } else {
-                -0.67
-            }
-            let hall = wx > west && wx < east && wy > floor_y && wy < ceil
-            let air = fill_spawner_cutout(wx, wy, west, -2.27, n) || hall
-            t.cells[cell_index(cx, cy)] = if air { Cell.Air.to_u8() } else { Cell.Plaster.to_u8() }
-        }
-    }
-}
-
-priv fn fill_not_complicated(mut t: Terrain) {
-    for cy in 0..TERRAIN_H.to_i32() {
-        let wy = cell_to_world_y(cy)
-        for cx in 0..TERRAIN_W.to_i32() {
-            let wx = cell_to_world_x(cx)
-            let n = terrain_noise(wx, wy)
-            let west = -7.08 + 0.08 * (wy + 0.3) * (wy + 0.3) + n * 0.6
-            let east = 7.35 - 0.04 * (wy + 0.3) * (wy + 0.3) + n * 0.6
-            let ceil = 2.86 + 0.10 * std.f32.sin(wx * 0.44 + 0.3) + n * 0.6
-            let pillar_a = wx >= -3.60 && wx <= -2.90 && wy >= 0.95
-            let pillar_b = wx >= -1.20 && wx <= -0.45 && wy >= 0.70
-            let pillar_c = wx >= 1.70 && wx <= 2.40 && wy >= 0.95
-            let bridge_hall = wx > west && wx < 1.20 && wy > -1.77 && wy < ceil && !pillar_a && !pillar_b
-            let burner_gap = wx >= 1.20 && wx < 3.80 && wy > -2.97 && wy < ceil && !pillar_c
-            let exit_hall = wx >= 3.80 && wx < east && wy > -1.77 && wy < ceil
-            let air = fill_spawner_cutout(wx, wy, west, -1.77, n) || bridge_hall || burner_gap || exit_hall
-            t.cells[cell_index(cx, cy)] = if air { Cell.Air.to_u8() } else { Cell.Plaster.to_u8() }
-        }
-    }
-}
-
-priv fn fill_try_your_best(mut t: Terrain) {
-    for cy in 0..TERRAIN_H.to_i32() {
-        let wy = cell_to_world_y(cy)
-        for cx in 0..TERRAIN_W.to_i32() {
-            let wx = cell_to_world_x(cx)
-            let n = terrain_noise(wx, wy)
-            let west = if wy < -0.80 { -8.35 } else { -7.35 + n * 0.4 }
-            let east: f32 = 7.35
-            let ceil = 3.06 + 0.04 * std.f32.sin(wx * 0.5) + n * 0.3
-            let shaft = wx >= -0.25 && wx <= 0.30 && wy >= -1.77 && wy <= 0.63
-            let t_cap = wx >= -1.45 && wx <= 1.45 && wy >= 0.33 && wy <= 0.63
-            let east_curb = wx >= 5.15 && wx <= 5.30 && wy >= -1.77 && wy <= -1.27
-            let arena = wx > west && wx < east && wy > -1.77 && wy < ceil && !shaft && !t_cap && !east_curb
-            let air = fill_spawner_cutout(wx, wy, west, -1.77, n) || arena
-            t.cells[cell_index(cx, cy)] = if air { Cell.Air.to_u8() } else { Cell.Plaster.to_u8() }
-        }
-    }
-}
-
-priv fn fill_smile_droplets(mut t: Terrain) {
-    for cy in 0..TERRAIN_H.to_i32() {
-        let wy = cell_to_world_y(cy)
-        for cx in 0..TERRAIN_W.to_i32() {
-            let wx = cell_to_world_x(cx)
-            let n = terrain_noise(wx, wy)
-            let west: f32 = -7.35
-            let east: f32 = 7.35
-            let ceil = 2.78 + 0.10 * std.f32.sin(wx * 0.44 + 0.5) + n * 0.5
-            let block1 = wx >= -6.75 && wx <= -3.50 && wy >= 0.13 && wy <= 0.63
-            let block2 = wx >= -2.00 && wx <= 0.20 && wy >= -1.17 && wy <= 0.53
-            let upper_pillar = wx >= 5.35 && wx <= 6.55 && wy >= 0.85
-            let floor_y = if wx >= 0.20 && wx <= 4.40 {
-                -2.47
-            } else if wx > 4.40 && wx <= 4.75 {
-                -1.97
-            } else {
-                -2.97
-            }
-            let chamber = wx > west && wx < east && wy > floor_y && wy < ceil && !block1 && !block2 && !upper_pillar
-            let air = fill_spawner_cutout(wx, wy, west, 0.63, n) || chamber
-            t.cells[cell_index(cx, cy)] = if air { Cell.Air.to_u8() } else { Cell.Plaster.to_u8() }
-        }
-    }
-    stamp_steel_rect(mut t, 0.20, 0.80, -2.97, -2.47)
-    stamp_steel_rect(mut t, 4.40, 4.75, -2.97, -1.97)
-}
-
-priv fn fill_keep_your_hair(mut t: Terrain) {
-    for cy in 0..TERRAIN_H.to_i32() {
-        let wy = cell_to_world_y(cy)
-        for cx in 0..TERRAIN_W.to_i32() {
-            let wx = cell_to_world_x(cx)
-            let n = terrain_noise(wx, wy)
-            let west = -7.20 + 0.06 * (wy + 0.2) * (wy + 0.2) + n * 0.5
-            let east = 7.35 - 0.04 * (wy + 0.2) * (wy + 0.2) + n * 0.5
-            let ceil = 2.86 + 0.10 * std.f32.sin(wx * 0.45 + 0.2) + n * 0.5
-            let mound_body = wx >= -1.20 && wx <= 2.40 && wy >= -1.97 && wy <= 0.23
-            let mound_crown = wx >= -0.60 && wx <= 1.80 && wy >= 0.23 && wy <= 0.53
-            let arena = wx > west && wx < east && wy > -1.97 && wy < ceil && !mound_body && !mound_crown
-            let air = fill_spawner_cutout(wx, wy, west, -1.97, n) || arena
-            t.cells[cell_index(cx, cy)] = if air { Cell.Air.to_u8() } else { Cell.Plaster.to_u8() }
-        }
-    }
-    stamp_steel_rect(mut t, -7.20, 7.35, -2.57, -1.97)
-    stamp_steel_rect(mut t, -1.20, -0.55, -1.97, -0.37)
-}
-
-priv fn fill_patience(mut t: Terrain) {
-    for cy in 0..TERRAIN_H.to_i32() {
-        let wy = cell_to_world_y(cy)
-        for cx in 0..TERRAIN_W.to_i32() {
-            let wx = cell_to_world_x(cx)
-            let n = terrain_noise(wx, wy)
-            let west = -7.20 + 0.06 * (wy + 0.3) * (wy + 0.3) + n * 0.5
-            let east = 7.35 - 0.04 * (wy + 0.2) * (wy + 0.2) + n * 0.5
-            let ceil = 2.94 + 0.08 * std.f32.sin(wx * 0.42 + 0.4) + n * 0.5
-            let floor_y = if wx < -3.50 {
-                -1.77
-            } else if wx < -3.12 {
-                -1.57
-            } else if wx < -2.74 {
-                -1.37
-            } else if wx < -2.36 {
-                -1.17
-            } else if wx < -1.98 {
-                -0.97
-            } else if wx < -1.60 {
-                -0.77
-            } else if wx < 0.60 {
-                1.33
-            } else if wx < 1.30 {
-                -0.77
-            } else if wx < 3.70 {
-                -2.97
-            } else {
-                -0.77
-            }
-            let hang_block = wx >= 1.80 && wx <= 3.60 && wy >= 2.03 && wy <= 2.48
-            let hall = wx > west && wx < east && wy > floor_y && wy < ceil && !hang_block
-            let air = fill_spawner_cutout(wx, wy, west, -1.77, n) || hall
-            t.cells[cell_index(cx, cy)] = if air { Cell.Air.to_u8() } else { Cell.Plaster.to_u8() }
-        }
-    }
-    stamp_steel_rect(mut t, 1.80, 3.60, 2.28, 2.48)
-}
-
-pub fn Terrain.init(mut t: Terrain, level: u32) {
-    t.level = level % LEVEL_COUNT
+pub fn Terrain.init_from_pack(mut t: Terrain, pack: LevelPack, spec: Level) {
+    t.level = spec.id
+    t.width = spec.width
     t.tick = 0
     t.event_count = 0
     for i in 0..MOST_CRUMB_EVENTS { t.events[i] = NO_EVENT }
-    if t.level == LEVEL_JUST_DIG { fill_just_dig(mut t) }
-    else if t.level == LEVEL_ONLY_FLOATERS { fill_only_floaters(mut t) }
-    else if t.level == LEVEL_TAILOR_MADE { fill_tailor_made(mut t) }
-    else if t.level == LEVEL_NOW_USE_MINERS { fill_now_use_miners(mut t) }
-    else if t.level == LEVEL_USE_BASHERS { fill_use_bashers(mut t) }
-    else if t.level == LEVEL_BLOCK_AND_BOMB { fill_block_and_bomb(mut t) }
-    else if t.level == LEVEL_BUILDERS_HELP { fill_builders_help(mut t) }
-    else if t.level == LEVEL_NOT_COMPLICATED { fill_not_complicated(mut t) }
-    else if t.level == LEVEL_TRY_YOUR_BEST { fill_try_your_best(mut t) }
-    else if t.level == LEVEL_SMILE_DROPLETS { fill_smile_droplets(mut t) }
-    else if t.level == LEVEL_KEEP_YOUR_HAIR { fill_keep_your_hair(mut t) }
-    else { fill_patience(mut t) }
+    t.niches = spec.niches
+    t.niche_count = spec.niche_count
+    let total = t.width.to_u64() * TERRAIN_H
+    if !pack.decode_terrain(spec.terrain_id, spec.width, mut t.cells) {
+        for i in 0u64..total { t.cells[i] = Cell.Air.to_u8() }
+        for cy in 0i32..32 {
+            for cx in 0i32..t.width.to_i32() {
+                t.cells[t.cell_index(cx, cy)] = Cell.Plaster.to_u8()
+            }
+        }
+    }
     let solid: u32 = 0
-    for i in 0..TERRAIN_CELLS {
+    for i in 0u64..total {
         if cell_is_solid(cell_from_raw(t.cells[i])) { solid += 1 }
     }
     t.solid_initial = solid
     t.solid_now = solid
-    for c in 0..CHUNK_COUNT { t.dirty[c] = 1 }
+    let active = t.active_chunk_count()
+    for c in 0u64..MAX_CHUNK_COUNT {
+        t.dirty[c] = if c < active { 1u8 } else { 0u8 }
+    }
 }
 
 pub fn Terrain.solid_pct(t: Terrain) -> u32 {
@@ -678,7 +397,8 @@ pub fn Terrain.solid_pct(t: Terrain) -> u32 {
 
 pub fn Terrain.dirty_count(t: Terrain) -> u32 {
     let n: u32 = 0
-    for i in 0..CHUNK_COUNT {
+    let active = t.active_chunk_count()
+    for i in 0u64..active {
         if t.dirty[i] != 0 { n += 1 }
     }
     n

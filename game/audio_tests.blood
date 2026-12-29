@@ -17,17 +17,20 @@ priv fn queue_count(q: SoundQueue, id: SoundId) -> u32 {
 
 priv fn make_flat_plaster(top_cy: i32) -> Terrain {
     let t = Terrain {
-        cells: [0u8; 45360]
-        dirty: [0u8; 189]
+        cells: [0u8; 256000]
+        dirty: [0u8; 1000]
         events: [NO_EVENT; 32]
+        niches: [NO_NICHE; 4]
+        niche_count: 0
         event_count: 0
+        width: VISIBLE_W.to_u32()
         level: 0
         tick: 0
         solid_initial: 0
         solid_now: 0
     }
     for cy in 0i32..=top_cy {
-        for cx in 0i32..TERRAIN_W.to_i32() {
+        for cx in 0i32..VISIBLE_W.to_i32() {
             let _ = t.set_cell(cx, cy, Cell.Plaster, false)
         }
     }
@@ -58,7 +61,7 @@ test "droplet lifecycle emits spawn, float, splat, steel, builder warn, bomber, 
     let t = make_flat_plaster(25)
     let aq = EMPTY_SOUND_QUEUE
 
-    let sp = Droplet.spawned(0, cell_top_milli_y(25) + 2200)
+    let sp = Droplet.spawned(0, cell_top_milli_y(25) + 1200)
     for _ in 0..SPAWN_DRIP_STEPS {
         aq.advance(1.0 / 60.0)
         let _ = sp.step_terrain(mut t, mut aq)
@@ -74,7 +77,7 @@ test "droplet lifecycle emits spawn, float, splat, steel, builder warn, bomber, 
     assert queue_has(aq, SoundId.FloatOpen)
 
     aq.clear()
-    let doom = Droplet { action: Action.Fall { x: 0, y: cell_top_milli_y(25) + 200, fallen: FATAL_FALL_MILLI }, heading: Heading.Right, step: 0, climber: false, floater: false, nuked: false, fuse: 0 }
+    let doom = Droplet { action: Action.Fall { x: 0, y: cell_top_milli_y(25) + 120, fallen: FATAL_FALL_MILLI }, heading: Heading.Right, step: 0, climber: false, floater: false, nuked: false, fuse: 0 }
     for _ in 0..10 {
         aq.advance(1.0 / 60.0)
         let _ = doom.step_terrain(mut t, mut aq)
@@ -89,7 +92,7 @@ test "droplet lifecycle emits spawn, float, splat, steel, builder warn, bomber, 
 
     aq.clear()
     let scx = milli_to_cell_x(1000)
-    for cx in (scx - 6)..=(scx + 6) {
+    for cx in (scx - 4)..=(scx + 4) {
         let _ = t.set_cell(cx, 25, Cell.Steel, false)
     }
     let dig_steel = Droplet { action: Action.Dig { x: 1000, y: y0 }, heading: Heading.Right, step: DIG_CARVE_STEP_A - 1, climber: false, floater: false, nuked: false, fuse: 0 }
@@ -126,10 +129,10 @@ test "droplet lifecycle emits spawn, float, splat, steel, builder warn, bomber, 
 }
 
 test "traps emit pins, burner, press slam, and press lift cues" {
-    let traps = [NO_TRAP_STATE; 8]
-    traps[0] = TrapState.from_spec(trap_spec(TrapKind.Pins, 0, 0))
-    traps[1] = TrapState.from_spec(trap_spec(TrapKind.Burner, 3000, 0))
-    traps[2] = TrapState.from_spec(trap_spec(TrapKind.Press, 6000, 0))
+    let traps = [NO_TRAP_STATE; 32]
+    traps[0] = TrapState.from_spec(trap_spec(TrapKind.Pins, 0, 0, 200, 200))
+    traps[1] = TrapState.from_spec(trap_spec(TrapKind.Burner, 3000, 0, 200, 200))
+    traps[2] = TrapState.from_spec(trap_spec(TrapKind.Press, 6000, 0, 200, 200))
     let drops = [NOBODY; 100]
     drops[0] = Droplet { action: Action.Walk { x: 0, y: 0 }, heading: Heading.Right, step: 0, climber: false, floater: false, nuked: false, fuse: 0 }
     drops[1] = Droplet { action: Action.Walk { x: 3000, y: 0 }, heading: Heading.Right, step: 0, climber: false, floater: false, nuked: false, fuse: 0 }
@@ -143,21 +146,24 @@ test "traps emit pins, burner, press slam, and press lift cues" {
     assert queue_has(aq, SoundId.TrapBurner)
     assert queue_has(aq, SoundId.TrapPressSlam)
     assert queue_count(aq, SoundId.TrapPressLift) == 3
-    assert queue_has(aq, SoundId.Splat)
 }
 
-test "scene audio handles console clicks, mute suppression, cabinet, and win chime" {
+test "scene audio handles console clicks, mute suppression, cabinet, and nuke" {
     provide { std.sys.Host } {
         let model = std.sys.Fs.read("../web/models/droplet.glb")?
         let layout = std.sys.Fs.read("../web/models/cabinet-layout.json")?
+        let pack_bytes = std.sys.Fs.read("../web/levels.bin")?
         let s = Scene {
             game: Game {
                 rig: Rig.read(model)?
+                pack: LevelPack { bytes: [0u8; 655360], len: 0, level_count: 0, terrain_count: 0, terrain_table_off: 0, loaded: false }
                 terrain: make_flat_plaster(10)
                 audio: EMPTY_SOUND_QUEUE
                 droplets: [NOBODY; 100]
-                traps: [NO_TRAP_STATE; 8]
-                trap_count: 0, level: 0, tick: 0, spawn_x: 0, spawn_y: 0, exit_x: 0, exit_y: 0
+                traps: [NO_TRAP_STATE; 32]
+                trap_count: 0, level: 0, tick: 0
+                spawners: [[0, 0]; 4], spawner_count: 1, spawn_cursor: 0
+                exits: [[0, 0]; 4], exit_count: 1, start_scroll_cells: 0
                 total_to_spawn: 0, save_target: 0, spawned: 0, saved: 0, lost: 0
                 spawn_timer: 0, release_rate: 50, min_rate: 50, time_remaining: 0
                 skills: [0u32; 8], spawning: false, nuked: false, outcome: Outcome.Playing
@@ -171,19 +177,20 @@ test "scene audio handles console clicks, mute suppression, cabinet, and win chi
             source_vial: EMPTY_SOURCE_VIAL
             spawner_fluid: EMPTY_SPAWNER_FLUID
             exit_vial: EMPTY_EXIT_VIAL
-            node_t: [ZERO; 103], node_r: [NO_TURN; 103], node_s: [vec3(1.0, 1.0, 1.0); 103]
-            node_min: [ZERO; 103], node_max: [ZERO; 103], node_reg: [0u8; 103]
-            node_model: [IDENTITY_MAT4; 103], node_hidden: [0u8; 103]
+            node_t: [ZERO; 221], node_r: [NO_TURN; 221], node_s: [vec3(1.0, 1.0, 1.0); 221]
+            node_min: [ZERO; 221], node_max: [ZERO; 221], node_reg: [0u8; 221]
+            node_model: [IDENTITY_MAT4; 221], node_hidden: [0u8; 221]
             hover_light_pos: ZERO, hover_light_col: ZERO, hover_light_spread: 2.0, cursor_hint: 0
-            burner_emissive: [0.0f32; 4], last_press_dy: [0.0f32; 3], traps_layout_dirty: false
+            burner_emissive: [0.0f32; 8], last_press_dy: [0.0f32; 6], traps_layout_dirty: false
             camera_out: CameraOutput { view_proj: IDENTITY_MAT4, lamp_view: IDENTITY_MAT4, position: ZERO, forward: ZERO, cabinet_focus: 0.0 }
-            unspent: 0.0, aspect: 1.77, dirty: false, dynamic_shadow_needed: false, terrain_sync_needed: false, terrain_reset_needed: false
-            last_spawn_x: 0.0, last_spawn_y: 0.0, last_exit_x: 0.0, last_exit_y: 0.0, last_vial_fill: 0.0, last_hide_drop: 0
+            unspent: 0.0, aspect: 1.77, tank_scroll_x: 0.0, tank_scroll_target: 0.0, last_scroll_x: 0.0
+            dirty: false, dynamic_shadow_needed: false, terrain_sync_needed: false, terrain_reset_needed: false
+            last_vial_fill: 0.0
             move_left: false, move_right: false, move_up: false, move_down: false, zoom_in: false, zoom_out: false
-            rate_hold_dir: 0, rate_hold_timer: 0.0, dragging: false, drag_moved: false, drag_orbit: false, drag_time: 0.0
+            rate_hold_dir: 0, rate_hold_timer: 0.0, dragging: false, drag_moved: false, drag_orbit: false, drag_in_tank: false, drag_time: 0.0
             drag_start_x: 0.0, drag_start_y: 0.0, drag_start_nx: 0.0, drag_start_ny: 0.0, drag_x: 0.0, drag_y: 0.0, frame_count: 0
         }
-        s.init(model, layout, 0, false, 60)?
+        s.init(model, layout, pack_bytes, 0, false, 60)?
         assert s.audio.count == 0
 
         s.key_event(KEY_RATE_UP, true)

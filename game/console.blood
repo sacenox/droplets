@@ -48,12 +48,19 @@ priv fn readout_eq(a: ReadoutValue, b: ReadoutValue) -> bool {
     true
 }
 
-priv fn make_two_digit(val: u32, tone: u32) -> ReadoutValue {
-    let clamped = std.num.min(99u32, val)
+priv fn make_count(val: u32, tone: u32) -> ReadoutValue {
+    let clamped = std.num.min(100u32, val)
     let out = EMPTY_READOUT
-    out.bytes[0] = (48u32 + clamped / 10).to_u8()
-    out.bytes[1] = (48u32 + clamped % 10).to_u8()
-    out.len = 2
+    if clamped >= 100 {
+        out.bytes[0] = 49u8
+        out.bytes[1] = 48u8
+        out.bytes[2] = 48u8
+        out.len = 3
+    } else {
+        out.bytes[0] = (48u32 + clamped / 10).to_u8()
+        out.bytes[1] = (48u32 + clamped % 10).to_u8()
+        out.len = 2
+    }
     out.tone = tone
     out
 }
@@ -461,7 +468,7 @@ pub fn ConsoleState.step(mut c: ConsoleState, game: Game, dt: f32, cabinet_activ
     let outcome = game.outcome
     let time_sec = (game.time_remaining + 59) / 60
 
-    let next_out = make_two_digit(active, if c.nuke_armed > 0.0 { TONE_WARN } else { TONE_NORMAL })
+    let next_out = make_count(active, if c.nuke_armed > 0.0 { TONE_WARN } else { TONE_NORMAL })
     let in_tone = if outcome == Outcome.Won || saved >= game.save_target {
         TONE_GOOD
     } else if outcome == Outcome.Lost {
@@ -472,7 +479,7 @@ pub fn ConsoleState.step(mut c: ConsoleState, game: Game, dt: f32, cabinet_activ
     let next_in = match outcome {
         Outcome.Won => make_pair(79u8, 75u8, in_tone)
         Outcome.Lost => make_pair(78u8, 79u8, in_tone)
-        Outcome.Playing => make_two_digit(saved, in_tone)
+        Outcome.Playing => make_count(saved, in_tone)
     }
     let time_tone = if outcome == Outcome.Lost || time_sec <= 30 { TONE_WARN } else { TONE_NORMAL }
     let next_time = make_time(time_sec, time_tone)

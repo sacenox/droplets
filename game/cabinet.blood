@@ -843,7 +843,7 @@ pub fn CabinetState.write_studio_room(cab: CabinetState, mut out: [f32]) -> u32 
     STUDIO_ROOM_VERTS.to_u32()
 }
 
-pub fn drawer_label_text(cab: CabinetState, idx: u32, mut out: [u8]) -> u32 {
+pub fn drawer_label_text(cab: CabinetState, pack: LevelPack, idx: u32, mut out: [u8]) -> u32 {
     if idx >= CABINET_COUNT.to_u32() { return 0 }
     let d = cab.drawers[idx.to_u64()]
     let tier = match d.bay {
@@ -855,7 +855,6 @@ pub fn drawer_label_text(cab: CabinetState, idx: u32, mut out: [u8]) -> u32 {
     let local = ((d.index - 1) % 30) + 1
     let d1 = (48 + local / 10).to_u8()
     let d2 = (48 + local % 10).to_u8()
-    let title = level_title(idx)
     let at: u64 = 0
     let tb = std.bytes.of_str(tier)
     for i in 0u64..tb.len() {
@@ -867,11 +866,12 @@ pub fn drawer_label_text(cab: CabinetState, idx: u32, mut out: [u8]) -> u32 {
     }
     if at < out.len { out[at] = d1; at += 1 }
     if at < out.len { out[at] = d2; at += 1 }
-    let name_b = std.bytes.of_str(title)
-    if name_b.len() > 0 {
+    let title_buf = [0u8; 32]
+    let tlen = pack.write_title(idx, mut title_buf).to_u64()
+    if tlen > 0 {
         if at < out.len { out[at] = 10u8; at += 1 }
-        for i in 0u64..name_b.len() {
-            if at < out.len { out[at] = name_b[i]; at += 1 }
+        for i in 0u64..tlen {
+            if at < out.len { out[at] = title_buf[i]; at += 1 }
         }
     }
     at.to_u32()

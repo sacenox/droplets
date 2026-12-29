@@ -32,14 +32,14 @@ function drawPart(gl, part) {
 
 function fluidDescriptor(name) {
   if (name === 'SourceVialBlood') return { kind: 0, radius: 0.92, density: 1.08, vessel: 0, overlay: false };
-  if (name === 'SpawnerBlood') return { kind: 0, radius: 0.415, density: 0.88, vessel: 1, overlay: false };
-  if (name === 'ExitVialFill') return { kind: 0, radius: 0.495, density: 0.98, vessel: 2, overlay: false };
-  if (name === 'SpawnerDrop') return { kind: 1, radius: 0.115, density: 1.0, vessel: 1, overlay: false };
+  if (name.startsWith('SpawnerBlood')) return { kind: 0, radius: 0.212, density: 0.88, vessel: 1, overlay: false };
+  if (name.startsWith('ExitVialFill')) return { kind: 0, radius: 0.495, density: 0.98, vessel: 2, overlay: false };
+  if (name.startsWith('SpawnerDrop')) return { kind: 1, radius: 0.060, density: 1.0, vessel: 1, overlay: false };
   if (name === 'SourceVialMeniscus') return { kind: 2, radius: 0.925, density: 1.08, vessel: 0, overlay: false };
-  if (name === 'SpawnerMeniscus') return { kind: 2, radius: 0.418, density: 0.90, vessel: 1, overlay: false };
-  if (name === 'ExitVialMeniscus') return { kind: 2, radius: 0.498, density: 0.98, vessel: 2, overlay: false };
+  if (name.startsWith('SpawnerMeniscus')) return { kind: 2, radius: 0.215, density: 0.90, vessel: 1, overlay: false };
+  if (name.startsWith('ExitVialMeniscus')) return { kind: 2, radius: 0.498, density: 0.98, vessel: 2, overlay: false };
   if (name.startsWith('SourceVialBubble')) return { kind: 3, radius: 0.115, density: 1.0, vessel: 0, overlay: true };
-  if (name.startsWith('SpawnerBubble')) return { kind: 3, radius: 0.048, density: 1.0, vessel: 1, overlay: true };
+  if (name.startsWith('SpawnerBubble')) return { kind: 3, radius: 0.025, density: 1.0, vessel: 1, overlay: true };
   if (name.startsWith('ExitVialBubble')) return { kind: 3, radius: 0.054, density: 1.0, vessel: 2, overlay: true };
   if (name.startsWith('SourceVialRipple')) return { kind: 4, radius: 0.24, density: 1.0, vessel: 0, overlay: true };
   if (name.startsWith('ExitVialRipple')) return { kind: 4, radius: 0.32, density: 1.0, vessel: 2, overlay: true };
@@ -49,12 +49,18 @@ function fluidDescriptor(name) {
 function glassLayer(part) {
   if (part.name.startsWith('DrawerGlass')) return 0;
   if (part.name === 'TankGlass') return 1;
-  if (part.name === 'ExitVialGlass' || part.name === 'SpawnerGlass' || part.name === 'SourceVialGlass') return 2;
+  if (part.name.startsWith('ExitVialGlass') || part.name.startsWith('SpawnerGlass') || part.name === 'SourceVialGlass') return 2;
   if (part.name === 'TankLid') return 3;
   if (part.name === 'TankGlassFront') return 4;
   if (part.name === 'LoupeLens') return 5;
   if (part.material.name === 'Game bubble') return 6;
   return 7;
+}
+
+function isInTankClipPart(name) {
+  return name.startsWith('Trap')
+    || (name.startsWith('Spawner') && name !== 'SpawnerManifold' && name !== 'SpawnerTube')
+    || name.startsWith('ExitVial');
 }
 
 function projectUv(viewProj, m, lc, out) {
@@ -122,14 +128,14 @@ export function createRenderer(gl, parts, dynamicTerrain = null, dropletPass = n
   const programs = {
     backdrop: buildProgram(gl, 'backdrop'),
     studioRoom: buildProgram(gl, 'studioRoom', ['view', 'lampView', 'camera', 'cabinetFocus'], { shadows: 4, shadowsRaw: 7 }),
-    pbrShadow: buildProgram(gl, 'pbrShadow', ['lampView', 'model']),
+    pbrShadow: buildProgram(gl, 'pbrShadow', ['lampView', 'model', 'clipX']),
     pbrInstShadow: buildProgram(gl, 'pbrInstShadow', ['lampView']),
     pbr: buildProgram(
       gl,
       'pbr',
       [
         'view', 'lampView', 'camera', 'slotLightPos', 'slotLightColor', 'hoverLightPos', 'hoverLightColor', 'cabinetFocus',
-        'drawerLightCount', 'drawerLightPos[0]', 'drawerLightColor[0]', 'model',
+        'drawerLightCount', 'drawerLightPos[0]', 'drawerLightColor[0]', 'model', 'clipX',
         'baseColorFactor', 'metallicFactor', 'roughnessFactor', 'emissiveFactor', 'normalScale', 'hasNormalMap',
       ],
       { baseMap: 0, mrMap: 1, normalMap: 2, emissiveMap: 3, shadows: 4, shadowsRaw: 7 },
@@ -144,22 +150,22 @@ export function createRenderer(gl, parts, dynamicTerrain = null, dropletPass = n
       ],
       { baseMap: 0, mrMap: 1, normalMap: 2, emissiveMap: 3, shadows: 4, labelAtlas: 6, shadowsRaw: 7 },
     ),
-    plasterShadow: buildProgram(gl, 'plasterShadow', ['lampView']),
+    plasterShadow: buildProgram(gl, 'plasterShadow', ['lampView', 'tankScrollX', 'tankClipX']),
     plaster: buildProgram(
       gl,
       'plaster',
-      ['view', 'lampView', 'camera', 'slotLightPos', 'slotLightColor', 'cabinetFocus', 'glows[0]'],
+      ['view', 'lampView', 'camera', 'slotLightPos', 'slotLightColor', 'cabinetFocus', 'tankScrollX', 'tankClipX', 'glows[0]'],
       { shadows: 4, shadowsRaw: 7 },
     ),
-    dropletShadow: buildProgram(gl, 'dropletShadow', ['lampView'], { poses: 5 }),
-    droplet: buildProgram(gl, 'droplet', ['view', 'lampView', 'camera'], { shadows: 4, poses: 5, shadowsRaw: 7 }),
-    burst: buildProgram(gl, 'burst', ['view', 'camera'], { poses: 5 }),
-    bubble: buildProgram(gl, 'bubble', ['view', 'camera'], { poses: 5 }),
-    bloodFluid: buildProgram(gl, 'bloodFluid', ['view', 'lampView', 'camera', 'model', 'fluidParams', 'fluidClock'], { shadows: 4, shadowsRaw: 7 }),
+    dropletShadow: buildProgram(gl, 'dropletShadow', ['lampView', 'tankClipX'], { poses: 5 }),
+    droplet: buildProgram(gl, 'droplet', ['view', 'lampView', 'camera', 'tankClipX'], { shadows: 4, poses: 5, shadowsRaw: 7 }),
+    burst: buildProgram(gl, 'burst', ['view', 'camera', 'tankClipX'], { poses: 5 }),
+    bubble: buildProgram(gl, 'bubble', ['view', 'camera', 'tankClipX'], { poses: 5 }),
+    bloodFluid: buildProgram(gl, 'bloodFluid', ['view', 'lampView', 'camera', 'model', 'fluidParams', 'fluidClock', 'clipX'], { shadows: 4, shadowsRaw: 7 }),
     glass: buildProgram(
       gl,
       'glass',
-      ['view', 'camera', 'slotLightPos', 'slotLightColor', 'hoverLightPos', 'hoverLightColor', 'model', 'baseColorFactor', 'roughnessFactor'],
+      ['view', 'camera', 'slotLightPos', 'slotLightColor', 'hoverLightPos', 'hoverLightColor', 'model', 'baseColorFactor', 'roughnessFactor', 'clipX'],
       { baseMap: 0 },
     ),
     glassInst: buildProgram(
@@ -179,6 +185,7 @@ export function createRenderer(gl, parts, dynamicTerrain = null, dropletPass = n
   const materialIds = new Map();
   let nextMaterialId = 0;
   for (const part of parts) {
+    part.clipInTank = isInTankClipPart(part.name);
     if (!materialIds.has(part.material)) materialIds.set(part.material, nextMaterialId++);
   }
 
@@ -206,17 +213,18 @@ export function createRenderer(gl, parts, dynamicTerrain = null, dropletPass = n
       && !p.name.startsWith('SlotBulb')
       && !p.name.startsWith('DrawerBulb')
       && !p.name.startsWith('TrapBurnerCoils')
+      && !p.name.startsWith('TrapTroughLiquid')
       && p.name !== 'SourceVialNeedle'
       && p.name !== 'SourceVialMeniscus'
-      && p.name !== 'SpawnerMeniscus'
-      && p.name !== 'SpawnerDrop'
-      && p.name !== 'ExitVialMeniscus',
+      && !p.name.startsWith('SpawnerMeniscus')
+      && !p.name.startsWith('SpawnerDrop')
+      && !p.name.startsWith('ExitVialMeniscus'),
   );
   const staticShadowCasters = shadowCasters.filter(
-    p => !p.name.startsWith('Loupe') && p.name !== 'CabinetLadder' && !p.name.startsWith('TrapPressHammer') && p.name !== 'ExitVialFill',
+    p => !p.name.startsWith('Loupe') && p.name !== 'CabinetLadder' && !p.name.startsWith('TrapPressHammer') && !p.name.startsWith('ExitVialFill'),
   );
   const dynamicShadowCasters = shadowCasters.filter(
-    p => p.name.startsWith('Loupe') || p.name === 'CabinetLadder' || p.name.startsWith('TrapPressHammer') || p.name === 'ExitVialFill',
+    p => p.name.startsWith('Loupe') || p.name === 'CabinetLadder' || p.name.startsWith('TrapPressHammer') || p.name.startsWith('ExitVialFill'),
   );
   const loupeLenses = parts.filter(p => p.name === 'LoupeLens');
   const transparentItems = parts
@@ -337,7 +345,7 @@ export function createRenderer(gl, parts, dynamicTerrain = null, dropletPass = n
   let staticShadowDirty = true;
   let shadowDirty = true;
 
-  function renderShadowMap(lampView) {
+  function renderShadowMap(lampView, tankScrollX, tankClipX) {
     gl.activeTexture(gl.TEXTURE4);
     gl.bindTexture(gl.TEXTURE_2D, null);
     gl.activeTexture(gl.TEXTURE7);
@@ -355,8 +363,11 @@ export function createRenderer(gl, parts, dynamicTerrain = null, dropletPass = n
       gl.useProgram(pbrShadow.program);
       gl.uniformMatrix4fv(pbrShadow.loc.lampView, false, lampView);
       const modelLoc = pbrShadow.loc.model;
+      const clipLoc = pbrShadow.loc.clipX;
       for (const part of staticShadowCasters) {
         if (part.hidden) continue;
+        if (part.clipInTank) gl.uniform2f(clipLoc, tankClipX[0], tankClipX[1]);
+        else gl.uniform2f(clipLoc, -1000.0, 1000.0);
         gl.uniformMatrix4fv(modelLoc, false, part.model);
         drawPart(gl, part);
       }
@@ -365,6 +376,8 @@ export function createRenderer(gl, parts, dynamicTerrain = null, dropletPass = n
         const tp = programs.plasterShadow;
         gl.useProgram(tp.program);
         gl.uniformMatrix4fv(tp.loc.lampView, false, lampView);
+        gl.uniform1f(tp.loc.tankScrollX, tankScrollX);
+        gl.uniform2f(tp.loc.tankClipX, tankClipX[0], tankClipX[1]);
         dynamicTerrain.draw(gl, true);
       }
       staticShadowDirty = false;
@@ -377,6 +390,7 @@ export function createRenderer(gl, parts, dynamicTerrain = null, dropletPass = n
 
     let pbrBound = false;
     const dynModelLoc = pbrShadow.loc.model;
+    const dynClipLoc = pbrShadow.loc.clipX;
     for (const part of dynamicShadowCasters) {
       if (part.hidden) continue;
       if (!pbrBound) {
@@ -384,6 +398,8 @@ export function createRenderer(gl, parts, dynamicTerrain = null, dropletPass = n
         gl.uniformMatrix4fv(pbrShadow.loc.lampView, false, lampView);
         pbrBound = true;
       }
+      if (part.clipInTank) gl.uniform2f(dynClipLoc, tankClipX[0], tankClipX[1]);
+      else gl.uniform2f(dynClipLoc, -1000.0, 1000.0);
       gl.uniformMatrix4fv(dynModelLoc, false, part.model);
       drawPart(gl, part);
     }
@@ -391,6 +407,7 @@ export function createRenderer(gl, parts, dynamicTerrain = null, dropletPass = n
       const dp = programs.dropletShadow;
       gl.useProgram(dp.program);
       gl.uniformMatrix4fv(dp.loc.lampView, false, lampView);
+      gl.uniform2f(dp.loc.tankClipX, tankClipX[0], tankClipX[1]);
       dropletPass.drawDroplets(gl);
     }
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
@@ -398,14 +415,18 @@ export function createRenderer(gl, parts, dynamicTerrain = null, dropletPass = n
   }
 
   function draw(camera, lighting) {
-    const { slotLight, hoverLight, drawerLights, cabinetFocus, lensTarget = 0, fluidClock = 0, fluidEnergy = [0, 0, 0] } = lighting;
+    const {
+      slotLight, hoverLight, drawerLights, cabinetFocus,
+      lensTarget = 0, fluidClock = 0, fluidEnergy = [0, 0, 0],
+      tankScrollX = 0, tankClipX = [-8.64, 8.64],
+    } = lighting;
     const w = gl.canvas.width;
     const h = gl.canvas.height;
     ensureTargets(w, h);
     const hasDroplets = Boolean(dropletPass && !dropletPass.hidden && dropletPass.count > 0);
     if (hasDroplets) dropletPass.uploadPoses(gl);
     const glows = hasDroplets ? dropletPass.glows : EMPTY_GLOWS;
-    if (shadowDirty) renderShadowMap(camera.lampView);
+    if (shadowDirty) renderShadowMap(camera.lampView, tankScrollX, tankClipX);
 
     gl.bindFramebuffer(gl.FRAMEBUFFER, msaaFbo);
     gl.viewport(0, 0, w, h);
@@ -486,6 +507,8 @@ export function createRenderer(gl, parts, dynamicTerrain = null, dropletPass = n
         gl.uniform1f(pbrLoc.hasNormalMap, m.hasNormalMap ? 1.0 : 0.0);
         lastMat = m;
       }
+      if (part.clipInTank) gl.uniform2f(pbrLoc.clipX, tankClipX[0], tankClipX[1]);
+      else gl.uniform2f(pbrLoc.clipX, -1000.0, 1000.0);
       gl.uniformMatrix4fv(pbrLoc.model, false, part.model);
       drawPart(gl, part);
     }
@@ -506,6 +529,8 @@ export function createRenderer(gl, parts, dynamicTerrain = null, dropletPass = n
       gl.uniform3fv(tp.loc.slotLightPos, slotLight.position);
       gl.uniform3fv(tp.loc.slotLightColor, slotLight.color);
       gl.uniform1f(tp.loc.cabinetFocus, cabinetFocus);
+      gl.uniform1f(tp.loc.tankScrollX, tankScrollX);
+      gl.uniform2f(tp.loc.tankClipX, tankClipX[0], tankClipX[1]);
       gl.uniform4fv(tp.loc.glows, glows);
       dynamicTerrain.draw(gl, false);
     }
@@ -516,6 +541,7 @@ export function createRenderer(gl, parts, dynamicTerrain = null, dropletPass = n
       gl.uniformMatrix4fv(dp.loc.view, false, camera.viewProj);
       gl.uniformMatrix4fv(dp.loc.lampView, false, camera.lampView);
       gl.uniform3fv(dp.loc.camera, camera.position);
+      gl.uniform2f(dp.loc.tankClipX, tankClipX[0], tankClipX[1]);
       dropletPass.drawDroplets(gl);
 
       if (dropletPass.hasBursts) {
@@ -523,6 +549,7 @@ export function createRenderer(gl, parts, dynamicTerrain = null, dropletPass = n
         gl.useProgram(bp.program);
         gl.uniformMatrix4fv(bp.loc.view, false, camera.viewProj);
         gl.uniform3fv(bp.loc.camera, camera.position);
+        gl.uniform2f(bp.loc.tankClipX, tankClipX[0], tankClipX[1]);
         dropletPass.drawBursts(gl);
       }
     }
@@ -540,6 +567,8 @@ export function createRenderer(gl, parts, dynamicTerrain = null, dropletPass = n
       for (let i = 0; i < fluidOpaque.length; i++) {
         const { part, desc } = fluidOpaque[i];
         if (part.hidden) continue;
+        if (part.clipInTank) gl.uniform2f(fluidLoc.clipX, tankClipX[0], tankClipX[1]);
+        else gl.uniform2f(fluidLoc.clipX, -1000.0, 1000.0);
         gl.uniformMatrix4fv(fluidLoc.model, false, part.model);
         gl.uniform4f(fluidLoc.fluidParams, desc.kind, desc.radius, desc.density, fluidEnergy[desc.vessel] ?? 0);
         drawPart(gl, part);
@@ -568,6 +597,8 @@ export function createRenderer(gl, parts, dynamicTerrain = null, dropletPass = n
       for (let i = 0; i < fluidOverlay.length; i++) {
         const { part, desc } = fluidOverlay[i];
         if (part.hidden) continue;
+        if (part.clipInTank) gl.uniform2f(fluidLoc.clipX, tankClipX[0], tankClipX[1]);
+        else gl.uniform2f(fluidLoc.clipX, -1000.0, 1000.0);
         gl.uniformMatrix4fv(fluidLoc.model, false, part.model);
         gl.uniform4f(fluidLoc.fluidParams, desc.kind, desc.radius, desc.density, fluidEnergy[desc.vessel] ?? 0);
         drawPart(gl, part);
@@ -605,6 +636,8 @@ export function createRenderer(gl, parts, dynamicTerrain = null, dropletPass = n
           gl.uniform1f(glassLoc.roughnessFactor, m.roughness);
           lastGlassMat = m;
         }
+        if (part.clipInTank) gl.uniform2f(glassLoc.clipX, tankClipX[0], tankClipX[1]);
+        else gl.uniform2f(glassLoc.clipX, -1000.0, 1000.0);
         gl.uniformMatrix4fv(glassLoc.model, false, part.model);
         drawPart(gl, part);
       }
@@ -620,6 +653,7 @@ export function createRenderer(gl, parts, dynamicTerrain = null, dropletPass = n
       gl.useProgram(bub.program);
       gl.uniformMatrix4fv(bub.loc.view, false, camera.viewProj);
       gl.uniform3fv(bub.loc.camera, camera.position);
+      gl.uniform2f(bub.loc.tankClipX, tankClipX[0], tankClipX[1]);
       dropletPass.drawBubbles(gl);
       gl.cullFace(gl.BACK);
       gl.disable(gl.CULL_FACE);

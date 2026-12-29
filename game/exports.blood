@@ -20,20 +20,24 @@ pub fn cabinet_count() -> u32 { CABINET_COUNT.to_u32() }
 pub fn cabinet_shift_z() -> f32 { CABINET_SHIFT_Z }
 
 @export("droplets_terrain_chunk_count")
-pub fn terrain_chunk_count() -> u32 { CHUNK_COUNT.to_u32() }
+pub fn terrain_chunk_count() -> u32 { MAX_CHUNK_COUNT.to_u32() }
+
+@export("droplets_terrain_active_chunks")
+pub fn terrain_active_chunks(s: Scene) -> u32 { s.game.terrain.active_chunk_count().to_u32() }
 
 @export("droplets_scene_start")
 pub fn scene_start(
     mut s: Scene,
     model: [u8],
     layout_json: [u8],
+    levels_bin: [u8],
     level: u32,
     start_cabinet: u32,
     warmup: u32,
     mut problem: [u8],
 ) -> u32 {
     try {
-        s.init(model, layout_json, level, start_cabinet != 0, warmup)?
+        s.init(model, layout_json, levels_bin, level, start_cabinet != 0, warmup)?
         0u32
     } catch {
         ModelError { message } => report(message, mut problem)
@@ -87,7 +91,7 @@ pub fn scene_nodes(s: Scene, mut models: [f32], mut hidden: [u8], mut bulb_emiss
 
 @export("droplets_scene_poses")
 pub fn scene_poses(s: Scene, mut out: [f32]) -> u32 {
-    write_poses(s.game, s.unspent / (1.0 / 60.0), mut out)
+    write_poses(s.game, s.unspent / (1.0 / 60.0), s.tank_scroll_x, mut out)
 }
 
 @export("droplets_scene_audio_events")
@@ -243,7 +247,7 @@ pub fn cabinet_room(s: Scene, mut out: [f32]) -> u32 {
 
 @export("droplets_cabinet_label")
 pub fn cabinet_label(s: Scene, idx: u32, mut out: [u8]) -> u32 {
-    drawer_label_text(s.cabinet, idx, mut out)
+    drawer_label_text(s.cabinet, s.game.pack, idx, mut out)
 }
 
 @export("droplets_crumbs_mesh")
@@ -253,7 +257,7 @@ pub fn crumbs_mesh(s: Scene, mut verts: [f32], mut idxs: [u32], mut out_counts: 
 
 @export("droplets_terrain_chunk_dirty")
 pub fn terrain_chunk_dirty(s: Scene, chunk: u32) -> u32 {
-    if chunk.to_u64() >= CHUNK_COUNT { return 0 }
+    if chunk.to_u64() >= s.game.terrain.active_chunk_count() { return 0 }
     s.game.terrain.dirty[chunk.to_u64()].to_u32()
 }
 

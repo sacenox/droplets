@@ -3,6 +3,7 @@ namespace droplets
 pub const JOINTS: u64 = 7
 pub const KEYS: u64 = 17
 pub const CLIP_SECONDS: f32 = 0.6666667
+pub const DROPLET_SCALE: f32 = 0.42
 priv const NO_PARENT: u64 = 99
 
 @repr(C)
@@ -186,7 +187,7 @@ priv fn sample_key(clip: Clip, before: u64, blend: f32, j: u64) -> Key {
     }
 }
 
-pub fn Rig.pose(rig: Rig, clip: Clip, phase: f32, place: Vec3) -> Pose {
+pub fn Rig.pose_scaled(rig: Rig, clip: Clip, phase: f32, place: Vec3, scale: f32) -> Pose {
     let at = phase * (KEYS - 1).to_f32()
     let before = std.num.min(std.f32.floor(at).to_u64(), KEYS - 2)
     let blend = at - before.to_f32()
@@ -197,7 +198,16 @@ pub fn Rig.pose(rig: Rig, clip: Clip, phase: f32, place: Vec3) -> Pose {
         let placed = Affine.placed(k.turn, k.offset)
         let own = Affine { x: placed.x.times(k.scale.x), y: placed.y.times(k.scale.y), z: placed.z.times(k.scale.z), origin: placed.origin }
         let parent = rig.joints[j].parent
-        world[j] = if parent == NO_PARENT { Affine { origin: own.origin.plus(place), ..own } } else { world[parent].after(own) }
+        world[j] = if parent == NO_PARENT {
+            Affine {
+                x: own.x.times(scale)
+                y: own.y.times(scale)
+                z: own.z.times(scale)
+                origin: own.origin.times(scale).plus(place)
+            }
+        } else {
+            world[parent].after(own)
+        }
         skin[j] = world[j].after(rig.joints[j].unbind)
     }
     let from = clip.squash[before]
@@ -209,9 +219,9 @@ pub fn Rig.pose(rig: Rig, clip: Clip, phase: f32, place: Vec3) -> Pose {
     }
 }
 
-pub fn Rig.pose_blend(rig: Rig, from: Clip, from_phase: f32, from_place: Vec3, to: Clip, to_phase: f32, to_place: Vec3, weight: f32) -> Pose {
-    if weight <= 0.0 { return rig.pose(from, from_phase, from_place) }
-    if weight >= 1.0 { return rig.pose(to, to_phase, to_place) }
+pub fn Rig.pose_blend_scaled(rig: Rig, from: Clip, from_phase: f32, from_place: Vec3, to: Clip, to_phase: f32, to_place: Vec3, weight: f32, scale: f32) -> Pose {
+    if weight <= 0.0 { return rig.pose_scaled(from, from_phase, from_place, scale) }
+    if weight >= 1.0 { return rig.pose_scaled(to, to_phase, to_place, scale) }
     let at_a = from_phase * (KEYS - 1).to_f32()
     let before_a = std.num.min(std.f32.floor(at_a).to_u64(), KEYS - 2)
     let blend_a = at_a - before_a.to_f32()
@@ -224,13 +234,17 @@ pub fn Rig.pose_blend(rig: Rig, from: Clip, from_phase: f32, from_place: Vec3, t
         let ka = sample_key(from, before_a, blend_a, j)
         let kb = sample_key(to, before_b, blend_b, j)
         let parent = rig.joints[j].parent
-        let off_a = if parent == NO_PARENT { ka.offset.plus(from_place) } else { ka.offset }
-        let off_b = if parent == NO_PARENT { kb.offset.plus(to_place) } else { kb.offset }
+        let off_a = if parent == NO_PARENT { ka.offset.times(scale).plus(from_place) } else { ka.offset }
+        let off_b = if parent == NO_PARENT { kb.offset.times(scale).plus(to_place) } else { kb.offset }
         let turn = ka.turn.mix(kb.turn, weight)
         let offset = off_a.mix(off_b, weight)
         let s = ka.scale.mix(kb.scale, weight)
         let placed = Affine.placed(turn, offset)
-        let own = Affine { x: placed.x.times(s.x), y: placed.y.times(s.y), z: placed.z.times(s.z), origin: placed.origin }
+        let own = if parent == NO_PARENT {
+            Affine { x: placed.x.times(s.x * scale), y: placed.y.times(s.y * scale), z: placed.z.times(s.z * scale), origin: placed.origin }
+        } else {
+            Affine { x: placed.x.times(s.x), y: placed.y.times(s.y), z: placed.z.times(s.z), origin: placed.origin }
+        }
         world[j] = if parent == NO_PARENT { own } else { world[parent].after(own) }
         skin[j] = world[j].after(rig.joints[j].unbind)
     }

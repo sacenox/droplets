@@ -2,13 +2,16 @@ namespace droplets
 
 pub const ROW_FLOATS: u64 = 88
 
-pub fn write_poses(game: Game, ahead: f32, mut out: [f32]) -> u32 {
+pub fn write_poses(game: Game, ahead: f32, scroll_x: f32, mut out: [f32]) -> u32 {
     let written: u64 = 0
     for i in 0..MOST_DROPLETS {
         let droplet = game.droplets[i]
         if !droplet.is_active() { continue }
         if (written + 1) * ROW_FLOATS > out.len { break }
-        let pose = droplet.pose(game.rig, ahead)
+        let c = droplet.center_milli()
+        let vis_x = c[0].to_f32() / 1000.0 - scroll_x
+        if vis_x < -8.85 || vis_x > 8.85 { continue }
+        let pose = droplet.pose(game.rig, ahead, scroll_x)
         let burst = droplet.burst(ahead)
         let splash = droplet.splash(ahead)
         let crust = droplet.crust()

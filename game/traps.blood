@@ -1,30 +1,16 @@
 namespace droplets
 
-pub const MAX_TRAPS: u64 = 8
-pub const TRAP_PINS_SLOTS: u64 = 4
-pub const TRAP_BURNER_SLOTS: u64 = 4
-pub const TRAP_PRESS_SLOTS: u64 = 3
+pub const MAX_TRAPS: u64 = 32
+pub const TRAP_PINS_SLOTS: u64 = 8
+pub const TRAP_BURNER_SLOTS: u64 = 8
+pub const TRAP_PRESS_SLOTS: u64 = 6
+pub const TRAP_TROUGH_SLOTS: u64 = 8
 
-pub const PINS_HALF_X_MILLI: i32 = 1050
-priv const PINS_MIN_Y_MILLI: i32 = -120
-pub const PINS_HEIGHT_MILLI: i32 = 560
-
-pub const BURNER_HALF_X_MILLI: i32 = 1150
-priv const BURNER_MIN_Y_MILLI: i32 = -120
-pub const BURNER_HEIGHT_MILLI: i32 = 340
-
-pub const PRESS_FRAME_HALF_X_MILLI: i32 = 740
-pub const PRESS_FRAME_HEIGHT_MILLI: i32 = 2050
-pub const PRESS_HAMMER_HALF_X_MILLI: i32 = 460
-pub const PRESS_HAMMER_REST_Y_MILLI: i32 = 1140
-pub const PRESS_SOLID_STOP_MILLI: i32 = PRESS_HAMMER_HALF_X_MILLI + BODY_RADIUS_MILLI
-priv const PRESS_TRIGGER_X_MILLI: i32 = 360
-priv const PRESS_MIN_Y_MILLI: i32 = -80
-pub const PRESS_IMPACT_TICK: i32 = 7
-pub const PRESS_HOLD_END_TICK: i32 = 26
-pub const PRESS_RESET_TICK: i32 = 96
-pub const PRESS_STROKE_Y: f32 = 1.08
-pub const BOMB_HEIGHT_MILLI: i32 = 1200
+pub const TRAP_SCALE: f32 = 0.42
+pub const PRESS_IMPACT_TICK: i32 = 6
+pub const PRESS_HOLD_END_TICK: i32 = 22
+pub const PRESS_RESET_TICK: i32 = 76
+pub const PRESS_STROKE_Y: f32 = 1.08 * TRAP_SCALE
 
 @repr(C, u8)
 @derive(Copy, Eq)
@@ -33,6 +19,17 @@ pub enum TrapKind {
     Pins
     Burner
     Press
+    Trough
+}
+
+pub fn trap_kind_from_u8(v: u8) -> TrapKind {
+    match v {
+        1 => TrapKind.Pins
+        2 => TrapKind.Burner
+        3 => TrapKind.Press
+        4 => TrapKind.Trough
+        _ => TrapKind.None
+    }
 }
 
 @repr(C)
@@ -41,9 +38,11 @@ pub struct TrapSpec {
     pub kind: TrapKind
     pub x: i32
     pub y: i32
+    pub half_x: i32
+    pub height: i32
 }
 
-pub const NO_TRAP_SPEC: TrapSpec = TrapSpec { kind: TrapKind.None, x: 0, y: 0 }
+pub const NO_TRAP_SPEC: TrapSpec = TrapSpec { kind: TrapKind.None, x: 0, y: 0, half_x: 0, height: 0 }
 
 @repr(C)
 @derive(Copy)
@@ -51,17 +50,19 @@ pub struct TrapState {
     pub kind: TrapKind
     pub x: i32
     pub y: i32
+    pub half_x: i32
+    pub height: i32
     pub timer: i32
 }
 
-pub const NO_TRAP_STATE: TrapState = TrapState { kind: TrapKind.None, x: 0, y: 0, timer: 0 }
+pub const NO_TRAP_STATE: TrapState = TrapState { kind: TrapKind.None, x: 0, y: 0, half_x: 0, height: 0, timer: 0 }
 
-pub fn trap_spec(kind: TrapKind, x: i32, y: i32) -> TrapSpec {
-    TrapSpec { kind, x, y }
+pub fn trap_spec(kind: TrapKind, x: i32, y: i32, half_x: i32, height: i32) -> TrapSpec {
+    TrapSpec { kind, x, y, half_x, height }
 }
 
 pub fn TrapState.from_spec(spec: TrapSpec) -> TrapState {
-    TrapState { kind: spec.kind, x: spec.x, y: spec.y, timer: 0 }
+    TrapState { kind: spec.kind, x: spec.x, y: spec.y, half_x: spec.half_x, height: spec.height, timer: 0 }
 }
 
 pub fn TrapState.hammer_offset_y(tr: TrapState) -> f32 {
@@ -77,10 +78,6 @@ pub fn TrapState.hammer_offset_y(tr: TrapState) -> f32 {
     let u = std.f32.clamp((tr.timer - PRESS_HOLD_END_TICK).to_f32() / span, 0.0, 1.0)
     let lift = u * u * (3.0 - 2.0 * u)
     -PRESS_STROKE_Y * (1.0 - lift)
-}
-
-pub fn TrapState.hammer_bottom_milli(tr: TrapState) -> i32 {
-    tr.y + PRESS_HAMMER_REST_Y_MILLI + (tr.hammer_offset_y() * 1000.0).to_i32()
 }
 
 pub fn burner_pulse_strength(tick: u32, slot: u64) -> f32 {
@@ -109,36 +106,30 @@ priv fn droplet_trap_foot(d: Droplet) -> Option<[i32; 2]> {
     }
 }
 
-pub fn droplet_trap_height(d: Droplet) -> i32 {
-    match d.action {
-        Action.Build { .. } => BUILD_HEADROOM_MILLI
-        Action.BuildEnd { .. } => BODY_HEIGHT_MILLI
-        Action.Bomb { .. } => BOMB_HEIGHT_MILLI
-        Action.Float { .. } => BUBBLE_CENTER_Y_MILLI + BUBBLE_RADIUS_MILLI
-        _ => BODY_HEIGHT_MILLI
-    }
-}
-
-pub fn press_overlaps_y(tr: TrapState, py: i32, height: i32) -> bool {
-    let shoe_y = tr.hammer_bottom_milli()
-    py >= tr.y + PRESS_MIN_Y_MILLI && py < tr.y + PRESS_FRAME_HEIGHT_MILLI && py + height > shoe_y
-}
-
 priv fn in_box(px: i32, py: i32, tx: i32, ty: i32, half_x: i32, min_y: i32, max_y: i32) -> bool {
     let dx = if px >= tx { px - tx } else { tx - px }
     let dy = py - ty
     dx <= half_x && dy >= min_y && dy <= max_y
 }
 
-pub fn step_traps(mut traps: [TrapState; 8], trap_count: u32, mut droplets: [Droplet; 100], mut audio: SoundQueue) {
+pub fn step_traps(mut traps: [TrapState; 32], trap_count: u32, mut droplets: [Droplet; 100], mut audio: SoundQueue) {
     let n = std.num.min(trap_count.to_u64(), MAX_TRAPS)
     for ti in 0u64..n {
         let tr = traps[ti]
-        if tr.kind == TrapKind.Pins {
+        if tr.kind == TrapKind.Trough {
             for di in 0u64..MOST_DROPLETS {
                 let .Some(pos) = droplet_trap_foot(droplets[di]) else { continue }
-                if in_box(pos[0], pos[1], tr.x, tr.y, PINS_HALF_X_MILLI, PINS_MIN_Y_MILLI, PINS_HEIGHT_MILLI) {
-                    droplets[di].action = Action.Splat { x: pos[0], y: tr.y + 80 }
+                if in_box(pos[0], pos[1], tr.x, tr.y, tr.half_x, -tr.height, 42) {
+                    droplets[di].action = Action.Splat { x: pos[0], y: tr.y - 20 }
+                    droplets[di].step = 0
+                    audio.push_world(SoundId.Splat, pos[0], 0.82, 0.90)
+                }
+            }
+        } else if tr.kind == TrapKind.Pins {
+            for di in 0u64..MOST_DROPLETS {
+                let .Some(pos) = droplet_trap_foot(droplets[di]) else { continue }
+                if in_box(pos[0], pos[1], tr.x, tr.y, tr.half_x, -42, tr.height) {
+                    droplets[di].action = Action.Splat { x: pos[0], y: tr.y + 30 }
                     droplets[di].step = 0
                     audio.push_world(SoundId.TrapPins, pos[0], 1.0, 0.95)
                 }
@@ -146,54 +137,37 @@ pub fn step_traps(mut traps: [TrapState; 8], trap_count: u32, mut droplets: [Dro
         } else if tr.kind == TrapKind.Burner {
             for di in 0u64..MOST_DROPLETS {
                 let .Some(pos) = droplet_trap_foot(droplets[di]) else { continue }
-                if in_box(pos[0], pos[1], tr.x, tr.y, BURNER_HALF_X_MILLI, BURNER_MIN_Y_MILLI, BURNER_HEIGHT_MILLI) {
-                    droplets[di].action = Action.Splat { x: pos[0], y: tr.y + 120 }
+                if in_box(pos[0], pos[1], tr.x, tr.y, tr.half_x, -42, tr.height) {
+                    droplets[di].action = Action.Splat { x: pos[0], y: tr.y + 40 }
                     droplets[di].step = 0
                     audio.push_world(SoundId.TrapBurner, pos[0], 1.0, 0.95)
                 }
             }
         } else if tr.kind == TrapKind.Press {
             if tr.timer == 0 {
-                let triggered = for di in 0u64..MOST_DROPLETS {
-                    let d = droplets[di]
-                    let .Some(pos) = droplet_trap_foot(d) else { continue }
-                    let dx = if pos[0] >= tr.x { pos[0] - tr.x } else { tr.x - pos[0] }
-                    let under = dx <= PRESS_TRIGGER_X_MILLI && pos[1] >= tr.y + PRESS_MIN_Y_MILLI && pos[1] < tr.y + PRESS_HAMMER_REST_Y_MILLI
-                    let hit_rest = dx <= PRESS_HAMMER_HALF_X_MILLI && press_overlaps_y(tr, pos[1], droplet_trap_height(d))
-                    if under || hit_rest {
-                        break true
+                let victim: i32 = -1
+                for di in 0u64..MOST_DROPLETS {
+                    let .Some(pos) = droplet_trap_foot(droplets[di]) else { continue }
+                    if in_box(pos[0], pos[1], tr.x, tr.y, tr.half_x, -42, tr.height) {
+                        victim = di.to_i32()
+                        break
                     }
-                } else { false }
-                if triggered {
+                }
+                if victim >= 0 {
+                    let vi = victim.to_u64()
+                    droplets[vi].action = Action.Splat { x: tr.x, y: tr.y + 20 }
+                    droplets[vi].step = 0
                     traps[ti].timer = 1
+                    audio.push_world(SoundId.TrapPressSlam, tr.x, 1.0, 1.0)
                 }
             } else {
                 let next_timer = tr.timer + 1
-                let next_state = TrapState {
-                    kind: tr.kind
-                    x: tr.x
-                    y: tr.y
-                    timer: if next_timer >= PRESS_RESET_TICK { 0 } else { next_timer }
+                let wrapped = if next_timer >= PRESS_RESET_TICK { 0 } else { next_timer }
+                if wrapped == PRESS_HOLD_END_TICK + 1 || wrapped == PRESS_HOLD_END_TICK + 18 || wrapped == PRESS_HOLD_END_TICK + 36 {
+                    let lift = (wrapped - PRESS_HOLD_END_TICK - 1).to_f32()
+                    audio.push_world(SoundId.TrapPressLift, tr.x, 1.0 + lift * 0.003, 0.52 - lift * 0.004)
                 }
-                if next_state.timer == PRESS_IMPACT_TICK {
-                    audio.push_world(SoundId.TrapPressSlam, tr.x, 1.0, 1.0)
-                } else if next_state.timer == PRESS_HOLD_END_TICK + 1 || next_state.timer == PRESS_HOLD_END_TICK + 19 || next_state.timer == PRESS_HOLD_END_TICK + 37 {
-                    let lift = (next_state.timer - PRESS_HOLD_END_TICK - 1).to_f32()
-                    audio.push_world(SoundId.TrapPressLift, tr.x, 1.0 + lift * 0.003, 0.58 - lift * 0.005)
-                }
-                if next_state.timer > 0 {
-                    for di in 0u64..MOST_DROPLETS {
-                        let d = droplets[di]
-                        let .Some(pos) = droplet_trap_foot(d) else { continue }
-                        let dx = if pos[0] >= tr.x { pos[0] - tr.x } else { tr.x - pos[0] }
-                        if dx <= PRESS_HAMMER_HALF_X_MILLI && press_overlaps_y(next_state, pos[1], droplet_trap_height(d)) {
-                            droplets[di].action = Action.Splat { x: pos[0], y: tr.y + 40 }
-                            droplets[di].step = 0
-                            audio.push_world(SoundId.Splat, pos[0], 1.0, 0.80)
-                        }
-                    }
-                }
-                traps[ti].timer = next_state.timer
+                traps[ti].timer = wrapped
             }
         }
     }

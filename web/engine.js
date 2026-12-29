@@ -19,7 +19,7 @@ const MAX_GLOWS = 6;
 const INST_FLOATS = 8;
 const ROOM_VERTS = 24;
 const ROOM_FLOATS = 7;
-const UNIFORM_FLOATS = 88;
+const UNIFORM_FLOATS = 92;
 const STR_BUF_BYTES = 2048;
 const MAX_AUDIO_EVENTS = 32;
 const AUDIO_EVENT_FLOATS = 4;
@@ -126,10 +126,11 @@ function bindMaterial(gl, loc, m) {
 }
 
 export async function loadEngine(gl, drawerParts, { initialLevel = 0, startCabinet = false, warmup = 0 } = {}) {
-  const [code, modelFile, layoutFile] = await Promise.all([
+  const [code, modelFile, layoutFile, levelsFile] = await Promise.all([
     fetchBytes('droplets.wasm'),
     fetchBytes('models/droplet.glb'),
     fetchBytes('models/cabinet-layout.json'),
+    fetchBytes('levels.bin'),
   ]);
   const { instance } = await WebAssembly.instantiate(code, {});
   const blood = instance.exports;
@@ -148,6 +149,8 @@ export async function loadEngine(gl, drawerParts, { initialLevel = 0, startCabin
   bytesAt(modelPtr, modelFile.byteLength).set(new Uint8Array(modelFile));
   const layoutPtr = reserve(layoutFile.byteLength);
   bytesAt(layoutPtr, layoutFile.byteLength).set(new Uint8Array(layoutFile));
+  const levelsPtr = reserve(levelsFile.byteLength);
+  bytesAt(levelsPtr, levelsFile.byteLength).set(new Uint8Array(levelsFile));
   const problemPtr = reserve(PROBLEM_BYTES);
 
   function check(length) {
@@ -161,6 +164,8 @@ export async function loadEngine(gl, drawerParts, { initialLevel = 0, startCabin
     modelFile.byteLength,
     layoutPtr,
     layoutFile.byteLength,
+    levelsPtr,
+    levelsFile.byteLength,
     initialLevel,
     startCabinet ? 1 : 0,
     warmup,
@@ -168,6 +173,7 @@ export async function loadEngine(gl, drawerParts, { initialLevel = 0, startCabin
     PROBLEM_BYTES,
   ));
   blood.blood_free(layoutPtr, layoutFile.byteLength);
+  blood.blood_free(levelsPtr, levelsFile.byteLength);
 
   function extractMesh(vertexFloats, indexCount, write) {
     const vertices = reserve(vertexFloats * 4);
@@ -215,7 +221,7 @@ export async function loadEngine(gl, drawerParts, { initialLevel = 0, startCabin
   const uniformsPtr = reserve(UNIFORM_FLOATS * 4);
   const nodeModelsPtr = reserve(nodeCount * 16 * 4);
   const nodeHiddenPtr = reserve(nodeCount);
-  const bulbEmissivePtr = reserve(12 * 4);
+  const bulbEmissivePtr = reserve(16 * 4);
   const instPtr = reserve(cabinetCount * INST_FLOATS * 4);
   const roomPtr = reserve(ROOM_VERTS * ROOM_FLOATS * 4);
   const strPtr = reserve(STR_BUF_BYTES);
@@ -359,8 +365,9 @@ export async function loadEngine(gl, drawerParts, { initialLevel = 0, startCabin
   }
 
   function syncTerrain() {
+    const activeChunks = blood.droplets_terrain_active_chunks(scenePtr);
     let rebuilt = 0;
-    for (let ch = 0; ch < chunkCount; ch++) {
+    for (let ch = 0; ch < activeChunks; ch++) {
       if (!blood.droplets_terrain_chunk_dirty(scenePtr, ch)) continue;
       blood.droplets_terrain_build_chunk(scenePtr, ch, vertBufPtr, CHUNK_MAX_VERTS * TERRAIN_FLOATS, idxBufPtr, CHUNK_MAX_INDICES, countsPtr, 2);
       const counts = wholesAt(countsPtr, 2);
@@ -420,7 +427,7 @@ export async function loadEngine(gl, drawerParts, { initialLevel = 0, startCabin
       else if (shell < 0 && -shell < 0.35) strength = (1 + shell / 0.35) * 1.45;
       if (strength <= 0) continue;
       glows[slot * 4] = data[row + 7];
-      glows[slot * 4 + 1] = data[row + 11] + 0.52;
+      glows[slot * 4 + 1] = data[row + 11] + 0.22;
       glows[slot * 4 + 2] = data[row + 15];
       glows[slot * 4 + 3] = strength;
       slot++;
@@ -655,17 +662,19 @@ export async function loadEngine(gl, drawerParts, { initialLevel = 0, startCabin
           lensTarget: u[39],
           fluidClock: u[76],
           fluidEnergy: [u[77], u[78], u[79]],
+          tankScrollX: u[88],
+          tankClipX: [u[90], u[91]],
         },
         sconcePower: u[71],
         cursorHint: Math.round(u[87]),
       };
     },
     readNodes() {
-      blood.droplets_scene_nodes(scenePtr, nodeModelsPtr, nodeCount * 16, nodeHiddenPtr, nodeCount, bulbEmissivePtr, 12);
+      blood.droplets_scene_nodes(scenePtr, nodeModelsPtr, nodeCount * 16, nodeHiddenPtr, nodeCount, bulbEmissivePtr, 16);
       return {
         models: floatsAt(nodeModelsPtr, nodeCount * 16),
         hidden: bytesAt(nodeHiddenPtr, nodeCount),
-        bulbEmissive: floatsAt(bulbEmissivePtr, 12),
+        bulbEmissive: floatsAt(bulbEmissivePtr, 16),
       };
     },
     readout(which) {

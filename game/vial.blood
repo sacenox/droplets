@@ -14,8 +14,8 @@ priv const SOURCE_WALL_RADIUS: f32 = 0.885
 priv const SOURCE_NEEDLE_LIMIT: f32 = 2.15
 priv const SOURCE_RIPPLE_BASE_RADIUS: f32 = 0.24
 
-priv const SPAWNER_BLOOD_HEIGHT: f32 = 0.64
-priv const SPAWNER_WALL_RADIUS: f32 = 0.398
+priv const SPAWNER_BLOOD_HEIGHT: f32 = 0.34
+priv const SPAWNER_WALL_RADIUS: f32 = 0.212
 
 priv const EXIT_FILL_HEIGHT: f32 = 1.40
 priv const EXIT_WALL_RADIUS: f32 = 0.472
@@ -613,7 +613,7 @@ pub fn SpawnerFluidState.step(
     let offsets = [ZERO; 4]
     let scales = [ZERO; 4]
     let hidden = [0u8; 4]
-    let top_dy = 0.35 + meniscus_dy
+    let top_dy = 0.17 + meniscus_dy
     for i in 0u64..SPAWNER_BUBBLE_COUNT {
         let b = v.bubbles[i]
         let next = b.phase + clamped_dt * b.speed * activity * (1.0 + 0.55 * v.energy)
@@ -630,8 +630,8 @@ pub fn SpawnerFluidState.step(
 
         let u = b.phase
         let rise = u * (0.58 + 0.42 * u)
-        let dy = std.f32.lerp(-0.34, top_dy, rise)
-        let bowl_t = std.f32.clamp((-dy - 0.04) / 0.40, 0.0, 0.94)
+        let dy = std.f32.lerp(-0.14, top_dy, rise)
+        let bowl_t = std.f32.clamp((-dy - 0.02) / 0.21, 0.0, 0.94)
         let r = SPAWNER_WALL_RADIUS * std.f32.sqrt(std.f32.max(0.14, 1.0 - bowl_t * bowl_t))
         let ang = b.angle + 0.18 * std.f32.sin(u * 5.6 + b.wobble_seed)
         let dx = r * std.f32.sin(ang)

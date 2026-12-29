@@ -1,11 +1,8 @@
 namespace droplets
 
-priv const PICK_RADIUS_MILLI: i32 = 880
-pub const EXIT_TAKEOFF_MIN_MILLI: i32 = 860
-pub const EXIT_TAKEOFF_MAX_MILLI: i32 = 1100
-pub const EXIT_VIAL_RADIUS_MILLI: i32 = 560
-pub const EXIT_VIAL_STOP_MILLI: i32 = EXIT_VIAL_RADIUS_MILLI + BODY_RADIUS_MILLI
-pub const EXIT_VIAL_HEIGHT_MILLI: i32 = 2160
+priv const PICK_RADIUS_MILLI: i32 = 480
+pub const EXIT_TRIGGER_HALF_X_MILLI: i32 = 240
+pub const EXIT_TRIGGER_HALF_Y_MILLI: i32 = 210
 
 @repr(C, u8)
 @derive(Copy, Eq)
@@ -23,20 +20,36 @@ pub fn Outcome.to_u32(o: Outcome) -> u32 {
     }
 }
 
+pub fn next_spawner_index(spawner_count: u32, seq: u32) -> u64 {
+    if spawner_count <= 1 { return 0 }
+    if spawner_count == 2 { return (seq % 2).to_u64() }
+    if spawner_count == 3 {
+        let m = seq % 4
+        if m == 0 { return 0 }
+        if m == 1 { return 1 }
+        if m == 2 { return 2 }
+        return 1
+    }
+    (seq % 4).to_u64()
+}
+
 @repr(C)
 pub struct Game {
     pub rig: Rig
+    pub pack: LevelPack
     pub terrain: Terrain
     pub audio: SoundQueue
     pub droplets: [Droplet; 100]
-    pub traps: [TrapState; 8]
+    pub traps: [TrapState; 32]
     pub trap_count: u32
     pub level: u32
     pub tick: u32
-    pub spawn_x: i32
-    pub spawn_y: i32
-    pub exit_x: i32
-    pub exit_y: i32
+    pub spawners: [[i32; 2]; 4]
+    pub spawner_count: u32
+    pub spawn_cursor: u32
+    pub exits: [[i32; 2]; 4]
+    pub exit_count: u32
+    pub start_scroll_cells: u32
     pub total_to_spawn: u32
     pub save_target: u32
     pub spawned: u32
@@ -52,15 +65,17 @@ pub struct Game {
     pub outcome: Outcome
 }
 
-pub fn Game.init(mut game: Game, model: [u8], level: u32) fails { ModelError, std.json.Bad } {
+pub fn Game.init(mut game: Game, model: [u8], levels_bin: [u8], level: u32) fails { ModelError, std.json.Bad } {
     game.rig = Rig.read(model)?
+    game.pack.init_empty()
+    let _ = game.pack.load(levels_bin)
     game.reset(level)
 }
 
 pub fn Game.reset(mut game: Game, level: u32) {
-    let spec = level_spec(level)
+    let spec = game.pack.level_spec(level)
     game.level = spec.id
-    game.terrain.init(spec.id)
+    game.terrain.init_from_pack(game.pack, spec)
     game.audio.init()
     for i in 0..MOST_DROPLETS { game.droplets[i] = NOBODY }
     for i in 0..MAX_TRAPS { game.traps[i] = NO_TRAP_STATE }
@@ -69,10 +84,12 @@ pub fn Game.reset(mut game: Game, level: u32) {
         if i < MAX_TRAPS { game.traps[i] = TrapState.from_spec(spec.traps[i]) }
     }
     game.tick = 0
-    game.spawn_x = spec.spawn_x
-    game.spawn_y = spec.spawn_y
-    game.exit_x = spec.exit_x
-    game.exit_y = spec.exit_y
+    game.spawners = spec.spawners
+    game.spawner_count = std.num.max(1u32, spec.spawner_count)
+    game.spawn_cursor = 0
+    game.exits = spec.exits
+    game.exit_count = std.num.max(1u32, spec.exit_count)
+    game.start_scroll_cells = spec.start_scroll_cells
     game.total_to_spawn = spec.total_to_spawn
     game.save_target = spec.save_target
     game.spawned = 0
@@ -90,7 +107,8 @@ pub fn Game.reset(mut game: Game, level: u32) {
 
 pub fn spawn_interval(rate: i32) -> i32 {
     let clamped = std.num.clamp(rate, 1, 99)
-    ((8 + (99 - clamped)) * 9) / 5
+    let si17 = 4 + (99 - clamped) / 2
+    (si17 * 60) / 17
 }
 
 priv fn alloc_droplet_slot(game: Game) -> i32 {
@@ -147,6 +165,10 @@ priv fn droplet_work_xy(a: Action) -> Option<[i32; 2]> {
         Action.Dig { x, y } => .Some([x, y])
         _ => .None
     }
+}
+
+priv fn blocker_overlaps_y(y: i32, by: i32) -> bool {
+    y < by + BODY_HEIGHT_MILLI && y + BODY_HEIGHT_MILLI > by
 }
 
 priv fn blocker_zone_overlaps(game: Game, self_idx: u64, x: i32, y: i32) -> bool {
@@ -302,10 +324,6 @@ pub fn Game.assign_skill(mut game: Game, slot: u32, wx: f32, wy: f32) -> u32 {
     0
 }
 
-priv fn blocker_overlaps_y(y: i32, by: i32) -> bool {
-    y < by + BODY_HEIGHT_MILLI && y + BODY_HEIGHT_MILLI > by
-}
-
 priv fn apply_blocker_ground(mut game: Game, i: u64, x: i32, y: i32, revert_to_walk: bool) -> bool {
     for j in 0..MOST_DROPLETS {
         if i == j { continue }
@@ -316,7 +334,7 @@ priv fn apply_blocker_ground(mut game: Game, i: u64, x: i32, y: i32, revert_to_w
         let sign = game.droplets[i].heading.sign()
         let gap = (bx - x) * sign
         if gap >= 0 && gap <= BLOCK_STOP {
-            let push = std.num.min(BLOCK_STOP - gap, 100)
+            let push = std.num.min(BLOCK_STOP - gap, 42)
             let safe_x = safe_horizontal_push(game.terrain, x, y, x - sign * push, true)
             game.droplets[i].heading = game.droplets[i].heading.flip()
             if revert_to_walk {
@@ -340,7 +358,7 @@ priv fn apply_blocker_build_ahead(mut game: Game, i: u64, x: i32, y: i32) -> boo
     let sign = game.droplets[i].heading.sign()
     let next_x = x + sign * BUILD_STEP_X
     let next_y = y + BUILD_STEP_Y
-    let brick_far = x + sign * (BUILD_RISER_X_MILLI + 400)
+    let brick_far = x + sign * (BUILD_RISER_X_MILLI + 210)
     for j in 0..MOST_DROPLETS {
         if i == j { continue }
         let .Some(bpos) = game.droplets[j].block_pos() else { continue }
@@ -388,75 +406,23 @@ priv fn apply_blocker_air(mut game: Game, i: u64, x: i32, y: i32, fallen: i32, i
     }
 }
 
-priv fn apply_press_ground(mut game: Game, i: u64, x: i32, y: i32, reset_step: bool) -> bool {
-    let n = std.num.min(game.trap_count.to_u64(), MAX_TRAPS)
-    let h = droplet_trap_height(game.droplets[i])
-    for ti in 0u64..n {
-        let tr = game.traps[ti]
-        if tr.kind != TrapKind.Press { continue }
-        if !press_overlaps_y(tr, y, h) { continue }
-        let dx = x - tr.x
-        let adx = if dx >= 0 { dx } else { -dx }
-        if adx < PRESS_SOLID_STOP_MILLI {
-            let away = if dx < 0 { -1 } else if dx > 0 { 1 } else { -game.droplets[i].heading.sign() }
-            let push = std.num.min(PRESS_SOLID_STOP_MILLI - adx, 120)
-            let safe_x = safe_horizontal_push(game.terrain, x, y, x + away * push, true)
-            game.droplets[i].heading = if away > 0 { Heading.Right } else { Heading.Left }
-            game.droplets[i].action = Action.Walk { x: safe_x, y }
-            if reset_step { game.droplets[i].step = 0 }
-            return true
-        }
-    }
-    false
-}
-
-priv fn apply_press_build(mut game: Game, i: u64, x: i32, y: i32) -> bool {
-    let n = std.num.min(game.trap_count.to_u64(), MAX_TRAPS)
-    let sign = game.droplets[i].heading.sign()
-    let next_x = x + sign * BUILD_STEP_X
-    let next_y = y + BUILD_STEP_Y
-    let brick_far = x + sign * (BUILD_RISER_X_MILLI + 400)
-    for ti in 0u64..n {
-        let tr = game.traps[ti]
-        if tr.kind != TrapKind.Press { continue }
-        let dx_cur = if x >= tr.x { x - tr.x } else { tr.x - x }
-        let dx_next = if next_x >= tr.x { next_x - tr.x } else { tr.x - next_x }
-        let dx_brick = if brick_far >= tr.x { brick_far - tr.x } else { tr.x - brick_far }
-        let hit_cur = dx_cur < PRESS_SOLID_STOP_MILLI && press_overlaps_y(tr, y, BUILD_HEADROOM_MILLI)
-        let hit_next = dx_next < PRESS_SOLID_STOP_MILLI && press_overlaps_y(tr, next_y, BUILD_HEADROOM_MILLI)
-        let hit_brick = dx_brick < PRESS_HAMMER_HALF_X_MILLI && press_overlaps_y(tr, y + BUILD_STEP_Y, BODY_HEIGHT_MILLI)
-        if hit_cur || hit_next || hit_brick {
-            game.droplets[i].action = Action.Walk { x, y }
+priv fn try_enter_exit(mut game: Game, i: u64) -> bool {
+    let .Some(epos) = droplet_work_xy(game.droplets[i].action) else { return false }
+    let x = epos[0]
+    let y = epos[1]
+    for ei in 0u64..game.exit_count.to_u64() {
+        let ex = game.exits[ei][0]
+        let ey = game.exits[ei][1]
+        let dx = if x >= ex { x - ex } else { ex - x }
+        let dy = if y >= ey { y - ey } else { ey - y }
+        if dx <= EXIT_TRIGGER_HALF_X_MILLI && dy <= EXIT_TRIGGER_HALF_Y_MILLI {
+            game.droplets[i].action = Action.Exit { x: ex, y: ey }
             game.droplets[i].step = 0
+            game.droplets[i].fuse = 0
             return true
         }
     }
     false
-}
-
-priv fn apply_press_air(mut game: Game, i: u64, x: i32, y: i32, fallen: i32, is_float: bool, float_open: i32) {
-    let n = std.num.min(game.trap_count.to_u64(), MAX_TRAPS)
-    let h = droplet_trap_height(game.droplets[i])
-    let step_lim = if is_float { FLOAT_PUSH_MILLI } else { FALL_PUSH_MILLI }
-    for ti in 0u64..n {
-        let tr = game.traps[ti]
-        if tr.kind != TrapKind.Press { continue }
-        if !press_overlaps_y(tr, y, h) { continue }
-        let dx = x - tr.x
-        let adx = if dx >= 0 { dx } else { -dx }
-        if adx > PRESS_HAMMER_HALF_X_MILLI && adx < PRESS_SOLID_STOP_MILLI {
-            let push_dir = if dx < 0 { -1 } else { 1 }
-            let delta = std.num.min(PRESS_SOLID_STOP_MILLI - adx, step_lim)
-            let safe_x = safe_horizontal_push(game.terrain, x, y, x + push_dir * delta, false)
-            game.droplets[i].heading = if push_dir > 0 { Heading.Right } else { Heading.Left }
-            game.droplets[i].action = if is_float {
-                Action.Float { x: safe_x, y, open: float_open }
-            } else {
-                Action.Fall { x: safe_x, y, fallen }
-            }
-            return
-        }
-    }
 }
 
 pub fn Game.advance(mut game: Game) -> u32 {
@@ -475,13 +441,17 @@ pub fn Game.advance(mut game: Game) -> u32 {
         } else {
             let slot = alloc_droplet_slot(game)
             if slot >= 0 {
+                let si = next_spawner_index(game.spawner_count, game.spawn_cursor)
+                let sx = game.spawners[si][0]
+                let sy = game.spawners[si][1]
                 for k in 0..MOST_DROPLETS {
-                    if game.droplets[k].action is Action.Spawn { .. } && game.droplets[k].step < SPAWN_SNAP_STEP {
+                    if game.droplets[k].action is Action.Spawn { x, .. } && game.droplets[k].step < SPAWN_SNAP_STEP && x == sx {
                         game.droplets[k].step = SPAWN_SNAP_STEP
                     }
                 }
-                game.droplets[slot.to_u64()] = Droplet.spawned(game.spawn_x, game.spawn_y)
+                game.droplets[slot.to_u64()] = Droplet.spawned(sx, sy)
                 game.spawned += 1
+                game.spawn_cursor += 1
                 game.spawn_timer = spawn_interval(game.release_rate)
             }
         }
@@ -501,66 +471,25 @@ pub fn Game.advance(mut game: Game) -> u32 {
     for i in 0..MOST_DROPLETS {
         if !game.droplets[i].is_active() { continue }
         if game.droplets[i].action is Action.Build { x, y, .. } {
-            if !apply_blocker_ground(mut game, i, x, y, false) && !apply_press_build(mut game, i, x, y) {
+            if !apply_blocker_ground(mut game, i, x, y, false) {
                 let next_step = (game.droplets[i].step + 1) % BUILD_STEPS_PER_CYCLE
                 if next_step == 1 || next_step == BUILD_LAY_STEP {
-                    if !apply_blocker_build_ahead(mut game, i, x, y) {
-                        let sign = game.droplets[i].heading.sign()
-                        let next_x = x + sign * BUILD_STEP_X
-                        let next_y = y + BUILD_STEP_Y
-                        let land_x = x + sign * (BUILD_RISER_X_MILLI + 400 + BODY_RADIUS_MILLI)
-                        if next_y < game.exit_y + EXIT_VIAL_HEIGHT_MILLI && next_y + BODY_HEIGHT_MILLI > game.exit_y {
-                            let gap_next = (game.exit_x - next_x) * sign
-                            let gap_land = (game.exit_x - land_x) * sign
-                            if (gap_next > -EXIT_VIAL_STOP_MILLI && gap_next < EXIT_VIAL_STOP_MILLI) || (gap_land > -EXIT_VIAL_STOP_MILLI && gap_land < EXIT_VIAL_STOP_MILLI) {
-                                game.droplets[i].action = Action.Walk { x, y }
-                                game.droplets[i].step = 0
-                            }
-                        }
-                    }
+                    let _ = apply_blocker_build_ahead(mut game, i, x, y)
                 }
             }
         } else if game.droplets[i].action is Action.Bash { x, y } {
-            if !apply_blocker_ground(mut game, i, x, y, true) {
-                let _ = apply_press_ground(mut game, i, x, y, true)
-            }
+            let _ = apply_blocker_ground(mut game, i, x, y, true)
         } else if game.droplets[i].action is Action.Mine { x, y } {
-            if !apply_blocker_ground(mut game, i, x, y, false) {
-                let _ = apply_press_ground(mut game, i, x, y, true)
-            }
+            let _ = apply_blocker_ground(mut game, i, x, y, false)
         }
-        if droplet_work_xy(game.droplets[i].action) is .Some(epos) {
-            let x = epos[0]
-            let y = epos[1]
-            let dy_exit = if y >= game.exit_y { y - game.exit_y } else { game.exit_y - y }
-            if dy_exit <= 350 {
-                let sign = game.droplets[i].heading.sign()
-                let rel = (game.exit_x - x) * sign
-                if rel >= EXIT_TAKEOFF_MIN_MILLI && rel <= EXIT_TAKEOFF_MAX_MILLI {
-                    game.droplets[i].action = Action.Exit { x: game.exit_x, y: game.exit_y }
-                    game.droplets[i].step = 0
-                    game.droplets[i].fuse = 0
-                }
-            }
-        }
+        let _ = try_enter_exit(mut game, i)
         let outcome = game.droplets[i].step_terrain(mut game.terrain, mut game.audio)
         if outcome == StepOutcome.Saved {
             game.saved += 1
         } else if outcome == StepOutcome.Lost {
             game.lost += 1
         }
-        if game.droplets[i].action is Action.Walk { x, y } {
-            if y < game.exit_y + EXIT_VIAL_HEIGHT_MILLI && y + BODY_HEIGHT_MILLI > game.exit_y {
-                let sign = game.droplets[i].heading.sign()
-                let gap = (game.exit_x - x) * sign
-                if gap >= 0 && gap < EXIT_VIAL_STOP_MILLI {
-                    let pull = std.num.min(EXIT_VIAL_STOP_MILLI - gap, WALK_MILLI_PER_STEP)
-                    let safe_x = safe_horizontal_push(game.terrain, x, y, x - sign * pull, true)
-                    game.droplets[i].heading = game.droplets[i].heading.flip()
-                    game.droplets[i].action = Action.Walk { x: safe_x, y }
-                }
-            }
-        }
+        let _ = try_enter_exit(mut game, i)
         match game.droplets[i].action {
             Action.Walk { x, y } => { let _ = apply_blocker_ground(mut game, i, x, y, false) }
             Action.Build { x, y, .. } => { let _ = apply_blocker_ground(mut game, i, x, y, false) }
@@ -573,19 +502,6 @@ pub fn Game.advance(mut game: Game) -> u32 {
         }
     }
     step_traps(mut game.traps, game.trap_count, mut game.droplets, mut game.audio)
-    for i in 0..MOST_DROPLETS {
-        if !game.droplets[i].is_active() { continue }
-        match game.droplets[i].action {
-            Action.Walk { x, y } => { let _ = apply_press_ground(mut game, i, x, y, false) }
-            Action.Build { x, y, .. } => { let _ = apply_press_build(mut game, i, x, y) }
-            Action.BuildEnd { x, y } => { let _ = apply_press_ground(mut game, i, x, y, true) }
-            Action.Bash { x, y } => { let _ = apply_press_ground(mut game, i, x, y, true) }
-            Action.Mine { x, y } => { let _ = apply_press_ground(mut game, i, x, y, true) }
-            Action.Fall { x, y, fallen } => apply_press_air(mut game, i, x, y, fallen, false, 0)
-            Action.Float { x, y, open } => apply_press_air(mut game, i, x, y, 0, true, open)
-            _ => {}
-        }
-    }
     let finished = game.time_remaining == 0 || ((!game.spawning || game.spawned >= game.total_to_spawn) && game.active_count() == 0)
     if finished {
         game.outcome = if game.saved >= game.save_target { Outcome.Won } else { Outcome.Lost }

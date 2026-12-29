@@ -1,54 +1,60 @@
 namespace droplets
 
-pub const NODE_SPAWNER_BODY: u64 = 0
-pub const NODE_SPAWNER_GLASS: u64 = 1
-pub const NODE_SPAWNER_BLOOD: u64 = 2
-pub const NODE_SPAWNER_DROP: u64 = 3
-pub const NODE_EXIT_VIAL_GLASS: u64 = 4
-pub const NODE_EXIT_VIAL_COLLAR: u64 = 5
-pub const NODE_EXIT_VIAL_FILL: u64 = 6
-pub const NODE_LOUPE_MOUNT: u64 = 7
-pub const NODE_LOUPE_ARM_OUTER: u64 = 8
-pub const NODE_LOUPE_STAGE_1: u64 = 9
-pub const NODE_LOUPE_STAGE_2: u64 = 10
-pub const NODE_LOUPE_STAGE_3: u64 = 11
-pub const NODE_LOUPE_STAGE_4: u64 = 12
-pub const NODE_LOUPE_STAGE_5: u64 = 13
-pub const NODE_LOUPE_RING: u64 = 14
-pub const NODE_LOUPE_LENS: u64 = 15
-pub const NODE_LOUPE_ARM_INNER: u64 = 16
-pub const NODE_COUNTER_MIN_TENS: u64 = 17
-pub const NODE_COUNTER_MIN_ONES: u64 = 18
-pub const NODE_COUNTER_RATE_TENS: u64 = 19
-pub const NODE_COUNTER_RATE_ONES: u64 = 20
-pub const NODE_KNOB_RATE_DOWN: u64 = 21
-pub const NODE_KNOB_RATE_UP: u64 = 22
-pub const NODE_BUTTON_PAUSE: u64 = 23
-pub const NODE_BUTTON_NUKE: u64 = 24
-pub const NODE_BUTTON_CABINET: u64 = 25
-pub const NODE_BUTTON_FAST_FORWARD: u64 = 26
-pub const NODE_BUTTON_RESTART: u64 = 27
-pub const NODE_BUTTON_AUDIO: u64 = 28
-pub const NODE_AMPOULE_BASE: u64 = 29
-pub const NODE_AMPOULE_INSERT_BASE: u64 = 37
-pub const NODE_CABINET_LADDER: u64 = 45
-pub const NODE_TRAP_PINS_BASE: u64 = 46
-pub const NODE_TRAP_BURNER_FRAME_BASE: u64 = 50
-pub const NODE_TRAP_BURNER_COILS_BASE: u64 = 54
-pub const NODE_TRAP_PRESS_FRAME_BASE: u64 = 58
-pub const NODE_TRAP_PRESS_HAMMER_BASE: u64 = 61
-pub const NODE_SOURCE_BLOOD: u64 = 64
-pub const NODE_SOURCE_MENISCUS: u64 = 65
-pub const NODE_SOURCE_NEEDLE: u64 = 66
-pub const NODE_SOURCE_BUBBLE_BASE: u64 = 67
-pub const NODE_SOURCE_RIPPLE_BASE: u64 = 79
-pub const NODE_SPAWNER_MENISCUS: u64 = 82
-pub const NODE_SPAWNER_BUBBLE_BASE: u64 = 83
-pub const NODE_EXIT_VIAL_MENISCUS: u64 = 87
-pub const NODE_EXIT_VIAL_RIPPLE_BASE: u64 = 88
-pub const NODE_EXIT_VIAL_BUBBLE_BASE: u64 = 90
-pub const NODE_SLOT_BULB_BASE: u64 = 95
-pub const SCENE_NODE_COUNT: u64 = 103
+pub const NODE_LOUPE_MOUNT: u64 = 0
+pub const NODE_LOUPE_ARM_OUTER: u64 = 1
+pub const NODE_LOUPE_STAGE_1: u64 = 2
+pub const NODE_LOUPE_STAGE_2: u64 = 3
+pub const NODE_LOUPE_STAGE_3: u64 = 4
+pub const NODE_LOUPE_STAGE_4: u64 = 5
+pub const NODE_LOUPE_STAGE_5: u64 = 6
+pub const NODE_LOUPE_RING: u64 = 7
+pub const NODE_LOUPE_LENS: u64 = 8
+pub const NODE_LOUPE_ARM_INNER: u64 = 9
+pub const NODE_COUNTER_MIN_TENS: u64 = 10
+pub const NODE_COUNTER_MIN_ONES: u64 = 11
+pub const NODE_COUNTER_RATE_TENS: u64 = 12
+pub const NODE_COUNTER_RATE_ONES: u64 = 13
+pub const NODE_KNOB_RATE_DOWN: u64 = 14
+pub const NODE_KNOB_RATE_UP: u64 = 15
+pub const NODE_BUTTON_PAUSE: u64 = 16
+pub const NODE_BUTTON_NUKE: u64 = 17
+pub const NODE_BUTTON_CABINET: u64 = 18
+pub const NODE_BUTTON_FAST_FORWARD: u64 = 19
+pub const NODE_BUTTON_RESTART: u64 = 20
+pub const NODE_BUTTON_AUDIO: u64 = 21
+pub const NODE_AMPOULE_BASE: u64 = 22
+pub const NODE_AMPOULE_INSERT_BASE: u64 = 30
+pub const NODE_SLOT_BULB_BASE: u64 = 38
+pub const NODE_CABINET_LADDER: u64 = 46
+pub const NODE_SOURCE_BLOOD: u64 = 47
+pub const NODE_SOURCE_MENISCUS: u64 = 48
+pub const NODE_SOURCE_NEEDLE: u64 = 49
+pub const NODE_SOURCE_BUBBLE_BASE: u64 = 50
+pub const NODE_SOURCE_RIPPLE_BASE: u64 = 62
+pub const NODE_SPAWNER_CLAMP_BASE: u64 = 65
+pub const NODE_SPAWNER_STEM_BASE: u64 = 69
+pub const NODE_SPAWNER_BODY_BASE: u64 = 73
+pub const NODE_SPAWNER_GLASS_BASE: u64 = 77
+pub const NODE_SPAWNER_BLOOD_BASE: u64 = 81
+pub const NODE_SPAWNER_MENISCUS_BASE: u64 = 85
+pub const NODE_SPAWNER_DROP_BASE: u64 = 89
+pub const NODE_SPAWNER_BUBBLE_BASE: u64 = 93
+pub const NODE_EXIT_VIAL_GLASS_BASE: u64 = 109
+pub const NODE_EXIT_VIAL_COLLAR_BASE: u64 = 113
+pub const NODE_EXIT_VIAL_FILL_BASE: u64 = 117
+pub const NODE_EXIT_VIAL_MENISCUS_BASE: u64 = 121
+pub const NODE_EXIT_VIAL_RIPPLE_BASE: u64 = 125
+pub const NODE_EXIT_VIAL_BUBBLE_BASE: u64 = 133
+pub const NODE_TRAP_PINS_BASE: u64 = 153
+pub const NODE_TRAP_BURNER_FRAME_BASE: u64 = 161
+pub const NODE_TRAP_BURNER_COILS_BASE: u64 = 169
+pub const NODE_TRAP_PRESS_FRAME_BASE: u64 = 177
+pub const NODE_TRAP_PRESS_HAMMER_BASE: u64 = 183
+pub const NODE_TRAP_TROUGH_LEFT_BASE: u64 = 189
+pub const NODE_TRAP_TROUGH_MID_BASE: u64 = 197
+pub const NODE_TRAP_TROUGH_RIGHT_BASE: u64 = 205
+pub const NODE_TRAP_TROUGH_LIQUID_BASE: u64 = 213
+pub const SCENE_NODE_COUNT: u64 = 221
 
 pub const FLAG_REDRAW: u32 = 1
 pub const FLAG_STATIC_SHADOWS: u32 = 2
@@ -93,14 +99,19 @@ pub const CURSOR_POINTER: u32 = 1
 pub const CURSOR_GRABBING: u32 = 2
 pub const CURSOR_HIDDEN: u32 = 3
 
-priv const SPAWN_REST_X: f32 = -5.9
-priv const SPAWN_REST_Y: f32 = 1.6
-priv const VIAL_REST_X: f32 = 5.82
-priv const VIAL_REST_Y: f32 = -1.76
+pub const SPAWNER_RAIL_Y: f32 = 3.36
+pub const SPAWNER_REST_X: f32 = -5.9
+pub const SPAWNER_NOZZLE_REST_Y: f32 = 1.67
+pub const SPAWNER_CAP_TOP_ABOVE_NOZZLE: f32 = 1.20
+pub const VIAL_REST_X: f32 = 5.82
+pub const VIAL_REST_Y: f32 = -1.76
+pub const VIAL_SCALE: f32 = 0.48
+priv const SCROLL_KEY_SPEED: f32 = 14.0
+priv const SCROLL_EDGE_THRESHOLD: f32 = 6.75
+priv const SCROLL_EDGE_SPEED: f32 = 12.5
 priv const STEP_SECONDS: f32 = 1.0 / 60.0
 priv const DRAG_START_PX: f32 = 8.0
 priv const DRAG_PAN_DELAY: f32 = 0.18
-
 priv const UNIT_SCALE: Vec3 = Vec3 { x: 1.0, y: 1.0, z: 1.0 }
 
 @repr(C)
@@ -115,34 +126,32 @@ pub struct Scene {
     pub source_vial: SourceVialState
     pub spawner_fluid: SpawnerFluidState
     pub exit_vial: ExitVialState
-    pub node_t: [Vec3; 103]
-    pub node_r: [Quat; 103]
-    pub node_s: [Vec3; 103]
-    pub node_min: [Vec3; 103]
-    pub node_max: [Vec3; 103]
-    pub node_reg: [u8; 103]
-    pub node_model: [Mat4; 103]
-    pub node_hidden: [u8; 103]
+    pub node_t: [Vec3; 221]
+    pub node_r: [Quat; 221]
+    pub node_s: [Vec3; 221]
+    pub node_min: [Vec3; 221]
+    pub node_max: [Vec3; 221]
+    pub node_reg: [u8; 221]
+    pub node_model: [Mat4; 221]
+    pub node_hidden: [u8; 221]
     pub hover_light_pos: Vec3
     pub hover_light_col: Vec3
     pub hover_light_spread: f32
     pub cursor_hint: u32
-    pub burner_emissive: [f32; 4]
-    pub last_press_dy: [f32; 3]
+    pub burner_emissive: [f32; 8]
+    pub last_press_dy: [f32; 6]
     pub traps_layout_dirty: bool
     pub camera_out: CameraOutput
     pub unspent: f32
     pub aspect: f32
+    pub tank_scroll_x: f32
+    pub tank_scroll_target: f32
+    pub last_scroll_x: f32
     pub dirty: bool
     pub dynamic_shadow_needed: bool
     pub terrain_sync_needed: bool
     pub terrain_reset_needed: bool
-    pub last_spawn_x: f32
-    pub last_spawn_y: f32
-    pub last_exit_x: f32
-    pub last_exit_y: f32
     pub last_vial_fill: f32
-    pub last_hide_drop: i32
     pub move_left: bool
     pub move_right: bool
     pub move_up: bool
@@ -154,6 +163,7 @@ pub struct Scene {
     pub dragging: bool
     pub drag_moved: bool
     pub drag_orbit: bool
+    pub drag_in_tank: bool
     pub drag_time: f32
     pub drag_start_x: f32
     pub drag_start_y: f32
@@ -164,15 +174,21 @@ pub struct Scene {
     pub frame_count: u32
 }
 
+pub fn Scene.max_scroll_x(s: Scene) -> f32 {
+    if s.game.terrain.width <= VISIBLE_W.to_u32() { return 0.0 }
+    ((s.game.terrain.width - VISIBLE_W.to_u32()).to_f32() * CELL_MILLI.to_f32()) / 1000.0
+}
+
 pub fn Scene.init(
     mut s: Scene,
     model: [u8],
     layout_json: [u8],
+    levels_bin: [u8],
     initial_level: u32,
     start_cabinet: bool,
     warmup_ticks: u32,
 ) fails { ModelError, std.json.Bad } {
-    s.game.init(model, initial_level)?
+    s.game.init(model, levels_bin, initial_level)?
     s.audio.init()
     s.crumbs.init()
     s.camera.init(start_cabinet)
@@ -184,33 +200,36 @@ pub fn Scene.init(
     s.source_vial.init(s.console.rate)
     s.spawner_fluid.init()
     s.exit_vial.init(s.game.saved, s.game.total_to_spawn)
-    s.node_t = [ZERO; 103]
-    s.node_r = [NO_TURN; 103]
-    s.node_s = [UNIT_SCALE; 103]
-    s.node_min = [ZERO; 103]
-    s.node_max = [ZERO; 103]
-    s.node_reg = [0u8; 103]
-    s.node_model = [IDENTITY_MAT4; 103]
-    s.node_hidden = [0u8; 103]
+    s.node_t = [ZERO; 221]
+    s.node_r = [NO_TURN; 221]
+    s.node_s = [UNIT_SCALE; 221]
+    s.node_min = [ZERO; 221]
+    s.node_max = [ZERO; 221]
+    s.node_reg = [0u8; 221]
+    s.node_model = [IDENTITY_MAT4; 221]
+    s.node_hidden = [0u8; 221]
     s.hover_light_pos = ZERO
     s.hover_light_col = ZERO
     s.hover_light_spread = 2.0
     s.cursor_hint = 0
-    s.burner_emissive = [0.0f32; 4]
-    s.last_press_dy = [0.0f32; 3]
+    s.burner_emissive = [0.0f32; 8]
+    s.last_press_dy = [0.0f32; 6]
     s.traps_layout_dirty = true
     s.unspent = 0.0
     s.aspect = HERO_ASPECT
+    let start_sx = std.f32.clamp(
+        (s.game.start_scroll_cells.to_f32() * CELL_MILLI.to_f32()) / 1000.0,
+        0.0,
+        s.max_scroll_x(),
+    )
+    s.tank_scroll_x = start_sx
+    s.tank_scroll_target = start_sx
+    s.last_scroll_x = -9999.0
     s.dirty = true
     s.dynamic_shadow_needed = true
     s.terrain_sync_needed = true
     s.terrain_reset_needed = true
-    s.last_spawn_x = -9999.0
-    s.last_spawn_y = -9999.0
-    s.last_exit_x = -9999.0
-    s.last_exit_y = -9999.0
     s.last_vial_fill = -1.0
-    s.last_hide_drop = -1
     s.move_left = false
     s.move_right = false
     s.move_up = false
@@ -222,6 +241,7 @@ pub fn Scene.init(
     s.dragging = false
     s.drag_moved = false
     s.drag_orbit = false
+    s.drag_in_tank = false
     s.drag_time = 0.0
     s.drag_start_x = 0.0
     s.drag_start_y = 0.0
@@ -283,6 +303,15 @@ priv fn Scene.set_node(mut s: Scene, idx: u64, offset: Vec3, rot_local: Option<Q
     s.node_model[idx] = mat4_compose_trs(t, q, sc)
 }
 
+priv fn Scene.place_node_world(mut s: Scene, idx: u64, pos: Vec3, rot_local: Option<Quat>, scale_local: Vec3) {
+    let q = match rot_local {
+        .Some(rl) => quat_mul(s.node_r[idx], rl)
+        .None => s.node_r[idx]
+    }
+    let sc = vec3(s.node_s[idx].x * scale_local.x, s.node_s[idx].y * scale_local.y, s.node_s[idx].z * scale_local.z)
+    s.node_model[idx] = mat4_compose_trs(pos, q, sc)
+}
+
 pub fn Scene.reset_game(mut s: Scene, level: u32, drawer_idx: u32) {
     s.game.reset(level)
     s.crumbs.clear()
@@ -291,8 +320,15 @@ pub fn Scene.reset_game(mut s: Scene, level: u32, drawer_idx: u32) {
     s.console.reset_for_level(s.game)
     s.spawner_fluid.init()
     s.exit_vial.init(s.game.saved, s.game.total_to_spawn)
+    let start_sx = std.f32.clamp(
+        (s.game.start_scroll_cells.to_f32() * CELL_MILLI.to_f32()) / 1000.0,
+        0.0,
+        s.max_scroll_x(),
+    )
+    s.tank_scroll_x = start_sx
+    s.tank_scroll_target = start_sx
+    s.last_scroll_x = -9999.0
     s.last_vial_fill = -1.0
-    s.last_hide_drop = -1
     s.unspent = 0.0
     s.dynamic_shadow_needed = true
     s.terrain_sync_needed = true
@@ -423,7 +459,8 @@ priv fn Scene.emit_rate_stop(mut s: Scene, dir: i32) {
 priv fn Scene.try_assign_at_ray(mut s: Scene, ray: Ray) -> bool {
     if ray_hit_plane_z(ray, PLAY_PLANE_Z) is .Some(hit) {
         if std.f32.abs(hit[0]) <= TANK_HIT_X && hit[1] >= -3.4 && hit[1] <= TANK_HIT_Y {
-            if s.console.selected > 0 && s.game.assign_skill(s.console.selected, hit[0], hit[1]) != 0 {
+            let level_x = hit[0] + s.tank_scroll_x
+            if s.console.selected > 0 && s.game.assign_skill(s.console.selected, level_x, hit[1]) != 0 {
                 if s.console.paused { s.console.paused = false }
                 s.console.spend_pulse = 1.0
                 s.console.reconcile_skill(s.game)
@@ -540,27 +577,6 @@ priv fn Scene.handle_click(mut s: Scene, nx: f32, ny: f32) {
     }
 }
 
-pub fn Scene.pointer_down(mut s: Scene, px: f32, py: f32, nx: f32, ny: f32, orbit: bool) {
-    s.dragging = true
-    s.drag_moved = false
-    s.drag_orbit = orbit
-    s.drag_time = 0.0
-    s.drag_start_x = px
-    s.drag_start_y = py
-    s.drag_start_nx = nx
-    s.drag_start_ny = ny
-    s.drag_x = px
-    s.drag_y = py
-    if !orbit && !s.camera.cabinet_active && s.camera.transition <= 0.1 {
-        if s.camera.pointer_ray(nx, ny, s.aspect) is .Some(ray) {
-            let picked = s.pick_console(ray)
-            if picked >= 0 && picked < NODE_AMPOULE_BASE.to_i32() {
-                if s.console.set_pressed(picked) { s.dirty = true }
-            }
-        }
-    }
-}
-
 priv fn ray_hits_tank_front(ray: Ray) -> bool {
     if ray_hit_plane_z(ray, PLAY_PLANE_Z) is .Some(hit) {
         if std.f32.abs(hit[0]) <= TANK_HIT_X && hit[1] >= -3.4 && hit[1] <= TANK_HIT_Y {
@@ -573,6 +589,30 @@ priv fn ray_hits_tank_front(ray: Ray) -> bool {
         }
     }
     false
+}
+
+pub fn Scene.pointer_down(mut s: Scene, px: f32, py: f32, nx: f32, ny: f32, orbit: bool) {
+    s.dragging = true
+    s.drag_moved = false
+    s.drag_orbit = orbit
+    s.drag_in_tank = false
+    s.drag_time = 0.0
+    s.drag_start_x = px
+    s.drag_start_y = py
+    s.drag_start_nx = nx
+    s.drag_start_ny = ny
+    s.drag_x = px
+    s.drag_y = py
+    if !orbit && !s.camera.cabinet_active && s.camera.transition <= 0.1 {
+        if s.camera.pointer_ray(nx, ny, s.aspect) is .Some(ray) {
+            let picked = s.pick_console(ray)
+            if picked >= 0 && picked < NODE_AMPOULE_BASE.to_i32() {
+                if s.console.set_pressed(picked) { s.dirty = true }
+            } else if ray_hits_tank_front(ray) {
+                s.drag_in_tank = true
+            }
+        }
+    }
 }
 
 pub fn Scene.pointer_move(mut s: Scene, px: f32, py: f32, nx: f32, ny: f32) {
@@ -617,7 +657,12 @@ pub fn Scene.pointer_move(mut s: Scene, px: f32, py: f32, nx: f32, ny: f32) {
     let dy = py - s.drag_y
     s.drag_x = px
     s.drag_y = py
-    s.camera.drag(dx, dy, s.drag_orbit)
+    let max_sx = s.max_scroll_x()
+    if !s.drag_orbit && !s.camera.cabinet_active && s.drag_in_tank && max_sx > 0.01 && s.camera.hero_zoom.target >= 0.90 {
+        s.tank_scroll_target = std.f32.clamp(s.tank_scroll_target - dx * 0.032, 0.0, max_sx)
+    } else {
+        s.camera.drag(dx, dy, s.drag_orbit)
+    }
     s.dirty = true
 }
 
@@ -627,6 +672,7 @@ pub fn Scene.pointer_up(mut s: Scene, nx: f32, ny: f32, primary_button: bool) {
     let dragged = s.drag_moved
     let was_click = !dragged && primary_button
     s.dragging = false
+    s.drag_in_tank = false
     s.drag_time = 0.0
     if dragged { s.loupe.clear_hover() }
     if was_click { s.handle_click(nx, ny) }
@@ -634,6 +680,7 @@ pub fn Scene.pointer_up(mut s: Scene, nx: f32, ny: f32, primary_button: bool) {
 
 pub fn Scene.pointer_cancel(mut s: Scene) {
     s.dragging = false
+    s.drag_in_tank = false
     s.drag_time = 0.0
     s.loupe.clear_hover()
     if s.console.set_pressed(-1) { s.dirty = true }
@@ -780,6 +827,7 @@ pub fn Scene.blur(mut s: Scene) {
     s.rate_hold_dir = 0
     s.rate_hold_timer = 0.0
     s.dragging = false
+    s.drag_in_tank = false
     s.drag_time = 0.0
     s.loupe.clear_hover()
     let _ = s.console.set_pressed(-1)
@@ -946,33 +994,17 @@ priv fn Scene.update_hover_feedback(mut s: Scene, focus: f32) -> bool {
 }
 
 priv fn Scene.apply_props_and_loupe(mut s: Scene, dt: f32) -> (bool, bool, bool) {
-    let static_changed = false
-    let sx = s.game.spawn_x.to_f32() / 1000.0
-    let sy = s.game.spawn_y.to_f32() / 1000.0
-    let spawn_off = vec3(sx - SPAWN_REST_X, sy - SPAWN_REST_Y, 0.0)
-    if sx != s.last_spawn_x || sy != s.last_spawn_y {
-        s.last_spawn_x = sx
-        s.last_spawn_y = sy
-        s.set_node(NODE_SPAWNER_BODY, spawn_off, .None, .None)
-        s.set_node(NODE_SPAWNER_GLASS, spawn_off, .None, .None)
-        static_changed = true
+    let scroll_changed = std.f32.abs(s.tank_scroll_x - s.last_scroll_x) > 0.0005
+    if scroll_changed {
+        s.last_scroll_x = s.tank_scroll_x
+        s.traps_layout_dirty = true
     }
-
-    let ex = s.game.exit_x.to_f32() / 1000.0
-    let ey = s.game.exit_y.to_f32() / 1000.0
-    let exit_off = vec3(ex - VIAL_REST_X, ey - VIAL_REST_Y, 0.0)
-    if ex != s.last_exit_x || ey != s.last_exit_y {
-        s.last_exit_x = ex
-        s.last_exit_y = ey
-        s.set_node(NODE_EXIT_VIAL_GLASS, exit_off, .None, .None)
-        s.set_node(NODE_EXIT_VIAL_COLLAR, exit_off, .None, .None)
-        static_changed = true
-    }
+    let static_changed = scroll_changed
 
     let target_lens: f32 = 0.0
     if !s.camera.cabinet_active && s.camera.transition < 0.05 && s.game.outcome == Outcome.Playing && s.console.selected > 0 {
         if s.loupe.has_play_hover || s.loupe.locked {
-            let hx = if s.loupe.has_play_hover { s.loupe.play_hover_x } else { s.loupe.pos_x }
+            let hx = (if s.loupe.has_play_hover { s.loupe.play_hover_x } else { s.loupe.pos_x }) + s.tank_scroll_x
             let hy = if s.loupe.has_play_hover { s.loupe.play_hover_y } else { s.loupe.pos_y }
             let dummy = [0.0f32; 2]
             let st = s.game.pick_droplet(s.console.selected, hx, hy, mut dummy)
@@ -995,11 +1027,11 @@ priv fn Scene.apply_props_and_loupe(mut s: Scene, dt: f32) -> (bool, bool, bool)
     }
 
     let (traps_static, traps_dyn, traps_glow) = s.apply_traps()
-    let (fluid_dyn, fluid_moved) = s.apply_fluids(dt, spawn_off, exit_off)
+    let (fluid_dyn, fluid_moved) = s.apply_fluids(dt)
     (static_changed || traps_static, ls.moved || traps_dyn || fluid_dyn, ls.lens_changed || traps_glow || fluid_moved)
 }
 
-priv fn Scene.apply_fluids(mut s: Scene, dt: f32, spawn_off: Vec3, exit_off: Vec3) -> (bool, bool) {
+priv fn Scene.apply_fluids(mut s: Scene, dt: f32) -> (bool, bool) {
     if s.camera.cabinet_active && s.camera.transition >= 0.99 { return (false, false) }
     let spawning_active = s.game.has_spawning() != 0
     let src = s.source_vial.step(dt, s.console.rate, s.console.paused, spawning_active)
@@ -1024,37 +1056,86 @@ priv fn Scene.apply_fluids(mut s: Scene, dt: f32, spawn_off: Vec3, exit_off: Vec
     let can_spawn_more = s.game.spawning && s.game.spawned < s.game.total_to_spawn
     let interval = spawn_interval(s.game.release_rate)
     let spw = s.spawner_fluid.step(dt, s.console.rate, s.console.paused, spawning_active, can_spawn_more, s.game.spawn_timer, interval)
-    s.set_node(NODE_SPAWNER_BLOOD, spawn_off, .None, .Some(vec3(1.0, spw.blood_scale_y, 1.0)))
-    s.set_node(NODE_SPAWNER_MENISCUS, spawn_off.plus(spw.meniscus_offset), .Some(spw.meniscus_rot), .None)
-    s.node_hidden[NODE_SPAWNER_DROP] = spw.drop_hidden
-    if spw.drop_hidden == 0u8 {
-        s.set_node(NODE_SPAWNER_DROP, spawn_off, .None, .Some(spw.drop_scale))
-    }
-    for i in 0u64..SPAWNER_BUBBLE_COUNT {
-        let id = NODE_SPAWNER_BUBBLE_BASE + i
-        s.node_hidden[id] = spw.bubble_hidden[i]
-        if spw.bubble_hidden[i] == 0u8 {
-            s.set_node(id, spawn_off.plus(spw.bubble_offset[i]), .None, .Some(spw.bubble_scale[i]))
+    let sp_count = std.num.min(s.game.spawner_count.to_u64(), MAX_SPAWNERS)
+    for si in 0u64..MAX_SPAWNERS {
+        let active = si < sp_count
+        let vis_x = if active { s.game.spawners[si][0].to_f32() / 1000.0 - s.tank_scroll_x } else { -99.0 }
+        let raw_y = if active { s.game.spawners[si][1].to_f32() / 1000.0 } else { 0.0 }
+        let vis_y = std.f32.min(raw_y, SPAWNER_RAIL_Y - SPAWNER_CAP_TOP_ABOVE_NOZZLE)
+        let visible = active && vis_x >= -8.50 && vis_x <= 8.50
+        let hide: u8 = if visible { 0u8 } else { 1u8 }
+        s.node_hidden[NODE_SPAWNER_CLAMP_BASE + si] = hide
+        s.node_hidden[NODE_SPAWNER_STEM_BASE + si] = hide
+        s.node_hidden[NODE_SPAWNER_BODY_BASE + si] = hide
+        s.node_hidden[NODE_SPAWNER_GLASS_BASE + si] = hide
+        s.node_hidden[NODE_SPAWNER_BLOOD_BASE + si] = hide
+        s.node_hidden[NODE_SPAWNER_MENISCUS_BASE + si] = hide
+        s.node_hidden[NODE_SPAWNER_DROP_BASE + si] = if visible { spw.drop_hidden } else { 1u8 }
+        for bi in 0u64..SPAWNER_BUBBLE_COUNT {
+            s.node_hidden[NODE_SPAWNER_BUBBLE_BASE + si * SPAWNER_BUBBLE_COUNT + bi] = if visible { spw.bubble_hidden[bi] } else { 1u8 }
+        }
+        if visible {
+            let spawn_off = vec3(vis_x - SPAWNER_REST_X, vis_y - SPAWNER_NOZZLE_REST_Y, 0.0)
+            let clamp_off = vec3(vis_x - SPAWNER_REST_X, 0.0, 0.0)
+            let stem_len = std.f32.max(0.02, SPAWNER_RAIL_Y - (vis_y + SPAWNER_CAP_TOP_ABOVE_NOZZLE))
+            s.set_node(NODE_SPAWNER_CLAMP_BASE + si, clamp_off, .None, .None)
+            s.set_node(NODE_SPAWNER_STEM_BASE + si, clamp_off, .None, .Some(vec3(1.0, stem_len, 1.0)))
+            s.set_node(NODE_SPAWNER_BODY_BASE + si, spawn_off, .None, .None)
+            s.set_node(NODE_SPAWNER_GLASS_BASE + si, spawn_off, .None, .None)
+            s.set_node(NODE_SPAWNER_BLOOD_BASE + si, spawn_off, .None, .Some(vec3(1.0, spw.blood_scale_y, 1.0)))
+            s.set_node(NODE_SPAWNER_MENISCUS_BASE + si, spawn_off.plus(spw.meniscus_offset), .Some(spw.meniscus_rot), .None)
+            if spw.drop_hidden == 0u8 {
+                s.set_node(NODE_SPAWNER_DROP_BASE + si, spawn_off, .None, .Some(spw.drop_scale))
+            }
+            for bi in 0u64..SPAWNER_BUBBLE_COUNT {
+                if spw.bubble_hidden[bi] == 0u8 {
+                    let bid = NODE_SPAWNER_BUBBLE_BASE + si * SPAWNER_BUBBLE_COUNT + bi
+                    s.set_node(bid, spawn_off.plus(spw.bubble_offset[bi]), .None, .Some(spw.bubble_scale[bi]))
+                }
+            }
         }
     }
 
     let exv = s.exit_vial.step(dt, s.console.paused, s.game.saved, s.game.total_to_spawn)
     let dyn_shadow = std.f32.abs(exv.fill_scale_y - s.last_vial_fill) > 0.002
     if dyn_shadow { s.last_vial_fill = exv.fill_scale_y }
-    s.set_node(NODE_EXIT_VIAL_FILL, exit_off, .None, .Some(vec3(1.0, exv.fill_scale_y, 1.0)))
-    s.set_node(NODE_EXIT_VIAL_MENISCUS, exit_off.plus(exv.meniscus_offset), .Some(exv.meniscus_rot), .None)
-    for i in 0u64..EXIT_RIPPLE_COUNT {
-        let id = NODE_EXIT_VIAL_RIPPLE_BASE + i
-        s.node_hidden[id] = exv.ripple_hidden[i]
-        if exv.ripple_hidden[i] == 0u8 {
-            s.set_node(id, exit_off.plus(exv.ripple_offset[i]), .Some(exv.meniscus_rot), .Some(exv.ripple_scale[i]))
+    let ex_count = std.num.min(s.game.exit_count.to_u64(), MAX_EXITS)
+    let vs = vec3(VIAL_SCALE, VIAL_SCALE, VIAL_SCALE)
+    for ei in 0u64..MAX_EXITS {
+        let active = ei < ex_count
+        let vis_x = if active { s.game.exits[ei][0].to_f32() / 1000.0 - s.tank_scroll_x } else { -99.0 }
+        let vis_y = if active { s.game.exits[ei][1].to_f32() / 1000.0 } else { 0.0 }
+        let visible = active && vis_x >= -8.35 && vis_x <= 8.35
+        let hide: u8 = if visible { 0u8 } else { 1u8 }
+        s.node_hidden[NODE_EXIT_VIAL_GLASS_BASE + ei] = hide
+        s.node_hidden[NODE_EXIT_VIAL_COLLAR_BASE + ei] = hide
+        s.node_hidden[NODE_EXIT_VIAL_FILL_BASE + ei] = hide
+        s.node_hidden[NODE_EXIT_VIAL_MENISCUS_BASE + ei] = hide
+        for ri in 0u64..EXIT_RIPPLE_COUNT {
+            s.node_hidden[NODE_EXIT_VIAL_RIPPLE_BASE + ei * EXIT_RIPPLE_COUNT + ri] = if visible { exv.ripple_hidden[ri] } else { 1u8 }
         }
-    }
-    for i in 0u64..EXIT_BUBBLE_COUNT {
-        let id = NODE_EXIT_VIAL_BUBBLE_BASE + i
-        s.node_hidden[id] = exv.bubble_hidden[i]
-        if exv.bubble_hidden[i] == 0u8 {
-            s.set_node(id, exit_off.plus(exv.bubble_offset[i]), .None, .Some(exv.bubble_scale[i]))
+        for bi in 0u64..EXIT_BUBBLE_COUNT {
+            s.node_hidden[NODE_EXIT_VIAL_BUBBLE_BASE + ei * EXIT_BUBBLE_COUNT + bi] = if visible { exv.bubble_hidden[bi] } else { 1u8 }
+        }
+        if visible {
+            let base = vec3(vis_x, vis_y, EXIT_Z)
+            let fill_base = vec3(vis_x, vis_y + 0.10 * VIAL_SCALE, EXIT_Z)
+            s.place_node_world(NODE_EXIT_VIAL_GLASS_BASE + ei, base, .None, vs)
+            s.place_node_world(NODE_EXIT_VIAL_COLLAR_BASE + ei, base, .None, vs)
+            s.place_node_world(NODE_EXIT_VIAL_FILL_BASE + ei, fill_base, .None, vec3(VIAL_SCALE, VIAL_SCALE * exv.fill_scale_y, VIAL_SCALE))
+            s.place_node_world(NODE_EXIT_VIAL_MENISCUS_BASE + ei, fill_base.plus(exv.meniscus_offset.times(VIAL_SCALE)), .Some(exv.meniscus_rot), vs)
+            for ri in 0u64..EXIT_RIPPLE_COUNT {
+                if exv.ripple_hidden[ri] == 0u8 {
+                    let rid = NODE_EXIT_VIAL_RIPPLE_BASE + ei * EXIT_RIPPLE_COUNT + ri
+                    s.place_node_world(rid, fill_base.plus(exv.ripple_offset[ri].times(VIAL_SCALE)), .Some(exv.meniscus_rot), exv.ripple_scale[ri].times(VIAL_SCALE))
+                }
+            }
+            for bi in 0u64..EXIT_BUBBLE_COUNT {
+                if exv.bubble_hidden[bi] == 0u8 {
+                    let bid = NODE_EXIT_VIAL_BUBBLE_BASE + ei * EXIT_BUBBLE_COUNT + bi
+                    s.place_node_world(bid, fill_base.plus(exv.bubble_offset[bi].times(VIAL_SCALE)), .None, exv.bubble_scale[bi].times(VIAL_SCALE))
+                }
+            }
         }
     }
     (dyn_shadow, true)
@@ -1065,45 +1146,74 @@ priv fn Scene.apply_traps(mut s: Scene) -> (bool, bool, bool) {
     let dynamic_changed = false
     let glow_changed = false
     let n = std.num.min(s.game.trap_count.to_u64(), MAX_TRAPS)
+    let ts = vec3(TRAP_SCALE, TRAP_SCALE, TRAP_SCALE)
     if s.traps_layout_dirty {
         s.traps_layout_dirty = false
-        for i in NODE_TRAP_PINS_BASE..NODE_SOURCE_BLOOD {
+        for i in NODE_TRAP_PINS_BASE..SCENE_NODE_COUNT {
             s.node_hidden[i] = 1u8
         }
-        s.burner_emissive = [0.0f32; 4]
-        s.last_press_dy = [0.0f32; 3]
+        s.burner_emissive = [0.0f32; 8]
+        s.last_press_dy = [0.0f32; 6]
         let pi: u64 = 0
         let bi: u64 = 0
         let ri: u64 = 0
+        let wi: u64 = 0
         for ti in 0u64..n {
             let tr = s.game.traps[ti]
-            let wx = tr.x.to_f32() / 1000.0
+            let wx = tr.x.to_f32() / 1000.0 - s.tank_scroll_x
             let wy = tr.y.to_f32() / 1000.0
-            let base = vec3(wx, wy, PLAY_Z)
+            let half_w = tr.half_x.to_f32() / 1000.0
+            let visible = wx + half_w >= -8.55 && wx - half_w <= 8.55
             if tr.kind == TrapKind.Pins && pi < TRAP_PINS_SLOTS {
-                let id = NODE_TRAP_PINS_BASE + pi
-                s.node_hidden[id] = 0u8
-                s.set_node(id, base, .None, .None)
+                if visible {
+                    let id = NODE_TRAP_PINS_BASE + pi
+                    let sx = std.f32.max(TRAP_SCALE, half_w / 1.05)
+                    s.node_hidden[id] = 0u8
+                    s.place_node_world(id, vec3(wx, wy, PLAY_Z), .None, vec3(sx, TRAP_SCALE, TRAP_SCALE))
+                }
                 pi += 1
             } else if tr.kind == TrapKind.Burner && bi < TRAP_BURNER_SLOTS {
-                let fid = NODE_TRAP_BURNER_FRAME_BASE + bi
-                let cid = NODE_TRAP_BURNER_COILS_BASE + bi
-                s.node_hidden[fid] = 0u8
-                s.node_hidden[cid] = 0u8
-                s.set_node(fid, base, .None, .None)
-                s.set_node(cid, base, .None, .None)
-                s.burner_emissive[bi] = burner_pulse_strength(s.game.tick, bi)
+                if visible {
+                    let fid = NODE_TRAP_BURNER_FRAME_BASE + bi
+                    let cid = NODE_TRAP_BURNER_COILS_BASE + bi
+                    let sx = std.f32.max(TRAP_SCALE, half_w / 1.15)
+                    let sc = vec3(sx, TRAP_SCALE, TRAP_SCALE)
+                    s.node_hidden[fid] = 0u8
+                    s.node_hidden[cid] = 0u8
+                    s.place_node_world(fid, vec3(wx, wy, PLAY_Z), .None, sc)
+                    s.place_node_world(cid, vec3(wx, wy, PLAY_Z), .None, sc)
+                    s.burner_emissive[bi] = burner_pulse_strength(s.game.tick, bi)
+                }
                 bi += 1
             } else if tr.kind == TrapKind.Press && ri < TRAP_PRESS_SLOTS {
-                let fid = NODE_TRAP_PRESS_FRAME_BASE + ri
-                let hid = NODE_TRAP_PRESS_HAMMER_BASE + ri
-                let dy = tr.hammer_offset_y()
-                s.node_hidden[fid] = 0u8
-                s.node_hidden[hid] = 0u8
-                s.set_node(fid, base, .None, .None)
-                s.set_node(hid, vec3(wx, wy + dy, PLAY_Z), .None, .None)
-                s.last_press_dy[ri] = dy
+                if visible {
+                    let fid = NODE_TRAP_PRESS_FRAME_BASE + ri
+                    let hid = NODE_TRAP_PRESS_HAMMER_BASE + ri
+                    let dy = tr.hammer_offset_y()
+                    s.node_hidden[fid] = 0u8
+                    s.node_hidden[hid] = 0u8
+                    s.place_node_world(fid, vec3(wx, wy, PLAY_Z), .None, ts)
+                    s.place_node_world(hid, vec3(wx, wy + dy, PLAY_Z), .None, ts)
+                    s.last_press_dy[ri] = dy
+                }
                 ri += 1
+            } else if tr.kind == TrapKind.Trough && wi < TRAP_TROUGH_SLOTS {
+                if visible {
+                    let lid = NODE_TRAP_TROUGH_LEFT_BASE + wi
+                    let mid = NODE_TRAP_TROUGH_MID_BASE + wi
+                    let rid = NODE_TRAP_TROUGH_RIGHT_BASE + wi
+                    let qid = NODE_TRAP_TROUGH_LIQUID_BASE + wi
+                    let span = std.f32.max(0.36, half_w * 2.0)
+                    s.node_hidden[lid] = 0u8
+                    s.node_hidden[mid] = 0u8
+                    s.node_hidden[rid] = 0u8
+                    s.node_hidden[qid] = 0u8
+                    s.place_node_world(lid, vec3(wx - span * 0.5, wy, PLAY_Z), .None, UNIT_SCALE)
+                    s.place_node_world(mid, vec3(wx, wy, PLAY_Z), .None, vec3(span, 1.0, 1.0))
+                    s.place_node_world(rid, vec3(wx + span * 0.5, wy, PLAY_Z), .None, UNIT_SCALE)
+                    s.place_node_world(qid, vec3(wx, wy, PLAY_Z), .None, vec3(span, 1.0, 1.0))
+                }
+                wi += 1
             }
         }
         static_changed = true
@@ -1127,10 +1237,12 @@ priv fn Scene.apply_traps(mut s: Scene) -> (bool, bool, bool) {
             let dy = tr.hammer_offset_y()
             if std.f32.abs(dy - s.last_press_dy[ri]) > 0.0005 {
                 s.last_press_dy[ri] = dy
-                let wx = tr.x.to_f32() / 1000.0
+                let wx = tr.x.to_f32() / 1000.0 - s.tank_scroll_x
                 let wy = tr.y.to_f32() / 1000.0
-                s.set_node(NODE_TRAP_PRESS_HAMMER_BASE + ri, vec3(wx, wy + dy, PLAY_Z), .None, .None)
-                dynamic_changed = true
+                if s.node_hidden[NODE_TRAP_PRESS_HAMMER_BASE + ri] == 0u8 {
+                    s.place_node_world(NODE_TRAP_PRESS_HAMMER_BASE + ri, vec3(wx, wy + dy, PLAY_Z), .None, ts)
+                    dynamic_changed = true
+                }
             }
             ri += 1
         }
@@ -1157,10 +1269,41 @@ pub fn Scene.step(mut s: Scene, raw_dt: f32, aspect: f32) -> u32 {
             s.dirty = true
         }
     }
+
     let pan_x = (if s.move_right { 1.0 } else { 0.0 }) - (if s.move_left { 1.0 } else { 0.0 })
     let pan_y = (if s.move_up { 1.0 } else { 0.0 }) - (if s.move_down { 1.0 } else { 0.0 })
     let zoom_dir = (if s.zoom_out { 1.0 } else { 0.0 }) - (if s.zoom_in { 1.0 } else { 0.0 })
-    let cam_res = s.camera.step(dt, pan_x, pan_y, zoom_dir)
+
+    let max_sx = s.max_scroll_x()
+    let scroll_moved = false
+    let cam_pan_x = pan_x
+    if !s.camera.cabinet_active && s.camera.transition < 0.05 && max_sx > 0.01 {
+        if s.camera.hero_zoom.target >= 0.90 && std.f32.abs(pan_x) > 0.01 {
+            s.tank_scroll_target = std.f32.clamp(s.tank_scroll_target + pan_x * SCROLL_KEY_SPEED * dt, 0.0, max_sx)
+            cam_pan_x = 0.0
+        }
+        if s.loupe.tracking && !s.loupe.locked && !s.dragging {
+            let edge_l = -SCROLL_EDGE_THRESHOLD - s.loupe.target_x
+            let edge_r = s.loupe.target_x - SCROLL_EDGE_THRESHOLD
+            if edge_l > 0.0 {
+                let w = std.f32.min(1.0, edge_l / 1.0)
+                s.tank_scroll_target = std.f32.clamp(s.tank_scroll_target - w * SCROLL_EDGE_SPEED * dt, 0.0, max_sx)
+            } else if edge_r > 0.0 {
+                let w = std.f32.min(1.0, edge_r / 1.0)
+                s.tank_scroll_target = std.f32.clamp(s.tank_scroll_target + w * SCROLL_EDGE_SPEED * dt, 0.0, max_sx)
+            }
+        }
+    }
+    let next_scroll = s.tank_scroll_x + (s.tank_scroll_target - s.tank_scroll_x) * std.f32.min(1.0, dt * 14.0)
+    if std.f32.abs(next_scroll - s.tank_scroll_x) > 0.0005 {
+        s.tank_scroll_x = next_scroll
+        scroll_moved = true
+    } else if s.tank_scroll_x != s.tank_scroll_target {
+        s.tank_scroll_x = s.tank_scroll_target
+        scroll_moved = true
+    }
+
+    let cam_res = s.camera.step(dt, cam_pan_x, pan_y, zoom_dir)
     let focus = smootherstep(s.camera.transition)
     if cam_res.shadow_mode_changed { flags = flags | FLAG_STATIC_SHADOWS }
 
@@ -1242,7 +1385,7 @@ pub fn Scene.step(mut s: Scene, raw_dt: f32, aspect: f32) -> u32 {
         flags = flags | FLAG_STATIC_SHADOWS
         s.dirty = true
     }
-    if sim_moved || loupe_moved || cab_res.ladder_moved || s.dynamic_shadow_needed {
+    if sim_moved || loupe_moved || scroll_moved || cab_res.ladder_moved || s.dynamic_shadow_needed {
         s.dynamic_shadow_needed = false
         flags = flags | FLAG_DYNAMIC_SHADOWS
         s.dirty = true
@@ -1265,7 +1408,7 @@ pub fn Scene.step(mut s: Scene, raw_dt: f32, aspect: f32) -> u32 {
     }
 
     let active_droplets = s.game.active_count() > 0
-    if cam_res.moved || lens_changed || hover_light_changed || cab_res.moving || cab_res.instances_dirty || cab_res.sconce_changed || crumbs_moving || (!s.console.paused && !s.camera.cabinet_active && active_droplets) {
+    if cam_res.moved || scroll_moved || lens_changed || hover_light_changed || cab_res.moving || cab_res.instances_dirty || cab_res.sconce_changed || crumbs_moving || (!s.console.paused && !s.camera.cabinet_active && active_droplets) {
         s.dirty = true
     }
 
@@ -1283,7 +1426,7 @@ pub fn Scene.step(mut s: Scene, raw_dt: f32, aspect: f32) -> u32 {
 }
 
 pub fn Scene.write_frame_uniforms(s: Scene, mut out: [f32]) -> u32 {
-    if out.len < 88 { return 0 }
+    if out.len < 92 { return 0 }
     for i in 0u64..16u64 { out[i] = s.camera_out.view_proj.m[i] }
     for i in 0u64..16u64 { out[16 + i] = s.camera_out.lamp_view.m[i] }
     out[32] = s.camera_out.position.x
@@ -1320,7 +1463,11 @@ pub fn Scene.write_frame_uniforms(s: Scene, mut out: [f32]) -> u32 {
     out[85] = s.hover_light_col.y
     out[86] = s.hover_light_col.z
     out[87] = s.cursor_hint.to_f32()
-    88
+    out[88] = s.tank_scroll_x
+    out[89] = s.max_scroll_x()
+    out[90] = -8.64
+    out[91] = 8.64
+    92
 }
 
 pub fn Scene.write_node_models(s: Scene, mut models: [f32], mut hidden: [u8], mut bulb_emissive: [f32]) {
@@ -1342,8 +1489,8 @@ pub fn Scene.write_node_models(s: Scene, mut models: [f32], mut hidden: [u8], mu
             bulb_emissive[i] = s.console.slot_bulb_strength[i]
         }
     }
-    if bulb_emissive.len >= 12 {
-        for i in 0u64..4u64 {
+    if bulb_emissive.len >= 16 {
+        for i in 0u64..8u64 {
             bulb_emissive[8 + i] = s.burner_emissive[i]
         }
     }

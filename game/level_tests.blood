@@ -2,14 +2,18 @@ namespace droplets
 
 priv fn sim_game(level: u32) -> Game needs { std.sys.Fs } fails { ModelError, std.json.Bad, std.sys.IoError } {
     let model = std.sys.Fs.read("../web/models/droplet.glb")?
-    let rig = Rig.read(model)?
+    let pack_bytes = std.sys.Fs.read("../web/levels.bin")?
     let g = Game {
-        rig
+        rig: Rig.read(model)?
+        pack: LevelPack { bytes: [0u8; 655360], len: 0, level_count: 0, terrain_count: 0, terrain_table_off: 0, loaded: false }
         terrain: Terrain {
-            cells: [0u8; 45360]
-            dirty: [0u8; 189]
+            cells: [0u8; 256000]
+            dirty: [0u8; 1000]
             events: [NO_EVENT; 32]
+            niches: [NO_NICHE; 4]
+            niche_count: 0
             event_count: 0
+            width: VISIBLE_W.to_u32()
             level: 0
             tick: 0
             solid_initial: 0
@@ -17,14 +21,16 @@ priv fn sim_game(level: u32) -> Game needs { std.sys.Fs } fails { ModelError, st
         }
         audio: EMPTY_SOUND_QUEUE
         droplets: [NOBODY; 100]
-        traps: [NO_TRAP_STATE; 8]
+        traps: [NO_TRAP_STATE; 32]
         trap_count: 0
         level: 0
         tick: 0
-        spawn_x: 0
-        spawn_y: 0
-        exit_x: 0
-        exit_y: 0
+        spawners: [[0, 0]; 4]
+        spawner_count: 1
+        spawn_cursor: 0
+        exits: [[0, 0]; 4]
+        exit_count: 1
+        start_scroll_cells: 0
         total_to_spawn: 0
         save_target: 0
         spawned: 0
@@ -39,494 +45,343 @@ priv fn sim_game(level: u32) -> Game needs { std.sys.Fs } fails { ModelError, st
         nuked: false
         outcome: Outcome.Playing
     }
+    assert g.pack.load(pack_bytes)
     g.reset(level)
     g
 }
 
-priv fn assign_walker_in_band(
-    mut g: Game, slot: u32,
-    min_x: i32, max_x: i32, min_y: i32, max_y: i32,
-    want_heading: Option<Heading>,
-) -> bool {
-    for i in 0u64..MOST_DROPLETS {
-        let d = g.droplets[i]
-        if d.action is Action.Walk { x, y } {
-            if x < min_x || x > max_x || y < min_y || y > max_y { continue }
-            if want_heading is .Some(h) && d.heading != h { continue }
-            let c = d.center_milli()
-            if g.assign_skill(slot, c[0].to_f32() / 1000.0, c[1].to_f32() / 1000.0) == 1 {
-                return true
-            }
-        }
-    }
-    false
-}
+test "all 120 Original Lemmings levels satisfy structural invariants" {
+    provide { std.sys.Host } {
+        let pack_bytes = std.sys.Fs.read("../web/levels.bin")?
+        let pack = LevelPack { bytes: [0u8; 655360], len: 0, level_count: 0, terrain_count: 0, terrain_table_off: 0, loaded: false }
+        assert pack.load(pack_bytes)
+        assert pack.level_count == 120
+        assert pack.terrain_count >= 75 && pack.terrain_count <= 90
 
-priv fn assign_blocker_bomb(mut g: Game) -> bool {
-    for i in 0u64..MOST_DROPLETS {
-        let d = g.droplets[i]
-        if d.action is Action.Block { .. } && d.fuse == 0 {
-            let c = d.center_milli()
-            if g.assign_skill(3, c[0].to_f32() / 1000.0, c[1].to_f32() / 1000.0) == 1 {
-                return true
-            }
-        }
-    }
-    false
-}
-
-test "all 12 levels have titles, flush trap floors, and clear exit alcoves" {
-    for lvl in 0u32..LEVEL_COUNT {
-        let title = level_title(lvl)
-        assert title.len() > 0 && title.len() <= 16
-        let spec = level_spec(lvl)
-        assert spec.id == lvl
-        assert spec.total_to_spawn >= spec.save_target
         let t = Terrain {
-            cells: [0u8; 45360], dirty: [0u8; 189], events: [NO_EVENT; 32], event_count: 0
-            level: 0, tick: 0, solid_initial: 0, solid_now: 0
+            cells: [0u8; 256000], dirty: [0u8; 1000], events: [NO_EVENT; 32]
+            niches: [NO_NICHE; 4], niche_count: 0, event_count: 0
+            width: 400, level: 0, tick: 0, solid_initial: 0, solid_now: 0
         }
-        t.init(lvl)
-        assert t.solid_initial > 5000
-
-        let ex = milli_to_cell_x(spec.exit_x)
-        assert t.is_solid(ex, milli_to_cell_y(spec.exit_y - 30))
-        assert !t.is_solid(ex, milli_to_cell_y(spec.exit_y + 180))
-        assert !t.is_solid(ex, milli_to_cell_y(spec.exit_y + 2000))
-
-        let sp_x0 = milli_to_cell_x(spec.spawn_x - BODY_RADIUS_MILLI)
-        let sp_x1 = milli_to_cell_x(spec.spawn_x + BODY_RADIUS_MILLI - 1)
-        let sp_y0 = milli_to_cell_y(spec.spawn_y - SPAWN_CLING_FOOT)
-        let sp_y1 = milli_to_cell_y(spec.spawn_y - 1)
-        assert !t.has_solid_box(sp_x0, sp_y0, sp_x1, sp_y1)
-
-        let exit_y0 = milli_to_cell_y(spec.exit_y)
-        let leap_mid_y1 = milli_to_cell_y(spec.exit_y + 2950)
-        let leap_top_y1 = milli_to_cell_y(spec.exit_y + 3350)
-        assert !t.has_solid_box(milli_to_cell_x(spec.exit_x - 1300), exit_y0, milli_to_cell_x(spec.exit_x + 1300), leap_mid_y1)
-        assert !t.has_solid_box(milli_to_cell_x(spec.exit_x - 1050), exit_y0, milli_to_cell_x(spec.exit_x + 1050), leap_top_y1)
-
-        for ti in 0u64..spec.trap_count.to_u64() {
-            let tr = spec.traps[ti]
-            let tx = milli_to_cell_x(tr.x)
-            assert t.is_solid(tx, milli_to_cell_y(tr.y - 30))
-            assert !t.is_solid(tx, milli_to_cell_y(tr.y + 150))
-            if tr.kind == TrapKind.Pins {
-                let x0 = milli_to_cell_x(tr.x - PINS_HALF_X_MILLI - 99)
-                let x1 = milli_to_cell_x(tr.x + PINS_HALF_X_MILLI + 99)
-                let y0 = milli_to_cell_y(tr.y)
-                let y1 = milli_to_cell_y(tr.y + PINS_HEIGHT_MILLI)
-                assert !t.has_solid_box(x0, y0, x1, y1)
-            } else if tr.kind == TrapKind.Burner {
-                let x0 = milli_to_cell_x(tr.x - BURNER_HALF_X_MILLI - 99)
-                let x1 = milli_to_cell_x(tr.x + BURNER_HALF_X_MILLI + 99)
-                let y0 = milli_to_cell_y(tr.y)
-                let y1 = milli_to_cell_y(tr.y + BURNER_HEIGHT_MILLI)
-                assert !t.has_solid_box(x0, y0, x1, y1)
-            } else if tr.kind == TrapKind.Press {
-                let x0 = milli_to_cell_x(tr.x - PRESS_FRAME_HALF_X_MILLI)
-                let x1 = milli_to_cell_x(tr.x + PRESS_FRAME_HALF_X_MILLI - 1)
-                let y0 = milli_to_cell_y(tr.y)
-                let y1 = milli_to_cell_y(tr.y + PRESS_FRAME_HEIGHT_MILLI + 200)
-                assert !t.has_solid_box(x0, y0, x1, y1)
+        for lvl in 0u32..120u32 {
+            let spec = pack.level_spec(lvl)
+            assert spec.id == lvl
+            assert spec.title_len > 0 && spec.title_len <= 32
+            assert spec.width >= VISIBLE_W.to_u32() && spec.width <= MAX_TERRAIN_W.to_u32()
+            assert spec.spawner_count >= 1 && spec.spawner_count <= 4
+            assert spec.exit_count >= 1 && spec.exit_count <= 4
+            assert spec.total_to_spawn >= 1 && spec.total_to_spawn <= 100
+            assert spec.save_target >= 1 && spec.save_target <= spec.total_to_spawn
+            assert spec.time_limit_ticks >= 3600 && spec.time_limit_ticks <= 32400
+            t.init_from_pack(pack, spec)
+            assert t.solid_initial > 1000
+            for si in 0u64..spec.spawner_count.to_u64() {
+                let sp = spec.spawners[si]
+                let cx = milli_to_cell_x(sp[0])
+                let cy = milli_to_cell_y(sp[1] - SPAWN_CLING_FOOT)
+                assert t.in_bounds(cx, cy)
+                assert !t.is_solid(cx, cy)
+            }
+            for ei in 0u64..spec.exit_count.to_u64() {
+                let ex = spec.exits[ei]
+                let cx = milli_to_cell_x(ex[0])
+                let cy = milli_to_cell_y(ex[1])
+                let floor_ok = for dy in 0i32..=4 {
+                    if t.is_solid(cx, cy - dy) { break true }
+                } else { false }
+                assert floor_ok
             }
         }
     }
 }
 
-test "traps kill walkers on pins and burner and crush on press cycle" {
-    let traps = [NO_TRAP_STATE; 8]
-    traps[0] = TrapState.from_spec(trap_spec(TrapKind.Pins, 0, 0))
-    traps[1] = TrapState.from_spec(trap_spec(TrapKind.Burner, 3000, 0))
-    traps[2] = TrapState.from_spec(trap_spec(TrapKind.Press, 6000, 0))
-
+test "press trap kills single victim and lets crowd walk through during cooldown while trough kills all" {
+    let traps = [NO_TRAP_STATE; 32]
+    traps[0] = TrapState.from_spec(trap_spec(TrapKind.Press, 2000, 0, 120, 200))
+    traps[1] = TrapState.from_spec(trap_spec(TrapKind.Trough, 5000, 0, 400, 300))
     let drops = [NOBODY; 100]
-    drops[0] = Droplet { action: Action.Float { x: 100, y: 120, open: FLOAT_OPEN_STEPS }, heading: Heading.Right, step: 0, climber: false, floater: true, nuked: false, fuse: 0 }
-    drops[1] = Droplet { action: Action.Walk { x: 3100, y: 0 }, heading: Heading.Right, step: 0, climber: false, floater: false, nuked: false, fuse: 0 }
-    drops[2] = Droplet { action: Action.Walk { x: 6000, y: 0 }, heading: Heading.Right, step: 0, climber: false, floater: false, nuked: false, fuse: 0 }
-
-    let aq = EMPTY_SOUND_QUEUE
-    step_traps(mut traps, 3, mut drops, mut aq)
-    assert drops[0].action is Action.Splat { .. }
-    assert drops[1].action is Action.Splat { .. }
-    assert traps[2].timer == 1
-    assert !(drops[2].action is Action.Splat { .. })
-
-    for _ in 0..(PRESS_IMPACT_TICK - 1) {
-        step_traps(mut traps, 3, mut drops, mut aq)
-    }
-    assert drops[2].action is Action.Splat { .. }
-    assert traps[2].hammer_offset_y() <= -1.07
-
-    for _ in 0..PRESS_RESET_TICK {
-        step_traps(mut traps, 3, mut drops, mut aq)
-    }
-    assert traps[2].timer == 0
-    assert traps[2].hammer_offset_y() == 0.0
-}
-
-test "pins and burner hitboxes align with mesh dimensions" {
-    let traps = [NO_TRAP_STATE; 8]
-    traps[0] = TrapState.from_spec(trap_spec(TrapKind.Pins, 0, 0))
-    traps[1] = TrapState.from_spec(trap_spec(TrapKind.Burner, 4000, 0))
-
-    let drops = [NOBODY; 100]
-    drops[0] = Droplet { action: Action.Walk { x: 1050, y: 0 }, heading: Heading.Right, step: 0, climber: false, floater: false, nuked: false, fuse: 0 }
-    drops[1] = Droplet { action: Action.Float { x: -1050, y: 560, open: FLOAT_OPEN_STEPS }, heading: Heading.Right, step: 0, climber: false, floater: true, nuked: false, fuse: 0 }
-    drops[2] = Droplet { action: Action.Walk { x: 1060, y: 0 }, heading: Heading.Right, step: 0, climber: false, floater: false, nuked: false, fuse: 0 }
-    drops[3] = Droplet { action: Action.Float { x: 0, y: 570, open: FLOAT_OPEN_STEPS }, heading: Heading.Right, step: 0, climber: false, floater: true, nuked: false, fuse: 0 }
-
-    drops[4] = Droplet { action: Action.Walk { x: 4000 + 1150, y: 0 }, heading: Heading.Right, step: 0, climber: false, floater: false, nuked: false, fuse: 0 }
-    drops[5] = Droplet { action: Action.Float { x: 4000 - 1150, y: 340, open: FLOAT_OPEN_STEPS }, heading: Heading.Right, step: 0, climber: false, floater: true, nuked: false, fuse: 0 }
-    drops[6] = Droplet { action: Action.Walk { x: 4000 + 1160, y: 0 }, heading: Heading.Right, step: 0, climber: false, floater: false, nuked: false, fuse: 0 }
-    drops[7] = Droplet { action: Action.Float { x: 4000, y: 350, open: FLOAT_OPEN_STEPS }, heading: Heading.Right, step: 0, climber: false, floater: true, nuked: false, fuse: 0 }
-
+    drops[0] = Droplet { action: Action.Walk { x: 2000, y: 0 }, heading: Heading.Right, step: 0, climber: false, floater: false, nuked: false, fuse: 0 }
+    drops[1] = Droplet { action: Action.Walk { x: 2000, y: 0 }, heading: Heading.Right, step: 0, climber: false, floater: false, nuked: false, fuse: 0 }
+    drops[2] = Droplet { action: Action.Walk { x: 5100, y: -40 }, heading: Heading.Right, step: 0, climber: false, floater: false, nuked: false, fuse: 0 }
+    drops[3] = Droplet { action: Action.Walk { x: 4900, y: -40 }, heading: Heading.Right, step: 0, climber: false, floater: false, nuked: false, fuse: 0 }
     let aq = EMPTY_SOUND_QUEUE
     step_traps(mut traps, 2, mut drops, mut aq)
     assert drops[0].action is Action.Splat { .. }
-    assert drops[1].action is Action.Splat { .. }
-    assert !(drops[2].action is Action.Splat { .. })
-    assert !(drops[3].action is Action.Splat { .. })
-    assert drops[4].action is Action.Splat { .. }
-    assert drops[5].action is Action.Splat { .. }
-    assert !(drops[6].action is Action.Splat { .. })
-    assert !(drops[7].action is Action.Splat { .. })
-}
-
-test "press stays hazardous and solid through descent, floor hold, and low lift" {
-    provide { std.sys.Host } {
-        let traps = [NO_TRAP_STATE; 8]
-        traps[0] = TrapState { kind: TrapKind.Press, x: 0, y: 0, timer: 12 }
-        traps[1] = TrapState { kind: TrapKind.Press, x: 3000, y: 0, timer: 50 }
-        let drops = [NOBODY; 100]
-        drops[0] = Droplet { action: Action.Walk { x: 0, y: 0 }, heading: Heading.Right, step: 0, climber: false, floater: false, nuked: false, fuse: 0 }
-        drops[1] = Droplet { action: Action.Walk { x: 3000, y: 0 }, heading: Heading.Right, step: 0, climber: false, floater: false, nuked: false, fuse: 0 }
-        let aq = EMPTY_SOUND_QUEUE
+    assert drops[1].action is Action.Walk { .. }
+    assert traps[0].timer == 1
+    assert drops[2].action is Action.Splat { .. }
+    assert drops[3].action is Action.Splat { .. }
+    for _ in 0..10 {
         step_traps(mut traps, 2, mut drops, mut aq)
-        assert drops[0].action is Action.Splat { .. }
-        assert drops[1].action is Action.Splat { .. }
-
-        let g = sim_game(LEVEL_TRY_YOUR_BEST)?
-        g.spawning = false
-        g.total_to_spawn = 4
-        g.spawned = 4
-        g.traps[2].timer = 10
-        g.droplets[0] = Droplet { action: Action.Walk { x: g.traps[2].x - PRESS_SOLID_STOP_MILLI - 5, y: g.traps[2].y }, heading: Heading.Right, step: 0, climber: false, floater: false, nuked: false, fuse: 0 }
-        let _ = g.advance()
-        assert g.droplets[0].heading == Heading.Left
-        if g.droplets[0].action is Action.Walk { x, .. } {
-            assert x <= g.traps[2].x - PRESS_SOLID_STOP_MILLI
-        } else {
-            assert false
-        }
-
-        g.traps[2].timer = 55
-        g.droplets[1] = Droplet { action: Action.Walk { x: g.traps[2].x - PRESS_SOLID_STOP_MILLI - 5, y: g.traps[2].y }, heading: Heading.Right, step: 0, climber: false, floater: false, nuked: false, fuse: 0 }
-        let _ = g.advance()
-        assert g.droplets[1].heading == Heading.Left
-
-        let g2 = sim_game(LEVEL_TRY_YOUR_BEST)?
-        g2.spawning = false
-        g2.exit_x = -8000
-        g2.total_to_spawn = 6
-        g2.spawned = 6
-        for k in 0u64..6u64 {
-            g2.droplets[k] = Droplet { action: Action.Walk { x: g2.traps[2].x - 750 - k.to_i32() * 90, y: g2.traps[2].y }, heading: Heading.Right, step: 0, climber: false, floater: false, nuked: false, fuse: 0 }
-        }
-        for _ in 0..900 {
-            let _ = g2.advance()
-            if g2.outcome != Outcome.Playing { break }
-        }
-        assert g2.saved == 0
-        assert g2.lost == 6
     }
+    assert drops[1].action is Action.Walk { .. }
 }
 
-test "resting press hammer blocks raised walkers, builders, and swelling bombers" {
+test "Fun 1 Just dig fails unattended and solves with one digger" {
     provide { std.sys.Host } {
-        let g = sim_game(LEVEL_TRY_YOUR_BEST)?
-        g.spawning = false
-        g.total_to_spawn = 4
-        g.spawned = 4
-        let px = g.traps[2].x
-        let py = g.traps[2].y
-        let cy0 = milli_to_cell_y(py)
-        let bx0 = milli_to_cell_x(px - 1500)
-        let bx1 = milli_to_cell_x(px - 700)
-        for cy in cy0..(cy0 + 3) {
-            for cx in bx0..=bx1 {
-                let _ = g.terrain.set_cell(cx, cy, Cell.Brick, false)
+        let g = sim_game(0)?
+        for _ in 0..2400 { let _ = g.advance() }
+        assert g.saved == 0
+
+        let s = sim_game(0)?
+        let assigned = false
+        for _ in 0..7000 {
+            let _ = s.advance()
+            if !assigned {
+                for i in 0u64..MOST_DROPLETS {
+                    if s.droplets[i].action is Action.Walk { x, y } {
+                        if s.assign_skill(8, x.to_f32() / 1000.0, (y + 210).to_f32() / 1000.0) == 1 {
+                            assigned = true
+                            break
+                        }
+                    }
+                }
             }
+            if s.outcome != Outcome.Playing { break }
         }
-        let raised_y = cell_top_milli_y(cy0 + 2)
-        g.droplets[0] = Droplet { action: Action.Walk { x: px - PRESS_SOLID_STOP_MILLI - 5, y: raised_y }, heading: Heading.Right, step: 0, climber: false, floater: false, nuked: false, fuse: 0 }
-        let _ = g.advance()
-        assert g.traps[2].timer == 0
-        assert g.droplets[0].heading == Heading.Left
-
-        let g_build = sim_game(LEVEL_TRY_YOUR_BEST)?
-        g_build.spawning = false
-        g_build.total_to_spawn = 2
-        g_build.spawned = 2
-        g_build.droplets[0] = Droplet { action: Action.Build { x: g_build.traps[2].x - 900, y: g_build.traps[2].y, laid: 0 }, heading: Heading.Right, step: 0, climber: false, floater: false, nuked: false, fuse: 0 }
-        g_build.droplets[1] = Droplet { action: Action.Build { x: g_build.traps[1].x, y: g_build.traps[1].y, laid: 0 }, heading: Heading.Right, step: 0, climber: false, floater: false, nuked: false, fuse: 0 }
-        let _ = g_build.advance()
-        assert g_build.droplets[0].action is Action.Walk { .. }
-        assert g_build.droplets[1].action is Action.Walk { .. }
-
-        let g_bomb = sim_game(LEVEL_TRY_YOUR_BEST)?
-        g_bomb.spawning = false
-        g_bomb.total_to_spawn = 1
-        g_bomb.spawned = 1
-        g_bomb.droplets[0] = Droplet { action: Action.Bomb { x: g_bomb.traps[2].x - 420, y: g_bomb.traps[2].y, blocking: false }, heading: Heading.Right, step: 0, climber: false, floater: false, nuked: false, fuse: 0 }
-        let _ = g_bomb.advance()
-        assert g_bomb.traps[2].timer == 1
-        let _ = g_bomb.advance()
-        assert g_bomb.droplets[0].action is Action.Splat { .. }
+        assert assigned
+        assert s.saved >= s.save_target
+        assert s.outcome == Outcome.Won
     }
 }
 
-test "left-facing basher stops on steel and left-facing builder stops on walls" {
-    let t = Terrain {
-        cells: [0u8; 45360], dirty: [0u8; 189], events: [NO_EVENT; 32], event_count: 0
-        level: 0, tick: 0, solid_initial: 0, solid_now: 0
-    }
-    for cy in 0i32..=20 {
-        for cx in 0i32..TERRAIN_W.to_i32() { let _ = t.set_cell(cx, cy, Cell.Plaster, false) }
-    }
-    let wall_cx = milli_to_cell_x(-600)
-    for cy in 21i32..=45 {
-        for cx in (wall_cx - 8)..=wall_cx { let _ = t.set_cell(cx, cy, Cell.Steel, false) }
-    }
-    let y0 = cell_top_milli_y(20)
-    let aq = EMPTY_SOUND_QUEUE
-    let basher = Droplet { action: Action.Bash { x: -400, y: y0 }, heading: Heading.Left, step: BASH_CARVE_STEP - 1, climber: false, floater: false, nuked: false, fuse: 0 }
-    let _ = basher.step_terrain(mut t, mut aq)
-    assert basher.action is Action.Walk { .. }
-    assert basher.heading == Heading.Left
-    let _ = basher.step_terrain(mut t, mut aq)
-    assert basher.heading == Heading.Right
-
-    let builder = Droplet { action: Action.Build { x: -300, y: y0, laid: 0 }, heading: Heading.Left, step: 0, climber: false, floater: false, nuked: false, fuse: 0 }
-    for _ in 0..BUILD_STEPS_PER_CYCLE { let _ = builder.step_terrain(mut t, mut aq) }
-    assert builder.action is Action.Walk { .. }
-    assert builder.heading == Heading.Right
-}
-
-test "level 3 tailor made solves with blockers only" {
+test "Fun 2 Only floaters splats unattended and solves with floaters" {
     provide { std.sys.Host } {
-        let g = sim_game(LEVEL_TAILOR_MADE)?
+        let u = sim_game(1)?
+        for _ in 0..3600 {
+            let _ = u.advance()
+            if u.outcome != Outcome.Playing { break }
+        }
+        assert u.saved == 0
+        assert u.lost == u.total_to_spawn
+
+        let s = sim_game(1)?
+        for _ in 0..4500 {
+            let _ = s.advance()
+            for i in 0u64..MOST_DROPLETS {
+                let d = s.droplets[i]
+                if !d.floater && d.action is Action.Walk { x, y } {
+                    let _ = s.assign_skill(2, x.to_f32() / 1000.0, (y + 210).to_f32() / 1000.0)
+                }
+            }
+            if s.outcome != Outcome.Playing { break }
+        }
+        assert s.saved >= s.save_target
+        assert s.outcome == Outcome.Won
+    }
+}
+
+test "Fun 17 four spawners and Taxing 26 three spawners spawn across all hatches" {
+    provide { std.sys.Host } {
+        let g4 = sim_game(16)?
+        assert g4.spawner_count == 4
+        for _ in 0..400 { let _ = g4.advance() }
+        assert g4.spawned >= 4
+
+        let g3 = sim_game(85)?
+        assert g3.spawner_count == 3
+        for _ in 0..400 { let _ = g3.advance() }
+        assert g3.spawned >= 4
+    }
+}
+
+priv fn has_drop_ahead(t: Terrain, x: i32, y: i32, dir: i32) -> bool {
+    let cx = milli_to_cell_x(x) + dir * 2
+    let cy = milli_to_cell_y(y)
+    for dy in 0i32..=8 {
+        if t.is_solid(cx, cy - dy) { return false }
+    }
+    true
+}
+
+priv fn has_wall_ahead(t: Terrain, x: i32, y: i32, dir: i32) -> bool {
+    let cx = milli_to_cell_x(x) + dir * 3
+    let cy = milli_to_cell_y(y)
+    t.is_solid(cx, cy + 4) && t.is_solid(cx, cy + 7)
+}
+
+test "Fun 3 Tailor-made for blockers solves with blockers" {
+    provide { std.sys.Host } {
+        let s = sim_game(2)?
+        let blockers: u32 = 0
         let b1 = false
-        let b2 = false
+        let b3 = false
+        let b4 = false
+        let bbot = false
+        let ex_x = s.exits[0][0]
+        let ex_y = s.exits[0][1]
         for _ in 0..14000 {
-            let _ = g.advance()
-            if !b1 { b1 = assign_walker_in_band(mut g, 4, 500, 950, -1000, -700, .Some(Heading.Right)) }
-            if b1 && !b2 { b2 = assign_walker_in_band(mut g, 4, -4650, -4350, -2700, -2400, .Some(Heading.Left)) }
-            if g.saved >= g.save_target && g.spawned >= g.total_to_spawn && !g.nuked {
-                g.nuke()
+            let _ = s.advance()
+            for i in 0u64..MOST_DROPLETS {
+                let d = s.droplets[i]
+                if d.action is Action.Walk { x, y } {
+                    let cy = milli_to_cell_y(y)
+                    let wx = x.to_f32() / 1000.0
+                    let wy = (y + 210).to_f32() / 1000.0
+                    if !b1 && d.heading == Heading.Right && cy >= 100 && has_drop_ahead(s.terrain, x, y, 1) {
+                        if s.assign_skill(4, wx, wy) == 1 { b1 = true; blockers += 1 }
+                    } else if !b3 && d.heading == Heading.Left && cy >= 82 && cy < 100 && has_drop_ahead(s.terrain, x, y, -1) {
+                        if s.assign_skill(4, wx, wy) == 1 { b3 = true; blockers += 1 }
+                    } else if !b4 && d.heading == Heading.Right && cy >= 64 && cy < 82 && has_drop_ahead(s.terrain, x, y, 1) {
+                        if s.assign_skill(4, wx, wy) == 1 { b4 = true; blockers += 1 }
+                    } else if !bbot && d.heading == Heading.Right && y <= ex_y + 200 && x > ex_x + 400 {
+                        if s.assign_skill(4, wx, wy) == 1 { bbot = true; blockers += 1 }
+                    }
+                }
             }
-            if g.outcome != Outcome.Playing { break }
+            if s.saved >= s.save_target { break }
         }
-        assert g.saved >= g.save_target
-        assert g.outcome == Outcome.Won
+        assert blockers >= 2
+        assert s.saved >= s.save_target
     }
 }
 
-test "level 4 now use miners solves with one miner and ten climbers" {
+test "Fun 4 Now use miners and climbers solves with miner and climbers" {
     provide { std.sys.Host } {
-        let g = sim_game(LEVEL_NOW_USE_MINERS)?
-        let _ = g.set_release_rate(60)
+        let s = sim_game(3)?
         let mined = false
-        for _ in 0..7200 {
-            let _ = g.advance()
-            if !mined { mined = assign_walker_in_band(mut g, 7, -3400, -2400, 500, 800, .Some(Heading.Right)) }
+        for _ in 0..14000 {
+            let _ = s.advance()
             for i in 0u64..MOST_DROPLETS {
-                let d = g.droplets[i]
-                if !d.climber && d.action is Action.Walk { x, y } && y < -1800 && x < 3800 {
-                    let c = d.center_milli()
-                    let _ = g.assign_skill(1, c[0].to_f32() / 1000.0, c[1].to_f32() / 1000.0)
+                let d = s.droplets[i]
+                if d.action is Action.Walk { x, y } {
+                    if !mined && d.heading == Heading.Right && has_wall_ahead(s.terrain, x, y, 1) {
+                        if s.assign_skill(7, x.to_f32() / 1000.0, (y + 210).to_f32() / 1000.0) == 1 {
+                            mined = true
+                        }
+                    } else if !d.climber && y < cell_top_milli_y(60) {
+                        let _ = s.assign_skill(1, x.to_f32() / 1000.0, (y + 210).to_f32() / 1000.0)
+                    }
                 }
             }
-            if g.outcome != Outcome.Playing { break }
+            if s.saved >= s.save_target { break }
         }
-        assert g.saved == 10
-        assert g.outcome == Outcome.Won
+        assert mined
+        assert s.saved >= s.save_target
     }
 }
 
-test "level 5 use bashers solves through thin pillar and central rock mass" {
+test "Fun 5 You need bashers this time solves with bashers" {
     provide { std.sys.Host } {
-        let g = sim_game(LEVEL_USE_BASHERS)?
-        let b1 = false
-        let b2 = false
-        for _ in 0..8400 {
-            let _ = g.advance()
-            if !b1 { b1 = assign_walker_in_band(mut g, 6, -3450, -3100, 0, 280, .Some(Heading.Right)) }
-            if b1 && !b2 { b2 = assign_walker_in_band(mut g, 6, -1000, -650, 0, 280, .Some(Heading.Right)) }
-            if g.outcome != Outcome.Playing { break }
-        }
-        assert g.saved >= g.save_target
-        assert g.outcome == Outcome.Won
-    }
-}
-
-test "level 6 block and bomb solves with blockers and bombers" {
-    provide { std.sys.Host } {
-        let g = sim_game(LEVEL_BLOCK_AND_BOMB)?
-        let upper_block = false
-        let upper_bomb = false
-        let lower_block = false
-        let lower_bomb = false
-        for _ in 0..9200 {
-            let _ = g.advance()
-            if !upper_block { upper_block = assign_walker_in_band(mut g, 4, -2200, -1400, 500, 800, .Some(Heading.Right)) }
-            if upper_block && !upper_bomb { upper_bomb = assign_blocker_bomb(mut g) }
-            if upper_bomb && !lower_block { lower_block = assign_walker_in_band(mut g, 4, 2440, 2560, -1800, -1500, .Some(Heading.Right)) }
-            if lower_block && !lower_bomb { lower_bomb = assign_blocker_bomb(mut g) }
-            if g.outcome != Outcome.Playing { break }
-        }
-        assert g.saved >= g.save_target
-        assert g.outcome == Outcome.Won
-    }
-}
-
-test "level 7 builders help solves two steps and pin chasm" {
-    provide { std.sys.Host } {
-        let g = sim_game(LEVEL_BUILDERS_HELP)?
-        let br1 = false
-        let br3 = false
-        for _ in 0..14000 {
-            let _ = g.advance()
-            if !br1 { br1 = assign_walker_in_band(mut g, 5, -4550, -4250, -2400, -2100, .Some(Heading.Right)) }
-            if br1 && !br3 { br3 = assign_walker_in_band(mut g, 5, 1050, 1320, -800, -500, .Some(Heading.Right)) }
-            if g.saved >= g.save_target && g.spawned >= g.total_to_spawn && !g.nuked {
-                g.nuke()
-            }
-            if g.outcome != Outcome.Playing { break }
-        }
-        assert g.saved >= g.save_target
-        assert g.outcome == Outcome.Won
-    }
-}
-
-test "level 8 not complicated saves at least 95 of 100 at rate 88" {
-    provide { std.sys.Host } {
-        let g = sim_game(LEVEL_NOT_COMPLICATED)?
-        let blocked = false
-        let built = false
-        let freed = false
-        for _ in 0..10000 {
-            let _ = g.advance()
-            if !built { built = assign_walker_in_band(mut g, 5, 900, 1180, -1900, -1600, .Some(Heading.Right)) }
-            if built && !blocked { blocked = assign_walker_in_band(mut g, 4, -200, 300, -1900, -1600, .Some(Heading.Right)) }
-            if built && blocked && !freed && g.saved >= 1 { freed = assign_blocker_bomb(mut g) }
-            if g.outcome != Outcome.Playing { break }
-        }
-        assert g.saved >= g.save_target
-        assert g.outcome == Outcome.Won
-    }
-}
-
-test "level 9 try your best saves at least 90 of 100 at rate 99" {
-    provide { std.sys.Host } {
-        let g = sim_game(LEVEL_TRY_YOUR_BEST)?
-        let bashed = false
-        for _ in 0..10000 {
-            let _ = g.advance()
-            if !bashed { bashed = assign_walker_in_band(mut g, 6, -700, -320, -1900, -1600, .Some(Heading.Right)) }
-            if g.outcome != Outcome.Playing { break }
-        }
-        assert g.saved >= g.save_target
-        assert g.outcome == Outcome.Won
-    }
-}
-
-test "level 10 smile droplets solves with bridge and floaters" {
-    provide { std.sys.Host } {
-        let g = sim_game(LEVEL_SMILE_DROPLETS)?
-        let built = false
-        for _ in 0..8400 {
-            let _ = g.advance()
-            if !built { built = assign_walker_in_band(mut g, 5, -3900, -3580, 500, 800, .Some(Heading.Right)) }
-            for i in 0u64..MOST_DROPLETS {
-                let d = g.droplets[i]
-                if !d.floater && d.action is Action.Walk { x, y } && x > -2200 && y > 350 {
-                    let c = d.center_milli()
-                    let _ = g.assign_skill(2, c[0].to_f32() / 1000.0, c[1].to_f32() / 1000.0)
+        let s = sim_game(4)?
+        let bashes: u32 = 0
+        let ex_x = s.exits[0][0]
+        let ex_y = s.exits[0][1]
+        for _ in 0..22000 {
+            let _ = s.advance()
+            let any_bashing = for j in 0u64..MOST_DROPLETS {
+                if s.droplets[j].action is Action.Bash { .. } { break true }
+            } else { false }
+            if !any_bashing {
+                let best_x = -999999
+                let best_y = 0
+                for i in 0u64..MOST_DROPLETS {
+                    let d = s.droplets[i]
+                    if d.heading == Heading.Right && d.action is Action.Walk { x, y } {
+                        let cx = milli_to_cell_x(x)
+                        let cy = milli_to_cell_y(y)
+                        let near_mesh = y <= ex_y + 300 && x < ex_x - 100 && x > ex_x - 7500 && s.terrain.has_solid_box(cx + 1, cy + 2, cx + 6, cy + 7)
+                        if x > best_x && (has_wall_ahead(s.terrain, x, y, 1) || near_mesh) {
+                            best_x = x
+                            best_y = y
+                        }
+                    }
+                }
+                if best_x > -999999 {
+                    if s.assign_skill(6, best_x.to_f32() / 1000.0, (best_y + 210).to_f32() / 1000.0) == 1 {
+                        bashes += 1
+                    }
                 }
             }
-            if g.outcome != Outcome.Playing { break }
+            if s.saved >= s.save_target { break }
         }
-        assert g.saved >= g.save_target
-        assert g.outcome == Outcome.Won
+        assert bashes >= 2
+        assert s.saved >= s.save_target
     }
 }
 
-test "level 11 keep your hair climbs over steel-faced mound with builders" {
+test "Fun 6 A task for bombers solves with bombers" {
     provide { std.sys.Host } {
-        let g = sim_game(LEVEL_KEEP_YOUR_HAIR)?
-        let br1 = false
-        for _ in 0..15000 {
-            let _ = g.advance()
-            if !br1 { br1 = assign_walker_in_band(mut g, 5, -5650, -5350, -2100, -1800, .Some(Heading.Right)) }
-            if g.saved >= g.save_target && g.spawned >= g.total_to_spawn && !g.nuked {
-                g.nuke()
+        let s = sim_game(5)?
+        let bombs: u32 = 0
+        let upper_bombed = false
+        let last_lower_tick: u32 = 0
+        for _ in 0..20000 {
+            let _ = s.advance()
+            for i in 0u64..MOST_DROPLETS {
+                let d = s.droplets[i]
+                if d.fuse == 0 && d.action is Action.Walk { x, y } {
+                    let cx = milli_to_cell_x(x)
+                    let cy = milli_to_cell_y(y)
+                    if !upper_bombed && cy >= 70 && d.heading == Heading.Right && has_wall_ahead(s.terrain, x, y, 1) {
+                        if s.assign_skill(3, x.to_f32() / 1000.0, (y + 210).to_f32() / 1000.0) == 1 {
+                            upper_bombed = true
+                            bombs += 1
+                            break
+                        }
+                    } else if cy < 70 && bombs < 5 && s.tick >= last_lower_tick + 420 {
+                        let rw = cx
+                        while rw < s.terrain.width.to_i32() - 1 && !s.terrain.is_solid(rw, cy + 5) { rw += 1 }
+                        let lw = cx
+                        while lw > 0 && !s.terrain.is_solid(lw, cy + 5) { lw -= 1 }
+                        let dist_to_rw = if d.heading == Heading.Right {
+                            rw - cx
+                        } else {
+                            (cx - lw) + (rw - lw)
+                        }
+                        if dist_to_rw >= 76 && dist_to_rw <= 82 {
+                            if s.assign_skill(3, x.to_f32() / 1000.0, (y + 210).to_f32() / 1000.0) == 1 {
+                                bombs += 1
+                                last_lower_tick = s.tick
+                                break
+                            }
+                        }
+                    }
+                }
             }
-            if g.outcome != Outcome.Playing { break }
+            if s.saved >= s.save_target { break }
         }
-        assert g.saved >= g.save_target
-        assert g.outcome == Outcome.Won
+        assert bombs >= 2
+        assert s.saved >= s.save_target
     }
 }
 
-test "level 12 patience bashes central tower and bridges pin pit at rate 99" {
+test "Fun 7 Builders will help you here solves with builders" {
     provide { std.sys.Host } {
-        let g = sim_game(LEVEL_PATIENCE)?
-        let bashed = false
-        let built = false
-        let blocked = false
-        let freed = false
-        for _ in 0..14000 {
-            let _ = g.advance()
-            if !bashed { bashed = assign_walker_in_band(mut g, 6, -2000, -1650, -900, -600, .Some(Heading.Right)) }
-            if bashed && !blocked { blocked = assign_walker_in_band(mut g, 4, -5200, -4700, -1900, -1600, .Some(Heading.Right)) }
-            if bashed && !built { built = assign_walker_in_band(mut g, 5, 1020, 1260, -900, -600, .Some(Heading.Right)) }
-            if built && blocked && !freed && g.saved >= 1 { freed = assign_blocker_bomb(mut g) }
-            if g.outcome != Outcome.Playing { break }
-        }
-        assert g.saved >= g.save_target
-        assert g.outcome == Outcome.Won
-    }
-}
-
-test "unattended droplets fail on trap maps and cabinet labels cover all 12 maps" {
-    provide { std.sys.Host } {
-        let layout_bytes = std.sys.Fs.read("../web/models/cabinet-layout.json")?
-        let cab = EMPTY_CABINET
-        cab.load_layout(layout_bytes)?
-        for idx in 0u32..LEVEL_COUNT {
-            let buf = [0u8; 64]
-            let n = drawer_label_text(cab, idx, mut buf)
-            assert n > 10
-        }
-
-        let lethal_maps: [u32; 5] = [
-            LEVEL_TAILOR_MADE
-            LEVEL_BLOCK_AND_BOMB
-            LEVEL_NOT_COMPLICATED
-            LEVEL_TRY_YOUR_BEST
-            LEVEL_SMILE_DROPLETS
-        ]
-        for k in 0u64..5u64 {
-            let g = sim_game(lethal_maps[k])?
-            g.total_to_spawn = 1
-            for _ in 0..1600 {
-                let _ = g.advance()
-                if g.outcome != Outcome.Playing { break }
+        let s = sim_game(6)?
+        let builds: u32 = 0
+        let step_built = false
+        let gap_built = false
+        for _ in 0..22000 {
+            let _ = s.advance()
+            let any_building = for j in 0u64..MOST_DROPLETS {
+                if s.droplets[j].action is Action.Build { .. } { break true }
+            } else { false }
+            if !any_building {
+                for i in 0u64..MOST_DROPLETS {
+                    let d = s.droplets[i]
+                    if d.heading == Heading.Right && d.action is Action.Walk { x, y } {
+                        let cx = milli_to_cell_x(x)
+                        let cy = milli_to_cell_y(y)
+                        if !step_built && cy < 42 && s.terrain.has_solid_box(cx + 14, cy + 4, cx + 18, cy + 8) {
+                            if s.assign_skill(5, x.to_f32() / 1000.0, (y + 210).to_f32() / 1000.0) == 1 {
+                                step_built = true
+                                builds += 1
+                                break
+                            }
+                        } else if !gap_built && has_drop_ahead(s.terrain, x, y, 1) {
+                            if s.assign_skill(5, x.to_f32() / 1000.0, (y + 210).to_f32() / 1000.0) == 1 {
+                                gap_built = true
+                                builds += 1
+                                break
+                            }
+                        }
+                    }
+                }
             }
-            assert g.saved == 0
-            assert g.lost == 1
-            assert g.outcome == Outcome.Lost
+            if s.saved >= s.save_target { break }
         }
+        assert builds >= 1
+        assert s.saved >= s.save_target
     }
 }

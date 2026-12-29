@@ -25,34 +25,48 @@ const SCENE_ASSETS = [
   'models/lamp.glb',
   'models/console.glb',
   'models/props-loupe.glb',
+  'models/props-manifold.glb',
 ];
 
+function slotNames(prefix, count) {
+  return Array.from({ length: count }, (_, i) => `${prefix}${i}`);
+}
+
 const NODE_NAMES = [
-  'SpawnerBody', 'SpawnerGlass', 'SpawnerBlood', 'SpawnerDrop',
-  'ExitVialGlass', 'ExitVialCollar', 'ExitVialFill',
   'LoupeMount', 'LoupeArmOuter', 'LoupeArmStage1', 'LoupeArmStage2', 'LoupeArmStage3', 'LoupeArmStage4', 'LoupeArmStage5', 'LoupeRing', 'LoupeLens', 'LoupeArmInner',
   'CounterMinTens', 'CounterMinOnes', 'CounterRateTens', 'CounterRateOnes',
   'KnobRateDown', 'KnobRateUp',
   'ButtonPause', 'ButtonNuke', 'ButtonCabinet', 'ButtonFastForward', 'ButtonRestart', 'ButtonAudio',
   'Ampoule1', 'Ampoule2', 'Ampoule3', 'Ampoule4', 'Ampoule5', 'Ampoule6', 'Ampoule7', 'Ampoule8',
   'AmpouleInsert1', 'AmpouleInsert2', 'AmpouleInsert3', 'AmpouleInsert4', 'AmpouleInsert5', 'AmpouleInsert6', 'AmpouleInsert7', 'AmpouleInsert8',
-  'CabinetLadder',
-  'TrapPins0', 'TrapPins1', 'TrapPins2', 'TrapPins3',
-  'TrapBurnerFrame0', 'TrapBurnerFrame1', 'TrapBurnerFrame2', 'TrapBurnerFrame3',
-  'TrapBurnerCoils0', 'TrapBurnerCoils1', 'TrapBurnerCoils2', 'TrapBurnerCoils3',
-  'TrapPressFrame0', 'TrapPressFrame1', 'TrapPressFrame2',
-  'TrapPressHammer0', 'TrapPressHammer1', 'TrapPressHammer2',
-  'SourceVialBlood', 'SourceVialMeniscus', 'SourceVialNeedle',
-  'SourceVialBubble0', 'SourceVialBubble1', 'SourceVialBubble2', 'SourceVialBubble3',
-  'SourceVialBubble4', 'SourceVialBubble5', 'SourceVialBubble6', 'SourceVialBubble7',
-  'SourceVialBubble8', 'SourceVialBubble9', 'SourceVialBubble10', 'SourceVialBubble11',
-  'SourceVialRipple0', 'SourceVialRipple1', 'SourceVialRipple2',
-  'SpawnerMeniscus',
-  'SpawnerBubble0', 'SpawnerBubble1', 'SpawnerBubble2', 'SpawnerBubble3',
-  'ExitVialMeniscus',
-  'ExitVialRipple0', 'ExitVialRipple1',
-  'ExitVialBubble0', 'ExitVialBubble1', 'ExitVialBubble2', 'ExitVialBubble3', 'ExitVialBubble4',
   'SlotBulb1', 'SlotBulb2', 'SlotBulb3', 'SlotBulb4', 'SlotBulb5', 'SlotBulb6', 'SlotBulb7', 'SlotBulb8',
+  'CabinetLadder',
+  'SourceVialBlood', 'SourceVialMeniscus', 'SourceVialNeedle',
+  ...slotNames('SourceVialBubble', 12),
+  ...slotNames('SourceVialRipple', 3),
+  ...slotNames('SpawnerClamp', 4),
+  ...slotNames('SpawnerStem', 4),
+  ...slotNames('SpawnerBody', 4),
+  ...slotNames('SpawnerGlass', 4),
+  ...slotNames('SpawnerBlood', 4),
+  ...slotNames('SpawnerMeniscus', 4),
+  ...slotNames('SpawnerDrop', 4),
+  ...slotNames('SpawnerBubble', 16),
+  ...slotNames('ExitVialGlass', 4),
+  ...slotNames('ExitVialCollar', 4),
+  ...slotNames('ExitVialFill', 4),
+  ...slotNames('ExitVialMeniscus', 4),
+  ...slotNames('ExitVialRipple', 8),
+  ...slotNames('ExitVialBubble', 20),
+  ...slotNames('TrapPins', 8),
+  ...slotNames('TrapBurnerFrame', 8),
+  ...slotNames('TrapBurnerCoils', 8),
+  ...slotNames('TrapPressFrame', 6),
+  ...slotNames('TrapPressHammer', 6),
+  ...slotNames('TrapTroughLeft', 8),
+  ...slotNames('TrapTroughMid', 8),
+  ...slotNames('TrapTroughRight', 8),
+  ...slotNames('TrapTroughLiquid', 8),
 ];
 
 const KEY_MAP = {
@@ -120,7 +134,7 @@ function createReadoutDisplay(gl, partsList) {
       ctx.fillStyle = 'rgba(0, 0, 0, 0.28)';
       ctx.fillRect(4, READOUT_H * 0.5 - 1, READOUT_W - 8, 2);
       ctx.fillStyle = tone === 1 ? '#f5e29e' : tone === 2 ? '#e58864' : '#d9c9a3';
-      ctx.font = `700 ${text.length > 3 ? 82 : 94}px "DejaVu Sans Condensed", "Liberation Sans", sans-serif`;
+      ctx.font = `700 ${text.length > 3 ? 78 : text.length === 3 ? 84 : 94}px "DejaVu Sans Condensed", "Liberation Sans", sans-serif`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillText(text, READOUT_W * 0.5, READOUT_H * 0.53);
@@ -152,8 +166,8 @@ function createLabelAtlas(gl, engine) {
     if (parts.length > 1) {
       ctx.font = '700 17px Georgia, "Times New Roman", serif';
       ctx.fillText(parts[0], cx, y0 + 18);
-      ctx.font = `700 ${parts[1].length > 11 ? 18 : 22}px Georgia, "Times New Roman", serif`;
-      ctx.fillText(parts[1], cx, y0 + 44);
+      ctx.font = `700 ${parts[1].length > 14 ? 15 : parts[1].length > 11 ? 18 : 22}px Georgia, "Times New Roman", serif`;
+      ctx.fillText(parts[1], cx, y0 + 44, CELL_W - 14);
     } else {
       ctx.font = '700 30px Georgia, "Times New Roman", serif';
       ctx.fillText(parts[0], cx, y0 + 34);
@@ -212,7 +226,7 @@ async function run() {
   const warmup = Math.max(0, Number(params.get('warmup') ?? 0) || 0);
 
   const fallbacks = createFallbackTextures(gl);
-  const [sceneLoaded, sourceParts, spawnerParts, vialParts, cabinetParts, drawerParts, trapPinsParts, trapBurnerParts, trapPressParts] = await Promise.all([
+  const [sceneLoaded, sourceParts, spawnerParts, vialParts, cabinetParts, drawerParts, trapPinsParts, trapBurnerParts, trapPressParts, trapTroughParts] = await Promise.all([
     Promise.all(SCENE_ASSETS.map(url => loadGlb(gl, url, fallbacks))),
     loadGlb(gl, 'models/props-source.glb', fallbacks),
     loadGlb(gl, 'models/props-spawner.glb', fallbacks),
@@ -222,6 +236,7 @@ async function run() {
     loadGlb(gl, 'models/traps-pins.glb', fallbacks),
     loadGlb(gl, 'models/traps-burner.glb', fallbacks),
     loadGlb(gl, 'models/traps-press.glb', fallbacks),
+    loadGlb(gl, 'models/traps-trough.glb', fallbacks),
   ]);
 
   function cloneSlots(templateParts, matchName, prefix, count, cloneMaterial, startHidden) {
@@ -252,19 +267,32 @@ async function run() {
     ...sourceParts.filter(p => p.name !== 'SourceVialBubble' && p.name !== 'SourceVialRipple'),
     ...cloneSlots(sourceParts, 'SourceVialBubble', 'SourceVialBubble', 12, false, false),
     ...cloneSlots(sourceParts, 'SourceVialRipple', 'SourceVialRipple', 3, false, true),
-    ...spawnerParts.filter(p => p.name !== 'SpawnerBubble'),
-    ...cloneSlots(spawnerParts, 'SpawnerBubble', 'SpawnerBubble', 4, false, false),
-    ...vialParts.filter(p => p.name !== 'ExitVialRipple' && p.name !== 'ExitVialBubble'),
-    ...cloneSlots(vialParts, 'ExitVialRipple', 'ExitVialRipple', 2, false, true),
-    ...cloneSlots(vialParts, 'ExitVialBubble', 'ExitVialBubble', 5, false, true),
+    ...cloneSlots(spawnerParts, 'SpawnerClamp', 'SpawnerClamp', 4, false, true),
+    ...cloneSlots(spawnerParts, 'SpawnerStem', 'SpawnerStem', 4, false, true),
+    ...cloneSlots(spawnerParts, 'SpawnerBody', 'SpawnerBody', 4, false, true),
+    ...cloneSlots(spawnerParts, 'SpawnerGlass', 'SpawnerGlass', 4, false, true),
+    ...cloneSlots(spawnerParts, 'SpawnerBlood', 'SpawnerBlood', 4, false, true),
+    ...cloneSlots(spawnerParts, 'SpawnerMeniscus', 'SpawnerMeniscus', 4, false, true),
+    ...cloneSlots(spawnerParts, 'SpawnerDrop', 'SpawnerDrop', 4, false, true),
+    ...cloneSlots(spawnerParts, 'SpawnerBubble', 'SpawnerBubble', 16, false, true),
+    ...cloneSlots(vialParts, 'ExitVialGlass', 'ExitVialGlass', 4, false, true),
+    ...cloneSlots(vialParts, 'ExitVialCollar', 'ExitVialCollar', 4, false, true),
+    ...cloneSlots(vialParts, 'ExitVialFill', 'ExitVialFill', 4, false, true),
+    ...cloneSlots(vialParts, 'ExitVialMeniscus', 'ExitVialMeniscus', 4, false, true),
+    ...cloneSlots(vialParts, 'ExitVialRipple', 'ExitVialRipple', 8, false, true),
+    ...cloneSlots(vialParts, 'ExitVialBubble', 'ExitVialBubble', 20, false, true),
   ];
 
   const trapParts = [
-    ...cloneSlots(trapPinsParts, 'TrapPins', 'TrapPins', 4, false, true),
-    ...cloneSlots(trapBurnerParts, 'TrapBurnerFrame', 'TrapBurnerFrame', 4, false, true),
-    ...cloneSlots(trapBurnerParts, 'TrapBurnerCoils', 'TrapBurnerCoils', 4, true, true),
-    ...cloneSlots(trapPressParts, 'TrapPressFrame', 'TrapPressFrame', 3, false, true),
-    ...cloneSlots(trapPressParts, 'TrapPressHammer', 'TrapPressHammer', 3, false, true),
+    ...cloneSlots(trapPinsParts, 'TrapPins', 'TrapPins', 8, false, true),
+    ...cloneSlots(trapBurnerParts, 'TrapBurnerFrame', 'TrapBurnerFrame', 8, false, true),
+    ...cloneSlots(trapBurnerParts, 'TrapBurnerCoils', 'TrapBurnerCoils', 8, true, true),
+    ...cloneSlots(trapPressParts, 'TrapPressFrame', 'TrapPressFrame', 6, false, true),
+    ...cloneSlots(trapPressParts, 'TrapPressHammer', 'TrapPressHammer', 6, false, true),
+    ...cloneSlots(trapTroughParts, 'TrapTroughLeft', 'TrapTroughLeft', 8, false, true),
+    ...cloneSlots(trapTroughParts, 'TrapTroughMid', 'TrapTroughMid', 8, false, true),
+    ...cloneSlots(trapTroughParts, 'TrapTroughRight', 'TrapTroughRight', 8, false, true),
+    ...cloneSlots(trapTroughParts, 'TrapTroughLiquid', 'TrapTroughLiquid', 8, false, true),
   ];
 
   const engine = await loadEngine(gl, drawerParts, { initialLevel, startCabinet, warmup });
@@ -301,7 +329,7 @@ async function run() {
     if (list.length > 0) engine.registerSlotBulbX(i + 1, list[0].restTranslation[0]);
     return list;
   });
-  const burnerCoilLists = Array.from({ length: 4 }, (_, i) => byName.get(`TrapBurnerCoils${i}`) ?? []);
+  const burnerCoilLists = Array.from({ length: 8 }, (_, i) => byName.get(`TrapBurnerCoils${i}`) ?? []);
   const sconceBulbs = byName.get('CabinetSconceBulb') ?? [];
 
   engine.loadProgress(readStoredProgress());
@@ -455,7 +483,7 @@ async function run() {
           bulbs[k].material.emissive[2] = strength * 0.34;
         }
       }
-      for (let i = 0; i < 4; i++) {
+      for (let i = 0; i < 8; i++) {
         const gain = bulbEmissive[8 + i];
         const coils = burnerCoilLists[i];
         for (let k = 0; k < coils.length; k++) {

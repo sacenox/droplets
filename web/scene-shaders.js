@@ -302,8 +302,18 @@ export const pbrShadow = {
 layout(location=0) in vec3 position;
 uniform mat4 lampView;
 uniform mat4 model;
-void main() { gl_Position = lampView * model * vec4(position, 1.0); }`,
-  fragment: `${HEAD}void main() {}`,
+out float vWorldX;
+void main() {
+  vec4 w = model * vec4(position, 1.0);
+  vWorldX = w.x;
+  gl_Position = lampView * w;
+}`,
+  fragment: `${HEAD}
+uniform vec2 clipX;
+in float vWorldX;
+void main() {
+  if (vWorldX < clipX.x || vWorldX > clipX.y) discard;
+}`,
 };
 
 export const pbrInstShadow = {
@@ -359,6 +369,7 @@ uniform float roughnessFactor;
 uniform vec3 emissiveFactor;
 uniform float normalScale;
 uniform float hasNormalMap;
+uniform vec2 clipX;
 in vec3 world;
 in vec3 vNormal;
 in vec4 vTangent;
@@ -366,6 +377,7 @@ in vec2 vUv;
 out vec4 color;
 ${PBR_SHADE_HELPERS}
 void main() {
+  if (world.x < clipX.x || world.x > clipX.y) discard;
   vec3 n = normalize(vNormal);
   if (!gl_FrontFacing) n = -n;
   if (hasNormalMap > 0.5) {
@@ -695,11 +707,13 @@ uniform vec3 hoverLightColor;
 uniform sampler2D baseMap;
 uniform vec4 baseColorFactor;
 uniform float roughnessFactor;
+uniform vec2 clipX;
 in vec3 world;
 in vec3 vNormal;
 in vec2 vUv;
 out vec4 color;
 void main() {
+  if (world.x < clipX.x || world.x > clipX.y) discard;
   vec3 n = normalize(vNormal);
   if (!gl_FrontFacing) n = -n;
   vec3 v = normalize(camera - world);
@@ -856,8 +870,19 @@ export const plasterShadow = {
   vertex: `${HEAD}
 layout(location=0) in vec3 position;
 uniform mat4 lampView;
-void main() { gl_Position = lampView * vec4(position, 1.0); }`,
-  fragment: `${HEAD}void main() {}`,
+uniform float tankScrollX;
+out float vWorldX;
+void main() {
+  vec3 w = vec3(position.x - tankScrollX, position.y, position.z);
+  vWorldX = w.x;
+  gl_Position = lampView * vec4(w, 1.0);
+}`,
+  fragment: `${HEAD}
+uniform vec2 tankClipX;
+in float vWorldX;
+void main() {
+  if (vWorldX < tankClipX.x || vWorldX > tankClipX.y) discard;
+}`,
 };
 
 export const plaster = {
@@ -866,22 +891,27 @@ layout(location=0) in vec3 position;
 layout(location=1) in vec3 normal;
 layout(location=2) in vec2 aoMat;
 uniform mat4 view;
+uniform float tankScrollX;
 out vec3 world;
+out vec3 texPos;
 out vec3 vNormal;
 out vec2 vAoMat;
 void main() {
-  world = position;
+  texPos = position;
+  world = vec3(position.x - tankScrollX, position.y, position.z);
   vNormal = normal;
   vAoMat = aoMat;
-  gl_Position = view * vec4(position, 1.0);
+  gl_Position = view * vec4(world, 1.0);
 }`,
   fragment: `${HEAD}${COMMON}${SHADOW}
 uniform vec3 camera;
 uniform vec3 slotLightPos;
 uniform vec3 slotLightColor;
 uniform float cabinetFocus;
+uniform vec2 tankClipX;
 uniform vec4 glows[6];
 in vec3 world;
+in vec3 texPos;
 in vec3 vNormal;
 in vec2 vAoMat;
 out vec4 color;
@@ -983,6 +1013,7 @@ vec3 shadeLight(vec3 l, vec3 radiance, vec3 n, vec3 v, vec3 albedo, vec3 f0, flo
 }
 
 void main() {
+  if (world.x < tankClipX.x || world.x > tankClipX.y) discard;
   vec3 geomN = normalize(vNormal);
   if (!gl_FrontFacing) geomN = -geomN;
   float matId = vAoMat.y;
@@ -993,26 +1024,51 @@ void main() {
   float metal = 0.0;
   vec3 n = geomN;
 
-  if (matId > 2.5) {
-    vec2 plate = fract(world.xy * 1.85);
+  if (matId > 3.5) {
+    float dirSign = matId < 4.5 ? -1.0 : 1.0;
+    float cloud = fbm2(texPos * 0.55);
+    float chalk = fbm2(texPos * 3.8 + vec3(4.1, 2.3, 8.7));
+    float tone = clamp((cloud + chalk * 0.62 - 0.48) * 1.45, 0.0, 1.0);
+    vec3 basePlaster = mix(vec3(0.68, 0.63, 0.55), vec3(0.84, 0.79, 0.72), tone);
+
+    vec2 uv = fract(texPos.xy * vec2(1.9, 1.9)) - 0.5;
+    float ax = uv.x * dirSign;
+    float ay = abs(uv.y);
+    float chevDist = abs(ax + ay * 0.85 - 0.08);
+    float inY = 1.0 - smoothstep(0.28, 0.34, ay);
+    float brassInlay = (1.0 - smoothstep(0.055, 0.085, chevDist)) * inY;
+    float groove = (1.0 - smoothstep(0.085, 0.135, chevDist)) * inY * (1.0 - brassInlay);
+    float frontMask = smoothstep(0.65, 0.92, geomN.z);
+    brassInlay *= frontMask;
+    groove *= frontMask;
+
+    float pat = fbm2(texPos * 6.0);
+    vec3 agedBrass = mix(vec3(0.46, 0.34, 0.15), vec3(0.66, 0.51, 0.24), pat);
+    albedo = mix(basePlaster * (1.0 - groove * 0.38), agedBrass, brassInlay);
+    rough = mix(mix(0.88, 0.94, chalk), clamp(0.30 + pat * 0.18, 0.20, 0.52), brassInlay);
+    metal = brassInlay * 0.86;
+    float h = chalk * 0.35 + brassInlay * 0.45 - groove * 0.55;
+    n = bumpNormal(world, geomN, h, 0.028);
+  } else if (matId > 2.5) {
+    vec2 plate = fract(texPos.xy * 2.2);
     float seam = smoothstep(0.06, 0.0, min(min(plate.x, 1.0 - plate.x), min(plate.y, 1.0 - plate.y)));
     vec2 rv = abs(plate - 0.5);
     float rivetDist = length(rv - vec2(0.36, 0.36));
     float rivet = smoothstep(0.075, 0.03, rivetDist);
-    float wear = fbm2(world * 3.5);
+    float wear = fbm2(texPos * 3.5);
     albedo = mix(vec3(0.11, 0.115, 0.125), vec3(0.24, 0.23, 0.21), smoothstep(0.3, 0.78, wear));
     albedo = mix(albedo, vec3(0.34, 0.29, 0.22), rivet * 0.55);
     albedo *= 1.0 - seam * 0.45;
     rough = clamp(0.46 - rivet * 0.12 + (wear - 0.5) * 0.22, 0.22, 0.72);
     metal = 0.86;
-    float h = rivet * 0.38 - seam * 0.55 + (noise3(world * 24.0) - 0.5) * 0.08;
+    float h = rivet * 0.38 - seam * 0.55 + (noise3(texPos * 24.0) - 0.5) * 0.08;
     n = bumpNormal(world, geomN, h, 0.025);
   } else if (matId > 1.5) {
-    float grain = fbm2(world * 8.5);
-    float fine = noise3(world * 34.0);
-    float stepIdx = floor((world.y + 3.42) / 0.15 + 0.02);
+    float grain = fbm2(texPos * 8.5);
+    float fine = noise3(texPos * 34.0);
+    float stepIdx = floor((texPos.y + 3.40) / 0.042 + 0.02);
     float blockHash = fract(sin(stepIdx * 19.37 + 3.1) * 43758.5453);
-    float rowEdge = smoothstep(0.08, 0.0, min(fract((world.y + 3.42) / 0.15), 1.0 - fract((world.y + 3.42) / 0.15)));
+    float rowEdge = smoothstep(0.12, 0.0, min(fract((texPos.y + 3.40) / 0.042), 1.0 - fract((texPos.y + 3.40) / 0.042)));
     albedo = mix(vec3(0.75, 0.705, 0.635), vec3(0.87, 0.825, 0.755), smoothstep(0.25, 0.78, grain));
     albedo *= (0.95 + 0.07 * blockHash) * (1.0 - rowEdge * 0.16);
     rough = 0.87 + 0.06 * fine;
@@ -1020,20 +1076,20 @@ void main() {
     n = bumpNormal(world, geomN, h, 0.016);
   } else {
     float fresh = clamp(matId, 0.0, 1.0);
-    float cloud = fbm2(world * 0.55);
-    float chalk = fbm2(world * 3.8 + vec3(4.1, 2.3, 8.7));
-    float grain = noise3(world * 19.0);
-    float micro = noise3(world * 46.0);
+    float cloud = fbm2(texPos * 0.55);
+    float chalk = fbm2(texPos * 3.8 + vec3(4.1, 2.3, 8.7));
+    float grain = noise3(texPos * 19.0);
+    float micro = noise3(texPos * 46.0);
     float tone = clamp((cloud + chalk * 0.62 - 0.48) * 1.45, 0.0, 1.0);
     albedo = mix(vec3(0.70, 0.652, 0.575), vec3(0.86, 0.815, 0.742), tone);
 
-    float isFrontFace = smoothstep(2.90, 3.02, world.z) * smoothstep(0.75, 0.96, geomN.z);
+    float isFrontFace = smoothstep(2.90, 3.02, texPos.z) * smoothstep(0.75, 0.96, geomN.z);
     float isFlatFloor = smoothstep(0.55, 0.92, geomN.y);
     float carveMask = (1.0 - isFrontFace) * (1.0 - 0.82 * isFlatFloor);
 
     float knifeH = 0.0;
     if (carveMask > 0.01) {
-      vec3 warp = world + vec3(noise3(world * 0.58 + 3.0) - 0.5, noise3(world * 0.58 + 11.0) - 0.5, 0.0) * 0.45;
+      vec3 warp = texPos + vec3(noise3(texPos * 0.58 + 3.0) - 0.5, noise3(texPos * 0.58 + 11.0) - 0.5, 0.0) * 0.45;
       vec2 broadKnife = voronoiFacet(vec3(warp.x * 0.72 + warp.y * 0.36, warp.y * 1.05 - warp.x * 0.36, warp.z * 0.75));
       float fineRidge = abs(noise3(vec3(warp.x * 2.1 + warp.y * 1.1, warp.y * 2.9 - warp.x * 0.9, warp.z * 1.8)) - 0.5) * 2.0;
       knifeH = (broadKnife.x * 0.76 + (fineRidge - 0.45) * 0.24) * carveMask;
@@ -1041,21 +1097,21 @@ void main() {
       albedo *= 1.0 - knifeCrease * 0.095;
     }
 
-    float sparse = noise3(world * 1.55 + vec3(13.2, 5.4, 9.1));
+    float sparse = noise3(texPos * 1.55 + vec3(13.2, 5.4, 9.1));
     float poreSize = smoothstep(0.56, 0.80, sparse) * 0.11;
     float pore = 0.0;
     if (poreSize > 0.015) {
-      vec3 px = world * 2.8;
+      vec3 px = texPos * 2.8;
       float cell = length(0.15 + 0.70 * hash3(floor(px)) - fract(px));
       pore = smoothstep(poreSize, max(poreSize - 0.055, 0.001), cell);
       albedo = mix(albedo, vec3(0.52, 0.46, 0.39), pore * 0.22);
     }
 
-    vec3 sweep = vec3(world.x * 0.65 + world.y * 0.38, world.y * 1.15 - world.x * 0.28, world.z * 2.4);
+    vec3 sweep = vec3(texPos.x * 0.65 + texPos.y * 0.38, texPos.y * 1.15 - texPos.x * 0.28, texPos.z * 2.4);
     float strokes = noise3(sweep * 1.65);
     float chisel = 0.5;
     if (fresh > 0.001) {
-      chisel = fbm2(world * 8.5 + vec3(21.0, 7.0, 3.0));
+      chisel = fbm2(texPos * 8.5 + vec3(21.0, 7.0, 3.0));
       albedo = mix(albedo, albedo * vec3(1.05, 1.045, 1.035) + vec3(0.020, 0.018, 0.014), fresh * (0.45 + 0.55 * chisel));
     }
 
@@ -1155,15 +1211,24 @@ vec3 shaped(vec4 m) { return position + squash * m.x + swell * max(m.w, 0.0); }
 export const dropletShadow = {
   vertex: `${HEAD}${DROPLET_POSE}
 uniform mat4 lampView;
+out float vWorldX;
 void main() {
   vec4 m = meta();
   if (m.y < 0.0) {
+    vWorldX = 0.0;
     gl_Position = vec4(0.0, 0.0, 2.0, 1.0);
     return;
   }
-  gl_Position = lampView * vec4(skin() * vec4(shaped(m), 1.0), 1.0);
+  vec3 w = skin() * vec4(shaped(m), 1.0);
+  vWorldX = w.x;
+  gl_Position = lampView * vec4(w, 1.0);
 }`,
-  fragment: `${HEAD}void main() {}`,
+  fragment: `${HEAD}
+uniform vec2 tankClipX;
+in float vWorldX;
+void main() {
+  if (vWorldX < tankClipX.x || vWorldX > tankClipX.y) discard;
+}`,
 };
 
 export const droplet = {
@@ -1200,6 +1265,7 @@ void main() {
 }`,
   fragment: `${HEAD}${COMMON}${SHADOW}
 uniform vec3 camera;
+uniform vec2 tankClipX;
 in vec3 world;
 in vec3 facing;
 in vec3 localPos;
@@ -1257,6 +1323,7 @@ vec3 bumpNormal(vec3 pos, vec3 n, float h, float strength) {
 }
 
 void main() {
+  if (world.x < tankClipX.x || world.x > tankClipX.y) discard;
   vec3 n = normalize(facing);
   if (!gl_FrontFacing) n = -n;
   vec3 v = normalize(camera - world);
@@ -1367,11 +1434,12 @@ void main() {
       gl_Position = vec4(0.0, 0.0, 2.0, 1.0);
       return;
     }
-    vec3 flatVel = vec3(velocity.x * 0.78, max(velocity.y * 0.24, 0.34), velocity.z * 0.42);
+    const float DROP_S = 0.42;
+    vec3 flatVel = vec3(velocity.x * 0.78, max(velocity.y * 0.24, 0.34), velocity.z * 0.42) * DROP_S;
     float flight = min(t * 2.8, 0.65);
     vec3 outDir = normalize(vec3(velocity.x, 0.0, velocity.z * 0.7));
-    vec3 pos = origin + vec3(0.0, 0.05, 0.0) + outDir * 0.34 + flatVel * flight + vec3(0.0, -4.6 * flight * flight, 0.0);
-    float scale = radius * 0.68 * fade;
+    vec3 pos = origin + vec3(0.0, 0.05 * DROP_S, 0.0) + outDir * (0.34 * DROP_S) + flatVel * flight + vec3(0.0, -4.6 * DROP_S * flight * flight, 0.0);
+    float scale = radius * 0.68 * DROP_S * fade;
     float floorY = origin.y + scale * 0.35;
     float hit = step(pos.y, floorY);
     pos.y = max(pos.y, floorY);
@@ -1387,9 +1455,10 @@ void main() {
     gl_Position = vec4(0.0, 0.0, 2.0, 1.0);
     return;
   }
-  float scale = radius * (1.0 - smoothstep(0.56, 0.92, t));
-  vec3 start = normalize(velocity) * 0.26;
-  vec3 pos = origin + vec3(0.0, 0.52, 0.0) + start + velocity * t + vec3(0.0, -5.2 * t * t, 0.0);
+  const float DROP_S = 0.42;
+  float scale = radius * DROP_S * (1.0 - smoothstep(0.56, 0.92, t));
+  vec3 start = normalize(velocity) * (0.26 * DROP_S);
+  vec3 pos = origin + vec3(0.0, 0.52 * DROP_S, 0.0) + start + velocity * (DROP_S * t) + vec3(0.0, -5.2 * DROP_S * t * t, 0.0);
   float floorY = origin.y + scale * 0.45;
   float hit = step(pos.y, floorY);
   pos.y = max(pos.y, floorY);
@@ -1401,11 +1470,13 @@ void main() {
 }`,
   fragment: `${HEAD}${COMMON}
 uniform vec3 camera;
+uniform vec2 tankClipX;
 in vec3 world;
 in vec3 facing;
 in float heat;
 out vec4 color;
 void main() {
+  if (world.x < tankClipX.x || world.x > tankClipX.y) discard;
   vec3 n = normalize(facing);
   if (!gl_FrontFacing) n = -n;
   vec3 v = normalize(camera - world);
@@ -1434,17 +1505,19 @@ void main() {
   }
   float wobble = sin(meta.z * 6.2831853) * 0.014;
   vec3 stretch = vec3(1.0 - wobble * 0.5, 1.0 + wobble, 1.0 - wobble * 0.5);
-  vec3 center = (joint(0.0) * vec4(0.0, 0.0, 0.0, 1.0)) + vec3(0.0, 0.48, 0.0);
+  vec3 center = (joint(0.0) * vec4(0.0, 0.0, 0.0, 1.0)) + vec3(0.0, 0.202, 0.0);
   world = center + position * stretch * radius;
   facing = normalize(normal / stretch);
   gl_Position = view * vec4(world, 1.0);
 }`,
   fragment: `${HEAD}${COMMON}
 uniform vec3 camera;
+uniform vec2 tankClipX;
 in vec3 world;
 in vec3 facing;
 out vec4 color;
 void main() {
+  if (world.x < tankClipX.x || world.x > tankClipX.y) discard;
   vec3 n = normalize(facing);
   if (!gl_FrontFacing) n = -n;
   vec3 v = normalize(camera - world);
@@ -1494,6 +1567,7 @@ void main() {
 uniform vec3 camera;
 uniform vec4 fluidParams;
 uniform float fluidClock;
+uniform vec2 clipX;
 in vec3 world;
 in vec3 vNormal;
 in vec3 vLocalPos;
@@ -1501,6 +1575,7 @@ in vec3 vScale;
 out vec4 color;
 
 void main() {
+  if (world.x < clipX.x || world.x > clipX.y) discard;
   vec3 n = normalize(vNormal);
   if (!gl_FrontFacing) n = -n;
   vec3 v = normalize(camera - world);

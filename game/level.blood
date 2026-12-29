@@ -1,142 +1,224 @@
 namespace droplets
 
-pub const LEVEL_JUST_DIG: u32 = 0
-pub const LEVEL_ONLY_FLOATERS: u32 = 1
-pub const LEVEL_TAILOR_MADE: u32 = 2
-pub const LEVEL_NOW_USE_MINERS: u32 = 3
-pub const LEVEL_USE_BASHERS: u32 = 4
-pub const LEVEL_BLOCK_AND_BOMB: u32 = 5
-pub const LEVEL_BUILDERS_HELP: u32 = 6
-pub const LEVEL_NOT_COMPLICATED: u32 = 7
-pub const LEVEL_TRY_YOUR_BEST: u32 = 8
-pub const LEVEL_SMILE_DROPLETS: u32 = 9
-pub const LEVEL_KEEP_YOUR_HAIR: u32 = 10
-pub const LEVEL_PATIENCE: u32 = 11
-pub const LEVEL_COUNT: u32 = 12
-pub const LEVEL_TIME_TICKS: u32 = 18000
+pub const LEVEL_COUNT: u32 = 120
+pub const MAX_SPAWNERS: u64 = 4
+pub const MAX_EXITS: u64 = 4
+pub const MAX_NICHES: u64 = 4
+pub const TITLE_MAX_BYTES: u64 = 32
+pub const PACK_MAX_BYTES: u64 = 655360
+pub const PACK_RECORD_BYTES: u64 = 448
+
+@repr(C)
+@derive(Copy)
+pub struct BackwallNiche {
+    pub wx: f32
+    pub wy: f32
+    pub rx: f32
+    pub ry: f32
+    pub depth: f32
+}
+
+pub const NO_NICHE: BackwallNiche = BackwallNiche { wx: 0.0, wy: 0.0, rx: 1.0, ry: 1.0, depth: 0.0 }
 
 @repr(C)
 pub struct Level {
     pub id: u32
-    pub spawn_x: i32
-    pub spawn_y: i32
-    pub exit_x: i32
-    pub exit_y: i32
+    pub terrain_id: u16
+    pub width: u32
+    pub start_scroll_cells: u32
+    pub spawners: [[i32; 2]; 4]
+    pub spawner_count: u32
+    pub exits: [[i32; 2]; 4]
+    pub exit_count: u32
     pub total_to_spawn: u32
     pub save_target: u32
     pub min_rate: i32
     pub release_rate: i32
     pub time_limit_ticks: u32
     pub skills: [u32; 8]
-    pub traps: [TrapSpec; 8]
+    pub traps: [TrapSpec; 32]
     pub trap_count: u32
+    pub niches: [BackwallNiche; 4]
+    pub niche_count: u32
+    pub title: [u8; 32]
+    pub title_len: u32
 }
 
-pub fn level_title(idx: u32) -> str {
-    match idx {
-        0 => "JUST DIG!"
-        1 => "ONLY FLOATERS"
-        2 => "TAILOR MADE"
-        3 => "NOW USE MINERS"
-        4 => "USE BASHERS"
-        5 => "BLOCK AND BOMB"
-        6 => "BUILDERS HELP"
-        7 => "NOT COMPLICATED"
-        8 => "TRY YOUR BEST"
-        9 => "SMILE DROPLETS"
-        10 => "KEEP YOUR HAIR"
-        11 => "PATIENCE"
-        _ => ""
+@repr(C)
+pub struct LevelPack {
+    pub bytes: [u8; 655360]
+    pub len: u32
+    pub level_count: u32
+    pub terrain_count: u32
+    pub terrain_table_off: u32
+    pub loaded: bool
+}
+
+priv fn pack_u16(bytes: [u8; 655360], off: u64) -> u16 {
+    bytes[off].to_u16() | (bytes[off + 1].to_u16() << 8)
+}
+
+priv fn pack_u32(bytes: [u8; 655360], off: u64) -> u32 {
+    bytes[off].to_u32()
+        | (bytes[off + 1].to_u32() << 8)
+        | (bytes[off + 2].to_u32() << 16)
+        | (bytes[off + 3].to_u32() << 24)
+}
+
+pub fn LevelPack.init_empty(mut p: LevelPack) {
+    p.len = 0
+    p.level_count = 0
+    p.terrain_count = 0
+    p.terrain_table_off = 0
+    p.loaded = false
+}
+
+pub fn LevelPack.load(mut p: LevelPack, data: [u8]) -> bool {
+    if data.len < 16 || data.len > PACK_MAX_BYTES { return false }
+    if data[0] != 68u8 || data[1] != 76u8 || data[2] != 86u8 || data[3] != 80u8 { return false }
+    for i in 0u64..data.len { p.bytes[i] = data[i] }
+    p.len = data.len.to_u32()
+    let ver = pack_u16(p.bytes, 4)
+    if ver != 1u16 { return false }
+    p.level_count = pack_u16(p.bytes, 6).to_u32()
+    p.terrain_count = pack_u16(p.bytes, 8).to_u32()
+    p.terrain_table_off = pack_u32(p.bytes, 12)
+    if p.level_count == 0 || p.terrain_table_off.to_u64() + p.terrain_count.to_u64() * 8 > data.len {
+        p.loaded = false
+        return false
     }
+    p.loaded = true
+    true
 }
 
-priv fn base_level(
-    id: u32,
-    exit_x: i32, exit_y: i32,
-    total: u32, save: u32,
-    rate: i32,
-    time_ticks: u32,
-    skills: [u32; 8],
-) -> Level {
-    Level {
+priv fn cell_x_to_milli(cx: i32) -> i32 {
+    ORIGIN_X_MILLI + cx * CELL_MILLI + CELL_MILLI / 2
+}
+
+priv fn cell_y_to_milli(cy: i32) -> i32 {
+    ORIGIN_Y_MILLI + cy * CELL_MILLI
+}
+
+pub fn LevelPack.level_spec(p: LevelPack, level: u32) -> Level {
+    let count = if p.loaded && p.level_count > 0 { p.level_count } else { LEVEL_COUNT }
+    let id = level % count
+    let lv = Level {
         id
-        spawn_x: -5900
-        spawn_y: 1600
-        exit_x
-        exit_y
-        total_to_spawn: total
-        save_target: save
-        min_rate: rate
-        release_rate: rate
-        time_limit_ticks: time_ticks
-        skills
-        traps: [NO_TRAP_SPEC; 8]
+        terrain_id: 0u16
+        width: VISIBLE_W.to_u32()
+        start_scroll_cells: 0
+        spawners: [[cell_x_to_milli(80), cell_y_to_milli(120)]; 4]
+        spawner_count: 1
+        exits: [[cell_x_to_milli(320), cell_y_to_milli(40)]; 4]
+        exit_count: 1
+        total_to_spawn: 10
+        save_target: 1
+        min_rate: 50
+        release_rate: 50
+        time_limit_ticks: 18000
+        skills: [0u32; 8]
+        traps: [NO_TRAP_SPEC; 32]
         trap_count: 0
+        niches: [NO_NICHE; 4]
+        niche_count: 0
+        title: [0u8; 32]
+        title_len: 0
     }
-}
+    if !p.loaded { return lv }
+    let rec = 16 + id.to_u64() * PACK_RECORD_BYTES
+    if rec + PACK_RECORD_BYTES > p.len.to_u64() { return lv }
 
-priv fn add_trap(mut lv: Level, kind: TrapKind, x: i32, y: i32) {
-    let idx = lv.trap_count.to_u64()
-    if idx < MAX_TRAPS {
-        lv.traps[idx] = trap_spec(kind, x, y)
-        lv.trap_count += 1
+    lv.terrain_id = pack_u16(p.bytes, rec)
+    lv.width = std.num.clamp(pack_u16(p.bytes, rec + 2).to_u32(), VISIBLE_W.to_u32(), MAX_TERRAIN_W.to_u32())
+    lv.start_scroll_cells = pack_u16(p.bytes, rec + 4).to_u32()
+    lv.total_to_spawn = std.num.clamp(pack_u16(p.bytes, rec + 6).to_u32(), 1u32, MOST_DROPLETS.to_u32())
+    lv.save_target = std.num.clamp(pack_u16(p.bytes, rec + 8).to_u32(), 1u32, lv.total_to_spawn)
+    let rr = std.num.clamp(p.bytes[rec + 10].to_i32(), 1, 99)
+    lv.min_rate = rr
+    lv.release_rate = rr
+    let mins = std.num.clamp(p.bytes[rec + 11].to_u32(), 1u32, 9u32)
+    lv.time_limit_ticks = mins * 3600u32
+    for i in 0u64..8u64 {
+        lv.skills[i] = p.bytes[rec + 12 + i].to_u32()
     }
-}
+    lv.spawner_count = std.num.min(p.bytes[rec + 20].to_u32(), MAX_SPAWNERS.to_u32())
+    lv.exit_count = std.num.min(p.bytes[rec + 21].to_u32(), MAX_EXITS.to_u32())
+    lv.trap_count = std.num.min(p.bytes[rec + 22].to_u32(), MAX_TRAPS.to_u32())
+    lv.title_len = std.num.min(p.bytes[rec + 23].to_u32(), TITLE_MAX_BYTES.to_u32())
 
-pub fn level_spec(level: u32) -> Level {
-    let id = level % LEVEL_COUNT
-    if id == LEVEL_JUST_DIG {
-        return base_level(id, 5550, -1770, 10, 1, 50, LEVEL_TIME_TICKS, [0, 0, 0, 0, 0, 0, 0, 10])
+    for i in 0u64..lv.spawner_count.to_u64() {
+        let sx = pack_u16(p.bytes, rec + 24 + i * 4).to_i32()
+        let sy = pack_u16(p.bytes, rec + 26 + i * 4).to_i32()
+        lv.spawners[i] = [cell_x_to_milli(sx), cell_y_to_milli(sy) + SPAWN_CLING_FOOT]
     }
-    if id == LEVEL_ONLY_FLOATERS {
-        return base_level(id, 5400, -2770, 10, 1, 50, LEVEL_TIME_TICKS, [0, 10, 0, 0, 0, 0, 0, 0])
+    for i in 0u64..lv.exit_count.to_u64() {
+        let ex = pack_u16(p.bytes, rec + 40 + i * 4).to_i32()
+        let ey = pack_u16(p.bytes, rec + 42 + i * 4).to_i32()
+        lv.exits[i] = [cell_x_to_milli(ex), cell_y_to_milli(ey)]
     }
-    if id == LEVEL_TAILOR_MADE {
-        let lv = base_level(id, 5600, -2570, 50, 5, 50, LEVEL_TIME_TICKS, [0, 0, 0, 10, 0, 0, 0, 0])
-        add_trap(mut lv, TrapKind.Burner, 2450, -1170)
-        add_trap(mut lv, TrapKind.Pins, -6200, -2970)
-        return lv
+    for i in 0u64..lv.trap_count.to_u64() {
+        let toff = rec + 56 + i * 10
+        let k = trap_kind_from_u8(p.bytes[toff])
+        let tx = pack_u16(p.bytes, toff + 2).to_i32()
+        let ty = pack_u16(p.bytes, toff + 4).to_i32()
+        let tw = pack_u16(p.bytes, toff + 6).to_i32()
+        let th = pack_u16(p.bytes, toff + 8).to_i32()
+        let half_x = std.num.max(CELL_MILLI * 2, (tw * CELL_MILLI) / 2)
+        let height = std.num.max(CELL_MILLI * 3, th * CELL_MILLI)
+        lv.traps[i] = trap_spec(k, cell_x_to_milli(tx), cell_y_to_milli(ty), half_x, height)
     }
-    if id == LEVEL_NOW_USE_MINERS {
-        return base_level(id, 5650, -470, 10, 10, 1, LEVEL_TIME_TICKS, [10, 0, 0, 0, 0, 0, 1, 0])
+    for i in 0u64..lv.title_len.to_u64() {
+        lv.title[i] = p.bytes[rec + 376 + i]
     }
-    if id == LEVEL_USE_BASHERS {
-        let lv = base_level(id, 5550, -1770, 50, 5, 50, LEVEL_TIME_TICKS, [0, 0, 0, 0, 0, 50, 0, 0])
-        add_trap(mut lv, TrapKind.Pins, -4500, -2970)
-        return lv
+    lv.niche_count = std.num.min(p.bytes[rec + 408].to_u32(), MAX_NICHES.to_u32())
+    for i in 0u64..lv.niche_count.to_u64() {
+        let noff = rec + 412 + i * 9
+        let cx = pack_u16(p.bytes, noff).to_i32()
+        let cy = pack_u16(p.bytes, noff + 2).to_i32()
+        let rx = pack_u16(p.bytes, noff + 4).to_i32()
+        let ry = pack_u16(p.bytes, noff + 6).to_i32()
+        let dp = p.bytes[noff + 8].to_f32() / 100.0
+        lv.niches[i] = BackwallNiche {
+            wx: cell_x_to_milli(cx).to_f32() / 1000.0
+            wy: cell_y_to_milli(cy).to_f32() / 1000.0
+            rx: (rx * CELL_MILLI).to_f32() / 1000.0
+            ry: (ry * CELL_MILLI).to_f32() / 1000.0
+            depth: dp
+        }
     }
-    if id == LEVEL_BLOCK_AND_BOMB {
-        let lv = base_level(id, 5650, -1670, 50, 10, 50, LEVEL_TIME_TICKS, [0, 0, 5, 5, 0, 0, 0, 0])
-        add_trap(mut lv, TrapKind.Burner, 2350, 230)
-        return lv
-    }
-    if id == LEVEL_BUILDERS_HELP {
-        let lv = base_level(id, 5650, -670, 50, 25, 50, LEVEL_TIME_TICKS, [0, 0, 0, 0, 20, 0, 0, 0])
-        add_trap(mut lv, TrapKind.Pins, 2550, -2970)
-        return lv
-    }
-    if id == LEVEL_NOT_COMPLICATED {
-        let lv = base_level(id, 5450, -1770, 100, 95, 88, LEVEL_TIME_TICKS, [20, 20, 20, 20, 20, 20, 20, 20])
-        add_trap(mut lv, TrapKind.Burner, 2500, -2970)
-        return lv
-    }
-    if id == LEVEL_TRY_YOUR_BEST {
-        let lv = base_level(id, 3800, -1770, 100, 90, 99, LEVEL_TIME_TICKS, [20, 20, 20, 20, 20, 20, 20, 20])
-        add_trap(mut lv, TrapKind.Pins, -7150, -1770)
-        add_trap(mut lv, TrapKind.Press, 0, 630)
-        add_trap(mut lv, TrapKind.Press, 6450, -1770)
-        return lv
-    }
-    if id == LEVEL_SMILE_DROPLETS {
-        let lv = base_level(id, 2600, -2470, 20, 10, 50, LEVEL_TIME_TICKS, [20, 20, 20, 20, 20, 20, 20, 20])
-        add_trap(mut lv, TrapKind.Pins, -4500, -2970)
-        add_trap(mut lv, TrapKind.Burner, 6050, -2970)
-        return lv
-    }
-    if id == LEVEL_KEEP_YOUR_HAIR {
-        return base_level(id, 5600, -1970, 60, 50, 50, LEVEL_TIME_TICKS, [20, 20, 20, 20, 20, 20, 20, 20])
-    }
-    let lv = base_level(LEVEL_PATIENCE, 5600, -770, 80, 40, 99, LEVEL_TIME_TICKS, [20, 20, 20, 20, 20, 20, 20, 20])
-    add_trap(mut lv, TrapKind.Pins, 2500, -2970)
     lv
+}
+
+pub fn LevelPack.write_title(p: LevelPack, idx: u32, mut out: [u8]) -> u32 {
+    if !p.loaded || idx >= p.level_count { return 0 }
+    let rec = 16 + idx.to_u64() * PACK_RECORD_BYTES
+    if rec + PACK_RECORD_BYTES > p.len.to_u64() { return 0 }
+    let n = std.num.min(p.bytes[rec + 23].to_u64(), std.num.min(TITLE_MAX_BYTES, out.len))
+    for i in 0u64..n { out[i] = p.bytes[rec + 376 + i] }
+    n.to_u32()
+}
+
+pub fn LevelPack.decode_terrain(p: LevelPack, terrain_id: u16, width: u32, mut cells: [u8; 256000]) -> bool {
+    if !p.loaded || terrain_id.to_u32() >= p.terrain_count { return false }
+    let entry = p.terrain_table_off.to_u64() + terrain_id.to_u64() * 8
+    let off = pack_u32(p.bytes, entry).to_u64()
+    let rle_len = pack_u32(p.bytes, entry + 4).to_u64()
+    if off + rle_len > p.len.to_u64() { return false }
+    let total = std.num.min(width.to_u64() * TERRAIN_H, MAX_TERRAIN_CELLS)
+    let dst: u64 = 0
+    for k in 0u64..rle_len {
+        let b = p.bytes[off + k]
+        let run = (b >> 3).to_u64() + 1
+        let val = b & CELL_KIND_MASK
+        for _ in 0u64..run {
+            if dst >= total { return true }
+            cells[dst] = val
+            dst += 1
+        }
+    }
+    while dst < total {
+        cells[dst] = 0u8
+        dst += 1
+    }
+    true
 }
