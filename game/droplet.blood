@@ -64,8 +64,11 @@ pub const BODY_HEIGHT_MILLI: i32 = BODY_HEIGHT_CELLS * CELL_MILLI
 pub const BUBBLE_RADIUS: f32 = 0.2436
 pub const BUBBLE_RADIUS_MILLI: i32 = 244
 pub const BUBBLE_CENTER_Y_MILLI: i32 = 244
-pub const FALL_CLEARANCE_MILLI: i32 = 176
+pub const FALL_CLEARANCE_MILLI: i32 = 150
 pub const FLOAT_CLEARANCE_MILLI: i32 = 252
+priv const VIS_OX_PUSH_MAX: f32 = 0.024
+priv const VIS_OX_WALK_DECAY: f32 = 0.004
+priv const VIS_OX_WORK_DECAY: f32 = 0.006
 pub const FALL_PUSH_MILLI: i32 = 32
 pub const FLOAT_PUSH_MILLI: i32 = 24
 pub const TURN_TRANS_STEPS: i32 = 14
@@ -529,10 +532,16 @@ priv fn is_natural_solid(t: Terrain, cx: i32, cy: i32) -> bool {
     c != Cell.Air && c != Cell.Brick
 }
 
-priv fn compute_wall_clearance(t: Terrain, x: i32, y: i32, radius_milli: i32, height_cells: i32) -> f32 {
+priv fn step_toward_zero(v: f32, step: f32) -> f32 {
+    if v < -step { v + step }
+    else if v > step { v - step }
+    else { 0.0 }
+}
+
+priv fn resolve_wall_clearance(t: Terrain, x: i32, y: i32, cur_ox: f32, radius_milli: i32, height_cells: i32) -> f32 {
     let cx = milli_to_cell_x(x)
     let foot_cy = milli_to_cell_y(y)
-    let scan = (radius_milli + CELL_MILLI - 1) / CELL_MILLI
+    let scan = (radius_milli + FLOAT_CLEARANCE_MILLI + CELL_MILLI - 1) / CELL_MILLI
     let left_wall: i32 = -1000000
     let right_wall: i32 = 1000000
     let has_left = false
@@ -560,46 +569,43 @@ priv fn compute_wall_clearance(t: Terrain, x: i32, y: i32, radius_milli: i32, he
             }
         }
     }
-    let need_right: i32 = if has_left { std.num.max(0, left_wall + radius_milli - x) } else { 0 }
-    let need_left: i32 = if has_right { std.num.max(0, x - (right_wall - radius_milli)) } else { 0 }
-    let off_milli: i32 = if need_right > 0 && need_left == 0 {
-        need_right
-    } else if need_left > 0 && need_right == 0 {
-        -need_left
-    } else if need_right > 0 && need_left > 0 {
-        let mid = (left_wall + right_wall) / 2
-        std.num.clamp(mid - x, -radius_milli, radius_milli)
+    let min_ox = if has_left { (left_wall + radius_milli - x).to_f32() / 1000.0 } else { -1000.0 }
+    let max_ox = if has_right { (right_wall - radius_milli - x).to_f32() / 1000.0 } else { 1000.0 }
+    let lim = radius_milli.to_f32() / 1000.0
+    let target = if min_ox <= max_ox {
+        std.f32.clamp(cur_ox, min_ox, max_ox)
     } else {
-        0
+        ((left_wall + right_wall) / 2 - x).to_f32() / 1000.0
     }
-    off_milli.to_f32() / 1000.0
+    std.f32.clamp(target, -lim, lim)
 }
 
-priv fn update_vis_ox(mut d: Droplet, t: Terrain) {
+priv fn update_vis_offset(mut d: Droplet, t: Terrain) {
     match d.action {
         Action.Fall { x, y, .. } => {
-            let target = compute_wall_clearance(t, x, y, FALL_CLEARANCE_MILLI, BODY_HEIGHT_CELLS)
-            d.vis_ox += (target - d.vis_ox) * 0.35
-            if d.vis_oy < -0.014 { d.vis_oy += 0.014 }
-            else if d.vis_oy > 0.014 { d.vis_oy -= 0.014 }
-            else { d.vis_oy = 0.0 }
+            let target = resolve_wall_clearance(t, x, y, d.vis_ox, FALL_CLEARANCE_MILLI, BODY_HEIGHT_CELLS)
+            d.vis_ox += std.f32.clamp((target - d.vis_ox) * 0.35, -VIS_OX_PUSH_MAX, VIS_OX_PUSH_MAX)
+            d.vis_oy = step_toward_zero(d.vis_oy, 0.014)
         }
         Action.Float { x, y, open } => {
             let u = std.num.min(open, FLOAT_OPEN_STEPS)
             let eff_r = FALL_CLEARANCE_MILLI + ((FLOAT_CLEARANCE_MILLI - FALL_CLEARANCE_MILLI) * u) / FLOAT_OPEN_STEPS
-            let target = compute_wall_clearance(t, x, y, eff_r, BODY_HEIGHT_CELLS + 2)
-            d.vis_ox += (target - d.vis_ox) * 0.35
-            if d.vis_oy < -0.010 { d.vis_oy += 0.010 }
-            else if d.vis_oy > 0.010 { d.vis_oy -= 0.010 }
-            else { d.vis_oy = 0.0 }
+            let target = resolve_wall_clearance(t, x, y, d.vis_ox, eff_r, BODY_HEIGHT_CELLS + 2)
+            d.vis_ox += std.f32.clamp((target - d.vis_ox) * 0.35, -VIS_OX_PUSH_MAX, VIS_OX_PUSH_MAX)
+            d.vis_oy = step_toward_zero(d.vis_oy, 0.010)
+        }
+        Action.Splat { .. } => {
+            d.vis_oy = 0.0
+        }
+        Action.Walk { .. } => {
+            d.vis_oy = 0.0
         }
         Action.Climb { .. } => { d.vis_ox = 0.0; d.vis_oy = 0.0 }
         Action.Hoist { .. } => { d.vis_ox = 0.0; d.vis_oy = 0.0 }
         Action.Spawn { .. } => { d.vis_ox = 0.0; d.vis_oy = 0.0 }
         Action.Exit { .. } => { d.vis_ox = 0.0; d.vis_oy = 0.0 }
         _ => {
-            d.vis_ox *= 0.78
-            if std.f32.abs(d.vis_ox) < 0.001 { d.vis_ox = 0.0 }
+            d.vis_ox = step_toward_zero(d.vis_ox, VIS_OX_WORK_DECAY)
             d.vis_oy = 0.0
         }
     }
@@ -664,12 +670,14 @@ priv fn step_walk(mut d: Droplet, t: Terrain, x: i32, y: i32) {
         return
     }
     if center_up > 0 {
+        d.vis_ox = step_toward_zero(d.vis_ox, VIS_OX_WALK_DECAY)
         d.action = Action.Walk { x: next_x, y: cell_top_milli_y(foot_cy + center_up - 1) }
         return
     }
     for down in 1..=MAX_STEP_DOWN_CELLS {
         let test_y = foot_cy - down
         if body_hits_floor(t, next_x, test_y) {
+            d.vis_ox = step_toward_zero(d.vis_ox, VIS_OX_WALK_DECAY)
             d.action = Action.Walk { x: next_x, y: cell_top_milli_y(test_y) }
             return
         }
@@ -1250,7 +1258,7 @@ pub fn Droplet.step_terrain(mut d: Droplet, mut t: Terrain, mut audio: SoundQueu
     if d.action is Action.Gone { return StepOutcome.Alive }
     advance_transition(mut d)
     if trigger_fuse_bomb(mut d, mut t, mut audio) {
-        update_vis_ox(mut d, t)
+        update_vis_offset(mut d, t)
         return StepOutcome.Alive
     }
     let res = match d.action {
@@ -1271,7 +1279,7 @@ pub fn Droplet.step_terrain(mut d: Droplet, mut t: Terrain, mut audio: SoundQueu
                     d.action = Action.Walk { x, y: cell_top_milli_y(cy) }
                     d.step = 0
                     audio.push_world(SoundId.DropLand, x, 1.0, 0.50)
-                    update_vis_ox(mut d, t)
+                    update_vis_offset(mut d, t)
                     return StepOutcome.Alive
                 }
             }
@@ -1397,7 +1405,7 @@ pub fn Droplet.step_terrain(mut d: Droplet, mut t: Terrain, mut audio: SoundQueu
             StepOutcome.Alive
         }
     }
-    update_vis_ox(mut d, t)
+    update_vis_offset(mut d, t)
     res
 }
 

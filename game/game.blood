@@ -453,7 +453,9 @@ priv fn try_enter_exit(mut game: Game, i: u64) -> bool {
             } else if x > ex + 24 {
                 game.droplets[i].heading = Heading.Left
             }
-            game.droplets[i].action = Action.Exit { x: ex, y: ey, start_x: x, start_y: y }
+            let sx = x + (game.droplets[i].vis_ox * 1000.0).to_i32()
+            game.droplets[i].action = Action.Exit { x: ex, y: ey, start_x: sx, start_y: y }
+            game.droplets[i].vis_ox = 0.0
             game.droplets[i].step = 0
             game.droplets[i].fuse = 0
             return true

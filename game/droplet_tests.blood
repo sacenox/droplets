@@ -262,3 +262,64 @@ test "climber climbs past narrow lattice holes without hoisting into solid wall"
     }
     assert topped
 }
+
+test "fall and float past an overhang never pull back toward the wall or slide backward on land" {
+    let t = flat_terrain(400, 10)
+    for cy in 11i32..=95 {
+        for cx in 100i32..116 { let _ = t.set_cell(cx, cy, Cell.Plaster, false) }
+    }
+    for cy in 80i32..=95 {
+        for cx in 116i32..120 { let _ = t.set_cell(cx, cy, Cell.Plaster, false) }
+    }
+    let aq = EMPTY_SOUND_QUEUE
+    let start_x = cell_center_milli_x(118)
+    let start_y = cell_top_milli_y(95)
+
+    let plain = Droplet.make(Action.Walk { x: start_x, y: start_y }, Heading.Right)
+    let prev_x = plain.place(0.0, 0.0).x
+    let fell = false
+    let splatted = false
+    let splat_x: f32 = 0.0
+    for _ in 0..220 {
+        let _ = plain.step_terrain(mut t, mut aq)
+        if plain.action is Action.Gone { break }
+        let px = plain.place(0.0, 0.0).x
+        if plain.action is Action.Fall { .. } {
+            fell = true
+            assert px >= prev_x - 0.0001
+        } else if plain.action is Action.Splat { .. } {
+            if !splatted {
+                splatted = true
+                splat_x = px
+                assert std.f32.abs(px - prev_x) < 0.0005
+            } else {
+                assert std.f32.abs(px - splat_x) < 0.0001
+            }
+        }
+        prev_x = px
+    }
+    assert fell
+    assert splatted
+
+    let floater = Droplet.make(Action.Walk { x: start_x, y: start_y }, Heading.Right)
+    floater.floater = true
+    let fprev_x = floater.place(0.0, 0.0).x
+    let floated = false
+    let landed = false
+    for _ in 0..320 {
+        let _ = floater.step_terrain(mut t, mut aq)
+        let px = floater.place(0.0, 0.0).x
+        if floater.action is Action.Float { .. } {
+            floated = true
+            assert px >= fprev_x - 0.0001
+        } else if floated && floater.action is Action.Walk { .. } {
+            landed = true
+            assert px >= fprev_x - 0.0001
+        } else if floater.action is Action.Fall { .. } {
+            assert px >= fprev_x - 0.0001
+        }
+        fprev_x = px
+    }
+    assert floated
+    assert landed
+}
