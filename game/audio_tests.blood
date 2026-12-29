@@ -173,17 +173,19 @@ test "scene audio handles console clicks, mute suppression, cabinet, and nuke" {
             camera: EMPTY_CAMERA
             cabinet: EMPTY_CABINET
             console: EMPTY_CONSOLE
+            minimap: EMPTY_MINIMAP
             loupe: EMPTY_LOUPE
             source_vial: EMPTY_SOURCE_VIAL
             spawner_fluid: EMPTY_SPAWNER_FLUID
             exit_vial: EMPTY_EXIT_VIAL
-            node_t: [ZERO; 221], node_r: [NO_TURN; 221], node_s: [vec3(1.0, 1.0, 1.0); 221]
-            node_min: [ZERO; 221], node_max: [ZERO; 221], node_reg: [0u8; 221]
-            node_model: [IDENTITY_MAT4; 221], node_hidden: [0u8; 221]
+            node_t: [ZERO; 224], node_r: [NO_TURN; 224], node_s: [vec3(1.0, 1.0, 1.0); 224]
+            node_min: [ZERO; 224], node_max: [ZERO; 224], node_reg: [0u8; 224]
+            node_model: [IDENTITY_MAT4; 224], node_hidden: [0u8; 224]
             hover_light_pos: ZERO, hover_light_col: ZERO, hover_light_spread: 2.0, cursor_hint: 0
             burner_emissive: [0.0f32; 8], last_press_dy: [0.0f32; 6], traps_layout_dirty: false
             camera_out: CameraOutput { view_proj: IDENTITY_MAT4, lamp_view: IDENTITY_MAT4, position: ZERO, forward: ZERO, cabinet_focus: 0.0 }
             unspent: 0.0, aspect: 1.77, tank_scroll_x: 0.0, tank_scroll_target: 0.0, last_scroll_x: 0.0
+            edge_scroll_dir: 0, edge_scroll_weight: 0.0, edge_scroll_timer: 0.0
             dirty: false, dynamic_shadow_needed: false, terrain_sync_needed: false, terrain_reset_needed: false
             last_vial_fill: 0.0
             move_left: false, move_right: false, move_up: false, move_down: false, zoom_in: false, zoom_out: false

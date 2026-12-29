@@ -38,6 +38,7 @@ export const FLAG_PROGRESS_SAVE = 1024;
 export const FLAG_CRUMBS = 2048;
 export const FLAG_TERRAIN_RESET = 4096;
 export const FLAG_AUDIO = 8192;
+export const FLAG_MINIMAP = 16384;
 
 const decoder = new TextDecoder();
 const encoder = new TextEncoder();
@@ -210,6 +211,10 @@ export async function loadEngine(gl, drawerParts, { initialLevel = 0, startCabin
   const cabinetCount = blood.droplets_cabinet_count();
   const cabinetShiftZ = blood.droplets_cabinet_shift_z();
   const chunkCount = blood.droplets_terrain_chunk_count();
+  const minimapDims = blood.droplets_minimap_dims();
+  const minimapWidth = minimapDims >>> 16;
+  const minimapHeight = minimapDims & 0xffff;
+  const minimapBytes = minimapWidth * minimapHeight * 4;
 
   const poseFloats = MOST_DROPLETS * ROW_FLOATS;
   const poseBufPtr = reserve(poseFloats * 4);
@@ -225,8 +230,9 @@ export async function loadEngine(gl, drawerParts, { initialLevel = 0, startCabin
   const instPtr = reserve(cabinetCount * INST_FLOATS * 4);
   const roomPtr = reserve(ROOM_VERTS * ROOM_FLOATS * 4);
   const strPtr = reserve(STR_BUF_BYTES);
-  const debugPtr = reserve(20 * 4);
+  const debugPtr = reserve(22 * 4);
   const audioEventsPtr = reserve(MAX_AUDIO_EVENTS * AUDIO_EVENT_FLOATS * 4);
+  const minimapPtr = reserve(minimapBytes);
 
   const poseTexture = gl.createTexture();
   gl.bindTexture(gl.TEXTURE_2D, poseTexture);
@@ -610,6 +616,8 @@ export async function loadEngine(gl, drawerParts, { initialLevel = 0, startCabin
     nodeCount,
     cabinetCount,
     cabinetShiftZ,
+    minimapWidth,
+    minimapHeight,
     resetTerrain,
     setLabelAtlas(tex) { labelAtlasTex = tex; },
     registerNode(id, part) {
@@ -677,6 +685,10 @@ export async function loadEngine(gl, drawerParts, { initialLevel = 0, startCabin
         bulbEmissive: floatsAt(bulbEmissivePtr, 16),
       };
     },
+    readMinimapRgba() {
+      const len = blood.droplets_minimap_rgba(scenePtr, minimapPtr, minimapBytes);
+      return len === minimapBytes ? bytesAt(minimapPtr, minimapBytes) : null;
+    },
     readout(which) {
       const packed = blood.droplets_scene_readout(scenePtr, which, strPtr, 16);
       const len = packed & 0xff;
@@ -713,8 +725,8 @@ export async function loadEngine(gl, drawerParts, { initialLevel = 0, startCabin
     openDrawer: n => blood.droplets_scene_open_drawer(scenePtr, n),
     markCompleted: (n, r) => blood.droplets_scene_mark_completed(scenePtr, n, r),
     debugState() {
-      blood.droplets_scene_debug(scenePtr, debugPtr, 20);
-      const d = floatsAt(debugPtr, 20);
+      blood.droplets_scene_debug(scenePtr, debugPtr, 22);
+      const d = floatsAt(debugPtr, 22);
       return {
         cabinetActive: d[0] !== 0,
         transition: d[1],
@@ -736,6 +748,8 @@ export async function loadEngine(gl, drawerParts, { initialLevel = 0, startCabin
         hoveredNode: Math.round(d[17]),
         hoveredBay: Math.round(d[18]),
         cursorHint: Math.round(d[19]),
+        tankScrollX: d[20],
+        maxScrollX: d[21],
       };
     },
   };

@@ -25,17 +25,19 @@ priv fn make_empty_scene(model: [u8]) -> Scene fails { ModelError, std.json.Bad 
         camera: EMPTY_CAMERA
         cabinet: EMPTY_CABINET
         console: EMPTY_CONSOLE
+        minimap: EMPTY_MINIMAP
         loupe: EMPTY_LOUPE
         source_vial: EMPTY_SOURCE_VIAL
         spawner_fluid: EMPTY_SPAWNER_FLUID
         exit_vial: EMPTY_EXIT_VIAL
-        node_t: [ZERO; 221], node_r: [NO_TURN; 221], node_s: [vec3(1.0, 1.0, 1.0); 221]
-        node_min: [ZERO; 221], node_max: [ZERO; 221], node_reg: [0u8; 221]
-        node_model: [IDENTITY_MAT4; 221], node_hidden: [0u8; 221]
+        node_t: [ZERO; 224], node_r: [NO_TURN; 224], node_s: [vec3(1.0, 1.0, 1.0); 224]
+        node_min: [ZERO; 224], node_max: [ZERO; 224], node_reg: [0u8; 224]
+        node_model: [IDENTITY_MAT4; 224], node_hidden: [0u8; 224]
         hover_light_pos: ZERO, hover_light_col: ZERO, hover_light_spread: 2.0, cursor_hint: 0
         burner_emissive: [0.0f32; 8], last_press_dy: [0.0f32; 6], traps_layout_dirty: false
         camera_out: CameraOutput { view_proj: IDENTITY_MAT4, lamp_view: IDENTITY_MAT4, position: ZERO, forward: ZERO, cabinet_focus: 0.0 }
         unspent: 0.0, aspect: HERO_ASPECT, tank_scroll_x: 0.0, tank_scroll_target: 0.0, last_scroll_x: 0.0
+        edge_scroll_dir: 0, edge_scroll_weight: 0.0, edge_scroll_timer: 0.0
         dirty: false, dynamic_shadow_needed: false, terrain_sync_needed: false, terrain_reset_needed: false
         last_vial_fill: 0.0
         move_left: false, move_right: false, move_up: false, move_down: false, zoom_in: false, zoom_out: false
@@ -165,4 +167,54 @@ test "spawner fluid and exit vial animate cleanly with miniature dimensions" {
     exv.init(0, 10)
     let empty_pose = exv.step(1.0 / 60.0, false, 0, 10)
     assert empty_pose.fill_scale_y < 0.08
+}
+
+test "minimap rasterizes wide level, handles press-hold buttons and screen scrub, and delays forgiving edge scroll" {
+    provide { std.sys.Host } {
+        let model = std.sys.Fs.read("../web/models/droplet.glb")?
+        let layout = std.sys.Fs.read("../web/models/cabinet-layout.json")?
+        let pack_bytes = std.sys.Fs.read("../web/levels.bin")?
+        let s = make_empty_scene(model)?
+        s.init(model, layout, pack_bytes, 90, false, 40)?
+        let max_sx = s.max_scroll_x()
+        assert max_sx > 20.0
+
+        let rgba = [0u8; 49152]
+        let written = s.minimap.write_rgba(s.game, s.tank_scroll_x, mut rgba)
+        assert written == MINIMAP_BYTES.to_u32()
+        let bright: u32 = 0
+        let amber: u32 = 0
+        for p in 0u64..(MINIMAP_W * MINIMAP_H) {
+            let off = p * 4
+            if rgba[off] > 140u8 && rgba[off + 1] > 120u8 { bright += 1 }
+            if rgba[off] > 220u8 && rgba[off + 1] > 155u8 && rgba[off + 2] < 130u8 { amber += 1 }
+        }
+        assert bright > 400
+        assert amber > 80
+
+        let q = quat_axis_angle(1.0, 0.0, 0.0, -0.261799)
+        s.register_node(NODE_MINIMAP_SCREEN.to_u32(), 5.25, 4.506, 2.576, q.x, q.y, q.z, q.w, 1.0, 1.0, 1.0, -2.4, -0.43, 0.0, 2.4, 0.43, 0.0)
+        s.register_node(NODE_MINIMAP_SCROLL_LEFT.to_u32(), 2.22, 4.505, 2.571, q.x, q.y, q.z, q.w, 1.0, 1.0, 1.0, -0.38, -0.38, -0.05, 0.38, 0.38, 0.2)
+        s.register_node(NODE_MINIMAP_SCROLL_RIGHT.to_u32(), 8.28, 4.505, 2.571, q.x, q.y, q.z, q.w, 1.0, 1.0, 1.0, -0.38, -0.38, -0.05, 0.38, 0.38, 0.2)
+
+        s.tank_scroll_x = 0.0
+        s.tank_scroll_target = 0.0
+        let _ = s.minimap.begin_hold(1, true)
+        for _ in 0u32..30u32 { let _ = s.step(1.0 / 60.0, HERO_ASPECT) }
+        assert s.tank_scroll_x > 4.0
+        let _ = s.minimap.end_hold()
+
+        let jumped = minimap_scroll_from_u(0.95, s.game.terrain.width, max_sx)
+        assert jumped > max_sx * 0.85
+
+        s.tank_scroll_x = 0.0
+        s.tank_scroll_target = 0.0
+        s.edge_scroll_dir = 1
+        s.edge_scroll_weight = 1.0
+        s.edge_scroll_timer = 0.0
+        for _ in 0u32..10u32 { let _ = s.step(1.0 / 60.0, HERO_ASPECT) }
+        assert s.tank_scroll_x < 0.01
+        for _ in 0u32..30u32 { let _ = s.step(1.0 / 60.0, HERO_ASPECT) }
+        assert s.tank_scroll_x > 1.5
+    }
 }

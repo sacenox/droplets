@@ -54,7 +54,10 @@ pub const NODE_TRAP_TROUGH_LEFT_BASE: u64 = 189
 pub const NODE_TRAP_TROUGH_MID_BASE: u64 = 197
 pub const NODE_TRAP_TROUGH_RIGHT_BASE: u64 = 205
 pub const NODE_TRAP_TROUGH_LIQUID_BASE: u64 = 213
-pub const SCENE_NODE_COUNT: u64 = 221
+pub const NODE_MINIMAP_SCREEN: u64 = 221
+pub const NODE_MINIMAP_SCROLL_LEFT: u64 = 222
+pub const NODE_MINIMAP_SCROLL_RIGHT: u64 = 223
+pub const SCENE_NODE_COUNT: u64 = 224
 
 pub const FLAG_REDRAW: u32 = 1
 pub const FLAG_STATIC_SHADOWS: u32 = 2
@@ -70,6 +73,7 @@ pub const FLAG_PROGRESS_SAVE: u32 = 1024
 pub const FLAG_CRUMBS: u32 = 2048
 pub const FLAG_TERRAIN_RESET: u32 = 4096
 pub const FLAG_AUDIO: u32 = 8192
+pub const FLAG_MINIMAP: u32 = 16384
 
 pub const KEY_LEFT: u32 = 1
 pub const KEY_RIGHT: u32 = 2
@@ -107,8 +111,14 @@ pub const VIAL_REST_X: f32 = 5.82
 pub const VIAL_REST_Y: f32 = -1.76
 pub const VIAL_SCALE: f32 = 0.48
 priv const SCROLL_KEY_SPEED: f32 = 14.0
-priv const SCROLL_EDGE_THRESHOLD: f32 = 6.75
-priv const SCROLL_EDGE_SPEED: f32 = 12.5
+priv const SCROLL_EDGE_START: f32 = 7.35
+priv const SCROLL_EDGE_FULL: f32 = 8.60
+priv const SCROLL_EDGE_OUTER: f32 = 9.95
+priv const SCROLL_EDGE_Y_MIN: f32 = -3.55
+priv const SCROLL_EDGE_Y_MAX: f32 = 3.55
+priv const SCROLL_EDGE_DELAY: f32 = 0.22
+priv const SCROLL_EDGE_RAMP: f32 = 0.18
+priv const SCROLL_EDGE_SPEED: f32 = 13.5
 priv const STEP_SECONDS: f32 = 1.0 / 60.0
 priv const DRAG_START_PX: f32 = 8.0
 priv const DRAG_PAN_DELAY: f32 = 0.18
@@ -122,18 +132,19 @@ pub struct Scene {
     pub camera: CameraState
     pub cabinet: CabinetState
     pub console: ConsoleState
+    pub minimap: MinimapState
     pub loupe: LoupeState
     pub source_vial: SourceVialState
     pub spawner_fluid: SpawnerFluidState
     pub exit_vial: ExitVialState
-    pub node_t: [Vec3; 221]
-    pub node_r: [Quat; 221]
-    pub node_s: [Vec3; 221]
-    pub node_min: [Vec3; 221]
-    pub node_max: [Vec3; 221]
-    pub node_reg: [u8; 221]
-    pub node_model: [Mat4; 221]
-    pub node_hidden: [u8; 221]
+    pub node_t: [Vec3; 224]
+    pub node_r: [Quat; 224]
+    pub node_s: [Vec3; 224]
+    pub node_min: [Vec3; 224]
+    pub node_max: [Vec3; 224]
+    pub node_reg: [u8; 224]
+    pub node_model: [Mat4; 224]
+    pub node_hidden: [u8; 224]
     pub hover_light_pos: Vec3
     pub hover_light_col: Vec3
     pub hover_light_spread: f32
@@ -147,6 +158,9 @@ pub struct Scene {
     pub tank_scroll_x: f32
     pub tank_scroll_target: f32
     pub last_scroll_x: f32
+    pub edge_scroll_dir: i32
+    pub edge_scroll_weight: f32
+    pub edge_scroll_timer: f32
     pub dirty: bool
     pub dynamic_shadow_needed: bool
     pub terrain_sync_needed: bool
@@ -196,18 +210,19 @@ pub fn Scene.init(
     s.cabinet.set_active_drawer(s.game.level + 1)
     if start_cabinet { s.cabinet.set_drawer_open(s.cabinet.active_drawer) }
     s.console.init(s.game)
+    s.minimap.init()
     s.loupe.init()
     s.source_vial.init(s.console.rate)
     s.spawner_fluid.init()
     s.exit_vial.init(s.game.saved, s.game.total_to_spawn)
-    s.node_t = [ZERO; 221]
-    s.node_r = [NO_TURN; 221]
-    s.node_s = [UNIT_SCALE; 221]
-    s.node_min = [ZERO; 221]
-    s.node_max = [ZERO; 221]
-    s.node_reg = [0u8; 221]
-    s.node_model = [IDENTITY_MAT4; 221]
-    s.node_hidden = [0u8; 221]
+    s.node_t = [ZERO; 224]
+    s.node_r = [NO_TURN; 224]
+    s.node_s = [UNIT_SCALE; 224]
+    s.node_min = [ZERO; 224]
+    s.node_max = [ZERO; 224]
+    s.node_reg = [0u8; 224]
+    s.node_model = [IDENTITY_MAT4; 224]
+    s.node_hidden = [0u8; 224]
     s.hover_light_pos = ZERO
     s.hover_light_col = ZERO
     s.hover_light_spread = 2.0
@@ -225,6 +240,9 @@ pub fn Scene.init(
     s.tank_scroll_x = start_sx
     s.tank_scroll_target = start_sx
     s.last_scroll_x = -9999.0
+    s.edge_scroll_dir = 0
+    s.edge_scroll_weight = 0.0
+    s.edge_scroll_timer = 0.0
     s.dirty = true
     s.dynamic_shadow_needed = true
     s.terrain_sync_needed = true
@@ -318,6 +336,7 @@ pub fn Scene.reset_game(mut s: Scene, level: u32, drawer_idx: u32) {
     let active_drawer = if drawer_idx > 0 { drawer_idx } else { s.game.level + 1 }
     s.cabinet.set_active_drawer(active_drawer)
     s.console.reset_for_level(s.game)
+    s.minimap.reset_for_level()
     s.spawner_fluid.init()
     s.exit_vial.init(s.game.saved, s.game.total_to_spawn)
     let start_sx = std.f32.clamp(
@@ -328,6 +347,9 @@ pub fn Scene.reset_game(mut s: Scene, level: u32, drawer_idx: u32) {
     s.tank_scroll_x = start_sx
     s.tank_scroll_target = start_sx
     s.last_scroll_x = -9999.0
+    s.edge_scroll_dir = 0
+    s.edge_scroll_weight = 0.0
+    s.edge_scroll_timer = 0.0
     s.last_vial_fill = -1.0
     s.unspent = 0.0
     s.dynamic_shadow_needed = true
@@ -363,6 +385,12 @@ pub fn Scene.set_cabinet_view(mut s: Scene, active: bool) {
     s.emit_ui(SoundId.CabinetView, 0.0, if active { 1.0 } else { 0.92 }, 0.78)
     let _ = s.console.set_hover(-1)
     let _ = s.console.set_pressed(-1)
+    let _ = s.minimap.set_hover(-1)
+    let _ = s.minimap.end_hold()
+    s.minimap.scrubbing = false
+    s.edge_scroll_dir = 0
+    s.edge_scroll_weight = 0.0
+    s.edge_scroll_timer = 0.0
     let _ = s.cabinet.set_bg_hover(.None)
     if active {
         s.cabinet.set_drawer_open(s.cabinet.active_drawer)
@@ -396,6 +424,8 @@ pub fn Scene.dblclick(mut s: Scene, nx: f32, ny: f32) {
     if !s.camera.cabinet_active {
         if s.camera.pointer_ray(nx, ny, s.aspect) is .Some(ray) {
             if s.pick_console(ray) >= 0 { return }
+            let (mp, _) = s.pick_minimap(ray)
+            if mp >= 0 { return }
         }
     }
     s.reset_camera()
@@ -448,6 +478,70 @@ priv fn Scene.pick_console(s: Scene, ray: Ray) -> i32 {
         }
     }
     best
+}
+
+priv fn Scene.pick_minimap(s: Scene, ray: Ray) -> (i32, f32) {
+    let best: i32 = -1
+    let best_t: f32 = 1.0e9
+    let best_u: f32 = 0.5
+    for idx in NODE_MINIMAP_SCREEN..=NODE_MINIMAP_SCROLL_RIGHT {
+        if s.node_reg[idx] == 0 || s.node_hidden[idx] != 0 { continue }
+        let lo = s.node_min[idx]
+        let hi = s.node_max[idx]
+        if idx == NODE_MINIMAP_SCREEN {
+            lo = vec3(lo.x, lo.y, lo.z - 0.04)
+            hi = vec3(hi.x, hi.y, hi.z + 0.04)
+        }
+        let pick_model = mat4_compose_trs(s.node_t[idx], s.node_r[idx], s.node_s[idx])
+        if ray_hit_local_box_point(ray, pick_model, lo, hi) is .Some((t, pt)) {
+            if t < best_t {
+                best_t = t
+                best = idx.to_i32()
+                if idx == NODE_MINIMAP_SCREEN {
+                    let span = std.f32.max(0.01, hi.x - lo.x)
+                    best_u = std.f32.clamp((pt.x - lo.x) / span, 0.0, 1.0)
+                }
+            }
+        }
+    }
+    (best, best_u)
+}
+
+priv fn Scene.minimap_scrub_u(s: Scene, ray: Ray) -> Option<f32> {
+    if s.node_reg[NODE_MINIMAP_SCREEN] == 0 { return .None }
+    let model = mat4_compose_trs(s.node_t[NODE_MINIMAP_SCREEN], s.node_r[NODE_MINIMAP_SCREEN], s.node_s[NODE_MINIMAP_SCREEN])
+    let .Some(pt) = ray_hit_local_plane_z(ray, model) else { return .None }
+    let lo_x = s.node_min[NODE_MINIMAP_SCREEN].x
+    let hi_x = s.node_max[NODE_MINIMAP_SCREEN].x
+    let span = std.f32.max(0.01, hi_x - lo_x)
+    .Some(std.f32.clamp((pt.x - lo_x) / span, 0.0, 1.0))
+}
+
+priv fn Scene.update_edge_scroll_from_ray(mut s: Scene, ray: Ray) {
+    if s.loupe.locked || s.max_scroll_x() <= 0.01 {
+        s.edge_scroll_dir = 0
+        s.edge_scroll_weight = 0.0
+        s.edge_scroll_timer = 0.0
+        return
+    }
+    if ray_hit_plane_z(ray, LOUPE_HERO_Z) is .Some(hit) {
+        if hit[1] >= SCROLL_EDGE_Y_MIN && hit[1] <= SCROLL_EDGE_Y_MAX {
+            let ax = std.f32.abs(hit[0])
+            if ax >= SCROLL_EDGE_START && ax <= SCROLL_EDGE_OUTER {
+                let dir: i32 = if hit[0] < 0.0 { -1 } else { 1 }
+                let raw = std.f32.clamp((ax - SCROLL_EDGE_START) / (SCROLL_EDGE_FULL - SCROLL_EDGE_START), 0.0, 1.0)
+                if s.edge_scroll_dir != dir {
+                    s.edge_scroll_timer = 0.0
+                }
+                s.edge_scroll_dir = dir
+                s.edge_scroll_weight = raw * raw
+                return
+            }
+        }
+    }
+    s.edge_scroll_dir = 0
+    s.edge_scroll_weight = 0.0
+    s.edge_scroll_timer = 0.0
 }
 
 priv fn Scene.emit_rate_stop(mut s: Scene, dir: i32) {
@@ -603,22 +697,64 @@ pub fn Scene.pointer_down(mut s: Scene, px: f32, py: f32, nx: f32, ny: f32, orbi
     s.drag_start_ny = ny
     s.drag_x = px
     s.drag_y = py
+    s.edge_scroll_dir = 0
+    s.edge_scroll_weight = 0.0
+    s.edge_scroll_timer = 0.0
     if !orbit && !s.camera.cabinet_active && s.camera.transition <= 0.1 {
         if s.camera.pointer_ray(nx, ny, s.aspect) is .Some(ray) {
             let picked = s.pick_console(ray)
             if picked >= 0 && picked < NODE_AMPOULE_BASE.to_i32() {
                 if s.console.set_pressed(picked) { s.dirty = true }
-            } else if ray_hits_tank_front(ray) {
-                s.drag_in_tank = true
+            } else if picked < 0 {
+                let (mp, mu) = s.pick_minimap(ray)
+                if mp == NODE_MINIMAP_SCROLL_LEFT.to_i32() || mp == NODE_MINIMAP_SCROLL_RIGHT.to_i32() {
+                    let dir: i32 = if mp == NODE_MINIMAP_SCROLL_LEFT.to_i32() { -1 } else { 1 }
+                    let max_sx = s.max_scroll_x()
+                    let can_move = if dir < 0 { s.tank_scroll_target > 0.01 } else { s.tank_scroll_target < max_sx - 0.01 }
+                    s.dragging = false
+                    if s.minimap.begin_hold(dir, can_move) {
+                        s.emit_ui(SoundId.ConsoleButton, if dir < 0 { 0.18 } else { 0.62 }, if dir < 0 { 0.96 } else { 1.04 }, 0.78)
+                    } else {
+                        s.emit_ui(SoundId.ConsoleButton, if dir < 0 { 0.18 } else { 0.62 }, 0.64, 0.36)
+                    }
+                    s.dirty = true
+                } else if mp == NODE_MINIMAP_SCREEN.to_i32() {
+                    s.dragging = false
+                    s.minimap.scrubbing = true
+                    let max_sx = s.max_scroll_x()
+                    if max_sx > 0.01 {
+                        s.tank_scroll_target = minimap_scroll_from_u(mu, s.game.terrain.width, max_sx)
+                        s.emit_ui(SoundId.ConsoleKnob, 0.40, 1.08, 0.45)
+                    }
+                    s.dirty = true
+                } else if ray_hits_tank_front(ray) {
+                    s.drag_in_tank = true
+                }
             }
         }
     }
 }
 
 pub fn Scene.pointer_move(mut s: Scene, px: f32, py: f32, nx: f32, ny: f32) {
+    if s.minimap.scrubbing {
+        if s.camera.pointer_ray(nx, ny, s.aspect) is .Some(ray) {
+            if s.minimap_scrub_u(ray) is .Some(u) {
+                let max_sx = s.max_scroll_x()
+                if max_sx > 0.01 {
+                    s.tank_scroll_target = minimap_scroll_from_u(u, s.game.terrain.width, max_sx)
+                    s.dirty = true
+                }
+            }
+        }
+        return
+    }
+    if s.minimap.hold_dir != 0 {
+        return
+    }
     if !s.dragging {
         if s.camera.cabinet_active && s.camera.transition > 0.65 {
             if s.console.set_hover(-1) { s.dirty = true }
+            if s.minimap.set_hover(-1) { s.dirty = true }
             let ray = s.camera.pointer_ray(nx, ny, s.aspect)
             if s.cabinet.set_hover(ray, true) { s.dirty = true }
         } else if !s.camera.cabinet_active && s.camera.transition <= 0.1 {
@@ -627,16 +763,31 @@ pub fn Scene.pointer_move(mut s: Scene, px: f32, py: f32, nx: f32, ny: f32) {
                 let picked = s.pick_console(ray)
                 if s.console.set_hover(picked) { s.dirty = true }
                 if picked >= 0 {
+                    if s.minimap.set_hover(-1) { s.dirty = true }
+                    s.edge_scroll_dir = 0
+                    s.edge_scroll_weight = 0.0
+                    s.edge_scroll_timer = 0.0
                     s.loupe.clear_hover()
                     if s.cabinet.set_bg_hover(.None) { s.dirty = true }
                 } else {
-                    if !s.loupe.locked {
-                        if s.loupe.aim_from_ray(ray) { s.dirty = true }
-                    }
-                    if ray_hits_tank_front(ray) {
+                    let (mp, _) = s.pick_minimap(ray)
+                    if s.minimap.set_hover(mp) { s.dirty = true }
+                    if mp >= 0 {
+                        s.edge_scroll_dir = 0
+                        s.edge_scroll_weight = 0.0
+                        s.edge_scroll_timer = 0.0
+                        s.loupe.clear_hover()
                         if s.cabinet.set_bg_hover(.None) { s.dirty = true }
                     } else {
-                        if s.cabinet.set_bg_hover(.Some(ray)) { s.dirty = true }
+                        if !s.loupe.locked {
+                            if s.loupe.aim_from_ray(ray) { s.dirty = true }
+                        }
+                        s.update_edge_scroll_from_ray(ray)
+                        if ray_hits_tank_front(ray) {
+                            if s.cabinet.set_bg_hover(.None) { s.dirty = true }
+                        } else {
+                            if s.cabinet.set_bg_hover(.Some(ray)) { s.dirty = true }
+                        }
                     }
                 }
             }
@@ -668,6 +819,20 @@ pub fn Scene.pointer_move(mut s: Scene, px: f32, py: f32, nx: f32, ny: f32) {
 
 pub fn Scene.pointer_up(mut s: Scene, nx: f32, ny: f32, primary_button: bool) {
     if s.console.set_pressed(-1) { s.dirty = true }
+    if s.minimap.scrubbing {
+        s.minimap.scrubbing = false
+        s.dirty = true
+        return
+    }
+    if s.minimap.hold_dir != 0 {
+        let nudge = s.minimap.end_hold()
+        let max_sx = s.max_scroll_x()
+        if max_sx > 0.01 && std.f32.abs(nudge) > 0.001 {
+            s.tank_scroll_target = std.f32.clamp(s.tank_scroll_target + nudge, 0.0, max_sx)
+        }
+        s.dirty = true
+        return
+    }
     if !s.dragging { return }
     let dragged = s.drag_moved
     let was_click = !dragged && primary_button
@@ -682,14 +847,23 @@ pub fn Scene.pointer_cancel(mut s: Scene) {
     s.dragging = false
     s.drag_in_tank = false
     s.drag_time = 0.0
+    s.edge_scroll_dir = 0
+    s.edge_scroll_weight = 0.0
+    s.edge_scroll_timer = 0.0
+    s.minimap.scrubbing = false
+    let _ = s.minimap.end_hold()
     s.loupe.clear_hover()
     if s.console.set_pressed(-1) { s.dirty = true }
 }
 
 pub fn Scene.pointer_leave(mut s: Scene) {
+    s.edge_scroll_dir = 0
+    s.edge_scroll_weight = 0.0
+    s.edge_scroll_timer = 0.0
     s.loupe.clear_hover()
     if s.console.set_hover(-1) { s.dirty = true }
     if s.console.set_pressed(-1) { s.dirty = true }
+    if s.minimap.set_hover(-1) { s.dirty = true }
     if s.cabinet.set_bg_hover(.None) { s.dirty = true }
     if s.camera.cabinet_active {
         if s.cabinet.set_hover(.None, false) { s.dirty = true }
@@ -829,8 +1003,25 @@ pub fn Scene.blur(mut s: Scene) {
     s.dragging = false
     s.drag_in_tank = false
     s.drag_time = 0.0
+    s.edge_scroll_dir = 0
+    s.edge_scroll_weight = 0.0
+    s.edge_scroll_timer = 0.0
+    s.minimap.scrubbing = false
+    let _ = s.minimap.end_hold()
     s.loupe.clear_hover()
     let _ = s.console.set_pressed(-1)
+    let _ = s.minimap.set_hover(-1)
+}
+
+priv fn Scene.apply_minimap_nodes(mut s: Scene, status: MinimapStepResult) {
+    if !status.keys_changed { return }
+    let l_bump = std.f32.sin(s.minimap.reject_left * std.f32.PI) * 0.018
+    let l_disp = s.minimap.hover_left * MINIMAP_KEY_HOVER_LIFT - s.minimap.press_left * MINIMAP_KEY_PRESS_DEPTH - l_bump
+    s.set_node(NODE_MINIMAP_SCROLL_LEFT, vec3(0.0, l_disp * MINIMAP_KEY_NORMAL_Y, l_disp * MINIMAP_KEY_NORMAL_Z), .None, .None)
+
+    let r_bump = std.f32.sin(s.minimap.reject_right * std.f32.PI) * 0.018
+    let r_disp = s.minimap.hover_right * MINIMAP_KEY_HOVER_LIFT - s.minimap.press_right * MINIMAP_KEY_PRESS_DEPTH - r_bump
+    s.set_node(NODE_MINIMAP_SCROLL_RIGHT, vec3(0.0, r_disp * MINIMAP_KEY_NORMAL_Y, r_disp * MINIMAP_KEY_NORMAL_Z), .None, .None)
 }
 
 priv fn Scene.apply_console_nodes(mut s: Scene, status: ConsoleStepResult) {
@@ -944,6 +1135,19 @@ priv fn Scene.update_hover_feedback(mut s: Scene, focus: f32) -> bool {
                 }
             }
         }
+        if best_w <= 0.005 {
+            if s.minimap.hover_left > 0.005 {
+                best_w = s.minimap.hover_left
+                next_pos = s.node_t[NODE_MINIMAP_SCROLL_LEFT].plus(vec3(0.0, 0.20, 0.55))
+                next_col = vec3(1.35, 0.88, 0.40).times(best_w)
+                next_spread = 2.6
+            } else if s.minimap.hover_right > 0.005 {
+                best_w = s.minimap.hover_right
+                next_pos = s.node_t[NODE_MINIMAP_SCROLL_RIGHT].plus(vec3(0.0, 0.20, 0.55))
+                next_col = vec3(1.35, 0.88, 0.40).times(best_w)
+                next_spread = 2.6
+            }
+        }
         if s.console.nuke_armed > 0.0 {
             let pulse = 0.55 + 0.45 * std.f32.sin(s.console.nuke_armed * 22.0)
             let w = std.f32.max(pulse, s.console.button_hover[BUTTON_NUKE])
@@ -953,17 +1157,20 @@ priv fn Scene.update_hover_feedback(mut s: Scene, focus: f32) -> bool {
         }
     }
 
-    let next_cursor: u32 = if s.dragging && s.drag_moved {
+    let next_cursor: u32 = if (s.dragging && s.drag_moved) || s.minimap.scrubbing {
         CURSOR_GRABBING
     } else if s.camera.cabinet_active && focus > 0.65 {
         if s.cabinet.hovered_drawer > 0 || s.cabinet.hovered_bay > 0 { CURSOR_POINTER } else { CURSOR_DEFAULT }
     } else if !s.camera.cabinet_active && focus < 0.1 {
         let h = s.console.hovered_node
+        let mh = s.minimap.hovered_node
         if h >= NODE_KNOB_RATE_DOWN.to_i32() && h < NODE_AMPOULE_BASE.to_i32() {
             CURSOR_POINTER
         } else if h >= NODE_AMPOULE_BASE.to_i32() && h < (NODE_AMPOULE_BASE + 8).to_i32() {
             let slot = (h.to_u64() - NODE_AMPOULE_BASE + 1).to_u32()
             if s.game.skill_count(slot) > 0 { CURSOR_POINTER } else { CURSOR_DEFAULT }
+        } else if mh == NODE_MINIMAP_SCROLL_LEFT.to_i32() || mh == NODE_MINIMAP_SCROLL_RIGHT.to_i32() || (mh == NODE_MINIMAP_SCREEN.to_i32() && s.max_scroll_x() > 0.01) {
+            CURSOR_POINTER
         } else if s.loupe.tracking && !s.loupe.locked {
             CURSOR_HIDDEN
         } else if s.loupe.lens_target > 0.55 || (s.loupe.has_play_hover && s.console.last_outcome != Outcome.Playing) {
@@ -1149,7 +1356,7 @@ priv fn Scene.apply_traps(mut s: Scene) -> (bool, bool, bool) {
     let ts = vec3(TRAP_SCALE, TRAP_SCALE, TRAP_SCALE)
     if s.traps_layout_dirty {
         s.traps_layout_dirty = false
-        for i in NODE_TRAP_PINS_BASE..SCENE_NODE_COUNT {
+        for i in NODE_TRAP_PINS_BASE..NODE_MINIMAP_SCREEN {
             s.node_hidden[i] = 1u8
         }
         s.burner_emissive = [0.0f32; 8]
@@ -1277,20 +1484,22 @@ pub fn Scene.step(mut s: Scene, raw_dt: f32, aspect: f32) -> u32 {
     let max_sx = s.max_scroll_x()
     let scroll_moved = false
     let cam_pan_x = pan_x
+    let min_res = s.minimap.step(dt, s.camera.cabinet_active, max_sx)
+    s.apply_minimap_nodes(min_res)
     if !s.camera.cabinet_active && s.camera.transition < 0.05 && max_sx > 0.01 {
+        if std.f32.abs(min_res.scroll_delta) > 0.0001 {
+            s.tank_scroll_target = std.f32.clamp(s.tank_scroll_target + min_res.scroll_delta, 0.0, max_sx)
+        }
         if s.camera.hero_zoom.target >= 0.90 && std.f32.abs(pan_x) > 0.01 {
             s.tank_scroll_target = std.f32.clamp(s.tank_scroll_target + pan_x * SCROLL_KEY_SPEED * dt, 0.0, max_sx)
             cam_pan_x = 0.0
         }
-        if s.loupe.tracking && !s.loupe.locked && !s.dragging {
-            let edge_l = -SCROLL_EDGE_THRESHOLD - s.loupe.target_x
-            let edge_r = s.loupe.target_x - SCROLL_EDGE_THRESHOLD
-            if edge_l > 0.0 {
-                let w = std.f32.min(1.0, edge_l / 1.0)
-                s.tank_scroll_target = std.f32.clamp(s.tank_scroll_target - w * SCROLL_EDGE_SPEED * dt, 0.0, max_sx)
-            } else if edge_r > 0.0 {
-                let w = std.f32.min(1.0, edge_r / 1.0)
-                s.tank_scroll_target = std.f32.clamp(s.tank_scroll_target + w * SCROLL_EDGE_SPEED * dt, 0.0, max_sx)
+        if s.edge_scroll_dir != 0 && !s.loupe.locked && !s.dragging && !s.minimap.scrubbing && s.minimap.hold_dir == 0 {
+            s.edge_scroll_timer += dt
+            if s.edge_scroll_timer > SCROLL_EDGE_DELAY {
+                let ramp = std.f32.min(1.0, (s.edge_scroll_timer - SCROLL_EDGE_DELAY) / SCROLL_EDGE_RAMP)
+                let delta = s.edge_scroll_dir.to_f32() * s.edge_scroll_weight * ramp * SCROLL_EDGE_SPEED * dt
+                s.tank_scroll_target = std.f32.clamp(s.tank_scroll_target + delta, 0.0, max_sx)
             }
         }
     }
@@ -1375,12 +1584,16 @@ pub fn Scene.step(mut s: Scene, raw_dt: f32, aspect: f32) -> u32 {
     if s.terrain_reset_needed {
         s.terrain_reset_needed = false
         s.terrain_sync_needed = false
-        flags = flags | FLAG_TERRAIN_RESET | FLAG_TERRAIN_SYNC | FLAG_STATIC_SHADOWS | FLAG_CRUMBS
+        s.minimap.terrain_dirty = true
+        s.minimap.overlay_dirty = true
+        flags = flags | FLAG_TERRAIN_RESET | FLAG_TERRAIN_SYNC | FLAG_STATIC_SHADOWS | FLAG_CRUMBS | FLAG_MINIMAP
     } else if s.terrain_sync_needed {
         s.terrain_sync_needed = false
-        flags = flags | FLAG_TERRAIN_SYNC | FLAG_STATIC_SHADOWS
+        s.minimap.terrain_dirty = true
+        s.minimap.overlay_dirty = true
+        flags = flags | FLAG_TERRAIN_SYNC | FLAG_STATIC_SHADOWS | FLAG_MINIMAP
     }
-    let con_changed = con_res.moving || con_res.counters_changed || con_res.knobs_changed || con_res.buttons_changed || con_res.lifts_changed || con_res.hover_changed
+    let con_changed = con_res.moving || con_res.counters_changed || con_res.knobs_changed || con_res.buttons_changed || con_res.lifts_changed || con_res.hover_changed || min_res.keys_changed || min_res.hover_changed || min_res.moving
     if con_changed || props_static || cab_res.shadow_changed || s.cabinet.vials_dirty {
         flags = flags | FLAG_STATIC_SHADOWS
         s.dirty = true
@@ -1388,6 +1601,11 @@ pub fn Scene.step(mut s: Scene, raw_dt: f32, aspect: f32) -> u32 {
     if sim_moved || loupe_moved || scroll_moved || cab_res.ladder_moved || s.dynamic_shadow_needed {
         s.dynamic_shadow_needed = false
         flags = flags | FLAG_DYNAMIC_SHADOWS
+        s.dirty = true
+    }
+    if sim_moved || scroll_moved || s.minimap.terrain_dirty || s.minimap.overlay_dirty {
+        s.minimap.overlay_dirty = true
+        flags = flags | FLAG_MINIMAP
         s.dirty = true
     }
     if con_res.readout_changed {

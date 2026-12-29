@@ -266,9 +266,27 @@ pub fn ray_hit_aabb(ray: Ray, lo: Vec3, hi: Vec3) -> Option<f32> {
     .Some(t_min)
 }
 
-pub fn ray_hit_local_box(ray: Ray, model: Mat4, lo: Vec3, hi: Vec3) -> Option<f32> {
+pub fn ray_hit_local_box_point(ray: Ray, model: Mat4, lo: Vec3, hi: Vec3) -> Option<(f32, Vec3)> {
     let .Some(inv) = mat4_invert(model) else { return .None }
     let lp0 = mat4_unproject(inv, ray.p0.x, ray.p0.y, ray.p0.z)
     let lp1 = mat4_unproject(inv, ray.p1.x, ray.p1.y, ray.p1.z)
-    ray_hit_aabb(Ray { p0: lp0, p1: lp1 }, lo, hi)
+    let .Some(t) = ray_hit_aabb(Ray { p0: lp0, p1: lp1 }, lo, hi) else { return .None }
+    let hit = lp0.plus(lp1.minus(lp0).times(t))
+    .Some((t, hit))
+}
+
+pub fn ray_hit_local_plane_z(ray: Ray, model: Mat4) -> Option<Vec3> {
+    let .Some(inv) = mat4_invert(model) else { return .None }
+    let lp0 = mat4_unproject(inv, ray.p0.x, ray.p0.y, ray.p0.z)
+    let lp1 = mat4_unproject(inv, ray.p1.x, ray.p1.y, ray.p1.z)
+    let dz = lp1.z - lp0.z
+    if std.f32.abs(dz) < 1.0e-6 { return .None }
+    let t = -lp0.z / dz
+    if t < 0.0 || t > 1.0 { return .None }
+    .Some(lp0.plus(lp1.minus(lp0).times(t)))
+}
+
+pub fn ray_hit_local_box(ray: Ray, model: Mat4, lo: Vec3, hi: Vec3) -> Option<f32> {
+    let .Some((t, _)) = ray_hit_local_box_point(ray, model, lo, hi) else { return .None }
+    .Some(t)
 }

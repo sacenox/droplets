@@ -7,6 +7,7 @@ import {
   FLAG_CABINET_VIAL,
   FLAG_CRUMBS,
   FLAG_DYNAMIC_SHADOWS,
+  FLAG_MINIMAP,
   FLAG_PROGRESS_SAVE,
   FLAG_READOUTS,
   FLAG_REDRAW,
@@ -26,6 +27,7 @@ const SCENE_ASSETS = [
   'models/console.glb',
   'models/props-loupe.glb',
   'models/props-manifold.glb',
+  'models/minimap.glb',
 ];
 
 function slotNames(prefix, count) {
@@ -67,6 +69,7 @@ const NODE_NAMES = [
   ...slotNames('TrapTroughMid', 8),
   ...slotNames('TrapTroughRight', 8),
   ...slotNames('TrapTroughLiquid', 8),
+  'MinimapScreen', 'MinimapScrollLeft', 'MinimapScrollRight',
 ];
 
 const KEY_MAP = {
@@ -100,6 +103,32 @@ const CELL_W = 160;
 const CELL_H = 64;
 const READOUT_W = 256;
 const READOUT_H = 128;
+
+function createMinimapDisplay(gl, partsList, width, height) {
+  if (!partsList || partsList.length === 0) return { upload() {} };
+  const tex = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, tex);
+  gl.texStorage2D(gl.TEXTURE_2D, 1, gl.SRGB8_ALPHA8, width, height);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  gl.bindTexture(gl.TEXTURE_2D, null);
+  for (const part of partsList) {
+    part.material.baseMap = tex;
+    part.material.emissiveMap = tex;
+    part.material.emissive = [0.56, 0.52, 0.45];
+  }
+  return {
+    upload(rgba) {
+      if (!rgba) return;
+      gl.bindTexture(gl.TEXTURE_2D, tex);
+      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, rgba);
+      gl.bindTexture(gl.TEXTURE_2D, null);
+    },
+  };
+}
 
 function createReadoutDisplay(gl, partsList) {
   if (!partsList || partsList.length === 0) return { set() {} };
@@ -342,6 +371,7 @@ async function run() {
     createReadoutDisplay(gl, byName.get('ReadoutIn')),
     createReadoutDisplay(gl, byName.get('ReadoutTime')),
   ];
+  const minimapDisplay = createMinimapDisplay(gl, byName.get('MinimapScreen'), engine.minimapWidth, engine.minimapHeight);
 
   const audio = createAudioPlayer();
   const draw = createRenderer(gl, parts, engine.terrain, engine.droplets, engine.cabinetPass);
@@ -455,6 +485,9 @@ async function run() {
         const r = engine.readout(i);
         readouts[i].set(r.text, r.tone);
       }
+    }
+    if (flags & FLAG_MINIMAP) {
+      minimapDisplay.upload(engine.readMinimapRgba());
     }
     engine.syncCabinetInstances(flags);
     if (flags & FLAG_PROGRESS_SAVE) writeStoredProgress(engine.saveProgress());

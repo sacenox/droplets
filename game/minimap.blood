@@ -1,0 +1,476 @@
+namespace droplets
+
+pub const MINIMAP_W: u64 = 256
+pub const MINIMAP_H: u64 = 48
+pub const MINIMAP_BYTES: u64 = MINIMAP_W * MINIMAP_H * 4
+pub const MINIMAP_KEY_NORMAL_Y: f32 = 0.258819
+pub const MINIMAP_KEY_NORMAL_Z: f32 = 0.965926
+pub const MINIMAP_KEY_PRESS_DEPTH: f32 = 0.068
+pub const MINIMAP_KEY_HOVER_LIFT: f32 = 0.015
+pub const MINIMAP_TAP_NUDGE: f32 = 2.4
+pub const MINIMAP_HOLD_SPEED_MIN: f32 = 15.5
+pub const MINIMAP_HOLD_SPEED_MAX: f32 = 27.0
+pub const MINIMAP_HOLD_RAMP_SEC: f32 = 0.45
+
+priv const MINIMAP_PAD_X: u64 = 2
+priv const MINIMAP_INNER_W: u64 = MINIMAP_W - MINIMAP_PAD_X * 2
+priv const MINIMAP_FULL_CELLS: u64 = 854
+
+@repr(C)
+pub struct MinimapState {
+    pub base_rgba: [u8; 49152]
+    pub terrain_dirty: bool
+    pub overlay_dirty: bool
+    pub hovered_node: i32
+    pub hover_left: f32
+    pub hover_right: f32
+    pub press_left: f32
+    pub press_right: f32
+    pub reject_left: f32
+    pub reject_right: f32
+    pub hold_dir: i32
+    pub hold_time: f32
+    pub hold_scrolled: f32
+    pub scrubbing: bool
+    pub initialized: bool
+}
+
+pub const EMPTY_MINIMAP: MinimapState = MinimapState {
+    base_rgba: [0u8; 49152]
+    terrain_dirty: true
+    overlay_dirty: true
+    hovered_node: -1
+    hover_left: 0.0
+    hover_right: 0.0
+    press_left: 0.0
+    press_right: 0.0
+    reject_left: 0.0
+    reject_right: 0.0
+    hold_dir: 0
+    hold_time: 0.0
+    hold_scrolled: 0.0
+    scrubbing: false
+    initialized: false
+}
+
+@repr(C)
+@derive(Copy)
+pub struct MinimapStepResult {
+    pub keys_changed: bool
+    pub hover_changed: bool
+    pub moving: bool
+    pub scroll_delta: f32
+}
+
+pub fn MinimapState.init(mut m: MinimapState) {
+    m.terrain_dirty = true
+    m.overlay_dirty = true
+    m.hovered_node = -1
+    m.hover_left = 0.0
+    m.hover_right = 0.0
+    m.press_left = 0.0
+    m.press_right = 0.0
+    m.reject_left = 0.0
+    m.reject_right = 0.0
+    m.hold_dir = 0
+    m.hold_time = 0.0
+    m.hold_scrolled = 0.0
+    m.scrubbing = false
+    m.initialized = false
+}
+
+pub fn MinimapState.reset_for_level(mut m: MinimapState) {
+    m.terrain_dirty = true
+    m.overlay_dirty = true
+    m.hold_dir = 0
+    m.hold_time = 0.0
+    m.hold_scrolled = 0.0
+    m.scrubbing = false
+}
+
+pub fn MinimapState.set_hover(mut m: MinimapState, node: i32) -> bool {
+    if m.hovered_node == node { return false }
+    m.hovered_node = node
+    true
+}
+
+pub fn minimap_span(level_width: u32) -> (u64, u64) {
+    let w = std.num.max(VISIBLE_W, level_width.to_u64())
+    if w >= MINIMAP_FULL_CELLS {
+        return (MINIMAP_PAD_X, MINIMAP_W - MINIMAP_PAD_X)
+    }
+    let span = std.num.clamp((w * MINIMAP_INNER_W) / MINIMAP_FULL_CELLS, 114u64, MINIMAP_INNER_W)
+    let x0 = (MINIMAP_W - span) / 2
+    (x0, x0 + span)
+}
+
+pub fn minimap_scroll_from_u(u: f32, level_width: u32, max_scroll_x: f32) -> f32 {
+    if max_scroll_x <= 0.001 { return 0.0 }
+    let (x0, x1) = minimap_span(level_width)
+    let u0 = x0.to_f32() / MINIMAP_W.to_f32()
+    let u1 = x1.to_f32() / MINIMAP_W.to_f32()
+    let frac = std.f32.clamp((u - u0) / std.f32.max(0.01, u1 - u0), 0.0, 1.0)
+    let total_world = (level_width.to_f32() * CELL_MILLI.to_f32()) / 1000.0
+    let vis_world = (VISIBLE_W.to_f32() * CELL_MILLI.to_f32()) / 1000.0
+    let target = frac * total_world - vis_world * 0.5
+    std.f32.clamp(target, 0.0, max_scroll_x)
+}
+
+priv fn put_px(mut buf: [u8], x: i32, y: i32, r: u8, g: u8, b: u8) {
+    if x < 0 || y < 0 || x >= MINIMAP_W.to_i32() || y >= MINIMAP_H.to_i32() { return }
+    let off = (y.to_u64() * MINIMAP_W + x.to_u64()) * 4
+    if off + 3 >= buf.len { return }
+    buf[off] = r
+    buf[off + 1] = g
+    buf[off + 2] = b
+    buf[off + 3] = 255u8
+}
+
+priv fn cell_x_to_px(cx: i32, level_w: u32, x0: u64, span: u64) -> i32 {
+    let w = std.num.max(1i32, level_w.to_i32())
+    let clamped = std.num.clamp(cx, 0i32, w - 1)
+    x0.to_i32() + ((clamped.to_i64() * span.to_i64()) / w.to_i64()).to_i32()
+}
+
+priv fn cell_y_to_py(cy: i32) -> i32 {
+    let clamped = std.num.clamp(cy, 0i32, TERRAIN_H.to_i32() - 1)
+    let inv = (TERRAIN_H.to_i32() - 1) - clamped
+    ((inv.to_i64() * MINIMAP_H.to_i64()) / TERRAIN_H.to_i64()).to_i32()
+}
+
+pub fn MinimapState.rebuild_terrain(mut m: MinimapState, game: Game) {
+    let lw = std.num.max(1u32, game.terrain.width)
+    let (x0, x1) = minimap_span(lw)
+    let span = std.num.max(1u64, x1 - x0)
+
+    for py in 0u64..MINIMAP_H {
+        let cy1 = (TERRAIN_H.to_i32() - ((py * TERRAIN_H) / MINIMAP_H).to_i32()) - 1
+        let cy0 = (TERRAIN_H.to_i32() - (((py + 1) * TERRAIN_H) / MINIMAP_H).to_i32())
+        let y_lo = std.num.clamp(std.num.min(cy0, cy1), 0i32, TERRAIN_H.to_i32() - 1)
+        let y_hi = std.num.clamp(std.num.max(cy0, cy1), 0i32, TERRAIN_H.to_i32() - 1)
+        let shade_v: i32 = 100 - ((py.to_i32() - 20) * (py.to_i32() - 20)) / 72
+
+        for px in 0u64..MINIMAP_W {
+            let off = (py * MINIMAP_W + px) * 4
+            if px < x0 || px >= x1 {
+                let border = (px + 1 == x0 || px == x1) && py >= 2 && py < MINIMAP_H - 2
+                if border {
+                    m.base_rgba[off] = 68u8
+                    m.base_rgba[off + 1] = 52u8
+                    m.base_rgba[off + 2] = 32u8
+                } else {
+                    m.base_rgba[off] = 10u8
+                    m.base_rgba[off + 1] = 9u8
+                    m.base_rgba[off + 2] = 8u8
+                }
+                m.base_rgba[off + 3] = 255u8
+                continue
+            }
+
+            let rel = px - x0
+            let cx0 = ((rel * lw.to_u64()) / span).to_i32()
+            let cx1_raw = (((rel + 1) * lw.to_u64()) / span).to_i32() - 1
+            let x_lo = std.num.clamp(cx0, 0i32, lw.to_i32() - 1)
+            let x_hi = std.num.clamp(std.num.max(cx0, cx1_raw), 0i32, lw.to_i32() - 1)
+
+            let total: u32 = 0
+            let plaster_n: u32 = 0
+            let carved_n: u32 = 0
+            let brick_n: u32 = 0
+            let steel_n: u32 = 0
+            let oneway_n: u32 = 0
+
+            for cy in y_lo..=y_hi {
+                for cx in x_lo..=x_hi {
+                    total += 1
+                    let raw = game.terrain.raw_at(cx, cy)
+                    let kind = cell_from_raw(raw)
+                    if kind == Cell.Plaster {
+                        plaster_n += 1
+                        if cell_is_carved(raw) { carved_n += 1 }
+                    } else if kind == Cell.Brick {
+                        brick_n += 1
+                    } else if kind == Cell.Steel {
+                        steel_n += 1
+                    } else if kind == Cell.OneWayLeft || kind == Cell.OneWayRight {
+                        oneway_n += 1
+                    }
+                }
+            }
+
+            let solid = plaster_n + brick_n + steel_n + oneway_n
+            if solid == 0 {
+                let bg_r = (17 * shade_v) / 100
+                let bg_g = (15 * shade_v) / 100
+                let bg_b = (13 * shade_v) / 100
+                m.base_rgba[off] = std.num.clamp(bg_r, 8, 28).to_u8()
+                m.base_rgba[off + 1] = std.num.clamp(bg_g, 7, 25).to_u8()
+                m.base_rgba[off + 2] = std.num.clamp(bg_b, 6, 22).to_u8()
+            } else {
+                let cov = 56 + ((solid * 44) / std.num.max(1u32, total)).to_i32()
+                let mult = (cov * shade_v) / 100
+                let br: i32 = 0
+                let bg: i32 = 0
+                let bb: i32 = 0
+                if brick_n > 0 {
+                    br = 232
+                    bg = 212
+                    bb = 176
+                } else if steel_n > 0 && steel_n * 2 >= solid {
+                    br = 114
+                    bg = 122
+                    bb = 130
+                } else if oneway_n > 0 && oneway_n * 2 >= solid {
+                    br = 192
+                    bg = 152
+                    bb = 88
+                } else if carved_n * 2 >= std.num.max(1u32, plaster_n) {
+                    br = 210
+                    bg = 188
+                    bb = 156
+                } else {
+                    br = 186
+                    bg = 166
+                    bb = 136
+                }
+                m.base_rgba[off] = std.num.clamp((br * mult) / 100, 0, 255).to_u8()
+                m.base_rgba[off + 1] = std.num.clamp((bg * mult) / 100, 0, 255).to_u8()
+                m.base_rgba[off + 2] = std.num.clamp((bb * mult) / 100, 0, 255).to_u8()
+            }
+            m.base_rgba[off + 3] = 255u8
+        }
+    }
+
+    let tn = std.num.min(game.trap_count.to_u64(), MAX_TRAPS)
+    for ti in 0u64..tn {
+        let tr = game.traps[ti]
+        let cx_lo = milli_to_cell_x(tr.x - tr.half_x)
+        let cx_hi = milli_to_cell_x(tr.x + tr.half_x)
+        let cy_mid = milli_to_cell_y(tr.y)
+        let pxl = cell_x_to_px(cx_lo, lw, x0, span)
+        let pxr = cell_x_to_px(cx_hi, lw, x0, span)
+        let py = cell_y_to_py(cy_mid)
+        if tr.kind == TrapKind.Trough {
+            for x in pxl..=pxr {
+                put_px(mut m.base_rgba, x, py, 146u8, 34u8, 30u8)
+                put_px(mut m.base_rgba, x, py + 1, 108u8, 22u8, 20u8)
+            }
+        } else if tr.kind == TrapKind.Burner {
+            for x in pxl..=pxr {
+                put_px(mut m.base_rgba, x, py, 236u8, 128u8, 42u8)
+                put_px(mut m.base_rgba, x, py - 1, 212u8, 92u8, 28u8)
+            }
+        } else {
+            for x in pxl..=pxr {
+                put_px(mut m.base_rgba, x, py, 198u8, 106u8, 56u8)
+            }
+        }
+    }
+
+    let sp_n = std.num.min(game.spawner_count.to_u64(), MAX_SPAWNERS)
+    for si in 0u64..sp_n {
+        let sx = cell_x_to_px(milli_to_cell_x(game.spawners[si][0]), lw, x0, span)
+        let sy = cell_y_to_py(milli_to_cell_y(game.spawners[si][1]))
+        put_px(mut m.base_rgba, sx - 1, sy - 1, 212u8, 174u8, 104u8)
+        put_px(mut m.base_rgba, sx, sy - 1, 236u8, 198u8, 126u8)
+        put_px(mut m.base_rgba, sx + 1, sy - 1, 212u8, 174u8, 104u8)
+        put_px(mut m.base_rgba, sx, sy, 238u8, 72u8, 58u8)
+    }
+
+    let ex_n = std.num.min(game.exit_count.to_u64(), MAX_EXITS)
+    for ei in 0u64..ex_n {
+        let ex = cell_x_to_px(milli_to_cell_x(game.exits[ei][0]), lw, x0, span)
+        let ey = cell_y_to_py(milli_to_cell_y(game.exits[ei][1]))
+        for dy in -3i32..=0 {
+            put_px(mut m.base_rgba, ex - 1, ey + dy, 242u8, 214u8, 134u8)
+            put_px(mut m.base_rgba, ex + 1, ey + dy, 242u8, 214u8, 134u8)
+        }
+        put_px(mut m.base_rgba, ex, ey - 3, 255u8, 236u8, 174u8)
+        put_px(mut m.base_rgba, ex, ey - 2, 168u8, 134u8, 74u8)
+        put_px(mut m.base_rgba, ex, ey - 1, 186u8, 46u8, 42u8)
+        put_px(mut m.base_rgba, ex, ey, 224u8, 60u8, 52u8)
+    }
+
+    m.terrain_dirty = false
+    m.overlay_dirty = true
+}
+
+pub fn MinimapState.write_rgba(mut m: MinimapState, game: Game, scroll_x: f32, mut out: [u8]) -> u32 {
+    if out.len < MINIMAP_BYTES { return 0 }
+    if m.terrain_dirty { m.rebuild_terrain(game) }
+
+    let lw = std.num.max(1u32, game.terrain.width)
+    let (x0, x1) = minimap_span(lw)
+    let span = std.num.max(1u64, x1 - x0)
+
+    let scroll_cells = ((scroll_x * 1000.0) / CELL_MILLI.to_f32()).to_i32()
+    let vx0 = cell_x_to_px(scroll_cells, lw, x0, span)
+    let vx1 = cell_x_to_px(std.num.min(lw.to_i32() - 1, scroll_cells + VISIBLE_W.to_i32() - 1), lw, x0, span)
+    let v_left = std.num.clamp(vx0, x0.to_i32(), x1.to_i32() - 2)
+    let v_right = std.num.clamp(std.num.max(vx1, v_left + 4), x0.to_i32() + 1, x1.to_i32() - 1)
+
+    for py in 0u64..MINIMAP_H {
+        for px in 0u64..MINIMAP_W {
+            let off = (py * MINIMAP_W + px) * 4
+            let pxi = px.to_i32()
+            let outside = pxi >= x0.to_i32() && pxi < x1.to_i32() && (pxi < v_left || pxi > v_right)
+            if outside {
+                out[off] = ((m.base_rgba[off].to_u32() * 68) / 100).to_u8()
+                out[off + 1] = ((m.base_rgba[off + 1].to_u32() * 68) / 100).to_u8()
+                out[off + 2] = ((m.base_rgba[off + 2].to_u32() * 68) / 100).to_u8()
+                out[off + 3] = 255u8
+            } else {
+                out[off] = m.base_rgba[off]
+                out[off + 1] = m.base_rgba[off + 1]
+                out[off + 2] = m.base_rgba[off + 2]
+                out[off + 3] = 255u8
+            }
+        }
+    }
+
+    for i in 0u64..MOST_DROPLETS {
+        let d = game.droplets[i]
+        if !d.is_active() { continue }
+        let c = d.center_milli()
+        let dx = cell_x_to_px(milli_to_cell_x(c[0]), lw, x0, span)
+        let dy = cell_y_to_py(milli_to_cell_y(c[1]))
+        let (r, g, b) = if d.fuse > 0 {
+            (255u8, 210u8, 108u8)
+        } else if d.block_pos().is_some() {
+            (255u8, 128u8, 96u8)
+        } else {
+            (248u8, 42u8, 36u8)
+        }
+        put_px(mut out, dx, dy, r, g, b)
+        put_px(mut out, dx, dy - 1, r, g, b)
+        put_px(mut out, dx + 1, dy, r, g, b)
+        put_px(mut out, dx + 1, dy - 1, r, g, b)
+    }
+
+    let y_top: i32 = 1
+    let y_bot: i32 = MINIMAP_H.to_i32() - 2
+    for x in v_left..=v_right {
+        put_px(mut out, x, y_top, 232u8, 166u8, 62u8)
+        put_px(mut out, x, y_bot, 232u8, 166u8, 62u8)
+    }
+    for y in y_top..=y_bot {
+        put_px(mut out, v_left, y, 232u8, 166u8, 62u8)
+        put_px(mut out, v_right, y, 232u8, 166u8, 62u8)
+    }
+    for k in 0i32..=3 {
+        put_px(mut out, v_left + k, y_top, 255u8, 214u8, 126u8)
+        put_px(mut out, v_right - k, y_top, 255u8, 214u8, 126u8)
+        put_px(mut out, v_left + k, y_bot, 255u8, 214u8, 126u8)
+        put_px(mut out, v_right - k, y_bot, 255u8, 214u8, 126u8)
+        put_px(mut out, v_left, y_top + k, 255u8, 214u8, 126u8)
+        put_px(mut out, v_right, y_top + k, 255u8, 214u8, 126u8)
+        put_px(mut out, v_left, y_bot - k, 255u8, 214u8, 126u8)
+        put_px(mut out, v_right, y_bot - k, 255u8, 214u8, 126u8)
+    }
+
+    m.overlay_dirty = false
+    MINIMAP_BYTES.to_u32()
+}
+
+pub fn MinimapState.begin_hold(mut m: MinimapState, dir: i32, can_move: bool) -> bool {
+    m.hold_dir = dir
+    m.hold_time = 0.0
+    m.hold_scrolled = 0.0
+    if !can_move {
+        if dir < 0 { m.reject_left = 1.0 }
+        else if dir > 0 { m.reject_right = 1.0 }
+        return false
+    }
+    true
+}
+
+pub fn MinimapState.end_hold(mut m: MinimapState) -> f32 {
+    let dir = m.hold_dir
+    let nudge: f32 = if dir != 0 && m.hold_time < 0.14 && m.hold_scrolled < MINIMAP_TAP_NUDGE {
+        dir.to_f32() * (MINIMAP_TAP_NUDGE - m.hold_scrolled)
+    } else {
+        0.0
+    }
+    m.hold_dir = 0
+    m.hold_time = 0.0
+    m.hold_scrolled = 0.0
+    nudge
+}
+
+priv fn minimap_blend(cur: f32, tgt: f32, alpha: f32) -> (f32, bool) {
+    if cur == tgt { return (cur, false) }
+    let cand = cur + (tgt - cur) * alpha
+    if std.f32.abs(cand - tgt) > 0.002 {
+        (cand, true)
+    } else {
+        (tgt, true)
+    }
+}
+
+pub fn MinimapState.step(mut m: MinimapState, dt: f32, cabinet_active: bool, max_scroll_x: f32) -> MinimapStepResult {
+    let keys_changed = !m.initialized
+    let hover_changed = false
+    let moving = false
+    let scroll_delta: f32 = 0.0
+
+    if m.hold_dir != 0 && !cabinet_active && max_scroll_x > 0.01 {
+        let ramp = std.f32.min(1.0, m.hold_time / MINIMAP_HOLD_RAMP_SEC)
+        let speed = MINIMAP_HOLD_SPEED_MIN + (MINIMAP_HOLD_SPEED_MAX - MINIMAP_HOLD_SPEED_MIN) * ramp
+        let step_dist = speed * dt
+        scroll_delta = m.hold_dir.to_f32() * step_dist
+        m.hold_time += dt
+        m.hold_scrolled += step_dist
+        moving = true
+    }
+
+    let hover_alpha = std.f32.min(1.0, dt * 16.0)
+    let press_alpha = std.f32.min(1.0, dt * 24.0)
+
+    let hl_tgt: f32 = if !cabinet_active && m.hovered_node == NODE_MINIMAP_SCROLL_LEFT.to_i32() { 1.0 } else { 0.0 }
+    let (nhl, chl) = minimap_blend(m.hover_left, hl_tgt, hover_alpha)
+    if chl {
+        m.hover_left = nhl
+        keys_changed = true
+        hover_changed = true
+        if nhl != hl_tgt { moving = true }
+    }
+
+    let hr_tgt: f32 = if !cabinet_active && m.hovered_node == NODE_MINIMAP_SCROLL_RIGHT.to_i32() { 1.0 } else { 0.0 }
+    let (nhr, chr) = minimap_blend(m.hover_right, hr_tgt, hover_alpha)
+    if chr {
+        m.hover_right = nhr
+        keys_changed = true
+        hover_changed = true
+        if nhr != hr_tgt { moving = true }
+    }
+
+    let pl_tgt: f32 = if !cabinet_active && m.hold_dir < 0 { 1.0 } else { 0.0 }
+    let (npl, cpl) = minimap_blend(m.press_left, pl_tgt, press_alpha)
+    if cpl {
+        m.press_left = npl
+        keys_changed = true
+        if npl != pl_tgt { moving = true }
+    }
+
+    let pr_tgt: f32 = if !cabinet_active && m.hold_dir > 0 { 1.0 } else { 0.0 }
+    let (npr, cpr) = minimap_blend(m.press_right, pr_tgt, press_alpha)
+    if cpr {
+        m.press_right = npr
+        keys_changed = true
+        if npr != pr_tgt { moving = true }
+    }
+
+    if m.reject_left > 0.0 {
+        m.reject_left = std.f32.max(0.0, m.reject_left - dt * 7.5)
+        keys_changed = true
+        moving = true
+    }
+    if m.reject_right > 0.0 {
+        m.reject_right = std.f32.max(0.0, m.reject_right - dt * 7.5)
+        keys_changed = true
+        moving = true
+    }
+
+    m.initialized = true
+    MinimapStepResult { keys_changed, hover_changed, moving, scroll_delta }
+}

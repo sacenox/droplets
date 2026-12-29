@@ -104,6 +104,14 @@ pub fn scene_audio_muted(s: Scene) -> u32 {
     if s.console.muted { 1 } else { 0 }
 }
 
+@export("droplets_minimap_dims")
+pub fn minimap_dims() -> u32 { ((MINIMAP_W << 16) | MINIMAP_H).to_u32() }
+
+@export("droplets_minimap_rgba")
+pub fn minimap_rgba(mut s: Scene, mut out: [u8]) -> u32 {
+    s.minimap.write_rgba(s.game, s.tank_scroll_x, mut out)
+}
+
 @export("droplets_scene_readout")
 pub fn scene_readout(s: Scene, which: u32, mut out: [u8]) -> u32 {
     let r = if which == 0 {
@@ -191,7 +199,7 @@ pub fn scene_mark_completed(mut s: Scene, drawer: u32, ratio: f32) {
 
 @export("droplets_scene_debug")
 pub fn scene_debug(s: Scene, mut out: [f32]) -> u32 {
-    if out.len < 20 { return 0 }
+    if out.len < 22 { return 0 }
     out[0] = if s.camera.cabinet_active { 1.0 } else { 0.0 }
     out[1] = s.camera.transition
     out[2] = s.cabinet.active_drawer.to_f32()
@@ -212,7 +220,9 @@ pub fn scene_debug(s: Scene, mut out: [f32]) -> u32 {
     out[17] = s.console.hovered_node.to_f32()
     out[18] = s.cabinet.hovered_bay.to_f32()
     out[19] = s.cursor_hint.to_f32()
-    20
+    out[20] = s.tank_scroll_x
+    out[21] = s.max_scroll_x()
+    22
 }
 
 @export("droplets_cabinet_body")
