@@ -49,11 +49,11 @@ test "steel and one-way cells obey classic Lemmings destructibility" {
     assert t.carve_bomb_crater(107, 25) == 0
     assert t.cell_at(107, 25) == Cell.Steel
 
-    assert t.carve_dig_slice(137, 25) == 0
+    assert t.carve_dig_slice(137, 25) > 0
     assert t.carve_bash_stroke(135, 22, 1) == 0
     assert t.carve_bash_stroke(140, 22, -1) > 0
 
-    assert t.carve_dig_slice(167, 25) == 0
+    assert t.carve_dig_slice(167, 25) > 0
     assert t.carve_bash_stroke(170, 22, -1) == 0
     assert t.carve_bash_stroke(164, 22, 1) > 0
 

@@ -121,6 +121,27 @@ test "climber scales vertical wall and hoists onto ledge" {
     assert topped
 }
 
+test "climber scales stepped inward wall bevels without embedding" {
+    let t = flat_terrain(400, 20)
+    for cy in 21i32..=32 {
+        for cx in 140i32..170 { let _ = t.set_cell(cx, cy, Cell.Plaster, false) }
+    }
+    for cy in 33i32..=48 {
+        for cx in 141i32..170 { let _ = t.set_cell(cx, cy, Cell.Plaster, false) }
+    }
+    let d = Droplet { action: Action.Walk { x: cell_center_milli_x(132), y: cell_top_milli_y(20) }, heading: Heading.Right, step: 0, climber: true, floater: false, nuked: false, fuse: 0 }
+    let aq = EMPTY_SOUND_QUEUE
+    let topped = false
+    for _ in 0..700 {
+        let _ = d.step_terrain(mut t, mut aq)
+        if d.action is Action.Walk { y, .. } && y >= cell_top_milli_y(48) {
+            topped = true
+            break
+        }
+    }
+    assert topped
+}
+
 test "basher and miner respect one-way walls and clank when facing wrong way" {
     let t = flat_terrain(400, 20)
     for cy in 21i32..=40 {

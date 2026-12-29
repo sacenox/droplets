@@ -88,7 +88,7 @@ pub fn cell_is_plaster_like(c: Cell) -> bool {
 }
 
 pub fn cell_can_dig(c: Cell) -> bool {
-    c == Cell.Plaster || c == Cell.Brick
+    c == Cell.Plaster || c == Cell.Brick || c == Cell.OneWayLeft || c == Cell.OneWayRight
 }
 
 pub fn cell_can_bash_or_mine(c: Cell, dir: i32) -> bool {
@@ -106,7 +106,7 @@ pub fn cell_can_bomb(c: Cell) -> bool {
 }
 
 pub fn cell_blocks_dig(c: Cell) -> bool {
-    c == Cell.Steel || c == Cell.OneWayLeft || c == Cell.OneWayRight
+    c == Cell.Steel
 }
 
 pub fn cell_blocks_dir(c: Cell, dir: i32) -> bool {

@@ -441,7 +441,13 @@ priv fn step_climb(mut d: Droplet, t: Terrain, x: i32, y: i32, mut audio: SoundQ
             return
         }
         let ledge_y = cell_top_milli_y(top_cy - 1)
-        let ledge_x = std.num.clamp(x + dir * HOIST_ADVANCE_MILLI, TANK_MIN_X_MILLI, mx)
+        let cand_x = std.num.clamp(x + dir * HOIST_ADVANCE_MILLI, TANK_MIN_X_MILLI, mx)
+        let cand_cx = milli_to_cell_x(cand_x)
+        let ledge_x = if cand_cx != wall_cx && t.has_solid_box(cand_cx, top_cy, cand_cx, top_cy + MAX_STEP_UP_CELLS) {
+            std.num.clamp(cell_center_milli_x(wall_cx), TANK_MIN_X_MILLI, mx)
+        } else {
+            cand_x
+        }
         let climb_step = d.step
         d.action = Action.Hoist { x, y: next_y, ledge_x, ledge_y, climb_step }
         d.step = 0
