@@ -1,0 +1,93 @@
+namespace droplets
+
+@derive(Copy)
+priv struct ReplayStep {
+    pub tick: u32
+    pub kind: u8
+    pub a: i32
+    pub b: i32
+    pub c: i32
+}
+
+priv const REPLAY_RATE: u8 = 1
+priv const REPLAY_ASSIGN: u8 = 2
+priv const REPLAY_NUKE: u8 = 3
+
+priv fn parse_replay_i32(s: str) -> i32 fails { std.Malformed, std.Overflow } {
+    std.num.parse_i64(s.trim())?.to_i32()
+}
+
+priv fn verify_tier_replays(tier_start_1: u32) needs { std.sys.Fs } fails { ModelError, std.json.Bad, std.sys.IoError, std.Malformed, std.Overflow } {
+    let text = std.sys.Fs.read_text("replays.txt")?
+    let g = sim_game(tier_start_1 - 1)?
+    let tier_end_1 = tier_start_1 + 29
+    let verified: u32 = 0
+    let cur_lvl: u32 = 0
+    let steps: Vec<ReplayStep> = []
+
+    let lines = text.lines()
+    lines.push("L 0")
+    for raw in lines {
+        let line = raw.trim()
+        if line.is_empty() { continue }
+        let toks = line.split(" ")
+        if toks[0] == "L" {
+            if cur_lvl >= tier_start_1 && cur_lvl <= tier_end_1 {
+                g.reset(cur_lvl - 1)
+                let idx: u64 = 0
+                while g.outcome == Outcome.Playing {
+                    let _ = g.advance()
+                    while idx < steps.len() && steps[idx].tick == g.tick {
+                        let st = steps[idx]
+                        if st.kind == REPLAY_RATE {
+                            let _ = g.set_release_rate(st.a)
+                        } else if st.kind == REPLAY_NUKE {
+                            g.nuke()
+                        } else if st.kind == REPLAY_ASSIGN {
+                            let ok = g.assign_skill(st.a.to_u32(), st.b.to_f32() / 1000.0, st.c.to_f32() / 1000.0)
+                            assert ok == 1
+                        }
+                        idx += 1
+                    }
+                }
+                assert idx == steps.len()
+                assert g.saved >= g.save_target
+                assert g.outcome == Outcome.Won
+                verified += 1
+            }
+            steps.clear()
+            cur_lvl = parse_replay_i32(toks[1])?.to_u32()
+        } else if cur_lvl >= tier_start_1 && cur_lvl <= tier_end_1 {
+            if toks[0] == "R" {
+                steps.push(ReplayStep { tick: parse_replay_i32(toks[1])?.to_u32(), kind: REPLAY_RATE, a: parse_replay_i32(toks[2])?, b: 0, c: 0 })
+            } else if toks[0] == "N" {
+                steps.push(ReplayStep { tick: parse_replay_i32(toks[1])?.to_u32(), kind: REPLAY_NUKE, a: 0, b: 0, c: 0 })
+            } else if toks[0] == "A" {
+                steps.push(ReplayStep {
+                    tick: parse_replay_i32(toks[1])?.to_u32()
+                    kind: REPLAY_ASSIGN
+                    a: parse_replay_i32(toks[2])?
+                    b: parse_replay_i32(toks[3])?
+                    c: parse_replay_i32(toks[4])?
+                })
+            }
+        }
+    }
+    assert verified == 30
+}
+
+test "tier 1 Fun deterministic solution replays" {
+    provide { std.sys.Host } { verify_tier_replays(1)? }
+}
+
+test "tier 2 Tricky deterministic solution replays" {
+    provide { std.sys.Host } { verify_tier_replays(31)? }
+}
+
+test "tier 3 Taxing deterministic solution replays" {
+    provide { std.sys.Host } { verify_tier_replays(61)? }
+}
+
+test "tier 4 Mayhem deterministic solution replays" {
+    provide { std.sys.Host } { verify_tier_replays(91)? }
+}

@@ -73,6 +73,23 @@ test "all 120 Original Lemmings levels satisfy structural invariants" {
             assert spec.total_to_spawn >= 1 && spec.total_to_spawn <= 100
             assert spec.save_target >= 1 && spec.save_target <= spec.total_to_spawn
             assert spec.time_limit_ticks >= 3600 && spec.time_limit_ticks <= 32400
+            let pins: u64 = 0
+            let burners: u64 = 0
+            let presses: u64 = 0
+            let troughs: u64 = 0
+            for ti in 0u64..spec.trap_count.to_u64() {
+                match spec.traps[ti].kind {
+                    TrapKind.Pins => { pins += 1 }
+                    TrapKind.Burner => { burners += 1 }
+                    TrapKind.Press => { presses += 1 }
+                    TrapKind.Trough => { troughs += 1 }
+                    TrapKind.None => {}
+                }
+            }
+            assert pins <= TRAP_PINS_SLOTS
+            assert burners <= TRAP_BURNER_SLOTS
+            assert presses <= TRAP_PRESS_SLOTS
+            assert troughs <= TRAP_TROUGH_SLOTS
             t.init_from_pack(pack, spec)
             assert t.solid_initial > 1000
             for si in 0u64..spec.spawner_count.to_u64() {
@@ -93,6 +110,35 @@ test "all 120 Original Lemmings levels satisfy structural invariants" {
             }
         }
     }
+}
+
+priv fn check_tier_unattended(tier_start: u32) needs { std.sys.Fs } fails { ModelError, std.json.Bad, std.sys.IoError } {
+    let g = sim_game(tier_start)?
+    for offset in 0u32..30u32 {
+        let lvl = tier_start + offset
+        g.reset(lvl)
+        while g.outcome == Outcome.Playing {
+            let _ = g.advance()
+        }
+        assert g.outcome == Outcome.Lost
+        assert g.saved < g.save_target
+    }
+}
+
+test "tier 1 Fun unattended checks" {
+    provide { std.sys.Host } { check_tier_unattended(0)? }
+}
+
+test "tier 2 Tricky unattended checks" {
+    provide { std.sys.Host } { check_tier_unattended(30)? }
+}
+
+test "tier 3 Taxing unattended checks" {
+    provide { std.sys.Host } { check_tier_unattended(60)? }
+}
+
+test "tier 4 Mayhem unattended checks" {
+    provide { std.sys.Host } { check_tier_unattended(90)? }
 }
 
 test "press trap kills single victim and lets crowd walk through during cooldown while trough kills all" {
