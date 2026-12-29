@@ -316,12 +316,12 @@ async function run() {
   const introEl = document.getElementById('intro');
   let introActive = false;
   let introDismissed = false;
-  let onIntroDismiss = null;
+  let onIntroGesture = null;
   function dismissIntro() {
     if (introDismissed) return;
     introDismissed = true;
     introActive = false;
-    if (onIntroDismiss) onIntroDismiss();
+    if (onIntroGesture) onIntroGesture();
     if (!introEl) return;
     introEl.pause();
     introEl.classList.add('done');
@@ -334,7 +334,15 @@ async function run() {
     introEl.hidden = false;
     introEl.addEventListener('ended', dismissIntro, { once: true });
     introEl.addEventListener('error', dismissIntro, { once: true });
-    introEl.addEventListener('pointerdown', () => dismissIntro(), { once: true });
+    introEl.addEventListener('pointerdown', () => {
+      if (onIntroGesture) onIntroGesture();
+      if (introEl.muted) {
+        introEl.muted = false;
+        introEl.play().catch(() => {});
+        return;
+      }
+      dismissIntro();
+    });
     introEl.play().catch(() => {
       if (introDismissed) return;
       introEl.muted = true;
@@ -475,7 +483,7 @@ async function run() {
   manualDisplay.apply(engine.manualPages());
 
   const audio = createAudioPlayer();
-  onIntroDismiss = () => audio.unlock();
+  onIntroGesture = () => audio.unlock();
   const draw = createRenderer(gl, parts, engine.terrain, engine.droplets, engine.cabinetPass);
 
   function toNdc(clientX, clientY) {
@@ -523,6 +531,11 @@ async function run() {
     if (introActive) {
       audio.unlock();
       e.preventDefault();
+      if ((e.key === 'm' || e.key === 'M') && introEl) {
+        introEl.muted = !introEl.muted;
+        if (!introEl.muted) introEl.play().catch(() => {});
+        return;
+      }
       dismissIntro();
       return;
     }
