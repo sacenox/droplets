@@ -1,0 +1,47 @@
+use baku;
+
+priv const METALS: [str; 2] = ["Manual brass", "Manual key brass"]
+priv const OTHERS: [str; 4] = ["Manual key ink", "Manual leather", "Manual page block", "Manual silk"]
+priv const PARTS: [str; 4] = ["ManualBody", "ManualKeyPrev", "ManualKeyClose", "ManualKeyNext"]
+
+priv fn bake(s: baku.Scene, o: baku.Obj, kind: baku.BakeType, map: str, samples: u32, format: baku.BakeFormat) needs { baku.Baku } fails { baku.BaError } {
+    let _ = s.bake_object(o, baku.BakeOptions {
+        kind: kind, pass_filter: [.Color], uv_layer: "UVMap", width: 2048, height: 2048, samples: samples, device: "GPU"
+        margin: 6, format: format, path: "build/maps/manual-$map.png"
+    })?
+}
+
+priv fn finish(s: baku.Scene, socket: str, metal: f32, other: f32) needs { baku.Baku } fails { baku.BaError } {
+    for name in METALS { let _ = s.find_material(name)?.graph().bsdf().float(socket.clone(), metal)? }
+    for name in OTHERS { let _ = s.find_material(name)?.graph().bsdf().float(socket.clone(), other)? }
+}
+
+priv fn maps(s: baku.Scene, o: baku.Obj) needs { baku.Baku } fails { baku.BaError } {
+    bake(s, o, baku.BakeType.Normal, "normal", 16u32, baku.BakeFormat.Png8)?
+    bake(s, o, baku.BakeType.Roughness, "roughness", 8u32, baku.BakeFormat.Png8)?
+    finish(s, "roughness", 1.0, 0.0)?
+    bake(s, o, baku.BakeType.Roughness, "metallic", 4u32, baku.BakeFormat.Png8)?
+    finish(s, "metallic", 0.0, 0.0)?
+    finish(s, "specular_ior_level", 0.0, 0.0)?
+    bake(s, o, baku.BakeType.Diffuse, "albedo", 32u32, baku.BakeFormat.Png16)?
+}
+
+pub fn run(s: baku.Scene) needs { baku.Baku } fails { baku.BaError } {
+    let only = baku.arg_str("only", "")
+    if only == "local" {
+        for o in s.objects("*")? { let _ = o.at(0.0, 0.0, 0.0)?.rot(0.0, 0.0, 0.0)? }
+        return
+    }
+    let _ = s.import_asset("build/manual-parts.blend")?
+    if only == "maps" {
+        for name in ["ManualFlipLeafFront", "ManualFlipLeafBack"] { let _ = s.object(name)?.delete()? }
+        maps(s, s.object(PARTS[0])?.join([s.object(PARTS[1])?, s.object(PARTS[2])?, s.object(PARTS[3])?])?)?
+        return
+    }
+    let baked = s.material("Game manual", baku.Pbr { base_color: [1.0, 1.0, 1.0], roughness: 1.0, metallic: 1.0 })?
+        .albedo_map("build/maps/manual-albedo.jpg")?
+        .normal_map("build/maps/manual-normal.jpg", 1.0)?
+        .roughness_map("build/maps/manual-roughness-game.png")?
+        .metallic_map("build/maps/manual-metallic-game.png")?
+    for name in PARTS { let _ = s.object(name)?.clear_materials()?.mat(baked)?.uv_remove("Mark")? }
+}

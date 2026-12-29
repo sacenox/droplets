@@ -1,0 +1,9 @@
+use baku;
+
+pub fn rivet(mut p: Part, f: Frame, radius: f32) {
+    lathe(mut p, f, [[radius * 1.18, -0.002], [radius * 1.12, radius * 0.12], [radius * 0.94, radius * 0.16], [radius * 0.72, radius * 0.46], [radius * 0.38, radius * 0.64], [0.0, radius * 0.7]], Lathe { segments: 12 })
+}
+
+pub fn stud(mut p: Part, f: Frame, radius: f32) {
+    lathe(mut p, f, [[radius, -0.002], [radius * 0.8, radius * 0.45], [0.0, radius * 0.72]], Lathe { segments: 9 })
+}

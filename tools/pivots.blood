@@ -76,11 +76,9 @@ priv fn rewrite_nodes(
             fail ToolError { message: "$name missing from pivot inspection JSON." }
         }
         let row = if has_row { pivots.lookup(name) ?? ZERO_PIVOT } else { ZERO_PIVOT }
-        if has_row && (row.ry != 0.0 || row.rz != 0.0) {
-            fail ToolError { message: "$name turns around more than X. Tilt pivots around X only." }
-        }
+        let has_rot = has_row && (row.rx != 0.0 || row.ry != 0.0 || row.rz != 0.0)
         let write_t = always_write_zero || (has_row && (row.x != 0.0 || row.y != 0.0 || row.z != 0.0))
-        let write_r = has_row && row.rx != 0.0
+        let write_r = has_rot
 
         out.push_byte(123u8)
         let first_f = true
@@ -106,11 +104,27 @@ priv fn rewrite_nodes(
         }
         if write_r {
             if !first_f { out.push_byte(44u8) }
-            let half = row.rx * 0.5
+            let hx = row.rx * 0.5
+            let hy = row.ry * 0.5
+            let hz = row.rz * 0.5
+            let sx = std.f64.sin(hx)
+            let cx = std.f64.cos(hx)
+            let sy = std.f64.sin(hy)
+            let cy = std.f64.cos(hy)
+            let sz = std.f64.sin(hz)
+            let cz = std.f64.cos(hz)
+            let bx = sx * cy * cz - cx * sy * sz
+            let by = cx * sy * cz + sx * cy * sz
+            let bz = cx * cy * sz - sx * sy * cz
+            let bw = cx * cy * cz + sx * sy * sz
             out.push_str("\"rotation\":[")
-            push_f64_json(mut out, std.f64.sin(half))
-            out.push_str(",0,0,")
-            push_f64_json(mut out, std.f64.cos(half))
+            push_f64_json(mut out, bx)
+            out.push_byte(44u8)
+            push_f64_json(mut out, bz)
+            out.push_byte(44u8)
+            push_f64_json(mut out, -by)
+            out.push_byte(44u8)
+            push_f64_json(mut out, bw)
             out.push_byte(93u8)
         }
         out.push_byte(125u8)

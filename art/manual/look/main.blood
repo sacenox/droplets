@@ -1,0 +1,89 @@
+use baku;
+
+priv const SPINE: [f32; 3] = [11.725808, -1.84703, -4.04]
+priv const YAW: f32 = -0.244346
+priv const TILT: f32 = 0.767945
+
+priv fn room(s: baku.Scene) needs { baku.Baku } fails { baku.BaError } {
+    let g = s.graph("Slate wall")?
+    let mottle = g.noise(0.09, 6.0, 0.62)?.input("vector", g.tex_coord()?, "object")?
+    let ramp = g.color_ramp([
+        baku.RampStop { pos: 0.3, color: [0.032, 0.058, 0.082, 1.0] }
+        baku.RampStop { pos: 0.72, color: [0.052, 0.09, 0.124, 1.0] }
+    ])?.input("fac", mottle, "fac")?
+    let _ = g.bsdf().input("base_color", ramp, "color")?.float("roughness", 0.95)?
+    let _ = s.box("StudioWall", 160.0, 0.4, 90.0)?.at(0.0, 19.0, 10.0)?.mat(g.mat)?
+    s.sky(0.034, 0.03, 0.026)?
+    let _ = s.light(baku.area(11600.0, 5.0).at(-22.0, -20.0, 17.0).look_at(-0.5, 0.0, 0.2).temperature(3200.0))?.hide_from_camera()?
+    let _ = s.light(baku.area(1900.0, 6.0).at(14.0, -34.0, 3.0).look_at(1.0, 0.0, -0.5).temperature(3900.0))?.ray_visibility(50u32)?
+    let _ = s.light(baku.area(900.0, 5.0).at(-19.0, 9.0, 13.0).look_at(-12.0, 19.0, 6.0).temperature(4600.0))?.ray_visibility(50u32)?
+    let _ = s.light(baku.area(900.0, 8.0).at(15.0, 12.0, 15.0).look_at(2.0, 0.0, 5.0).temperature(4600.0))?.ray_visibility(50u32)?
+    let _ = s.light(baku.point(50.0, 0.08).at(-10.42, 0.18, 5.15).temperature(3000.0))?.hide_from_camera()?
+}
+
+priv fn beyond(q: [f32; 3]) -> [f32; 3] {
+    let flat = q[1] * TILT.cos() - q[2] * TILT.sin()
+    [SPINE[0] + q[0] * YAW.cos() - flat * YAW.sin(), SPINE[1] + q[0] * YAW.sin() + flat * YAW.cos(), SPINE[2] + q[1] * TILT.sin() + q[2] * TILT.cos()]
+}
+
+priv fn aimed(focal: f32, from: [f32; 3], to: [f32; 3], stop: f32) -> baku.Camera {
+    let a = beyond(from)
+    let b = beyond(to)
+    let reach = ((from[0] - to[0]) * (from[0] - to[0]) + (from[1] - to[1]) * (from[1] - to[1]) + (from[2] - to[2]) * (from[2] - to[2])).sqrt()
+    baku.camera(focal).at(a[0], a[1], a[2]).look_at(b[0], b[1], b[2]).dof(reach, stop)
+}
+
+priv fn view(name: str) -> baku.Camera {
+    if name == "hero" {
+        baku.camera(65.0).at(0.0, -48.95, 11.8).look_at(0.0, 0.0, 5.79).dof(47.3, 2.8)
+    } else if name == "side" {
+        baku.camera(75.0).at(21.2, -9.2, -1.2).look_at(11.8, -1.75, -4.6).dof(12.4, 22.0)
+    } else if name == "back" {
+        baku.camera(75.0).at(18.4, 8.2, -0.8).look_at(11.8, -1.75, -4.6).dof(12.5, 22.0)
+    } else if name == "keys" {
+        aimed(110.0, [0.25, -3.6, 5.2], [0.1, -1.08, -0.2], 22.0)
+    } else if name == "clip" {
+        aimed(110.0, [3.0, -2.6, 3.4], [1.22, 0.0, -0.1], 22.0)
+    } else if name == "flip" {
+        aimed(85.0, [2.2, -6.6, 11.0], [0.0, -0.1, 0.2], 22.0)
+    } else {
+        aimed(85.0, [0.0, -2.2, 12.2], [0.0, -0.3, 0.0], 16.0)
+    }
+}
+
+priv fn turn(s: baku.Scene, degrees: f32) needs { baku.Baku } fails { baku.BaError } {
+    let a = -degrees * 0.01745329
+    let rx = TILT.sin().atan2(TILT.cos() * a.cos())
+    let ry = (TILT.cos() * a.sin()).asin()
+    let rz = YAW + (TILT.sin() * a.sin()).atan2(a.cos())
+    for name in ["ManualFlipLeafFront", "ManualFlipLeafBack"] { let _ = s.object(name)?.rot(rx, ry, rz)? }
+}
+
+pub fn run(s: baku.Scene) needs { baku.Baku } fails { baku.BaError } {
+    let shot = baku.arg_str("shot", "hero")
+    let _ = s.import_asset(if baku.arg_bool("game", false) { "web/models/manual.glb" } else { "build/manual-parts.blend" })?
+    let _ = s.import_asset("build/environment-parts.blend")?
+    let _ = s.import_asset("build/lamp-parts.blend")?
+    let _ = s.object("Clay")?.hide()?
+    let degrees = baku.arg_f32("turn", 0.0)
+    if degrees != 0.0 { turn(s, degrees)? }
+    room(s)?
+    if shot != "hero" {
+        let from = beyond([-4.5, 1.5, 8.0])
+        let _ = s.light(baku.area(baku.arg_f32("reading", 620.0), 2.5).at(from[0], from[1], from[2]).look_at(SPINE[0], SPINE[1], SPINE[2]).temperature(3400.0))?.hide_from_camera()?
+    }
+    if shot == "side" || shot == "back" {
+        let _ = s.light(baku.area(500.0, 5.0).at(22.0, 1.0, 5.0).look_at(SPINE[0], SPINE[1], SPINE[2]).temperature(4200.0))?.hide_from_camera()?
+    }
+    let film = baku.Film { width: 1280, height: 720, samples: baku.arg_u32("spp", 64u32), device: "GPU", shutter: 0.0, denoise: true }
+    if shot != "hero" {
+        film.width = 1600u32
+        film.height = 900u32
+    }
+    s.color_config(baku.ColorConfig { view_transform: "AgX", look: "AgX - Medium High Contrast", exposure: baku.arg_f32("exposure", 0.0), gamma: 1.0, curves: .Some(baku.CurveMapping { white_level: [1.32, 0.935, 0.535] }) })?
+    s.render_settings(baku.RenderSettings { glossy_bounces: 12, max_bounces: 24, transmission_bounces: 16, transparent_max_bounces: 48 })?
+    s.shot(baku.Shot { frame: 0, name: shot.clone(), camera: view(shot.clone()) })?
+    if shot == "hero" { s.camera_ex(baku.CameraEx { shift_y: -0.2507 })? }
+    s.render(film, baku.arg_str("out", "build/manual-$shot.png"), 0u32)?
+    if baku.arg_bool("save", false) { s.save_blend_ex("build/manual.blend", baku.SaveBlendOptions { relative_remap: true, autopack: true })? }
+}

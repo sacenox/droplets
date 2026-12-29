@@ -1,0 +1,50 @@
+use baku;
+
+pub fn run(s: baku.Scene) needs { baku.Baku } fails { baku.BaError } {
+    let c = curve()
+    let p = part(5.0, 5.0)
+    cradle(mut p)
+    guards(mut p)
+    for side in [-1.0f32, 1.0] { clip(mut p, c, side) }
+    let metal = slice(p, 0u64)
+    cover(mut p)
+    let hide = slice(p, metal.to)
+    for side in [-1.0f32, 1.0] { stack(mut p, c, side) }
+    let block = slice(p, hide.to)
+    ribbon(mut p, c)
+    let sash = slice(p, block.to)
+    let caps: Vec<Slice> = []
+    let beds: Vec<Slice> = []
+    let done = sash.to
+    for k in 0u32..3u32 {
+        keycap(mut p, k)
+        let cap = slice(p, done)
+        ink(mut p, k)
+        let floor = slice(p, cap.to)
+        done = floor.to
+        caps.push(cap)
+        beds.push(floor)
+    }
+    pack(mut p)
+
+    let body = lift(s, p, metal, "ManualBody", aged_brass(s, "Manual brass", Finish { polish: 0.42, gain: 1.5 })?)?
+    let _ = body.join([
+        lift(s, p, hide, "Cover", leather(s)?)?
+        lift(s, p, block, "Block", page_block(s)?)?
+        lift(s, p, sash, "Ribbon", silk(s)?)?
+    ])?.at(BASE[0], BASE[1], BASE[2])?.rot(0.0, 0.0, YAW)?
+
+    let names: [str; 3] = ["ManualKeyPrev", "ManualKeyClose", "ManualKeyNext"]
+    let brass = aged_brass(s, "Manual key brass", Finish { polish: 0.66, gain: 1.85, matte: 0.14 })?
+    let dark = key_ink(s)?
+    for k in 0u64..3u64 {
+        let at = world(place(slope(), (k.to_f32() - 1.0) * REACH, KEY_Y, APRON))
+        let _ = lift(s, p, caps[k], names[k].clone(), brass)?.join([lift(s, p, beds[k], "Bed$k", dark)?])?.at(at[0], at[1], at[2])?.rot(TILT, 0.0, YAW)?
+    }
+
+    leaf(s, c, Leaf { name: "ManualPageLeft", paper: "ManualPageLeftMat", side: -1.0, lift: 0.0, back: false, image: "page-1" })?
+    leaf(s, c, Leaf { name: "ManualPageRight", paper: "ManualPageRightMat", side: 1.0, lift: 0.0, back: false, image: "page-2" })?
+    leaf(s, c, Leaf { name: "ManualFlipLeafFront", paper: "ManualFlipFrontMat", side: 1.0, lift: 0.012, back: false, image: "page-2" })?
+    leaf(s, c, Leaf { name: "ManualFlipLeafBack", paper: "ManualFlipBackMat", side: 1.0, lift: 0.008, back: true, image: "page-1" })?
+    s.save_blend_ex("build/manual-parts.blend", baku.SaveBlendOptions { relative_remap: true, autopack: true })?
+}

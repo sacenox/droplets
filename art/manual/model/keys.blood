@@ -1,0 +1,38 @@
+use baku;
+
+priv const TOP: f32 = 0.044
+
+priv fn icon(k: u32) -> Vec<[f32; 2]> {
+    if k == 0u32 { return soften([[-0.058, 0.0], [0.036, -0.056], [0.036, 0.056]], 0.005) }
+    if k == 2u32 { return soften([[0.058, 0.0], [-0.036, 0.056], [-0.036, -0.056]], 0.005) }
+    let t: f32 = 0.0075
+    let out: Vec<[f32; 2]> = [[-0.066, -0.024], [-0.026, -0.062], [-0.018, -0.053], [-0.036, -0.024 - t]]
+    for step in 0u32..9u32 {
+        let a = TURN * (-0.25 + step.to_f32() / 16.0)
+        out.push([0.028 + (0.031 + t) * a.cos(), 0.007 + (0.031 + t) * a.sin()])
+    }
+    out.push([0.012, 0.038 + t])
+    out.push([0.012, 0.038 - t])
+    for step in 0u32..9u32 {
+        let a = TURN * (0.25 - step.to_f32() / 16.0)
+        out.push([0.028 + (0.031 - t) * a.cos(), 0.007 + (0.031 - t) * a.sin()])
+    }
+    for q in [[-0.036f32, -0.024 + t], [-0.018, 0.005], [-0.026, 0.014]] { out.push(q) }
+    out
+}
+
+pub fn keycap(mut p: Part, k: u32) {
+    let f = origin()
+    let crown = rounded(grown(KEY, -0.02), 0.014)
+    let flat = rounded(grown(KEY, -0.024), 0.011)
+    let mark = icon(k)
+    let lip = inset(mark.clone(), -0.0016)
+    skin(mut p, [
+        loop3(f, rounded(KEY, 0.018), -0.055), loop3(f, rounded(KEY, 0.018), 0.006), loop3(f, rounded(grown(KEY, -0.009), 0.017), TOP - 0.009)
+        loop3(f, rounded(grown(KEY, -0.013), 0.016), TOP - 0.003), loop3(f, crown, TOP), loop3(f, flat.clone(), TOP)
+    ], 1.5, true)
+    fill(mut p, moved(f, 0.0, 0.0, TOP), flat, lip.clone(), 1.5)
+    skin(mut p, [loop3(f, lip, TOP), loop3(f, mark.clone(), TOP - 0.003), loop3(f, mark, TOP - 0.013)], 1.5, true)
+}
+
+pub fn ink(mut p: Part, k: u32) { fill(mut p, moved(origin(), 0.0, 0.0, TOP - 0.013), icon(k), [], 1.5) }

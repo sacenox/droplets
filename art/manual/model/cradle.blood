@@ -1,0 +1,104 @@
+use baku;
+
+priv const FRONT: f32 = -1.46
+priv const NOSE: f32 = 0.07
+priv const TRAY_AT: Rect = Rect { x0: -1.315, y0: -0.885, x1: 1.315, y1: 0.885 }
+
+priv fn turned(angle: f32) -> [f32; 3] {
+    let hub = place(slope(), 0.0, FRONT, APRON - NOSE)
+    [0.0, hub[1] - NOSE * angle.sin(), hub[2] + NOSE * angle.cos()]
+}
+
+priv fn sweep(mut p: Part, rows: Vec<[f32; 3]>, scale: f32) {
+    let rings: Vec<Vec<[f32; 3]>> = []
+    for q in rows { rings.push([[-SIDE, q[1], q[2]], [SIDE, q[1], q[2]]]) }
+    skin(mut p, rings, scale, false)
+}
+
+pub fn wells() -> Vec<Rect> {
+    let out: Vec<Rect> = []
+    for k in [-1.0f32, 0.0, 1.0] { out.push(Rect { x0: k * REACH + WELL.x0, y0: KEY_Y + WELL.y0, x1: k * REACH + WELL.x1, y1: KEY_Y + WELL.y1 }) }
+    out
+}
+
+priv fn shell(mut p: Part) {
+    let f = slope()
+    let rows: Vec<[f32; 3]> = [[0.0, -1.05, 0.0], [0.0, -1.05, 0.045], [0.0, -1.036, 0.06]]
+    for step in 0u32..6u32 { rows.push(turned(1.43 - (1.43 - TILT) * step.to_f32() / 5.0)) }
+    sweep(mut p, rows, 1.0)
+    sweep(mut p, [place(f, 0.0, 1.0, APRON), place(f, 0.0, 1.02, APRON - 0.008), place(f, 0.0, 1.03, APRON - 0.03), [0.0, 1.03, 0.05], [0.0, 1.03, 0.0]], 0.45)
+    let face = moved(f, 0.0, 0.0, APRON)
+    let holes: Vec<Rect> = []
+    for r in wells() { holes.push(grown(r, 0.012)) }
+    tiles(mut p, face, Rect { x0: -SIDE, y0: FRONT, x1: SIDE, y1: TRAY_AT.y0 }, holes, 1.0)
+    tiles(mut p, face, Rect { x0: -SIDE, y0: TRAY_AT.y1, x1: SIDE, y1: 1.0 }, [], 1.0)
+    let rail = Frame { o: face.o, x: face.y, y: [-1.0, 0.0, 0.0], z: face.z }
+    for x in [-SIDE, TRAY_AT.x1] { tiles(mut p, rail, Rect { x0: TRAY_AT.y0, y0: x, x1: TRAY_AT.y1, y1: x + SIDE - TRAY_AT.x1 }, [], 1.0) }
+    let edge = square(TRAY_AT)
+    for k in 0u64..4u64 {
+        let run: Vec<[f32; 2]> = [edge[k], edge[(k + 1u64) % 4u64]]
+        skin(mut p, [loop3(f, run.clone(), APRON), loop3(f, run, TRAY)], 0.5, false)
+    }
+    tiles(mut p, moved(f, 0.0, 0.0, TRAY), TRAY_AT, [], 0.05)
+}
+
+priv fn bezel(mut p: Part, r: Rect) {
+    let f = moved(slope(), 0.0, 0.0, APRON)
+    let out = grown(r, 0.032)
+    skin(mut p, [
+        loop3(f, rounded(out, 0.03), -0.003), loop3(f, rounded(out, 0.03), 0.012), loop3(f, rounded(grown(out, -0.007), 0.025), 0.018)
+        loop3(f, rounded(grown(r, 0.008), 0.022), 0.018), loop3(f, rounded(r, 0.018), 0.009), loop3(f, rounded(r, 0.018), -0.06)
+    ], 1.0, true)
+    tiles(mut p, moved(f, 0.0, 0.0, -0.06), r, [], 0.4)
+}
+
+priv fn cheek(mut p: Part, side: f32) {
+    let f = slope()
+    let nose = place(f, 0.0, -1.503, APRON + 0.02)
+    let crest = place(f, 0.0, 1.047, APRON + 0.02)
+    let raw: [[f32; 2]; 4] = [[-1.05, 0.0], [1.05, 0.0], [crest[1], crest[2]], [nose[1], nose[2]]]
+    let corners: Vec<[f32; 2]> = []
+    for i in 0u64..4u64 {
+        let q = if side > 0.0 { raw[i] } else { raw[3u64 - i] }
+        corners.push([q[0] * side, q[1]])
+    }
+    let g = frame([0.0, 0.0, 0.0], [side, 0.0, 0.0], [0.0, side, 0.0])
+    let sunk: Vec<[f32; 2]> = []
+    for q in corners { sunk.push([q[0], if q[1] < 0.001 { -0.06 } else { q[1] }]) }
+    let whole = soften(sunk.clone(), 0.05)
+    let first = p.xyz.len() / 3u64
+    let floor = soften(inset(corners.clone(), 0.135), 0.03)
+    skin(mut p, [
+        loop3(g, soften(inset(sunk.clone(), 0.04), 0.03), 1.428), loop3(g, whole.clone(), 1.432), loop3(g, whole, 1.489), loop3(g, soften(inset(sunk, 0.011), 0.04), 1.5)
+        loop3(g, soften(inset(corners.clone(), 0.12), 0.036), 1.5), loop3(g, floor.clone(), 1.482)
+    ], 0.5, true)
+    for i in first..(p.xyz.len() / 3u64) { p.xyz[i * 3u64 + 2u64] = p.xyz[i * 3u64 + 2u64].max(0.0) }
+    fill(mut p, moved(g, 0.0, 0.0, 1.482), floor, [], 0.5)
+    let line = inset(corners, 0.062)
+    let counts: [u32; 4] = if side > 0.0 { [4u32, 5u32, 6u32, 0u32] } else { [6u32, 5u32, 4u32, 0u32] }
+    for i in 0u64..4u64 {
+        let a = line[i]
+        let b = line[(i + 1u64) % 4u64]
+        for k in 0u32..counts[i] {
+            let t = (k.to_f32() + 0.35) / (counts[i].to_f32() - 0.3)
+            rivet(mut p, moved(g, a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, 1.5), 0.024)
+        }
+    }
+}
+
+pub fn cradle(mut p: Part) {
+    let f = moved(slope(), 0.0, 0.0, APRON)
+    shell(mut p)
+    for r in wells() { bezel(mut p, r) }
+    for side in [-1.0f32, 1.0] {
+        cheek(mut p, side)
+        for x in [0.88f32, 1.36] { rivet(mut p, moved(f, side * x, -0.96, 0.0), 0.028) }
+        rivet(mut p, moved(f, side * 1.36, -1.4, 0.0), 0.028)
+        for y in [-0.5f32, 0.5] { rivet(mut p, moved(f, side * 1.376, y, 0.0), 0.024) }
+        for x in [0.46f32, 0.92, 1.36] { rivet(mut p, moved(f, side * x, 0.944, 0.0), 0.026) }
+        for z in [0.4f32, 1.0, 1.6] { rivet(mut p, frame([side * 1.3, 1.03, z], [0.0, 1.0, 0.0], RIGHT), 0.028) }
+        for x in [0.44f32, 0.9, 1.34] { rivet(mut p, frame([side * x, -1.008, 0.185], [0.0, -0.976, 0.219], RIGHT), 0.028) }
+    }
+    rivet(mut p, moved(f, 0.0, 0.944, 0.0), 0.026)
+    rivet(mut p, frame([0.0, -1.008, 0.185], [0.0, -0.976, 0.219], RIGHT), 0.028)
+}

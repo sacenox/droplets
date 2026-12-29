@@ -1,0 +1,68 @@
+use baku;
+
+priv const VALLEY: f32 = -0.115
+priv const SAMPLES: u32 = 480
+priv const COLUMNS: u32 = 24
+priv const ROWS: u32 = 6
+
+pub struct Curve { pub x: Vec<f32>, pub z: Vec<f32> }
+
+pub fn curve() -> Curve {
+    let x: Vec<f32> = [0.0]
+    let z: Vec<f32> = [VALLEY]
+    let step = PAGE_W / SAMPLES.to_f32()
+    for i in 0u32..SAMPLES {
+        let s = (i.to_f32() + 0.5) * step
+        let lean = 0.95 * (-s / 0.12).exp() - 0.075 * (s / 0.6).min(1.0)
+        x.push(x[i.to_u64()] + lean.cos() * step)
+        z.push(z[i.to_u64()] + lean.sin() * step)
+    }
+    Curve { x, z }
+}
+
+pub fn height(c: Curve, x: f32) -> f32 {
+    let last = c.x.len() - 1u64
+    if x <= 0.0 { return c.z[0] }
+    for i in 1u64..(last + 1u64) {
+        if c.x[i] >= x {
+            let t = (x - c.x[i - 1u64]) / (c.x[i] - c.x[i - 1u64])
+            return c.z[i - 1u64] + (c.z[i] - c.z[i - 1u64]) * t
+        }
+    }
+    c.z[last]
+}
+
+pub struct Leaf { pub name: str, pub paper: str, pub side: f32, pub lift: f32, pub back: bool, pub image: str }
+
+pub fn leaf(s: baku.Scene, c: Curve, l: Leaf) needs { baku.Baku } fails { baku.BaError } {
+    let xyz: Vec<f32> = []
+    let grid: Vec<[f32; 2]> = []
+    for j in 0u32..(ROWS + 1u32) {
+        let v = j.to_f32() / ROWS.to_f32()
+        for i in 0u32..(COLUMNS + 1u32) {
+            let t = i.to_f32() / COLUMNS.to_f32()
+            let arc = t * (0.4 + 0.6 * t)
+            let k = (arc * SAMPLES.to_f32()).round().to_u64()
+            for value in [c.x[k] * l.side, (v - 0.5) * PAGE_H, c.z[k] + l.lift] { xyz.push(value) }
+            let u = k.to_f32() / SAMPLES.to_f32()
+            grid.push([if l.side < 0.0 || l.back { 1.0 - u } else { u }, v])
+        }
+    }
+    let tris: Vec<u32> = []
+    let uv: Vec<f32> = []
+    let flipped = (l.side < 0.0) != l.back
+    for j in 0u32..ROWS {
+        for i in 0u32..COLUMNS {
+            let a = j * (COLUMNS + 1u32) + i
+            let d = a + COLUMNS + 1u32
+            let quad: [u32; 6] = if flipped { [a, d + 1u32, a + 1u32, a, d, d + 1u32] } else { [a, a + 1u32, d + 1u32, a, d + 1u32, d] }
+            for index in quad {
+                tris.push(index)
+                for value in grid[index.to_u64()] { uv.push(value) }
+            }
+        }
+    }
+    let name = l.name
+    let at = world(SPINE)
+    let _ = s.mesh(name, xyz, tris)?.uv_named("UVMap", uv)?.smooth(80.0)?.mat(sheet_paper(s, l.paper, l.image)?)?.at(at[0], at[1], at[2])?.rot(TILT, 0.0, YAW)?
+}
