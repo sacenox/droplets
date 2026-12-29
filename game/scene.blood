@@ -88,6 +88,11 @@ pub const KEY_LOUPE_LOCK: u32 = 29
 pub const KEY_ZOOM_OUT: u32 = 30
 pub const KEY_ZOOM_IN: u32 = 31
 
+pub const CURSOR_DEFAULT: u32 = 0
+pub const CURSOR_POINTER: u32 = 1
+pub const CURSOR_GRABBING: u32 = 2
+pub const CURSOR_HIDDEN: u32 = 3
+
 priv const SPAWN_REST_X: f32 = -5.9
 priv const SPAWN_REST_Y: f32 = 1.6
 priv const VIAL_REST_X: f32 = 5.82
@@ -587,13 +592,16 @@ pub fn Scene.pointer_move(mut s: Scene, px: f32, py: f32, nx: f32, ny: f32) {
 pub fn Scene.pointer_up(mut s: Scene, nx: f32, ny: f32, primary_button: bool) {
     if s.console.set_pressed(-1) { s.dirty = true }
     if !s.dragging { return }
-    let was_click = !s.drag_moved && primary_button
+    let dragged = s.drag_moved
+    let was_click = !dragged && primary_button
     s.dragging = false
+    if dragged { s.loupe.clear_hover() }
     if was_click { s.handle_click(nx, ny) }
 }
 
 pub fn Scene.pointer_cancel(mut s: Scene) {
     s.dragging = false
+    s.loupe.clear_hover()
     if s.console.set_pressed(-1) { s.dirty = true }
 }
 
@@ -722,6 +730,7 @@ pub fn Scene.key_event(mut s: Scene, code: u32, down: bool) {
         s.reset_game(s.game.level, s.cabinet.active_drawer)
     } else if code == KEY_LOUPE_LOCK {
         s.loupe.locked = !s.loupe.locked
+        if s.loupe.locked { s.loupe.clear_hover() }
         s.emit_ui(SoundId.ConsoleKnob, 0.0, if s.loupe.locked { 1.15 } else { 0.90 }, 0.72)
         s.dirty = true
     }
@@ -737,6 +746,7 @@ pub fn Scene.blur(mut s: Scene) {
     s.rate_hold_dir = 0
     s.rate_hold_timer = 0.0
     s.dragging = false
+    s.loupe.clear_hover()
     let _ = s.console.set_pressed(-1)
 }
 
@@ -861,25 +871,27 @@ priv fn Scene.update_hover_feedback(mut s: Scene, focus: f32) -> bool {
     }
 
     let next_cursor: u32 = if s.dragging && s.drag_moved {
-        2
+        CURSOR_GRABBING
     } else if s.camera.cabinet_active && focus > 0.65 {
-        if s.cabinet.hovered_drawer > 0 || s.cabinet.hovered_bay > 0 { 1 } else { 0 }
+        if s.cabinet.hovered_drawer > 0 || s.cabinet.hovered_bay > 0 { CURSOR_POINTER } else { CURSOR_DEFAULT }
     } else if !s.camera.cabinet_active && focus < 0.1 {
         let h = s.console.hovered_node
         if h >= NODE_KNOB_RATE_DOWN.to_i32() && h < NODE_AMPOULE_BASE.to_i32() {
-            1
+            CURSOR_POINTER
         } else if h >= NODE_AMPOULE_BASE.to_i32() && h < (NODE_AMPOULE_BASE + 8).to_i32() {
             let slot = (h.to_u64() - NODE_AMPOULE_BASE + 1).to_u32()
-            if s.game.skill_count(slot) > 0 { 1 } else { 0 }
+            if s.game.skill_count(slot) > 0 { CURSOR_POINTER } else { CURSOR_DEFAULT }
+        } else if s.loupe.tracking && !s.loupe.locked {
+            CURSOR_HIDDEN
         } else if s.loupe.lens_target > 0.55 || (s.loupe.has_play_hover && s.console.last_outcome != Outcome.Playing) {
-            1
+            CURSOR_POINTER
         } else if s.cabinet.bg_hovered {
-            1
+            CURSOR_POINTER
         } else {
-            0
+            CURSOR_DEFAULT
         }
     } else {
-        0
+        CURSOR_DEFAULT
     }
 
     let changed = std.f32.abs(next_pos.x - s.hover_light_pos.x) > 0.001

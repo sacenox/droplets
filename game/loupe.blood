@@ -38,11 +38,18 @@ pub struct LoupeState {
     pub target_y: f32
     pub mount_y: f32
     pub locked: bool
+    pub tracking: bool
     pub has_play_hover: bool
     pub play_hover_x: f32
     pub play_hover_y: f32
     pub lens_target: f32
     pub initialized: bool
+}
+
+pub const EMPTY_LOUPE: LoupeState = LoupeState {
+    pos_x: 0.0, pos_y: 0.0, target_x: 0.0, target_y: 0.0, mount_y: 0.0
+    locked: false, tracking: false, has_play_hover: false, play_hover_x: 0.0, play_hover_y: 0.0
+    lens_target: 0.0, initialized: false
 }
 
 pub fn LoupeState.init(mut l: LoupeState) {
@@ -52,6 +59,7 @@ pub fn LoupeState.init(mut l: LoupeState) {
     l.target_y = LOUPE_HERO_Y
     l.mount_y = LOUPE_HINGE_Y
     l.locked = false
+    l.tracking = false
     l.has_play_hover = false
     l.play_hover_x = 0.0
     l.play_hover_y = 0.0
@@ -61,11 +69,14 @@ pub fn LoupeState.init(mut l: LoupeState) {
 
 pub fn LoupeState.reset(mut l: LoupeState) {
     l.locked = false
+    l.tracking = false
+    l.has_play_hover = false
     l.target_x = LOUPE_HERO_X
     l.target_y = LOUPE_HERO_Y
 }
 
 pub fn LoupeState.clear_hover(mut l: LoupeState) {
+    l.tracking = false
     l.has_play_hover = false
 }
 
@@ -81,7 +92,7 @@ priv fn mount_target_for(lx: f32, ly: f32) -> f32 {
 }
 
 pub fn LoupeState.aim_from_ray(mut l: LoupeState, ray: Ray) -> bool {
-    let changed = false
+    let prev_tracking = l.tracking
     if ray_hit_plane_z(ray, PLAY_PLANE_Z) is .Some(play_hit) {
         if std.f32.abs(play_hit[0]) <= TANK_HIT_X && play_hit[1] >= -3.4 && play_hit[1] <= TANK_HIT_Y {
             l.has_play_hover = true
@@ -93,14 +104,16 @@ pub fn LoupeState.aim_from_ray(mut l: LoupeState, ray: Ray) -> bool {
     } else {
         l.has_play_hover = false
     }
+    let aimed = false
     if ray_hit_plane_z(ray, LOUPE_HERO_Z) is .Some(hit) {
         if std.f32.abs(hit[0]) <= 8.65 && std.f32.abs(hit[1]) <= 3.35 {
             l.target_x = std.f32.clamp(hit[0], LOUPE_MIN_X, LOUPE_MAX_X)
             l.target_y = std.f32.clamp(hit[1], LOUPE_MIN_Y, LOUPE_MAX_Y)
-            changed = true
+            aimed = true
         }
     }
-    changed
+    l.tracking = aimed
+    aimed || l.tracking != prev_tracking
 }
 
 @repr(C)

@@ -468,7 +468,7 @@ async function run() {
       const { camera, lighting, sconcePower, cursorHint } = engine.readFrameUniforms();
       if (cursorHint !== lastCursor) {
         lastCursor = cursorHint;
-        canvas.style.cursor = cursorHint === 2 ? 'grabbing' : cursorHint === 1 ? 'pointer' : '';
+        canvas.style.cursor = cursorHint === 3 ? 'none' : cursorHint === 2 ? 'grabbing' : cursorHint === 1 ? 'pointer' : '';
       }
       if (Math.abs(sconcePower - lastSconce) > 0.01) {
         lastSconce = sconcePower;

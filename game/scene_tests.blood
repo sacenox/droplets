@@ -115,11 +115,7 @@ test "hero tilt-shift centers pivot across aspects, respects zoom limits, and sp
 }
 
 test "loupe mount slides when target nears hinge" {
-    let l = LoupeState {
-        pos_x: 0.0, pos_y: 0.0, target_x: 0.0, target_y: 0.0, mount_y: 0.0
-        locked: false, has_play_hover: false, play_hover_x: 0.0, play_hover_y: 0.0
-        lens_target: 0.0, initialized: false
-    }
+    let l = EMPTY_LOUPE
     l.init()
     l.target_x = -7.5
     l.target_y = -1.8
@@ -341,4 +337,97 @@ test "exit vial hides bubbles at empty fill and splashes ripples and bubbles on 
     assert saw_ripple
     assert saw_bubble
     assert exv.fill_level > 0.45 && exv.fill_level < 0.62
+}
+
+test "scene hides cursor while controlling loupe and restores it on lock, drag, leave, and cabinet view" {
+    provide { std.sys.Host } {
+        let model = std.sys.Fs.read("../web/models/droplet.glb")?
+        let layout = std.sys.Fs.read("../web/models/cabinet-layout.json")?
+        let s = Scene {
+            game: Game {
+                rig: Rig.read(model)?
+                terrain: Terrain { cells: [0u8; 45360], dirty: [0u8; 189], events: [NO_EVENT; 32], event_count: 0, level: 0, tick: 0, solid_initial: 0, solid_now: 0 }
+                audio: EMPTY_SOUND_QUEUE
+                droplets: [NOBODY; 100]
+                traps: [NO_TRAP_STATE; 8]
+                trap_count: 0, level: 0, tick: 0, spawn_x: 0, spawn_y: 0, exit_x: 0, exit_y: 0
+                total_to_spawn: 0, save_target: 0, spawned: 0, saved: 0, lost: 0
+                spawn_timer: 0, release_rate: 50, min_rate: 50, time_remaining: 0
+                skills: [0u32; 8], spawning: false, nuked: false, outcome: Outcome.Playing
+            }
+            audio: EMPTY_SOUND_QUEUE
+            crumbs: CrumbSystem { items: [EMPTY_CRUMB; 180], count: 0, rng: 1 }
+            camera: EMPTY_CAMERA
+            cabinet: EMPTY_CABINET
+            console: EMPTY_CONSOLE
+            loupe: EMPTY_LOUPE
+            source_vial: EMPTY_SOURCE_VIAL
+            spawner_fluid: EMPTY_SPAWNER_FLUID
+            exit_vial: EMPTY_EXIT_VIAL
+            node_t: [ZERO; 103], node_r: [NO_TURN; 103], node_s: [vec3(1.0, 1.0, 1.0); 103]
+            node_min: [ZERO; 103], node_max: [ZERO; 103], node_reg: [0u8; 103]
+            node_model: [IDENTITY_MAT4; 103], node_hidden: [0u8; 103]
+            hover_light_pos: ZERO, hover_light_col: ZERO, hover_light_spread: 2.0, cursor_hint: 0
+            burner_emissive: [0.0f32; 4], last_press_dy: [0.0f32; 3], traps_layout_dirty: false
+            camera_out: CameraOutput { view_proj: IDENTITY_MAT4, lamp_view: IDENTITY_MAT4, position: ZERO, forward: ZERO, cabinet_focus: 0.0 }
+            unspent: 0.0, aspect: HERO_ASPECT, dirty: false, dynamic_shadow_needed: false, terrain_sync_needed: false, terrain_reset_needed: false
+            last_spawn_x: 0.0, last_spawn_y: 0.0, last_exit_x: 0.0, last_exit_y: 0.0, last_vial_fill: 0.0, last_hide_drop: 0
+            move_left: false, move_right: false, move_up: false, move_down: false, zoom_in: false, zoom_out: false
+            rate_hold_dir: 0, rate_hold_timer: 0.0, dragging: false, drag_moved: false, drag_orbit: false
+            drag_start_x: 0.0, drag_start_y: 0.0, drag_x: 0.0, drag_y: 0.0, frame_count: 0
+        }
+        s.init(model, layout, 0, false, 0)?
+        let _ = s.step(0.016, HERO_ASPECT)
+        assert s.cursor_hint == CURSOR_DEFAULT
+
+        s.pointer_move(640.0, 320.0, 0.0, 0.1)
+        let _ = s.step(0.016, HERO_ASPECT)
+        assert s.loupe.tracking
+        assert s.cursor_hint == CURSOR_HIDDEN
+
+        s.pointer_down(640.0, 320.0, 0.0, 0.1, false)
+        let _ = s.step(0.016, HERO_ASPECT)
+        assert s.cursor_hint == CURSOR_HIDDEN
+        s.pointer_move(680.0, 320.0, 0.06, 0.1)
+        let _ = s.step(0.016, HERO_ASPECT)
+        assert s.cursor_hint == CURSOR_GRABBING
+        s.pointer_up(0.06, 0.1, true)
+        let _ = s.step(0.016, HERO_ASPECT)
+        assert s.cursor_hint == CURSOR_DEFAULT
+
+        s.pointer_move(640.0, 320.0, 0.0, 0.1)
+        let _ = s.step(0.016, HERO_ASPECT)
+        assert s.cursor_hint == CURSOR_HIDDEN
+
+        s.key_event(KEY_LOUPE_LOCK, true)
+        s.key_event(KEY_LOUPE_LOCK, false)
+        let _ = s.step(0.016, HERO_ASPECT)
+        assert s.loupe.locked
+        assert s.cursor_hint != CURSOR_HIDDEN
+
+        s.key_event(KEY_LOUPE_LOCK, true)
+        s.key_event(KEY_LOUPE_LOCK, false)
+        s.pointer_move(640.0, 320.0, 0.0, 0.1)
+        let _ = s.step(0.016, HERO_ASPECT)
+        assert s.cursor_hint == CURSOR_HIDDEN
+
+        s.pointer_move(10.0, 700.0, -0.98, -0.95)
+        let _ = s.step(0.016, HERO_ASPECT)
+        assert !s.loupe.tracking
+        assert s.cursor_hint == CURSOR_DEFAULT
+
+        s.pointer_move(640.0, 320.0, 0.0, 0.1)
+        let _ = s.step(0.016, HERO_ASPECT)
+        assert s.cursor_hint == CURSOR_HIDDEN
+        s.pointer_leave()
+        let _ = s.step(0.016, HERO_ASPECT)
+        assert s.cursor_hint == CURSOR_DEFAULT
+
+        s.pointer_move(640.0, 320.0, 0.0, 0.1)
+        let _ = s.step(0.016, HERO_ASPECT)
+        assert s.cursor_hint == CURSOR_HIDDEN
+        s.set_cabinet_view(true)
+        let _ = s.step(0.016, HERO_ASPECT)
+        assert s.cursor_hint != CURSOR_HIDDEN
+    }
 }
