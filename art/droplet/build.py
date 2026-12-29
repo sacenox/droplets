@@ -2,6 +2,7 @@ import json
 import math
 import struct
 import sys
+from typing import NamedTuple
 
 import bpy
 from mathutils import Matrix, Quaternion, Vector
@@ -9,7 +10,7 @@ from mathutils.bvhtree import BVHTree
 
 FPS = 24
 CYCLE = 16
-STRIDE = 0.26
+STRIDE = 0.2619
 LIFT = 0.075
 BODY_BOTTOM = 0.12
 BODY_TOP = 1.0
@@ -20,7 +21,7 @@ ANKLE_Z = 0.07
 TIP_JOINTS = (0.47, 0.64, 0.81)
 FACING = {"walk.right": 1, "walk.left": -1}
 FACING_YAW = math.radians(40)
-CLIMB_STRIDE = 0.18
+CLIMB_STRIDE = 0.1857
 CLIMBING = {"climb.right": 1, "climb.left": -1}
 CLIMB_YAW = math.radians(48)
 CLIMB_LEAN = 21
@@ -34,9 +35,9 @@ FLOAT_YAW = math.radians(27)
 FLOAT_DROOP = 42
 FLOAT_SPLAY = 12
 FLOAT_HIP = Vector((0.0, 0.0, 0.09))
-BUBBLE_CENTER = Vector((0.0, 0.0, 0.48))
-BUBBLE_RADIUS = 0.72
-BUBBLE_CLEARANCE = 0.10
+BUBBLE_CENTER = Vector((0.0, 0.0, 0.50))
+BUBBLE_RADIUS = 0.714
+BUBBLE_CLEARANCE = 0.08
 BOMB = "bomb"
 BOMB_STANCE = 0.145
 BOMB_SPLAY = 12
@@ -47,79 +48,85 @@ BLOCK_STANCE = 0.15
 BLOCK_SPLAY = 10
 BLOCK_WIDTH = (0.95, 1.15)
 BUILDING = {"build.right": 1, "build.left": -1}
-BUILD_STEP_X = 0.36
-BUILD_STEP_Z = 0.20
-BUILD_RISER_X = 0.21
+BUILD_STEP_X = 0.20
+BUILD_STEP_Z = 0.10
+BUILD_RISER_X = 0.10
 BUILD_LEAD = (5, 5.75, 10)
 BUILD_TRAIL = (10, 10, 16)
 BUILD_LIFT = 0.05
+BUILD_STANCE = {"foot.L": Vector((-0.095, 0.022, 0.0)), "foot.R": Vector((-0.004, -0.006, 0.0))}
 BUILD_PIVOT = 0.30
-BUILD_ADVANCE = ((0, 0.0), (3, 0.0), (5, 0.0), (7, 0.045), (10, 0.175), (12, 0.285), (14, 0.345))
-BUILD_RISE = ((0, 0.03), (3, 0.016), (5, 0.04), (7, 0.085), (10, 0.13), (12, 0.205), (14, 0.24))
-BUILD_NOD = ((0, 4), (3, 21), (5, 7), (7, -1), (10, 7), (13, 9))
-BUILD_SQUASH = ((0, 0.05), (3, 0.50), (5, 0.05), (7, -0.20), (10, 0.12), (12, -0.15), (14, 0.05))
+BUILD_ADVANCE = ((0, 0.0), (3.5, 0.0), (5.5, 0.006), (7.5, 0.04), (10, 0.11), (12, 0.165), (14, 0.193))
+BUILD_RISE = ((0, 0.025), (3.5, 0.014), (5.5, 0.032), (7.5, 0.062), (10, 0.085), (12, 0.122), (14, 0.135))
+BUILD_NOD = ((0, 4), (1.6, 0), (3.5, 21), (5.5, 7), (7.5, -1), (10, 7), (13, 8))
+BUILD_SQUASH = ((0, 0.05), (1.6, -0.14), (3.5, 0.50), (5.5, 0.05), (7.5, -0.22), (10, 0.14), (12, -0.15), (14, 0.05))
 BASHING = {"bash.right": 1, "bash.left": -1}
 BASH_WALL_X = 0.28
-BASH_BORE_Z = 0.46
-BASH_BORE_RADIUS = 0.27
+BASH_BORE_Z = 0.50
+BASH_BORE_RADIUS = 0.44
 BASH_YAW = math.radians(60)
 BASH_BELLY = Vector((0.0, 0.0, 0.42))
 BASH_LEAD = Vector((-0.03, 0.075, 0.0))
 BASH_TRAIL = Vector((-0.385, -0.10, 0.0))
-BASH_LEAN = ((0, 67), (2, 59), (4, 55), (6, 64), (8, 75), (10, 75), (13, 72))
-BASH_DRIVE = ((0, -0.125), (2, -0.185), (4, -0.21), (6, -0.13), (8, 0.0), (10, -0.01), (13, -0.075))
-BASH_HEIGHT = ((0, 0.40), (4, 0.385), (6, 0.39), (8, 0.415), (10, 0.415), (13, 0.405))
-BASH_HEEL = ((0, 34), (4, 22), (6, 36), (8, 54), (10, 52), (13, 42))
-BASH_SQUASH = ((0, 0.02), (2, -0.20), (4, -0.35), (6, -0.40), (8, 0.25), (9, 0.50), (11, 0.10), (13, -0.10))
-BASH_SCOOP = ((0, -4), (4, -9), (6, -9), (8, -10), (9.5, -7), (11.5, 1), (14, -2))
-BASH_SCRAPE = ((0, 0), (4, -4), (7, -7), (9, 9), (11, -9), (13, 5))
+BASH_LEAN = ((0, 52), (2.5, 46), (5, 42), (6.8, 52), (8.6, 67), (10, 63), (11.5, 47), (13.5, 49))
+BASH_DRIVE = ((0, -0.125), (2.5, -0.185), (5, -0.215), (6.8, -0.14), (8.6, 0.015), (10, -0.02), (11.5, -0.135), (13.5, -0.125))
+BASH_HEIGHT = ((0, 0.415), (5, 0.405), (6.8, 0.41), (8.6, 0.415), (10, 0.415), (11.5, 0.435), (13.5, 0.425))
+BASH_HEEL = ((0, 30), (5, 18), (6.8, 34), (8.6, 54), (10, 48), (11.5, 22), (13.5, 24))
+BASH_SQUASH = ((0, 0.02), (2.5, -0.18), (5, -0.36), (7, -0.40), (8.1, 0.10), (9, 0.50), (10.2, 0.12), (11.5, -0.22), (13.5, 0.06))
+BASH_SCOOP = ((0, -4), (5, -10), (7, -11), (8.6, -10), (10, -4), (11.8, 4), (14, -1))
+BASH_SCRAPE = ((0, 0), (4, -4), (7.4, -7), (9.4, 9), (11.2, -8), (13.4, 5))
+BASH_ADVANCE = (0.42857, 16 * 34 / 52, 16.0)
+BASH_SWING = {"foot.L": (13, 16), "foot.R": (10, 13)}
+BASH_HOP = 0.055
+BASH_CEILING = 0.98
 MINING = {"mine.right": 1, "mine.left": -1}
-MINE_SLOPE = math.radians(45)
-MINE_POCKET_X = 0.18
-MINE_POCKET_Z = 0.35
-MINE_RADIUS = 0.36
+MINE_SLOPE = math.atan2(1, 2)
+MINE_POCKET_X = 0.08
+MINE_POCKET_Z = 0.51
+MINE_RADIUS = 0.49
 MINE_YAW = math.radians(29)
-MINE_LEAN = 43
+MINE_LEAN = 40
 MINE_BELLY = Vector((0.0, 0.0, 0.40))
-MINE_SEAT = -0.165
-MINE_FEET = {"foot.L": (28, 50, 0.050, 0.0), "foot.R": (-27, 18, -0.060, 0.5)}
-MINE_REACH = 0.328
-MINE_KICK = ((0, -0.045), (3, -0.125), (4.5, -0.075), (6, 0.0), (8, 0.0), (11, -0.012), (14, -0.035))
+MINE_SEAT = 0.04
+MINE_FEET = {"foot.L": (1, 50, 0.050, 0.0), "foot.R": (-50, 18, -0.060, 0.5)}
+MINE_REACH = 0.462
+MINE_KICK = ((0, -0.045), (3, -0.125), (4.5, -0.075), (6, 0.0), (7.5, -0.006), (11, -0.018), (14, -0.038))
 MINE_FLEX = ((0, 4), (3, 24), (6, 0), (8, 0), (12, 0))
 MINE_DRIVE = ((0, -0.006), (3, -0.050), (6, 0.008))
 MINE_SQUASH = ((0, 0.12), (1.5, -0.12), (3, -0.05), (4.5, -0.28), (6, 0.48))
 MINE_WHIP = ((0, 3), (1.5, -4), (4, 7), (6, -3), (7, -9))
 DIG = "dig"
-DIG_SHAFT_RADIUS = 0.38
+DIG_SHAFT_RADIUS = 0.45
 DIG_RIM_Z = 0.34
-DIG_STANCE = 0.115
+DIG_STANCE = 0.125
 DIG_SPLAY = 8
 DIG_COCK = 0.082
 DIG_TOE = 22
 DIG_SCRAPE = 0.025
 DIG_BELLY = Vector((0.0, 0.0, 0.42))
-DIG_PLUNGE = ((0, 0.022), (2, 0.062), (4, -0.004), (5, -0.008), (6.5, 0.014))
-DIG_SQUASH = ((0, -0.02), (2, -0.23), (4, 0.30), (5, 0.36), (6.5, 0.06))
-DIG_TWIST = ((0, -5), (2, -11), (4, 9), (5, 13), (6.5, 9))
-DIG_ROLL = ((0, -1), (2, -5), (4, 6), (5, 7), (6.5, 3))
+DIG_PLUNGE = ((0, 0.020), (2, 0.066), (4, 0.006), (4.67, -0.010), (6.3, 0.012))
+DIG_SQUASH = ((0, -0.04), (2, -0.25), (4, 0.20), (4.67, 0.40), (6.3, 0.08))
+DIG_TWIST = ((0, -7), (2, -13), (4, 9), (4.8, 14), (6.5, 9))
+DIG_ROLL = ((0, -1), (2, -6), (4, 6), (4.8, 8), (6.5, 3))
 DIG_WHIP = ((0, 2), (2, 5), (4, -7), (5, -5), (6.5, 6))
 DIG_NOD = ((0, 0), (2, -4), (4, 7), (5, 3), (6.5, -3))
 FALL = "fall"
 FALL_SQUASH = 0.57
 FALL_PITCH = 6
 FALL_STRETCH = 0.018
+FALL_LIFT = 0.046
+FALL_TUCK = 0.063
 FALL_STANCE = 0.135
 FALL_SPLAY = 24
 FALL_KICK = Vector((0.030, 0.080, 0.050))
 FALL_WIDTH = 0.96
 SPLAT = "splat"
-SPLAT_ROOT = ((0, 0.15), (1, 0.075), (2, 0.0))
-SPLAT_SQUASH = ((0, -0.60), (1, -0.62), (2, -0.35), (3, 1.35), (4, 2.55), (5, 3.02), (6, 3.12), (7, 2.40), (8, 2.36), (9, 3.00), (10, 3.06), (11, 2.74), (12, 2.80), (13, 2.98), (14, 2.98), (16, 2.95))
-SPLAT_SINK = ((0, 0.0), (2, -0.01), (3, -0.065), (4, -0.112), (5, -0.130), (6, -0.132), (7, -0.106), (8, -0.104), (9, -0.129), (10, -0.131), (11, -0.120), (12, -0.122), (14, -0.130))
+SPLAT_SQUASH = ((0, -0.54), (1, -0.45), (2, -0.05), (3, 1.35), (4, 2.45), (5, 2.82), (6, 2.92), (8, 2.97), (11, 3.0), (16, 3.02))
+SPLAT_SINK = ((0, 0.0), (2, -0.01), (3, -0.065), (4, -0.108), (5, -0.122), (6, -0.126), (8, -0.128), (11, -0.129), (16, -0.130))
 SPLAT_FLOP = ((0, 0.0), (2, 0.0), (3, 0.16), (4, 0.62), (5, 1.0), (6, 1.10), (7.5, 0.84), (9, 1.05), (11, 0.94), (13, 1.01), (15, 1.0))
 SPLAT_ROLL = ((0, 0), (3, 0), (5, 2), (7, -5), (8.5, 4), (10, -2.5), (11.5, 1.2), (13, 0))
 SPLAT_SPREAD = ((0, 0.0), (2, 0.05), (3, 0.42), (4, 0.80), (5, 1.0))
-SPLAT_TOE = ((0, 38), (1, 26), (2, 0))
+SPLAT_TOE = ((0, 20), (1, 12), (2, 0))
 SPLAT_STANCE = 0.33
 SPLAT_SLUMP = ((1, 0.0, -0.012), (15, 0.030, -0.026), (46, 0.045, -0.024))
 SPLAT_SPLAY = 58
@@ -127,13 +134,14 @@ SPLAT_HEIGHT = 0.48
 SPLAT_WIDTH = 1.30
 EXITING = {"exit.right": 1, "exit.left": -1}
 EXIT_CENTER = Vector((0.0, 0.0, 0.42))
-EXIT_X = ((0, -1.02), (5, -1.02), (6, -1.01), (7, -0.93), (8, -0.63), (9, -0.29), (10, -0.05), (11, 0.0))
-EXIT_Z = ((0, 0.0), (3, 0.0), (4, 0.62), (5, 1.30), (6, 1.86), (7, 2.20), (8, 2.35), (9, 2.38), (10, 2.25), (11, 1.80), (12, 1.32), (13, 0.92), (14, 0.62), (15, 0.43), (16, 0.355))
+EXIT_X = ((0, -0.84), (3, -0.84), (4, -0.98), (5, -1.06), (6, -1.07), (7, -1.0), (8, -0.67), (9, -0.31), (10, -0.05), (11, 0.0))
+EXIT_Z = ((0, 0.0), (3, 0.0), (4, 0.66), (5, 1.42), (6, 2.08), (7, 2.50), (8, 2.68), (9, 2.71), (10, 2.56), (11, 2.06), (12, 1.52), (13, 1.07), (14, 0.73), (15, 0.51), (16, 0.42))
 EXIT_YAW = ((0, 30), (6, 30), (12, 8), (16, 4))
 EXIT_LEAN = ((0, 0), (3, 0), (4, 3), (6, 1), (8, 11), (9, 10), (10.5, 0))
-EXIT_NOD = ((0, 3), (2, 12), (3, 9), (4, 0))
+EXIT_NOD = ((0, -11), (2, -13), (3, -12), (4, 0))
+EXIT_BACK = ((0, -0.095), (2, -0.10), (3, -0.10), (4, 0.0))
 EXIT_SINK = ((0, -0.004), (2, -0.034), (3, -0.024), (4, 0.0))
-EXIT_SQUASH = ((0, 0.10), (2, 0.48), (2.6, 0.42), (4, -0.38), (6, -0.35), (8, -0.12), (9, -0.15), (10.5, -0.50), (13, -0.52), (14.5, -0.30), (16, -0.12))
+EXIT_SQUASH = ((0, 0.10), (2, 0.38), (2.6, 0.34), (4, -0.40), (6, -0.36), (8, -0.12), (9, -0.15), (10.5, -0.50), (13, -0.52), (14.5, -0.30), (16, -0.12))
 EXIT_WHIP = ((0, -5), (2, -11), (3, -14), (4.5, 5), (6, 3), (8, -15), (9, -17), (10.5, -4), (12, 2), (13.5, -3), (15, 5), (16, 4))
 EXIT_TUCK = ((0, 0.0), (3, 0.0), (4, -0.045), (5, -0.035), (7, 0.055), (9, 0.065), (10, 0.035), (11, -0.01), (14, -0.02), (16, 0.0))
 EXIT_TOE = ((0, 0), (3, 0), (4, 46), (6, 30), (8, 8), (10, 22), (11.5, 36), (14, 26), (16, 14))
@@ -141,10 +149,11 @@ EXIT_KICK = ((0, 0.0), (3.5, 0.0), (5, 0.7), (7, 1.0), (9, 1.0), (10.5, 0.15), (
 SPAWN = "spawn"
 SPAWN_SNAP = 9
 SPAWN_CROWN = 0.056
-SPAWN_DROP = -1.86
-SPAWN_FLOOR = -0.92
+SPAWN_DROP = -1.81
+SPAWN_FLOOR = -0.91
+SPAWN_CLING_FOOT = 0.905
 SPAWN_HELD = (-0.90, -0.84)
-SPAWN_SCALE = ((0, 0.18), (3, 0.42), (6, 0.62), (9, 0.725), (10, 0.93), (11, 1.0))
+SPAWN_SCALE = ((0, 0.18), (3, 0.42), (6, 0.62), (9, 0.718), (10, 1.0), (11, 1.0))
 SPAWN_SQUASH = ((0, 0.15), (2, 0.05), (4, -0.25), (6, -0.62), (8, -0.90), (9, -0.96), (10, 0.46), (11, 0.40), (12, 0.14), (13.5, -0.34), (16, -0.54))
 SPAWN_NECK = ((0, 0.0), (3, 0.02), (5, 0.05), (7, 0.075), (9, 0.09), (10, -0.01), (11, -0.03), (12.5, 0.02), (16, 0.03))
 SPAWN_PINCH = ((0, 0.0), (2, 0.15), (6, 0.8), (9, 1.0), (10, 0.35), (11, 0.0))
@@ -161,11 +170,12 @@ SPAWN_DROOP = 34
 SPAWN_SPLAY = 16
 SPAWN_FLARE = (5, 24)
 SPAWN_KICK = ((4, 0.0), (6, 0.8), (7.4, -1.0), (9, 1.0), (10.5, -0.6), (12, 0.0))
-SPOUT_OUTER = ((0.0, 0.034), (0.008, 0.050), (0.025, 0.055), (0.21, 0.064), (0.265, 0.075), (0.30, 0.11), (0.33, 0.18), (0.38, 0.27), (0.45, 0.35), (0.535, 0.415), (0.615, 0.455), (0.69, 0.47), (1.64, 0.47))
-VIAL_LIP = 2.16
-VIAL_OUTER = ((0.0, 0.56), (1.69, 0.56), (1.80, 0.482), (2.04, 0.482), (2.05, 0.432), (2.13, 0.49), (2.16, 0.49))
-VIAL_INNER = ((0.0, 0.50), (1.62, 0.50), (1.80, 0.38), (2.16, 0.38))
-VIAL_CLAMP = Vector((0.66, 0.21, 0.0))
+SPOUT_OUTER = ((0.0, 0.043), (0.0095, 0.062), (0.031, 0.069), (0.214, 0.081), (0.441, 0.136), (0.604, 0.274), (0.694, 0.398), (0.893, 0.533), (1.095, 0.571), (2.09, 0.571))
+VIAL_SCALE = 0.48 / 0.42
+VIAL_LIP = 2.16 * VIAL_SCALE
+VIAL_OUTER = tuple((z * VIAL_SCALE, r * VIAL_SCALE) for z, r in ((0.0, 0.515), (0.03, 0.548), (0.075, 0.56), (1.69, 0.56), (1.80, 0.482), (2.04, 0.482), (2.05, 0.432), (2.13, 0.49), (2.16, 0.49)))
+VIAL_INNER = tuple((z * VIAL_SCALE, r * VIAL_SCALE) for z, r in ((0.0, 0.50), (1.62, 0.50), (1.80, 0.38), (2.16, 0.38)))
+VIAL_CLAMP = Vector((0.66, 0.21, 0.0)) * VIAL_SCALE
 HOISTING = {"hoist.right": 1, "hoist.left": -1}
 HOIST_DROP = Vector((0.0, 0.0, -0.40))
 HOIST_ADVANCE = Vector((0.20, 0.0, 0.0))
@@ -183,7 +193,123 @@ HOIST_LEAD = (4.5, HOIST_PLANT, 0.07, 0.07, 0.10)
 HOIST_STEP = (0.5, 5.5, 0.09)
 HOIST_BRACE = Vector((0.0, 0.0, 0.37))
 HOIST_TRAIL = (7, 14.5, 0.04, 0.03, 0.0)
-FILM_START = {"climb.right": 32, "climb.left": 64, "float.right": 96, "float.left": 128, BOMB: 160, BLOCK: 192, "build.right": 224, "build.left": 256, "bash.right": 288, "bash.left": 320, "mine.right": 352, "mine.left": 384, DIG: 416, FALL: 448, SPLAT: 480, "exit.right": 512, "exit.left": 544, SPAWN: 576, "hoist.right": 608, "hoist.left": 640}
+STAND = "stand"
+MOVE_FLOOR = -0.012
+MOVE_SEAM = 0.005
+
+
+class Step(NamedTuple):
+    lift: float
+    land: float
+    hop: float
+    stance: tuple = ()
+    pitch: float = 14
+
+
+class Move(NamedTuple):
+    start: str
+    end: str
+    settle: tuple
+    squash: tuple
+    lean: tuple
+    rise: tuple
+    steps: dict
+    tip: tuple = ((0, 0), (16, 0))
+    twist: tuple = ((0, 0), (16, 0))
+    drive: tuple = ((0, 0), (16, 0))
+    floor: tuple = (0, 16)
+
+
+MOVES = {
+    "build.end": Move(
+        "build.{side}", "walk.{side}", (9, 15.5),
+        ((2, 0.42), (4.2, -0.38), (6, 0.30), (7.6, -0.26), (9.5, 0.20), (12, -0.05)),
+        ((0, 0), (2, 4), (4.5, -9), (8.5, -8), (11.5, 2), (16, 0)),
+        ((0, 0), (2, -0.014), (4.2, 0.034), (6, -0.008), (7.6, 0.026), (9.5, -0.008), (12, 0.0), (16, 0)),
+        {"lead": (Step(10, 13, 0.045),), "trail": (Step(12.5, 15.5, 0.04),)},
+        tip=((0, 0), (2, -8), (4.6, 20), (6, 13), (8.2, 21), (11, -9), (13, 3), (15, 0)),
+        twist=((0, 0), (3.5, -34), (9, -34), (13, -4), (16, 0)),
+    ),
+    "turn": Move(
+        "walk.{other}", "walk.{side}", (1.5, 12.5),
+        ((3, 0.42), (7, -0.34), (10.5, 0.30), (13, 0.10)),
+        ((0, 0), (3, 5), (8, -3), (11.5, 4), (14, -1), (16, 0)),
+        ((0, 0), (3, -0.016), (7, 0.030), (10.5, -0.010), (13, 0.004), (16, 0)),
+        {"foot.L": (Step(1, 5, 0.065, (0.13, 0.05, 0.0, 10, 0)), Step(9.5, 13.5, 0.05)), "foot.R": (Step(5, 9.5, 0.065),)},
+        tip=((0, 0), (3, 11), (7, 17), (10.5, -19), (13, 7), (15, 0)),
+    ),
+    "land": Move(
+        "fall", "walk.{side}", (4, 13),
+        ((1, -0.30), (2, 0.75), (3, 1.35), (4, 1.20), (5, 0.70), (7, -0.34), (8.5, -0.28), (11, 0.24), (13, 0.10)),
+        ((0, 0), (3, 7), (5, 8), (8, -6), (11, 3), (16, 0)),
+        ((0, 0), (1, -0.02), (3, -0.030), (5, -0.012), (7.5, 0.045), (10.5, 0.0), (16, 0)),
+        {"lead": (Step(0, 1.7, 0.0, (0.155, 0.0, 0.0, 14, 0), 0), Step(8.5, 12, 0.055)), "trail": (Step(0, 1.7, 0.0, (0.155, 0.0, 0.0, 14, 0), 0), Step(11.5, 15, 0.045))},
+        tip=((0, 0), (2, -4), (4, 20), (7, -14), (10, 9), (13, -3), (15, 0)),
+    ),
+    "float.open": Move(
+        "fall", "float.{side}", (3, 14),
+        ((2, -0.62), (5, 0.45), (7.5, 0.30), (10, -0.18), (13, 0.02)),
+        ((0, 0), (3, -5), (7, 6), (11, -3), (16, 0)),
+        ((0, 0), (2.5, -0.045), (7, 0.055), (11, 0.018), (14, -0.006), (16, 0)),
+        {"foot.L": (Step(1, 6, 0.0, (0.105, -0.055, 0.085, 14, 38), 0), Step(7, 15, 0.0, (), 0)), "foot.R": (Step(1.5, 6.5, 0.0, (0.105, -0.045, 0.075, 14, 32), 0), Step(7.5, 15.5, 0.0, (), 0))},
+        tip=((0, 0), (3, 9), (6, -16), (9.5, 11), (13, -4), (15, 0)),
+        floor=(),
+    ),
+    "climb.enter": Move(
+        "walk.{side}", "climb.{side}", (0.5, 9.5),
+        ((2.5, 0.42), (6.5, -0.38), (10.5, 0.40), (13, 0.12)),
+        ((0, 0), (3.5, -13), (8, -9), (12, 3), (16, 0)),
+        ((0, 0), (2.5, -0.020), (6.5, 0.075), (10.5, 0.020), (16, 0)),
+        {"foot.L": (Step(1, 5.5, 0.09),), "foot.R": (Step(3.5, 7, 0.06, (0.25, -0.07, 0.0, -40, 0)), Step(10.5, 15, 0.05))},
+        tip=((0, 0), (3, 9), (6.5, -11), (10, 13), (13, -4), (15, 0)),
+        drive=((0, 0), (3.5, -0.10), (7, -0.075), (12, 0.0), (16, 0)),
+        floor=(0, 11),
+    ),
+    "block.enter": Move(
+        "walk.{side}", "block", (1, 10),
+        ((2.5, -0.20), (4.5, -0.10), (6, 0.52), (8, -0.20), (9.5, -0.05), (11, 0.66), (13, 0.0), (14.5, 0.12)),
+        ((0, 0), (3, 7), (6.5, -5), (11, 4), (13.5, -1), (16, 0)),
+        ((0, 0), (3, 0.018), (6, -0.014), (8.5, 0.026), (11, -0.018), (13, 0.006), (16, 0)),
+        {"lead": (Step(1.5, 5.8, 0.115),), "trail": (Step(6.5, 10.8, 0.115),)},
+        tip=((0, 0), (3, -10), (6.5, 14), (9, -5), (11.5, 13), (13.5, -5), (15, 0)),
+    ),
+    "fall.enter": Move(
+        "walk.{side}", "fall", (3, 15),
+        ((2.5, 0.42), (6, -0.30), (10, -0.68), (13, -0.50)),
+        ((0, 0), (3.5, 13), (7, 19), (11, 5), (14, -2), (16, 0)),
+        ((0, 0), (3, 0.0), (7, 0.050), (11, 0.020), (16, 0)),
+        {"foot.L": (Step(1, 5.5, 0.0, (0.13, -0.11, 0.115, 18, -14), 0), Step(5.5, 9.5, 0.0, (0.135, 0.045, 0.01, 22, 38), 0), Step(9.5, 15.5, 0.0, (), 0)), "foot.R": (Step(2, 7, 0.0, (0.135, 0.055, 0.02, 20, 40), 0), Step(7, 11, 0.0, (0.13, -0.095, 0.10, 20, -8), 0), Step(11, 16, 0.0, (), 0))},
+        tip=((0, 0), (3.5, -15), (7, -11), (10, 13), (13, -5), (15, 0)),
+        floor=(),
+    ),
+    "dig.enter": Move(
+        STAND, "dig", (1, 13),
+        ((2.5, 0.42), (5, -0.24), (7.2, 0.50), (9.5, 0.10), (12.5, -0.22)),
+        ((0, 0), (3.5, 6), (7.5, -7), (11, -3), (16, 0)),
+        ((0, 0), (2.5, -0.012), (5, 0.020), (7.2, -0.016), (12, 0.018), (16, 0)),
+        {"foot.L": (Step(2, 4.5, 0.05, (0.125, -0.01, 0.0, 8, 0)), Step(10, 16, 0.02, (), 0)), "foot.R": (Step(3.8, 7, 0.10),)},
+        tip=((0, 0), (3, -9), (5.5, 7), (8, -13), (11, 6), (13.5, -2), (15, 0)),
+    ),
+    "bash.enter": Move(
+        "walk.{side}", "bash.{side}", (2, 13.5),
+        ((3, 0.36), (7, -0.26), (10.5, 0.34), (13, -0.06)),
+        ((0, 0), (4, -11), (8, -6), (11.5, 7), (14, 1), (16, 0)),
+        ((0, 0), (3, -0.016), (7, 0.016), (10.5, -0.004), (16, 0)),
+        {"foot.L": (Step(1, 5.5, 0.06),), "foot.R": (Step(6, 10.5, 0.06),)},
+        tip=((0, 0), (3, 8), (7, -13), (11, 11), (13.5, -4), (15, 0)),
+    ),
+    "mine.enter": Move(
+        "walk.{side}", "mine.{side}", (1.5, 13.5),
+        ((3, 0.40), (7, -0.28), (10.5, 0.36), (13.5, 0.02)),
+        ((0, 0), (3.5, 7), (8, -7), (12, 3), (14, 0), (16, 0)),
+        ((0, 0), (3, -0.018), (7, 0.030), (10.5, 0.0), (16, 0)),
+        {"foot.R": (Step(1, 5.5, 0.07),), "foot.L": (Step(6.5, 12.5, 0.07),)},
+        tip=((0, 0), (3, -9), (7, 13), (10.5, -12), (13, 5), (15, 0)),
+    ),
+}
+TRANSITIONS = {(base if base == "dig.enter" else f"{base}.{side}"): (base, heading) for base in MOVES for side, heading in (("right", 1), ("left", -1)) if base != "dig.enter" or heading > 0}
+CLIPS = ("walk.right", *CLIMBING, *FLOATING, BOMB, BLOCK, *BUILDING, *BASHING, *MINING, DIG, FALL, SPLAT, *EXITING, SPAWN, *HOISTING, *TRANSITIONS, "walk.left")
+FILM_START = {name: 32 * i for i, name in enumerate(CLIPS)}
 TRIANGLES = {"film": 40000, "game": 2600}
 VOXEL = 0.011
 
@@ -582,12 +708,12 @@ def build_pose(progress):
         "root": (yaw, root),
         "body": (tilt(travel, lean), crouch - travel * (BUILD_PIVOT * math.sin(math.radians(lean)))),
     }
-    for i, (rest, drag) in enumerate(((4, 60), (8, 110), (12, 170))):
+    for i, (rest, drag) in enumerate(((4, 108), (8, 198), (12, 306))):
         whip = 0.45 * (nod(0.9 * (i + 1)) - nod(0.9 * i))
         pose[f"tip{i + 1}"] = (tilt(travel, whip - rest - drag * speed(0.8 * (i + 1))), Vector())
     for name, swing in (("foot.L", BUILD_LEAD), ("foot.R", BUILD_TRAIL)):
         offset, pitch = build_foot(frame, swing)
-        pose[name] = (tilt(travel, pitch), into @ (offset - root))
+        pose[name] = (tilt(travel, pitch), into @ (offset + BUILD_STANCE[name] - root))
     return pose, cyclic(BUILD_SQUASH, frame)
 
 
@@ -597,6 +723,17 @@ def toe_drop(degrees):
     depth = 0.052 * math.cos(angle)
     down = min(depth / math.hypot(along, depth), 0.034 / 0.052)
     return 0.098 * math.sin(angle) * math.sqrt(1 - down * down) + depth * down
+
+
+def bash_travel(frame):
+    reach, start, end = BASH_ADVANCE
+    return reach * min(max((frame - start) / (end - start), 0.0), 1.0)
+
+
+def bash_step(name, frame):
+    lift, land = BASH_SWING[name]
+    t = min(max((frame - lift) / (land - lift), 0.0), 1.0)
+    return Vector((BASH_ADVANCE[0] * smoothstep(0, 1, t) - bash_travel(frame), 0, BASH_HOP * math.sin(math.pi * t)))
 
 
 def bash_pose(phase):
@@ -624,7 +761,7 @@ def bash_pose(phase):
         middle = Vector((side * FOOT_X * 1.06, -0.040, 0.034))
         turn = tilt(front, pitch)
         roll = math.radians(pitch)
-        planted = into @ stand + Vector((0, 0, toe_drop(pitch))) + front * (0.074 - 0.074 * math.cos(roll))
+        planted = into @ (stand + bash_step(name, frame)) + Vector((0, 0, toe_drop(pitch))) + front * (0.074 - 0.074 * math.cos(roll))
         pose[name] = (turn, planted + turn @ (ankle - middle) - ankle)
     return pose, cyclic(BASH_SQUASH, frame)
 
@@ -674,7 +811,7 @@ def mine_pose(phase):
 
 def dig_foot(frame):
     beat = (frame + 6) % CYCLE - 6
-    lift = smoothstep(-2, 2, beat) * (1 - smoothstep(2, 4, beat))
+    lift = smoothstep(-2, 2, beat) * (1 - smoothstep(2.4, 4.67, beat))
     drag = smoothstep(3, 8, beat) if beat > 2 else 1 - smoothstep(-2, 2, beat)
     return lift, drag
 
@@ -740,7 +877,7 @@ def fall_pose(phase):
 
     squash = -FALL_SQUASH - 0.06 * wave(2, 0.6)
     pose = {
-        "root": (Quaternion((0, 0, 1), math.radians(5 * wave(1, 0.4))), Vector((0.012 * wave(1), 0, 0.010 * wave(2, 1.1)))),
+        "root": (Quaternion((0, 0, 1), math.radians(5 * wave(1, 0.4))), Vector((0.012 * wave(1), 0, FALL_LIFT + 0.010 * wave(2, 1.1)))),
         "body": (
             tilt(right, 5 * wave(1, 0.3) + 2 * wave(3, 0.9)) @ tilt(front, FALL_PITCH + 2 * wave(2, 0.5)),
             Vector((0, 0, 0.008 * wave(2, 2.0))),
@@ -752,7 +889,7 @@ def fall_pose(phase):
     for name, side, delay in (("foot.L", 1, 0.0), ("foot.R", -1, math.pi)):
         stroke, lift = wave(2, delay), wave(2, delay - math.pi / 2)
         turn = Quaternion((0, 0, 1), math.radians(side * FALL_SPLAY)) @ tilt(front, 20 - 14 * lift)
-        reach = Vector((side * (FALL_STANCE - FOOT_X + FALL_KICK.x * lift), -0.012 - FALL_KICK.y * stroke, 0.026 + FALL_KICK.z * lift))
+        reach = Vector((side * (FALL_STANCE - FOOT_X + FALL_KICK.x * lift), -0.012 - FALL_KICK.y * stroke, FALL_TUCK + FALL_KICK.z * lift))
         pose[name] = (turn, reach)
     return pose, squash
 
@@ -764,7 +901,7 @@ def splat_pose(progress):
     squash = eased(SPLAT_SQUASH, frame)
     spread = eased(SPLAT_SPREAD, frame)
     pose = {
-        "root": (Quaternion(), Vector((0, 0, eased(SPLAT_ROOT, frame)))),
+        "root": (Quaternion(), Vector()),
         "body": (tilt(right, eased(SPLAT_ROLL, frame)) @ tilt(front, 5 * (1 - spread)), Vector((0, 0, eased(SPLAT_SINK, frame)))),
     }
     side = Vector((0.96, -0.28, 0)).normalized()
@@ -774,7 +911,10 @@ def splat_pose(progress):
     for name, side in (("foot.L", 1), ("foot.R", -1)):
         turn = Quaternion((0, 0, 1), math.radians(side * SPLAT_SPLAY * spread))
         pose[name] = (turn @ tilt(front, eased(SPLAT_TOE, frame)), Vector((side * (SPLAT_STANCE - FOOT_X) * spread, -0.05 * spread, 0)))
-    return pose, squash
+    falling, falling_squash = fall_pose(0.0)
+    hit = smoothstep(0, 2, frame)
+    pose = {name: (falling[name][0].slerp(turn, hit), falling[name][1].lerp(offset, hit)) for name, (turn, offset) in pose.items()}
+    return pose, falling_squash + (squash - falling_squash) * hit
 
 
 def exit_pose(progress):
@@ -788,7 +928,7 @@ def exit_pose(progress):
     stand = Vector((eased(EXIT_X, frame), 0, eased(EXIT_Z, frame)))
     pose = {
         "root": (turn, stand + EXIT_CENTER - turn @ EXIT_CENTER),
-        "body": (tilt(travel, eased(EXIT_NOD, frame)), Vector((0, 0, eased(EXIT_SINK, frame)))),
+        "body": (tilt(travel, eased(EXIT_NOD, frame)), travel * eased(EXIT_BACK, frame) + Vector((0, 0, eased(EXIT_SINK, frame)))),
     }
     for i, whip in enumerate((0.5, 1.0, 1.5)):
         pose[f"tip{i + 1}"] = tip_turn(i, squash, tilt(travel, whip * eased(EXIT_WHIP, frame - 0.5 * i)))
@@ -857,6 +997,15 @@ def hoist_place(pose, shift):
     }
 
 
+def rooted(turn, root, placed):
+    into = turn.inverted()
+    pose = {"root": (turn, root)}
+    for name, (joint, anchor) in HOIST_JOINTS.items():
+        local = into @ placed[name][0]
+        pose[name] = (local, into @ (placed[name][1] - root) - joint - local @ (anchor - joint))
+    return pose
+
+
 def hoist_reach(start, end, frame, swing):
     lift, land, peel, hop, flare = swing
     t = min(max((frame - lift) / (land - lift), 0.0), 1.0)
@@ -900,11 +1049,7 @@ def hoist_pose(progress):
     settle = smoothstep(0, CYCLE, frame)
     turn = climb["root"][0].slerp(walk["root"][0], settle)
     root = (climb["root"][1] + climbed).lerp(walk["root"][1] + walked, settle)
-    into = turn.inverted()
-    pose = {"root": (turn, root)}
-    for name, (joint, anchor) in HOIST_JOINTS.items():
-        local = into @ placed[name][0]
-        pose[name] = (local, into @ (placed[name][1] - root) - joint - local @ (anchor - joint))
+    pose = rooted(turn, root, placed)
     travel = facing.inverted() @ right
     travel = Vector((travel.x, travel.y, 0)).normalized()
     loose = smoothstep(0, 3, frame) * (1 - smoothstep(13, CYCLE, frame))
@@ -923,7 +1068,80 @@ def mirrored(pose):
     }
 
 
+def move_source(name, heading):
+    if name == STAND:
+        (right, squash), (left, _) = walk_pose(0.0, 1), walk_pose(0.0, -1)
+        pose = {bone: (turn.slerp(left[bone][0], 0.5), offset.lerp(left[bone][1], 0.5)) for bone, (turn, offset) in right.items()}
+    else:
+        side, other = ("right", "left") if heading > 0 else ("left", "right")
+        pose, squash, _ = clip_pose(name.format(side=side, other=other), 0.0)
+    return (pose if heading > 0 else mirrored(pose)), squash
+
+
+def move_steps(move, start, end):
+    gait = end if move.end.startswith("walk") else start
+    lead = max(("foot.L", "foot.R"), key=lambda name: gait[name][1].x)
+    return {name: move.steps.get(name) or move.steps["lead" if name == lead else "trail"] for name in ("foot.L", "foot.R")}, lead
+
+
+def move_foot(frame, place, end, steps, side, ahead):
+    front = Vector((0, -1, 0))
+    for step in steps:
+        goal = end
+        if step.stance:
+            x, y, z, splay, droop = step.stance
+            goal = Quaternion((0, 0, 1), math.radians(side * splay)) @ tilt(front, droop), Vector((side * x, y * ahead, z + ANKLE_Z))
+        if frame <= step.lift:
+            break
+        if frame >= step.land:
+            place = goal
+            continue
+        t = (frame - step.lift) / (step.land - step.lift)
+        over = smoothstep(0, 1, t)
+        turn = place[0].slerp(goal[0], over) @ tilt(front, step.pitch * math.sin(math.tau * t))
+        return turn, place[1].lerp(goal[1], over) + Vector((0, 0, step.hop * math.sin(math.pi * t) ** 1.2))
+    return place
+
+
+def move_pose(name, progress):
+    base, heading = TRANSITIONS[name]
+    move = MOVES[base]
+    frame = progress * CYCLE
+    right = Vector((1, 0, 0))
+    (start, start_squash), (end, end_squash) = move_source(move.start, heading), move_source(move.end, heading)
+    before, after = hoist_place(start, Vector()), hoist_place(end, Vector())
+    settle = smoothstep(*move.settle, frame)
+    steps, lead = move_steps(move, before, after)
+
+    def lean(delay):
+        return eased(move.lean, frame - delay)
+
+    facing = Quaternion((0, 0, 1), math.radians(eased(move.twist, frame))) @ before["body"][0].slerp(after["body"][0], settle)
+    facing = tilt(right, lean(0)) @ facing
+    belly = before["body"][1].lerp(after["body"][1], settle) + Vector((eased(move.drive, frame), 0, eased(move.rise, frame)))
+    placed = {"body": (facing, belly)}
+    for foot, side in (("foot.L", 1), ("foot.R", -1)):
+        ahead = (-1 if lead == "foot.L" else 1) if base == "turn" else 1
+        placed[foot] = move_foot(frame, before[foot], after[foot], steps[foot], side, ahead)
+    squash = eased(((0, start_squash), *move.squash, (CYCLE, end_squash)), frame)
+    turn = start["root"][0].slerp(end["root"][0], settle)
+    pose = rooted(turn, start["root"][1].lerp(end["root"][1], settle), placed)
+    travel = facing.inverted() @ right
+    travel = Vector((travel.x, travel.y, 0)).normalized()
+    loose = smoothstep(0, 3, frame) * (1 - smoothstep(13, CYCLE, frame))
+    for i, (drag, flick) in enumerate(zip(HOIST_WHIP, (0.45, 0.7, 1.0))):
+        bone = f"tip{i + 1}"
+        slack = [offset - tip_turn(i, press, spin)[1] for (spin, offset), press in ((start[bone], start_squash), (end[bone], end_squash))]
+        whip = drag * loose * (lean(0.9 * (i + 1)) - lean(0.9 * i)) + flick * eased(move.tip, frame - 0.4 * i)
+        spin = tilt(travel, whip) @ start[bone][0].slerp(end[bone][0], settle)
+        pose[bone] = tip_turn(i, squash, spin, slack[0].lerp(slack[1], settle))
+    return pose, squash
+
+
 def clip_pose(name, progress):
+    if name in TRANSITIONS:
+        pose, squash = move_pose(name, progress)
+        return (pose if TRANSITIONS[name][1] > 0 else mirrored(pose)), squash, 0.0
     if name == BOMB:
         return bomb_pose(progress)
     if name in BUILDING:
@@ -968,8 +1186,8 @@ def play(armature, meshes, name):
 
 
 def animate(armature, meshes, starts):
-    clips = (*FACING, *CLIMBING, *FLOATING, BOMB, BLOCK, *BUILDING, *BASHING, *MINING, DIG, FALL, SPLAT, *EXITING, SPAWN, *HOISTING)
-    for name in clips:
+    bpy.context.preferences.edit.keyframe_new_interpolation_type = "LINEAR"
+    for name in CLIPS:
         action = bpy.data.actions.new(name)
         action.use_fake_user = True
         for owner in owners(armature, meshes):
@@ -995,12 +1213,12 @@ def animate(armature, meshes, starts):
                     key.keyframe_insert("value", frame=frame)
     for owner in owners(armature, meshes):
         slot = owner.animation_data.action_slot
-        for name in clips:
+        for name in CLIPS:
             track = owner.animation_data.nla_tracks.new()
             track.name = name
             strip = track.strips.new(name, starts.get(name, 0), bpy.data.actions[name])
             strip.action_slot = next(x for x in strip.action.slots if x.identifier == slot.identifier)
-            if name in starts:
+            if starts:
                 strip.extrapolation = "NOTHING"
         owner.animation_data.action_extrapolation = "NOTHING"
     play(armature, meshes, "walk.right")
@@ -1008,7 +1226,12 @@ def animate(armature, meshes, starts):
 
 def posed(obj):
     mesh = obj.evaluated_get(bpy.context.evaluated_depsgraph_get()).data
-    return [obj.matrix_world @ v.co for v in mesh.vertices]
+    place = obj.matrix_world
+    return [place @ v.co for v in mesh.vertices]
+
+
+def still(frame):
+    return Vector()
 
 
 def slide(body, side, travel, first=0, frames=CYCLE // 2):
@@ -1018,7 +1241,7 @@ def slide(body, side, travel, first=0, frames=CYCLE // 2):
     for frame in range(first, first + frames + 1):
         bpy.context.scene.frame_set(frame)
         points = posed(body)
-        points = [points[i] + travel * frame for i in soles]
+        points = [points[i] + travel(frame) for i in soles]
         start = start or points
         worst = max(worst, max((p - q).length for p, q in zip(points, start)))
     return len(soles), worst
@@ -1035,8 +1258,30 @@ def wall_contact(meshes, heading):
     return deepest, loosest
 
 
+def check_walk(armature, meshes):
+    body = meshes[0]
+    for name, heading in FACING.items():
+        play(armature, meshes, name)
+
+        def speed(frame):
+            return Vector((heading * 2 * STRIDE * frame / CYCLE, 0, 0))
+
+        worst = max(slide(body, 1, speed)[1], slide(body, -1, speed, CYCLE // 2)[1])
+        floor = math.inf
+        for frame in range(CYCLE + 1):
+            bpy.context.scene.frame_set(frame)
+            floor = min(floor, min(p.z for p in posed(body)))
+        print(f"{name}: planted feet slide {worst:.4f} over a {2 * STRIDE:.5f} stride, lowest point {floor:.4f}")
+        if worst > 0.01:
+            raise RuntimeError(f"{name} planted foot slides {worst:.4f} units. Match foot_path to STRIDE.")
+        if floor < -0.012:
+            raise RuntimeError(f"{name} sinks to {floor:.4f} below the floor. Raise LIFT or lower the pitch in foot_path.")
+
+
 def check_climb(armature, meshes):
-    speed = Vector((0, 0, 2 * CLIMB_STRIDE / CYCLE))
+    def speed(frame):
+        return Vector((0, 0, 2 * CLIMB_STRIDE * frame / CYCLE))
+
     for name, heading in CLIMBING.items():
         play(armature, meshes, name)
         worst = max(slide(meshes[0], heading, speed)[1], slide(meshes[0], -heading, speed, CYCLE // 2)[1])
@@ -1057,9 +1302,9 @@ def check_float(armature, meshes):
         tightest = math.inf
         for frame in range(CYCLE + 1):
             bpy.context.scene.frame_set(frame)
-            center = armature.matrix_world @ armature.pose.bones["root"].head + BUBBLE_CENTER
-            reach = max((p - center).length for mesh in meshes for p in posed(mesh))
-            tightest = min(tightest, BUBBLE_RADIUS - reach)
+            drift = armature.matrix_world @ armature.pose.bones["root"].head
+            points = [p for mesh in meshes for p in posed(mesh)]
+            tightest = min(tightest, BUBBLE_RADIUS - max((p - center).length for p in points for center in (BUBBLE_CENTER, BUBBLE_CENTER + drift)))
         print(f"{name}: minimum bubble clearance {tightest:.4f}")
         if tightest < BUBBLE_CLEARANCE:
             raise RuntimeError(f"{name} comes within {tightest:.4f} units of the bubble. Reduce the swing in float_pose.")
@@ -1067,7 +1312,7 @@ def check_float(armature, meshes):
 
 
 def eye_contact(body, eyes):
-    tree = BVHTree.FromPolygons(posed(body), [p.vertices for p in body.data.polygons])
+    tree = BVHTree.FromObject(body, bpy.context.evaluated_depsgraph_get())
     points = posed(eyes)
     proud, sunk = [], []
     for side in (1, -1):
@@ -1084,12 +1329,13 @@ def eye_contact(body, eyes):
 def check_bomb(armature, meshes):
     body, eyes = meshes
     play(armature, meshes, BOMB)
-    worst = max(slide(body, side, Vector(), frames=CYCLE)[1] for side in (1, -1))
+    worst = max(slide(body, side, still, frames=CYCLE)[1] for side in (1, -1))
     soles = [v.index for v in body.data.vertices if v.co.z < 0.004]
     rest = [v.co.x for v in body.data.vertices]
-    lowest, widths, contacts = [], [], []
+    lowest, widths, contacts, swells = [], [], [], []
     for frame in range(CYCLE + 1):
         bpy.context.scene.frame_set(frame)
+        swells.append(swell_of(meshes))
         points = posed(body)
         lowest.append(min(points[i].z for i in soles))
         if frame >= 10:
@@ -1099,7 +1345,9 @@ def check_bomb(armature, meshes):
     peak = max(widths)
     proud, sunk = min(c[0] for c in contacts), max(c[1] for c in contacts)
     print(f"bomb: peak swell width {peak:.3f}x, planted feet slide {worst:.4f}, sole height {min(lowest):.4f} to {max(lowest):.4f}")
-    print(f"bomb: eye beads stand {proud:.4f} proud of the belly, bead backs sit {-sunk:.4f} under the skin")
+    print(f"bomb: eye beads stand {proud:.4f} proud of the belly, bead backs sit {-sunk:.4f} under the skin, swell {swells[0]:.3f} at frame 0 and at least {min(swells[10:]):.3f} from frame 10")
+    if swells[0] >= 0.05 or min(swells[10:]) < 0.95:
+        raise RuntimeError(f"bomb swells from {swells[0]:.3f} to {min(swells[10:]):.3f}. Start fill at 0 and hold it from frame 10 in bomb_pose.")
     if worst > 0.01:
         raise RuntimeError(f"bomb planted foot slides {worst:.4f} units. Hold both feet still in bomb_pose.")
     if min(lowest) < -0.008 or max(lowest) > 0.012:
@@ -1116,7 +1364,7 @@ def check_bomb(armature, meshes):
 def check_block(armature, meshes):
     body = meshes[0]
     play(armature, meshes, BLOCK)
-    worst = max(slide(body, side, Vector(), frames=CYCLE)[1] for side in (1, -1))
+    worst = max(slide(body, side, still, frames=CYCLE)[1] for side in (1, -1))
     soles = [v.index for v in body.data.vertices if v.co.z < 0.004]
     rest = [v.co.x for v in body.data.vertices]
     lowest, widths, shapes = [], [], []
@@ -1127,6 +1375,8 @@ def check_block(armature, meshes):
         across = [p.x for p in points]
         widths.append((max(across) - min(across)) / (max(rest) - min(rest)))
         shapes.append(points + posed(meshes[1]))
+        if swell_of(meshes) > 0.0:
+            raise RuntimeError(f"block swells to {swell_of(meshes):.4f} at frame {frame}. Return 0.0 swell for {BLOCK} in clip_pose.")
     seam = max((p - q).length for p, q in zip(shapes[0], shapes[-1]))
     print(f"block: planted feet slide {worst:.4f}, sole height {min(lowest):.4f} to {max(lowest):.4f}, width {min(widths):.3f}x to {max(widths):.3f}x, loop delta {seam:.6f}")
     if worst > 0.01:
@@ -1146,18 +1396,23 @@ def check_build(armature, meshes):
         play(armature, meshes, name)
         soles = {side: [v.index for v in body.data.vertices if v.co.z < 0.004 and v.co.x * side > 0] for side in (1, -1)}
         stands = (("trail", -heading, 0, 10, 0.0), ("lead", heading, 0, 5, 0.0), ("lead", heading, 10, 6, BUILD_STEP_Z))
-        worst = {(foot, first): slide(body, side, Vector(), first, frames)[1] for foot, side, first, frames, _ in stands}
+        worst = {(foot, first): slide(body, side, still, first, frames)[1] for foot, side, first, frames, _ in stands}
         heights = {0.0: [], BUILD_STEP_Z: []}
-        shapes, floor, tread = [], math.inf, math.inf
+        shapes, presses, floor, tread = [], [], math.inf, math.inf
         for frame in range(CYCLE + 1):
             bpy.context.scene.frame_set(frame)
             points = posed(body)
             shapes.append(points + posed(meshes[1]))
+            presses.append(body.data.shape_keys.key_blocks["Squash"].value)
             for _, side, first, frames, step in stands:
                 if first <= frame <= first + frames:
                     heights[step] += [points[i].z for i in soles[side]]
             floor = min(floor, min(p.z for p in points))
-            tread = min(tread, min((p.z for p in points if p.x * heading > BUILD_RISER_X + 0.015), default=math.inf))
+        for step in range(4 * CYCLE + 1):
+            frame, part = divmod(step, 4)
+            bpy.context.scene.frame_set(frame, subframe=part / 4)
+            tread = min(tread, min((p.z for p in posed(body) if p.x * heading > BUILD_RISER_X + 0.015), default=math.inf))
+        beat = presses.index(max(presses))
         stride = Vector((heading * BUILD_STEP_X, 0, BUILD_STEP_Z))
         seam = max((p + stride - q).length for p, q in zip(shapes[0], shapes[-1]))
         low, high = heights[0.0], heights[BUILD_STEP_Z]
@@ -1165,8 +1420,10 @@ def check_build(armature, meshes):
         print(
             f"{name}: planted feet slide trail {worst['trail', 0]:.4f}, lead {worst['lead', 0]:.4f} then {worst['lead', 10]:.4f}, "
             f"sole height {min(low):.4f} to {max(low):.4f} on step 0 and {min(high):.4f} to {max(high):.4f} on step 1, "
-            f"lowest point {floor:.4f}, deepest riser clip {clip:.4f}, step seam delta {seam:.6f}"
+            f"lowest point {floor:.4f}, deepest riser clip {clip:.4f}, step seam delta {seam:.6f}, brick lands at frame {beat}"
         )
+        if beat not in (3, 4):
+            raise RuntimeError(f"{name} lays its brick at frame {beat}. Peak BUILD_SQUASH at frame 3.5.")
         if seam >= 0.001:
             raise RuntimeError(f"{name} jumps {seam:.6f} units between frame {CYCLE} and the next step. Make build_pose advance by one step per cycle.")
         if max(worst.values()) >= 0.01:
@@ -1187,14 +1444,21 @@ def check_bash(armature, meshes):
         play(armature, meshes, name)
         lead = [v.index for v in body.data.vertices if v.co.z < 0.004 and v.co.x * heading > 0]
         trail = [v.index for v in body.data.vertices if v.co.z < 0.10 and v.co.x * heading < 0]
-        worst = slide(body, heading, Vector(), frames=CYCLE)[1]
+
+        def scurry(frame):
+            return Vector((heading * bash_travel(frame), 0, 0))
+
+        worst = slide(body, heading, scurry, frames=BASH_SWING["foot.L"][0])[1]
         soles, toes, reaches, shapes = [], [], [], []
-        floor, clearance = math.inf, math.inf
+        floor, clearance, crown = math.inf, math.inf, 0.0
         for frame in range(CYCLE + 1):
             bpy.context.scene.frame_set(frame)
             points = posed(body)
-            soles += [points[i].z for i in lead]
-            toes.append(min(points[i].z for i in trail))
+            if frame <= BASH_SWING["foot.L"][0]:
+                soles += [points[i].z for i in lead]
+            if not BASH_SWING["foot.R"][0] < frame < BASH_SWING["foot.R"][1]:
+                toes.append(min(points[i].z for i in trail))
+            crown = max(crown, max(p.z for p in points))
             points += posed(meshes[1])
             shapes.append(points)
             floor = min(floor, min(p.z for p in points))
@@ -1207,8 +1471,12 @@ def check_bash(armature, meshes):
         print(
             f"{name}: loop seam delta {seam:.6f}, front foot slides {worst:.4f}, front sole {min(soles):.4f} to {max(soles):.4f}, "
             f"back toe {min(toes):.4f} to {max(toes):.4f}, lowest point {floor:.4f}, "
-            f"peak reach {peak:.4f} at frame {reaches.index(peak)}, stroke {stroke:.4f}, tightest bore clearance {clearance:.4f}"
+            f"peak reach {peak:.4f} at frame {reaches.index(peak)}, stroke {stroke:.4f}, tightest bore clearance {clearance:.4f}, crown {crown:.4f}"
         )
+        if reaches.index(peak) not in (8, 9):
+            raise RuntimeError(f"{name} thrusts deepest at frame {reaches.index(peak)}. Peak BASH_DRIVE and BASH_LEAN at frame 8.6.")
+        if crown > BASH_CEILING:
+            raise RuntimeError(f"{name} crown reaches {crown:.4f} in a tunnel 1.0 tall. Raise BASH_LEAN or lower BASH_HEIGHT.")
         if seam >= 0.001:
             raise RuntimeError(f"{name} jumps {seam:.6f} units between frame 0 and frame {CYCLE}. Make bash_pose periodic.")
         if worst >= 0.01:
@@ -1256,13 +1524,16 @@ def check_mine(armature, meshes):
         seam = max((p - q).length for p, q in zip(shapes[0], shapes[-1]))
         peak = max(reaches)
         stroke = {bone: max(depths) - min(depths) for bone, depths in travels.items()}
+        kicks = sorted(travels[bone].index(max(travels[bone])) for bone in ("foot.L", "foot.R"))
         print(
-            f"{name}: loop seam delta {seam:.6f}, tightest trough clearance {clearance[0]:.4f} at frame {clearance[1]}, "
+            f"{name}: kicks peak at frames {kicks}, loop seam delta {seam:.6f}, tightest trough clearance {clearance[0]:.4f} at frame {clearance[1]}, "
             f"peak pocket reach {peak:.4f} at frame {reaches.index(peak)}, foot strokes left {stroke['foot.L']:.4f} right {stroke['foot.R']:.4f}, "
             f"belly travel {stroke['body']:.4f}, lowest point {floor:.4f}"
         )
         if seam >= 0.001:
             raise RuntimeError(f"{name} jumps {seam:.6f} units between frame 0 and frame {CYCLE}. Make mine_pose periodic.")
+        if kicks != [6, 14]:
+            raise RuntimeError(f"{name} kicks peak at frames {kicks}. Peak MINE_KICK at frame 6 and offset the other foot by half a cycle.")
         if clearance[0] < 0.008:
             raise RuntimeError(f"{name} leaves {clearance[0]:.4f} units inside the trough at frame {clearance[1]}. Lower MINE_REACH or MINE_SQUASH.")
         if peak < MINE_RADIUS - 0.07:
@@ -1277,12 +1548,13 @@ def check_mine(armature, meshes):
 def check_dig(armature, meshes):
     body, eyes = meshes
     play(armature, meshes, DIG)
-    shapes, tips, eye_low = [], [], []
+    shapes, tips, eye_low, presses = [], [], [], []
     heights = {"foot.L": [], "foot.R": [], "body": []}
     floor, clearance = (math.inf, 0), (math.inf, 0)
     for frame in range(CYCLE + 1):
         bpy.context.scene.frame_set(frame)
         beads = posed(eyes)
+        presses.append(body.data.shape_keys.key_blocks["Squash"].value)
         points = posed(body) + beads
         shapes.append(points)
         floor = min(floor, (min(p.z for p in points), frame))
@@ -1294,13 +1566,16 @@ def check_dig(armature, meshes):
     seam = max((p - q).length for p, q in zip(shapes[0], shapes[-1]))
     stroke = {bone: max(reached) - min(reached) for bone, reached in heights.items()}
     whip = Vector([max(p[axis] for p in tips) - min(p[axis] for p in tips) for axis in range(3)]).length
+    beats = [half + presses[half:half + 8].index(max(presses[half:half + 8])) for half in (0, 8)]
     print(
-        f"dig: loop seam delta {seam:.6f}, lowest point {floor[0]:.4f} at frame {floor[1]}, tightest shaft clearance {clearance[0]:.4f} at frame {clearance[1]}, "
+        f"dig: stomps land at frames {beats}, loop seam delta {seam:.6f}, lowest point {floor[0]:.4f} at frame {floor[1]}, tightest shaft clearance {clearance[0]:.4f} at frame {clearance[1]}, "
         f"lowest eye {min(eye_low):.4f} at frame {eye_low.index(min(eye_low))}, foot strokes left {stroke['foot.L']:.4f} right {stroke['foot.R']:.4f}, "
         f"body travel {stroke['body']:.4f}, tip travel {whip:.4f}"
     )
     if seam >= 0.001:
         raise RuntimeError(f"dig jumps {seam:.6f} units between frame 0 and frame {CYCLE}. Make dig_pose periodic.")
+    if beats != [5, 13]:
+        raise RuntimeError(f"dig stomps land at frames {beats}. Peak DIG_SQUASH at frame 4.67.")
     if floor[0] < -0.012 or floor[0] > 0.015:
         raise RuntimeError(f"dig reaches down to {floor[0]:.4f} at frame {floor[1]}. Stomp dig_foot onto z = 0.")
     if clearance[0] < 0.008:
@@ -1333,7 +1608,7 @@ def check_fall(armature, meshes):
     play(armature, meshes, FALL)
     belly = [v.index for v in body.data.vertices if 0.30 < v.co.z < 0.60]
     rest = width_of([body.data.vertices[i].co for i in belly])
-    shapes, tops, widths, tails, swells = [], [], [], [], []
+    shapes, tops, widths, tails, swells, presses = [], [], [], [], [], []
     ankles = {"foot.L": [], "foot.R": []}
     for frame in range(CYCLE + 1):
         bpy.context.scene.frame_set(frame)
@@ -1343,6 +1618,7 @@ def check_fall(armature, meshes):
         widths.append(width_of([points[i] for i in belly]) / rest)
         tails.append(armature.matrix_world @ armature.pose.bones["tip3"].tail)
         swells.append(swell_of(meshes))
+        presses.append(body.data.shape_keys.key_blocks["Squash"].value)
         for bone, reached in ankles.items():
             reached.append(armature.matrix_world @ armature.pose.bones[bone].head)
     seam = max((p - q).length for p, q in zip(shapes[0], shapes[-1]))
@@ -1352,6 +1628,8 @@ def check_fall(armature, meshes):
         f"fall: loop seam delta {seam:.6f}, peak height {max(tops):.4f}, belly width {min(widths):.3f}x to {max(widths):.3f}x, "
         f"foot travel left {kicks['foot.L']:.4f} right {kicks['foot.R']:.4f}, tip travel {flutter:.4f}, lowest tip tail {tail:.4f}, peak swell {max(swells):.4f}"
     )
+    if max(presses) >= -0.45:
+        raise RuntimeError(f"fall relaxes to Squash {max(presses):.3f}. Raise FALL_SQUASH.")
     if max(swells) > 0.0:
         raise RuntimeError(f"fall swells to {max(swells):.4f}. Return 0.0 swell for {FALL} in clip_pose.")
     if seam >= 0.001:
@@ -1396,8 +1674,10 @@ def check_splat(armature, meshes):
         raise RuntimeError(f"splat arrives only {tops[0]:.4f} units tall. Lower the first SPLAT_SQUASH key.")
     if settled >= SPLAT_HEIGHT:
         raise RuntimeError(f"splat settles {settled:.4f} units tall. Raise SPLAT_SQUASH or SPLAT_FLOP to get under {SPLAT_HEIGHT}.")
-    if any(b <= a for a, b in zip(squashes[2:6], squashes[3:7])):
-        raise RuntimeError(f"splat crunch reverses between frames 2 and 6: {squashes[2:7]}. Raise SPLAT_SQUASH on every frame.")
+    if squashes[0] >= -0.45 or squashes[-1] <= 2.5:
+        raise RuntimeError(f"splat runs from Squash {squashes[0]:.3f} to {squashes[-1]:.3f}. Tune the ends of SPLAT_SQUASH.")
+    if any(b < a - 0.0001 for a, b in zip(squashes, squashes[1:])):
+        raise RuntimeError(f"splat crunch reverses: {squashes}. Raise SPLAT_SQUASH on every frame.")
     if max(widths) < SPLAT_WIDTH:
         raise RuntimeError(f"splat spreads to only {max(widths):.3f}x rest width. Raise SPLAT_SQUASH or SPLAT_STANCE to reach {SPLAT_WIDTH}x.")
     if min(floor) < -0.015 or max(floor) > 0.020:
@@ -1418,9 +1698,9 @@ def radius_at(profile, z):
 def vial_gap(p, heading):
     r = math.hypot(p.x, p.y)
     if p.z > VIAL_LIP:
-        return p.z - VIAL_LIP if 0.38 <= r <= 0.56 else math.inf
+        return p.z - VIAL_LIP if 0.38 * VIAL_SCALE <= r <= 0.56 * VIAL_SCALE else math.inf
     outside = r - radius_at(VIAL_OUTER, max(p.z, 0.0))
-    if -p.x * heading > 0 and abs(p.y) < VIAL_CLAMP.y and 1.81 <= p.z <= 2.03 and outside > 0:
+    if -p.x * heading > 0 and abs(p.y) < VIAL_CLAMP.y and 1.81 * VIAL_SCALE <= p.z <= 2.03 * VIAL_SCALE and outside > 0:
         outside = -p.x * heading - VIAL_CLAMP.x
     return max(outside, radius_at(VIAL_INNER, max(p.z, 0.0)) - r)
 
@@ -1443,7 +1723,7 @@ def check_exit(armature, meshes):
                 stand += [skin[i].z for i in soles]
                 nearest = max(nearest, max(p.x * heading for p in points if p.z < VIAL_LIP))
             if frame >= 11:
-                neck = max(neck, max((math.hypot(p.x, p.y) for p in points if 1.80 <= p.z <= VIAL_LIP), default=0.0))
+                neck = max(neck, max((math.hypot(p.x, p.y) for p in points if 1.80 * VIAL_SCALE <= p.z <= VIAL_LIP), default=0.0))
         reach = max(math.hypot(p.x, p.y) for p in points)
         low, high = min(p.z for p in points), max(p.z for p in points)
         print(
@@ -1455,13 +1735,13 @@ def check_exit(armature, meshes):
             raise RuntimeError(f"{name} swells to {max(swells):.4f}. Return 0.0 swell for EXITING in clip_pose.")
         if min(stand) < -0.012 or max(stand) > 0.015:
             raise RuntimeError(f"{name} soles span {min(stand):.4f} to {max(stand):.4f} before the leap. Hold EXIT_Z at 0 through frame 3.")
-        if nearest >= -0.57:
+        if nearest >= -0.60:
             raise RuntimeError(f"{name} stands {nearest:.4f} from the vial axis. Move the first EXIT_X keys away from the glass.")
         if tightest[0] <= 0.0:
             raise RuntimeError(f"{name} cuts {-tightest[0]:.4f} units into the vial at frame {tightest[1]:.2f}. Raise EXIT_Z or delay EXIT_X there.")
-        if neck >= 0.37:
+        if neck >= 0.36 * VIAL_SCALE:
             raise RuntimeError(f"{name} spans radius {neck:.4f} inside the neck. Lower EXIT_SQUASH or EXIT_WHIP from frame 11.")
-        if reach >= 0.49 or low < 0.15 or high > 1.55:
+        if reach >= 0.49 * VIAL_SCALE or low < 0.15 * VIAL_SCALE or high > 1.55 * VIAL_SCALE:
             raise RuntimeError(f"{name} settles within radius {reach:.4f} from {low:.4f} to {high:.4f}. Center the last EXIT_X and EXIT_Z keys in the vial.")
     play(armature, meshes, "walk.right")
 
@@ -1501,6 +1781,8 @@ def check_spawn(armature, meshes):
     )
     for frame in range(SPAWN_SNAP, SPAWN_SNAP + 3):
         print(f"spawn: frame {frame} lowest vertex {lowest[frame]:.6f}, root.z {roots[frame]:.6f}, scale {scales[frame][0]:.4f}")
+    if abs(lowest[SPAWN_SNAP] + SPAWN_CLING_FOOT) > 0.005:
+        raise RuntimeError(f"spawn hangs its feet at {lowest[SPAWN_SNAP]:.4f} on frame {SPAWN_SNAP}. Tune SPAWN_SCALE to {-SPAWN_CLING_FOOT}.")
     if min(lowest[:SPAWN_SNAP + 1]) < SPAWN_FLOOR:
         raise RuntimeError(f"spawn sinks to {min(lowest[:SPAWN_SNAP + 1]):.4f} while clinging. Lower SPAWN_SCALE or SPAWN_NECK to stay above {SPAWN_FLOOR}.")
     if not SPAWN_HELD[0] <= roots[SPAWN_SNAP] <= SPAWN_HELD[1]:
@@ -1525,6 +1807,13 @@ def check_spawn(armature, meshes):
         raise RuntimeError(f"spawn recoils only {recoil:.3f} Squash. Raise the SPAWN_SQUASH keys after frame {SPAWN_SNAP}.")
     if any(b >= a for a, b in zip(roots, roots[1:])):
         raise RuntimeError(f"spawn root climbs: {[round(z, 3) for z in roots]}. Lower the root on every frame.")
+    landed = posed(body) + posed(eyes)
+    play(armature, meshes, FALL)
+    bpy.context.scene.frame_set(0)
+    seam = max((p - q - Vector((0, 0, SPAWN_DROP))).length for p, q in zip(landed, posed(body) + posed(eyes), strict=True))
+    print(f"spawn: fall seam delta {seam:.6f}")
+    if seam > 0.005:
+        raise RuntimeError(f"spawn misses fall frame 0 by {seam:.4f} units. Reach full blend at frame {CYCLE} in spawn_pose.")
     if abs(scales[-1][0] - 1.0) > 0.0001 or roots[-1] > -1.65 or tops[-1] > -0.45 or squashes[-1] > -0.45:
         raise RuntimeError(f"spawn ends at root {roots[-1]:.4f}, crown {tops[-1]:.4f}, Squash {squashes[-1]:.3f}. Lower SPAWN_DROP.")
     if proud < 0.008:
@@ -1534,26 +1823,94 @@ def check_spawn(armature, meshes):
     play(armature, meshes, "walk.right")
 
 
+def shot(armature, meshes, clip, frame):
+    play(armature, meshes, clip)
+    bpy.context.scene.frame_set(frame)
+    bones = [armature.matrix_world @ bone.matrix for bone in armature.pose.bones]
+    return [p for mesh in meshes for p in posed(mesh)], bones, meshes[0].data.shape_keys.key_blocks["Squash"].value
+
+
+def seam_delta(reached, target, shift):
+    (points, bones, squash), (targets, joints, press) = reached, target
+    skin = max((p - q - shift).length for p, q in zip(points, targets, strict=True))
+    frames = max(abs(a[i][k] - b[i][k] - (shift[i] if k == 3 else 0.0)) for a, b in zip(bones, joints, strict=True) for i in range(3) for k in range(4))
+    return max(skin, frames, abs(squash - press))
+
+
+def planted_spans(steps):
+    rests = zip((0, *(step.land for step in steps)), (*(step.lift for step in steps), CYCLE))
+    return [(math.ceil(first), math.floor(last)) for first, last in rests if math.floor(last) > math.ceil(first)]
+
+
+def check_moves(armature, meshes):
+    body, eyes = meshes
+    for name, (base, heading) in TRANSITIONS.items():
+        move = MOVES[base]
+        side, other = ("right", "left") if heading > 0 else ("left", "right")
+        ends = [(clip.format(side=side, other=other), frame) for clip, frame in ((move.start, 0), (move.end, CYCLE)) if clip != STAND]
+        seams = {clip: seam_delta(shot(armature, meshes, name, frame), shot(armature, meshes, clip, 0), Vector()) for clip, frame in ends}
+        play(armature, meshes, name)
+        slides = 0.0
+        if move.floor:
+            steps, _ = move_steps(move, *(hoist_place(move_source(clip, heading)[0], Vector()) for clip in (move.start, move.end)))
+            for foot, taken in steps.items():
+                for first, last in planted_spans(taken):
+                    if last <= move.floor[1]:
+                        slides = max(slides, slide(body, heading if foot == "foot.L" else -heading, still, first, last - first)[1])
+        low, contacts, swells, reaches, tops, bubbles, presses = (math.inf, 0), [], [], [], [], [], []
+        for step in range(2 * CYCLE + 1):
+            frame, part = divmod(step, 2)
+            bpy.context.scene.frame_set(frame, subframe=part / 2)
+            points = posed(body) + posed(eyes)
+            if move.floor and move.floor[0] <= step / 2 <= move.floor[1]:
+                low = min(low, (min(p.z for p in points), step / 2))
+            contacts.append(eye_contact(body, eyes))
+            swells.append(swell_of(meshes))
+            reaches.append(max(p.x * heading for p in points))
+            tops.append(max(p.z for p in points))
+            bubbles.append(BUBBLE_RADIUS - max((p - BUBBLE_CENTER).length for p in points))
+            presses.append(body.data.shape_keys.key_blocks["Squash"].value)
+        proud, sunk = min(c[0] for c in contacts), max(c[1] for c in contacts)
+        print(
+            f"{name}: " + ", ".join(f"{clip} seam delta {delta:.6f}" for clip, delta in seams.items()) + f", planted feet slide {slides:.4f}, "
+            f"lowest point {low[0]:.4f} at frame {low[1]}, crown {min(tops):.4f} to {max(tops):.4f}, Squash {min(presses):.2f} to {max(presses):.2f}, "
+            f"eye beads stand {proud:.4f} proud, bead backs sit {-sunk:.4f} under the skin"
+        )
+        if max(seams.values()) > MOVE_SEAM:
+            raise RuntimeError(f"{name} jumps at a seam: {seams}. Return every MOVES key to 0 at frames 0 and {CYCLE}.")
+        if slides > 0.01:
+            raise RuntimeError(f"{name} planted foot slides {slides:.4f} units. Hold move_foot still between steps.")
+        if low[0] < MOVE_FLOOR:
+            raise RuntimeError(f"{name} sinks to {low[0]:.4f} at frame {low[1]}. Raise the rise keys or the step hop.")
+        if proud < 0.008:
+            raise RuntimeError(f"{name} eye stands only {proud:.4f} units proud of the belly. Reduce the tip keys.")
+        if sunk > 0.002:
+            raise RuntimeError(f"{name} eye floats {sunk:.4f} units off the belly. Reduce the tip keys.")
+        if max(swells) > 0.0:
+            raise RuntimeError(f"{name} swells to {max(swells):.4f}. Return 0.0 swell for TRANSITIONS in clip_pose.")
+        if base == "climb.enter":
+            print(f"{name}: wall reach {reaches[0]:.4f} at frame 0, {max(reaches[14:]):.4f} from frame 7")
+            if max(reaches[14:]) > 0.015:
+                raise RuntimeError(f"{name} reaches {max(reaches[14:]):.4f} into the wall from frame 7. Lower the drive keys.")
+        if base == "float.open":
+            print(f"{name}: bubble clearance {min(bubbles):.4f}, {min(bubbles[20:]):.4f} from frame 10")
+            if min(bubbles) < 0.0 or min(bubbles[20:]) < BUBBLE_CLEARANCE:
+                raise RuntimeError(f"{name} leaves {min(bubbles):.4f} inside the bubble. Lower the rise keys.")
+        if base == "land" and max(presses[4:11]) < 1.0:
+            raise RuntimeError(f"{name} absorbs only {max(presses[4:11]):.3f} Squash. Raise the squash keys at frames 2 to 5.")
+    play(armature, meshes, "walk.right")
+
+
 def check_hoist(armature, meshes):
     body, eyes = meshes
-
-    def shot(clip, frame):
-        play(armature, meshes, clip)
-        bpy.context.scene.frame_set(frame)
-        bones = [armature.matrix_world @ bone.matrix for bone in armature.pose.bones]
-        return posed(body) + posed(eyes), bones, body.data.shape_keys.key_blocks["Squash"].value
-
     for name, heading in HOISTING.items():
         side = "right" if heading > 0 else "left"
         advance = Vector((heading * HOIST_ADVANCE.x, 0, 0))
         seams = {}
         for frame, clip, source, shift in ((0, f"climb.{side}", 0, HOIST_DROP), (CYCLE, f"walk.{side}", 4 if heading > 0 else 12, advance)):
-            (points, bones, squash), (targets, joints, press) = shot(name, frame), shot(clip, source)
-            skin = max((p - q - shift).length for p, q in zip(points, targets, strict=True))
-            frames = max(abs(a[i][k] - b[i][k] - (shift[i] if k == 3 else 0.0)) for a, b in zip(bones, joints, strict=True) for i in range(3) for k in range(4))
-            seams[clip] = max(skin, frames, abs(squash - press))
+            seams[clip] = seam_delta(shot(armature, meshes, name, frame), shot(armature, meshes, clip, source), shift)
         play(armature, meshes, name)
-        worst = max(slide(body, heading, Vector(), HOIST_PLANT, CYCLE - HOIST_PLANT)[1], slide(body, heading, Vector(), 0, 4)[1])
+        worst = max(slide(body, heading, still, HOIST_PLANT, CYCLE - HOIST_PLANT)[1], slide(body, heading, still, 0, 4)[1])
         soles = [v.index for v in body.data.vertices if v.co.z < 0.004 and v.co.x * heading > 0]
         cut, planted, contacts, swells = (-math.inf, 0), [], [], []
         for step in range(4 * CYCLE + 1):
@@ -1631,7 +1988,7 @@ def check_export(path, meshes):
     if names != sorted(mesh.data.name for mesh in meshes):
         raise RuntimeError(f"{path} holds meshes {names}. Export only Body and Eyes.")
     clips = {clip["name"]: clip for clip in gltf["animations"]}
-    missing = {*FILM_START, *FACING} ^ {*clips}
+    missing = {*CLIPS} ^ {*clips}
     if missing:
         raise RuntimeError(f"{path} mismatches clips {sorted(missing)}. Export one NLA track per clip in animate.")
 
@@ -1686,10 +2043,8 @@ def main():
     bind(eyes, armature, lambda co: {"body": 1.0}, swell_eyes(eyes))
     meshes = [body, eyes]
     animate(armature, meshes, FILM_START if detail == "film" else {})
-    soles, worst = slide(body, 1, Vector((2 * STRIDE / CYCLE, 0, 0)))
-    print(f"droplet {detail}: {len(body.data.polygons)} faces, {soles} sole points, planted foot slides {worst:.4f}")
-    if worst > 0.01:
-        raise RuntimeError(f"Planted foot slides {worst:.4f} units. Match foot_path to STRIDE.")
+    print(f"droplet {detail}: {len(body.data.polygons)} body faces, {len(eyes.data.polygons)} eye faces, {len(CLIPS)} clips")
+    check_walk(armature, meshes)
     check_climb(armature, meshes)
     check_float(armature, meshes)
     check_bomb(armature, meshes)
@@ -1703,6 +2058,7 @@ def main():
     check_exit(armature, meshes)
     check_spawn(armature, meshes)
     check_hoist(armature, meshes)
+    check_moves(armature, meshes)
     for owner in owners(armature, meshes):
         owner.animation_data.use_nla = True
     scene.frame_set(0)
