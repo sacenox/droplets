@@ -112,7 +112,7 @@ const MANUAL_PAGE_COUNT = 8;
 
 async function loadManualTextures(gl) {
   const anisoExt = gl.getExtension('EXT_texture_filter_anisotropic');
-  const maxAniso = anisoExt ? Math.min(8, gl.getParameter(anisoExt.MAX_TEXTURE_MAX_ANISOTROPY_EXT)) : 1;
+  const maxAniso = anisoExt ? Math.min(4, gl.getParameter(anisoExt.MAX_TEXTURE_MAX_ANISOTROPY_EXT)) : 1;
   return Promise.all(Array.from({ length: MANUAL_PAGE_COUNT }, async (_, i) => {
     const res = await fetch(`textures/manual/page-${i + 1}.jpg`);
     if (!res.ok) throw new Error(`Loading textures/manual/page-${i + 1}.jpg failed with status ${res.status}.`);
@@ -272,7 +272,7 @@ function createLabelAtlas(gl, engine) {
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
   const anisoExt = gl.getExtension('EXT_texture_filter_anisotropic');
   if (anisoExt) {
-    gl.texParameterf(gl.TEXTURE_2D, anisoExt.TEXTURE_MAX_ANISOTROPY_EXT, Math.min(8, gl.getParameter(anisoExt.MAX_TEXTURE_MAX_ANISOTROPY_EXT)));
+    gl.texParameterf(gl.TEXTURE_2D, anisoExt.TEXTURE_MAX_ANISOTROPY_EXT, Math.min(4, gl.getParameter(anisoExt.MAX_TEXTURE_MAX_ANISOTROPY_EXT)));
   }
   gl.bindTexture(gl.TEXTURE_2D, null);
   return tex;

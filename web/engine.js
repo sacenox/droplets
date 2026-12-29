@@ -103,6 +103,23 @@ function attachInstanceBuffer(gl, part, maxCount) {
   return { part, vbo, count: 0 };
 }
 
+function createPositionInstanceBatch(gl, part, maxCount) {
+  const vao = gl.createVertexArray();
+  const vbo = gl.createBuffer();
+  gl.bindVertexArray(vao);
+  gl.bindBuffer(gl.ARRAY_BUFFER, part.posAttr.buffer);
+  gl.enableVertexAttribArray(0);
+  gl.vertexAttribPointer(0, 3, part.posAttr.type, part.posAttr.normalized, part.posAttr.stride, 0);
+  if (part.indexBuffer) gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, part.indexBuffer);
+  gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
+  gl.bufferData(gl.ARRAY_BUFFER, maxCount * INST_FLOATS * 4, gl.DYNAMIC_DRAW);
+  gl.enableVertexAttribArray(4);
+  gl.vertexAttribPointer(4, 4, gl.FLOAT, false, INST_FLOATS * 4, 0);
+  gl.vertexAttribDivisor(4, 1);
+  gl.bindVertexArray(null);
+  return { part: { vao, count: part.count, indexType: part.indexType }, vbo, count: 0 };
+}
+
 function drawPartInstanced(gl, part, count) {
   if (count <= 0) return;
   gl.bindVertexArray(part.vao);
@@ -124,6 +141,7 @@ function bindMaterial(gl, loc, m) {
   gl.uniform1f(loc.roughnessFactor, m.roughness);
   gl.uniform3fv(loc.emissiveFactor, m.emissive);
   gl.uniform1f(loc.normalScale, m.normalScale);
+  gl.uniform1f(loc.hasMrMap, m.hasMrMap ? 1.0 : 0.0);
   gl.uniform1f(loc.hasNormalMap, m.hasNormalMap ? 1.0 : 0.0);
 }
 
@@ -239,6 +257,7 @@ export async function loadEngine(gl, drawerParts, { initialLevel = 0, startCabin
   const poseTexture = gl.createTexture();
   gl.bindTexture(gl.TEXTURE_2D, poseTexture);
   gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA32F, ROW_FLOATS / 4, MOST_DROPLETS);
+  gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, ROW_FLOATS / 4, MOST_DROPLETS, gl.RGBA, gl.FLOAT, new Float32Array(MOST_DROPLETS * ROW_FLOATS));
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
@@ -276,6 +295,7 @@ export async function loadEngine(gl, drawerParts, { initialLevel = 0, startCabin
   vialPart.material.emissiveMap = bulbPart.material.emissiveMap;
 
   const bodyBatch = attachInstanceBuffer(gl, bodyPart, cabinetCount);
+  const openShadowBatch = createPositionInstanceBatch(gl, bodyPart, cabinetCount);
   const glassBatch = attachInstanceBuffer(gl, glassPart, cabinetCount);
   const bulbBatch = attachInstanceBuffer(gl, bulbPart, cabinetCount);
   const vialBatch = attachInstanceBuffer(gl, vialPart, cabinetCount);
@@ -285,7 +305,6 @@ export async function loadEngine(gl, drawerParts, { initialLevel = 0, startCabin
     return attachInstanceBuffer(gl, part, cabinetCount);
   });
   const opaqueBatches = [bodyBatch, ...plasterBatches, vialBatch, bulbBatch];
-  const shadowBatches = [bodyBatch, ...plasterBatches, vialBatch];
 
   function uploadInstBatch(batch, count) {
     batch.count = count;
@@ -324,13 +343,6 @@ export async function loadEngine(gl, drawerParts, { initialLevel = 0, startCabin
     let vOff = 0;
     let iOff = 0;
     let baseVert = 0;
-    if (backIdxs) {
-      mergedVerts.set(backVerts, 0);
-      mergedIdxs.set(backIdxs, 0);
-      vOff = backVerts.length;
-      iOff = backIdxs.length;
-      baseVert = backVerts.length / TERRAIN_FLOATS;
-    }
     for (let ch = 0; ch < chunkCount; ch++) {
       const idxs = chunkIdxs[ch];
       if (!idxs) continue;
@@ -340,6 +352,10 @@ export async function loadEngine(gl, drawerParts, { initialLevel = 0, startCabin
       vOff += verts.length;
       baseVert += verts.length / TERRAIN_FLOATS;
       iOff += idxs.length;
+    }
+    if (backIdxs) {
+      mergedVerts.set(backVerts, vOff);
+      for (let k = 0; k < backIdxs.length; k++) mergedIdxs[iOff + k] = backIdxs[k] + baseVert;
     }
     gl.bindVertexArray(terrainSlot.vao);
     gl.bindBuffer(gl.ARRAY_BUFFER, terrainSlot.vbo);
@@ -406,6 +422,7 @@ export async function loadEngine(gl, drawerParts, { initialLevel = 0, startCabin
   }
 
   const glows = new Float32Array(MAX_GLOWS * 4);
+  let glowCount = 0;
   let activePoseRows = 0;
   let hasBursts = false;
   let hasBubbles = false;
@@ -414,6 +431,7 @@ export async function loadEngine(gl, drawerParts, { initialLevel = 0, startCabin
   function updatePoses() {
     activePoseRows = blood.droplets_scene_poses(scenePtr, poseBufPtr, poseFloats);
     glows.fill(0);
+    glowCount = 0;
     hasBursts = false;
     hasBubbles = false;
     if (activePoseRows <= 0) {
@@ -441,6 +459,7 @@ export async function loadEngine(gl, drawerParts, { initialLevel = 0, startCabin
       glows[slot * 4 + 3] = strength;
       slot++;
     }
+    glowCount = slot;
     posesDirty = true;
     return activePoseRows;
   }
@@ -460,6 +479,7 @@ export async function loadEngine(gl, drawerParts, { initialLevel = 0, startCabin
   function syncCabinetInstances(flags) {
     if (flags & FLAG_CABINET_BODY) {
       uploadInstBatch(bodyBatch, blood.droplets_cabinet_body(scenePtr, instPtr, cabinetCount * INST_FLOATS));
+      uploadInstBatch(openShadowBatch, blood.droplets_cabinet_open_shadow(scenePtr, instPtr, cabinetCount * INST_FLOATS));
     }
     if (flags & FLAG_CABINET_GLASS) {
       uploadInstBatch(glassBatch, blood.droplets_cabinet_glass(scenePtr, instPtr, cabinetCount * INST_FLOATS));
@@ -494,6 +514,7 @@ export async function loadEngine(gl, drawerParts, { initialLevel = 0, startCabin
   const droplets = {
     hidden: false,
     glows,
+    get glowCount() { return glowCount; },
     get count() { return activePoseRows; },
     get hasBursts() { return hasBursts; },
     get hasBubbles() { return hasBubbles; },
@@ -535,22 +556,27 @@ export async function loadEngine(gl, drawerParts, { initialLevel = 0, startCabin
   };
 
   const cabinetPass = {
-    drawShadows(glCtx, prog, lampView) {
+    drawDepth(glCtx, prog, viewProj, cabinetFocus) {
       glCtx.useProgram(prog.program);
-      glCtx.uniformMatrix4fv(prog.loc.lampView, false, lampView);
-      for (let i = 0; i < shadowBatches.length; i++) {
-        const b = shadowBatches[i];
+      glCtx.uniformMatrix4fv(prog.loc.lampView, false, viewProj);
+      const count = cabinetFocus > 0.02 ? opaqueBatches.length : opaqueBatches.length - 1;
+      for (let i = 0; i < count; i++) {
+        const b = opaqueBatches[i];
         if (b.count > 0) drawPartInstanced(glCtx, b.part, b.count);
       }
     },
-    drawOpaque(glCtx, prog, cam, sLight, hLight, cabinetFocus) {
+    drawDynamicShadows(glCtx, prog, lampView) {
+      if (openShadowBatch.count <= 0) return;
+      glCtx.useProgram(prog.program);
+      glCtx.uniformMatrix4fv(prog.loc.lampView, false, lampView);
+      drawPartInstanced(glCtx, openShadowBatch.part, openShadowBatch.count);
+    },
+    drawOpaque(glCtx, prog, cam, hLight, cabinetFocus) {
       const loc = prog.loc;
       glCtx.useProgram(prog.program);
       glCtx.uniformMatrix4fv(loc.view, false, cam.viewProj);
       glCtx.uniformMatrix4fv(loc.lampView, false, cam.lampView);
       glCtx.uniform3fv(loc.camera, cam.position);
-      glCtx.uniform3fv(loc.slotLightPos, sLight.position);
-      glCtx.uniform3fv(loc.slotLightColor, sLight.color);
       glCtx.uniform4fv(loc.hoverLightPos, hLight.posSpread);
       glCtx.uniform3fv(loc.hoverLightColor, hLight.color);
       glCtx.uniform1f(loc.cabinetFocus, cabinetFocus);
@@ -563,7 +589,8 @@ export async function loadEngine(gl, drawerParts, { initialLevel = 0, startCabin
       glCtx.activeTexture(glCtx.TEXTURE6);
       glCtx.bindTexture(glCtx.TEXTURE_2D, labelAtlasTex);
       let lastMat = null;
-      for (let i = 0; i < opaqueBatches.length; i++) {
+      const count = cabinetFocus > 0.02 ? opaqueBatches.length : opaqueBatches.length - 1;
+      for (let i = 0; i < count; i++) {
         const b = opaqueBatches[i];
         if (b.count <= 0) continue;
         if (b.part.material !== lastMat) {
@@ -580,7 +607,8 @@ export async function loadEngine(gl, drawerParts, { initialLevel = 0, startCabin
       glCtx.enable(glCtx.BLEND);
       glCtx.blendFunc(glCtx.SRC_ALPHA, glCtx.ONE_MINUS_SRC_ALPHA);
       glCtx.depthMask(false);
-      glCtx.disable(glCtx.CULL_FACE);
+      glCtx.enable(glCtx.CULL_FACE);
+      glCtx.cullFace(glCtx.BACK);
       glCtx.useProgram(prog.program);
       glCtx.uniformMatrix4fv(loc.view, false, cam.viewProj);
       glCtx.uniform3fv(loc.camera, cam.position);

@@ -72,11 +72,11 @@ function uploadBitmap(gl, bitmap, srgb, maxAniso, anisoExt) {
   gl.texStorage2D(gl.TEXTURE_2D, levels, srgb ? gl.SRGB8_ALPHA8 : gl.RGBA8, bitmap.width, bitmap.height);
   gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, bitmap);
   gl.generateMipmap(gl.TEXTURE_2D);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_NEAREST);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.REPEAT);
-  if (anisoExt) gl.texParameterf(gl.TEXTURE_2D, anisoExt.TEXTURE_MAX_ANISOTROPY_EXT, maxAniso);
+  if (anisoExt && srgb) gl.texParameterf(gl.TEXTURE_2D, anisoExt.TEXTURE_MAX_ANISOTROPY_EXT, maxAniso);
   return tex;
 }
 
@@ -96,7 +96,10 @@ function uploadAttribute(gl, gltf, bin, index, location, components) {
   gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
   gl.bufferData(gl.ARRAY_BUFFER, bytes, gl.STATIC_DRAW);
   gl.enableVertexAttribArray(location);
-  gl.vertexAttribPointer(location, components, acc.componentType, Boolean(acc.normalized), stride === components * COMPONENT_SIZE[acc.componentType] ? 0 : stride, 0);
+  const packedStride = stride === components * COMPONENT_SIZE[acc.componentType] ? 0 : stride;
+  const normalized = Boolean(acc.normalized);
+  gl.vertexAttribPointer(location, components, acc.componentType, normalized, packedStride, 0);
+  return { buffer, type: acc.componentType, stride: packedStride, normalized };
 }
 
 export async function loadGlb(gl, url, fallbacks) {
@@ -128,7 +131,7 @@ export async function loadGlb(gl, url, fallbacks) {
   }
 
   const anisoExt = gl.getExtension('EXT_texture_filter_anisotropic');
-  const maxAniso = anisoExt ? Math.min(8, gl.getParameter(anisoExt.MAX_TEXTURE_MAX_ANISOTROPY_EXT)) : 1;
+  const maxAniso = anisoExt ? Math.min(2, gl.getParameter(anisoExt.MAX_TEXTURE_MAX_ANISOTROPY_EXT)) : 1;
 
   const bitmaps = await Promise.all((gltf.images ?? []).map(async img => {
     const view = gltf.bufferViews[img.bufferView];
@@ -160,6 +163,8 @@ export async function loadGlb(gl, url, fallbacks) {
       alphaMode: mat.alphaMode ?? 'OPAQUE',
       doubleSided: Boolean(mat.doubleSided),
       normalScale: mat.normalTexture?.scale ?? 1.0,
+      hasBaseMap: Boolean(pbr.baseColorTexture),
+      hasMrMap: Boolean(pbr.metallicRoughnessTexture),
       hasNormalMap: Boolean(mat.normalTexture),
       baseMap: texAt(pbr.baseColorTexture) ?? fallbacks.whiteSrgb,
       mrMap: texAt(pbr.metallicRoughnessTexture) ?? fallbacks.whiteLinear,
@@ -177,6 +182,8 @@ export async function loadGlb(gl, url, fallbacks) {
     alphaMode: 'OPAQUE',
     doubleSided: false,
     normalScale: 1,
+    hasBaseMap: false,
+    hasMrMap: false,
     hasNormalMap: false,
     baseMap: fallbacks.whiteSrgb,
     mrMap: fallbacks.whiteLinear,
@@ -196,7 +203,7 @@ export async function loadGlb(gl, url, fallbacks) {
       const vao = gl.createVertexArray();
       gl.bindVertexArray(vao);
       const posInfo = accessorBytes(gltf, bin, prim.attributes.POSITION);
-      uploadAttribute(gl, gltf, bin, prim.attributes.POSITION, 0, 3);
+      const posAttr = uploadAttribute(gl, gltf, bin, prim.attributes.POSITION, 0, 3);
       if (prim.attributes.NORMAL !== undefined) uploadAttribute(gl, gltf, bin, prim.attributes.NORMAL, 1, 3);
       else gl.vertexAttrib3f(1, 0, 1, 0);
       if (prim.attributes.TANGENT !== undefined) uploadAttribute(gl, gltf, bin, prim.attributes.TANGENT, 2, 4);
@@ -205,10 +212,11 @@ export async function loadGlb(gl, url, fallbacks) {
       else gl.vertexAttrib2f(3, 0, 0);
 
       let indexType = null;
+      let indexBuffer = null;
       let count = posInfo.acc.count;
       if (prim.indices !== undefined) {
         const idxInfo = accessorBytes(gltf, bin, prim.indices);
-        const indexBuffer = gl.createBuffer();
+        indexBuffer = gl.createBuffer();
         gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, indexBuffer);
         gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, idxInfo.bytes, gl.STATIC_DRAW);
         indexType = idxInfo.acc.componentType;
@@ -223,6 +231,8 @@ export async function loadGlb(gl, url, fallbacks) {
         vao,
         count,
         indexType,
+        indexBuffer,
+        posAttr,
         localMin: min,
         localMax: max,
         localCenter,

@@ -1,6 +1,6 @@
 import * as shaders from './scene-shaders.js';
 
-const SHADOW_SIZE = 2048;
+const SHADOW_SIZE = shaders.SHADOW_SIZE;
 const MAX_GLOWS = 6;
 const EMPTY_GLOWS = new Float32Array(MAX_GLOWS * 4);
 
@@ -63,6 +63,73 @@ function isInTankClipPart(name) {
     || name.startsWith('ExitVial');
 }
 
+function extractFrustumPlanes(m, out) {
+  out[0] = m[3] + m[0];
+  out[1] = m[7] + m[4];
+  out[2] = m[11] + m[8];
+  out[3] = m[15] + m[12];
+  out[4] = m[3] - m[0];
+  out[5] = m[7] - m[4];
+  out[6] = m[11] - m[8];
+  out[7] = m[15] - m[12];
+  out[8] = m[3] + m[1];
+  out[9] = m[7] + m[5];
+  out[10] = m[11] + m[9];
+  out[11] = m[15] + m[13];
+  out[12] = m[3] - m[1];
+  out[13] = m[7] - m[5];
+  out[14] = m[11] - m[9];
+  out[15] = m[15] - m[13];
+  out[16] = m[3] + m[2];
+  out[17] = m[7] + m[6];
+  out[18] = m[11] + m[10];
+  out[19] = m[15] + m[14];
+  out[20] = m[3] - m[2];
+  out[21] = m[7] - m[6];
+  out[22] = m[11] - m[10];
+  out[23] = m[15] - m[14];
+}
+
+function isWorldBoxInFrustum(planes, minX, minY, minZ, maxX, maxY, maxZ) {
+  const cx = (minX + maxX) * 0.5;
+  const cy = (minY + maxY) * 0.5;
+  const cz = (minZ + maxZ) * 0.5;
+  const ex = (maxX - minX) * 0.5;
+  const ey = (maxY - minY) * 0.5;
+  const ez = (maxZ - minZ) * 0.5;
+  for (let i = 0; i < 24; i += 4) {
+    const a = planes[i];
+    const b = planes[i + 1];
+    const c = planes[i + 2];
+    const d = planes[i + 3];
+    if (a * cx + b * cy + c * cz + d + Math.abs(a) * ex + Math.abs(b) * ey + Math.abs(c) * ez < 0) return false;
+  }
+  return true;
+}
+
+function isBoxInFrustum(planes, m, lo, hi) {
+  const lcx = (lo[0] + hi[0]) * 0.5;
+  const lcy = (lo[1] + hi[1]) * 0.5;
+  const lcz = (lo[2] + hi[2]) * 0.5;
+  const lex = (hi[0] - lo[0]) * 0.5;
+  const ley = (hi[1] - lo[1]) * 0.5;
+  const lez = (hi[2] - lo[2]) * 0.5;
+  const cx = m[0] * lcx + m[4] * lcy + m[8] * lcz + m[12];
+  const cy = m[1] * lcx + m[5] * lcy + m[9] * lcz + m[13];
+  const cz = m[2] * lcx + m[6] * lcy + m[10] * lcz + m[14];
+  const ex = Math.abs(m[0]) * lex + Math.abs(m[4]) * ley + Math.abs(m[8]) * lez;
+  const ey = Math.abs(m[1]) * lex + Math.abs(m[5]) * ley + Math.abs(m[9]) * lez;
+  const ez = Math.abs(m[2]) * lex + Math.abs(m[6]) * ley + Math.abs(m[10]) * lez;
+  for (let i = 0; i < 24; i += 4) {
+    const a = planes[i];
+    const b = planes[i + 1];
+    const c = planes[i + 2];
+    const d = planes[i + 3];
+    if (a * cx + b * cy + c * cz + d + Math.abs(a) * ex + Math.abs(b) * ey + Math.abs(c) * ez < 0) return false;
+  }
+  return true;
+}
+
 function projectUv(viewProj, m, lc, out) {
   const px = m[0] * lc[0] + m[4] * lc[1] + m[8] * lc[2] + m[12];
   const py = m[1] * lc[0] + m[5] * lc[1] + m[9] * lc[2] + m[13];
@@ -76,10 +143,12 @@ function projectUv(viewProj, m, lc, out) {
 }
 
 function projectBounds(viewProj, parts, w, h, out) {
-  let minX = w;
-  let minY = h;
-  let maxX = 0;
-  let maxY = 0;
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  let anyInFront = false;
+  let anyBehind = false;
   for (let pi = 0; pi < parts.length; pi++) {
     const part = parts[pi];
     const m = part.model;
@@ -96,12 +165,10 @@ function projectBounds(viewProj, parts, w, h, out) {
           const pz = m[2] * lx + m[6] * ly + m[10] * lz + m[14];
           const cw = viewProj[3] * px + viewProj[7] * py + viewProj[11] * pz + viewProj[15];
           if (cw <= 0.001) {
-            out[0] = 0;
-            out[1] = 0;
-            out[2] = w;
-            out[3] = h;
-            return;
+            anyBehind = true;
+            continue;
           }
+          anyInFront = true;
           const inv = 1 / cw;
           const cx = ((viewProj[0] * px + viewProj[4] * py + viewProj[8] * pz + viewProj[12]) * inv * 0.5 + 0.5) * w;
           const cy = ((viewProj[1] * px + viewProj[5] * py + viewProj[9] * pz + viewProj[13]) * inv * 0.5 + 0.5) * h;
@@ -112,6 +179,27 @@ function projectBounds(viewProj, parts, w, h, out) {
         }
       }
     }
+  }
+  if (!anyInFront) {
+    out[0] = 0;
+    out[1] = 0;
+    out[2] = 0;
+    out[3] = 0;
+    return;
+  }
+  if (anyBehind) {
+    out[0] = 0;
+    out[1] = 0;
+    out[2] = w;
+    out[3] = h;
+    return;
+  }
+  if (maxX <= 0 || maxY <= 0 || minX >= w || minY >= h) {
+    out[0] = 0;
+    out[1] = 0;
+    out[2] = 0;
+    out[3] = 0;
+    return;
   }
   const pad = 4;
   out[0] = Math.max(0, Math.floor(minX) - pad);
@@ -124,10 +212,43 @@ function compareGlass(a, b) {
   return Math.abs(b.depth - a.depth) > 0.12 ? b.depth - a.depth : a.layer - b.layer;
 }
 
+function createNoise3dTexture(gl) {
+  const size = 32;
+  const data = new Uint8Array(size * size * size * 4);
+  let idx = 0;
+  for (let z = 0; z < size; z++) {
+    for (let y = 0; y < size; y++) {
+      for (let x = 0; x < size; x++) {
+        for (let c = 0; c < 4; c++) {
+          let h = (Math.imul(x, 374761393) + Math.imul(y, 668265263) + Math.imul(z, 1274126177) + Math.imul(c, 1597334677) + 0x9e3779b9) | 0;
+          h = Math.imul(h ^ (h >>> 15), 2246822519);
+          h = Math.imul(h ^ (h >>> 13), 3266489917);
+          h = (h ^ (h >>> 16)) >>> 0;
+          data[idx++] = h & 255;
+        }
+      }
+    }
+  }
+  const tex = gl.createTexture();
+  gl.activeTexture(gl.TEXTURE8);
+  gl.bindTexture(gl.TEXTURE_3D, tex);
+  gl.texStorage3D(gl.TEXTURE_3D, 1, gl.RGBA8, size, size, size);
+  gl.texSubImage3D(gl.TEXTURE_3D, 0, 0, 0, 0, size, size, size, gl.RGBA, gl.UNSIGNED_BYTE, data);
+  gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_WRAP_S, gl.REPEAT);
+  gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_WRAP_T, gl.REPEAT);
+  gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_WRAP_R, gl.REPEAT);
+  gl.activeTexture(gl.TEXTURE0);
+  return tex;
+}
+
 export function createRenderer(gl, parts, dynamicTerrain = null, dropletPass = null, cabinetPass = null) {
+  createNoise3dTexture(gl);
   const programs = {
     backdrop: buildProgram(gl, 'backdrop'),
-    studioRoom: buildProgram(gl, 'studioRoom', ['view', 'lampView', 'camera', 'cabinetFocus'], { shadows: 4, shadowsRaw: 7 }),
+    studioRoom: buildProgram(gl, 'studioRoom', ['view', 'lampView', 'camera', 'cabinetFocus'], { shadows: 4, noise3D: 8 }),
+    pbrDepth: buildProgram(gl, 'pbrDepth', ['view', 'model']),
     pbrShadow: buildProgram(gl, 'pbrShadow', ['lampView', 'model', 'clipX']),
     pbrInstShadow: buildProgram(gl, 'pbrInstShadow', ['lampView']),
     pbr: buildProgram(
@@ -135,37 +256,52 @@ export function createRenderer(gl, parts, dynamicTerrain = null, dropletPass = n
       'pbr',
       [
         'view', 'lampView', 'camera', 'slotLightPos', 'slotLightColor', 'hoverLightPos', 'hoverLightColor', 'cabinetFocus',
-        'drawerLightCount', 'drawerLightPos[0]', 'drawerLightColor[0]', 'model', 'clipX',
-        'baseColorFactor', 'metallicFactor', 'roughnessFactor', 'emissiveFactor', 'normalScale', 'hasNormalMap',
+        'model', 'baseColorFactor', 'metallicFactor', 'roughnessFactor', 'emissiveFactor', 'normalScale', 'hasMrMap', 'hasNormalMap',
       ],
-      { baseMap: 0, mrMap: 1, normalMap: 2, emissiveMap: 3, shadows: 4, shadowsRaw: 7 },
+      { baseMap: 0, mrMap: 1, normalMap: 2, emissiveMap: 3, shadows: 4 },
+    ),
+    pbrCab: buildProgram(
+      gl,
+      'pbrCab',
+      [
+        'view', 'lampView', 'camera', 'hoverLightPos', 'hoverLightColor', 'cabinetFocus',
+        'drawerLightCount', 'drawerLightPos[0]', 'drawerLightColor[0]',
+        'model', 'baseColorFactor', 'metallicFactor', 'roughnessFactor', 'emissiveFactor', 'normalScale', 'hasMrMap', 'hasNormalMap',
+      ],
+      { baseMap: 0, mrMap: 1, normalMap: 2, emissiveMap: 3, shadows: 4 },
     ),
     pbrInst: buildProgram(
       gl,
       'pbrInst',
       [
-        'view', 'lampView', 'camera', 'slotLightPos', 'slotLightColor', 'hoverLightPos', 'hoverLightColor', 'cabinetFocus',
+        'view', 'lampView', 'camera', 'hoverLightPos', 'hoverLightColor', 'cabinetFocus',
         'drawerLightCount', 'drawerLightPos[0]', 'drawerLightColor[0]', 'labelRect',
-        'baseColorFactor', 'metallicFactor', 'roughnessFactor', 'emissiveFactor', 'normalScale', 'hasNormalMap',
+        'baseColorFactor', 'metallicFactor', 'roughnessFactor', 'emissiveFactor', 'normalScale', 'hasMrMap', 'hasNormalMap',
       ],
-      { baseMap: 0, mrMap: 1, normalMap: 2, emissiveMap: 3, shadows: 4, labelAtlas: 6, shadowsRaw: 7 },
+      { baseMap: 0, mrMap: 1, normalMap: 2, emissiveMap: 3, shadows: 4, labelAtlas: 6 },
     ),
     plasterShadow: buildProgram(gl, 'plasterShadow', ['lampView', 'tankScrollX', 'tankClipX']),
     plaster: buildProgram(
       gl,
       'plaster',
-      ['view', 'lampView', 'camera', 'slotLightPos', 'slotLightColor', 'cabinetFocus', 'tankScrollX', 'tankClipX', 'glows[0]'],
-      { shadows: 4, shadowsRaw: 7 },
+      ['view', 'lampView', 'camera', 'slotLightPos', 'slotLightColor', 'cabinetFocus', 'tankScrollX', 'glowCount', 'glows[0]'],
+      { shadows: 4, noise3D: 8 },
     ),
     dropletShadow: buildProgram(gl, 'dropletShadow', ['lampView', 'tankClipX'], { poses: 5 }),
-    droplet: buildProgram(gl, 'droplet', ['view', 'lampView', 'camera', 'tankClipX'], { shadows: 4, poses: 5, shadowsRaw: 7 }),
+    droplet: buildProgram(gl, 'droplet', ['view', 'lampView', 'camera', 'tankClipX'], { shadows: 4, poses: 5 }),
     burst: buildProgram(gl, 'burst', ['view', 'camera', 'tankClipX'], { poses: 5 }),
     bubble: buildProgram(gl, 'bubble', ['view', 'camera', 'tankClipX'], { poses: 5 }),
-    bloodFluid: buildProgram(gl, 'bloodFluid', ['view', 'lampView', 'camera', 'model', 'fluidParams', 'fluidClock', 'clipX'], { shadows: 4, shadowsRaw: 7 }),
+    bloodFluid: buildProgram(gl, 'bloodFluid', ['view', 'lampView', 'camera', 'model', 'fluidParams', 'fluidClock', 'clipX'], { shadows: 4 }),
     glass: buildProgram(
       gl,
       'glass',
-      ['view', 'camera', 'slotLightPos', 'slotLightColor', 'hoverLightPos', 'hoverLightColor', 'model', 'baseColorFactor', 'roughnessFactor', 'clipX'],
+      ['view', 'camera', 'slotLightPos', 'slotLightColor', 'hoverLightPos', 'hoverLightColor', 'model', 'baseColorFactor', 'roughnessFactor', 'hasBaseMap', 'doubleLayer'],
+      { baseMap: 0 },
+    ),
+    glassClip: buildProgram(
+      gl,
+      'glassClip',
+      ['view', 'camera', 'slotLightPos', 'slotLightColor', 'hoverLightPos', 'hoverLightColor', 'model', 'baseColorFactor', 'roughnessFactor', 'hasBaseMap', 'doubleLayer', 'clipX'],
       { baseMap: 0 },
     ),
     glassInst: buildProgram(
@@ -180,12 +316,14 @@ export function createRenderer(gl, parts, dynamicTerrain = null, dropletPass = n
       ['view', 'camera', 'slotLightPos', 'slotLightColor', 'resolution', 'model', 'lensCenterUv', 'lensTarget', 'roughnessFactor'],
       { sceneMap: 0, baseMap: 1 },
     ),
+    fxaa: buildProgram(gl, 'fxaa', ['invRes'], { sceneMap: 0 }),
   };
 
   const materialIds = new Map();
   let nextMaterialId = 0;
   for (const part of parts) {
     part.clipInTank = isInTankClipPart(part.name);
+    part.isCabinet = part.name.startsWith('Cabinet');
     if (!materialIds.has(part.material)) materialIds.set(part.material, nextMaterialId++);
   }
 
@@ -234,8 +372,14 @@ export function createRenderer(gl, parts, dynamicTerrain = null, dropletPass = n
       layer: glassLayer(part),
       isAmpoule: part.name.startsWith('Ampoule'),
       isTankFront: part.name === 'TankGlassFront',
+      isSingleSlab: part.name === 'TankGlassFront' || part.name === 'TankGlass' || (part.name === 'TankLid' && part.material.name === 'Game lid face'),
       depth: 0,
     }));
+  const viewPlanes = new Float32Array(24);
+  const lampPlanes = new Float32Array(24);
+  const visibleOpaque = [];
+  const visibleOpaqueCab = [];
+  const visibleOpaqueClipped = [];
   const sortedItems = [];
   const visibleLenses = [];
   const tankInterior = [];
@@ -243,9 +387,9 @@ export function createRenderer(gl, parts, dynamicTerrain = null, dropletPass = n
   const afterLens = [];
   const lensBounds = [0, 0, 0, 0];
   const lensUv = [0, 0];
-  const msaaAttachments = [gl.COLOR_ATTACHMENT0, gl.DEPTH_ATTACHMENT];
+  const depthAttachment = [gl.DEPTH_ATTACHMENT];
+  const colorAttachment = [gl.COLOR_ATTACHMENT0];
   const emptyVao = gl.createVertexArray();
-  const samples = Math.min(2, gl.getParameter(gl.MAX_SAMPLES) || 1);
 
   const staticShadowDepth = gl.createRenderbuffer();
   gl.bindRenderbuffer(gl.RENDERBUFFER, staticShadowDepth);
@@ -260,8 +404,8 @@ export function createRenderer(gl, parts, dynamicTerrain = null, dropletPass = n
   const shadows = gl.createTexture();
   gl.bindTexture(gl.TEXTURE_2D, shadows);
   gl.texStorage2D(gl.TEXTURE_2D, 1, gl.DEPTH_COMPONENT24, SHADOW_SIZE, SHADOW_SIZE);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
 
@@ -273,13 +417,6 @@ export function createRenderer(gl, parts, dynamicTerrain = null, dropletPass = n
   gl.samplerParameteri(shadowCompareSampler, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
   gl.samplerParameteri(shadowCompareSampler, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
 
-  const shadowRawSampler = gl.createSampler();
-  gl.samplerParameteri(shadowRawSampler, gl.TEXTURE_COMPARE_MODE, gl.NONE);
-  gl.samplerParameteri(shadowRawSampler, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
-  gl.samplerParameteri(shadowRawSampler, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
-  gl.samplerParameteri(shadowRawSampler, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-  gl.samplerParameteri(shadowRawSampler, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-
   const shadowTarget = gl.createFramebuffer();
   gl.bindFramebuffer(gl.FRAMEBUFFER, shadowTarget);
   gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, shadows, 0);
@@ -290,53 +427,47 @@ export function createRenderer(gl, parts, dynamicTerrain = null, dropletPass = n
 
   let targetW = 0;
   let targetH = 0;
-  let msaaFbo = null;
-  let msaaColor = null;
-  let msaaDepth = null;
   let sceneFbo = null;
   let sceneTex = null;
+  let sceneDepth = null;
+  let lensTex = null;
 
   function ensureTargets(w, h) {
-    if (w === targetW && h === targetH && msaaFbo && sceneFbo) return;
-    if (msaaFbo) gl.deleteFramebuffer(msaaFbo);
-    if (msaaColor) gl.deleteRenderbuffer(msaaColor);
-    if (msaaDepth) gl.deleteRenderbuffer(msaaDepth);
+    if (w === targetW && h === targetH && sceneFbo) return;
     if (sceneFbo) gl.deleteFramebuffer(sceneFbo);
     if (sceneTex) gl.deleteTexture(sceneTex);
-
-    msaaColor = gl.createRenderbuffer();
-    gl.bindRenderbuffer(gl.RENDERBUFFER, msaaColor);
-    if (samples > 1) gl.renderbufferStorageMultisample(gl.RENDERBUFFER, samples, gl.RGB8, w, h);
-    else gl.renderbufferStorage(gl.RENDERBUFFER, gl.RGB8, w, h);
-
-    msaaDepth = gl.createRenderbuffer();
-    gl.bindRenderbuffer(gl.RENDERBUFFER, msaaDepth);
-    if (samples > 1) gl.renderbufferStorageMultisample(gl.RENDERBUFFER, samples, gl.DEPTH_COMPONENT24, w, h);
-    else gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT24, w, h);
-
-    msaaFbo = gl.createFramebuffer();
-    gl.bindFramebuffer(gl.FRAMEBUFFER, msaaFbo);
-    gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.RENDERBUFFER, msaaColor);
-    gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, msaaDepth);
-    if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) {
-      throw new Error('Scene MSAA framebuffer setup failed.');
-    }
+    if (sceneDepth) gl.deleteRenderbuffer(sceneDepth);
+    if (lensTex) gl.deleteTexture(lensTex);
 
     sceneTex = gl.createTexture();
     gl.bindTexture(gl.TEXTURE_2D, sceneTex);
-    gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGB8, w, h);
+    gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, w, h);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
 
+    sceneDepth = gl.createRenderbuffer();
+    gl.bindRenderbuffer(gl.RENDERBUFFER, sceneDepth);
+    gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT24, w, h);
+
     sceneFbo = gl.createFramebuffer();
     gl.bindFramebuffer(gl.FRAMEBUFFER, sceneFbo);
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, sceneTex, 0);
+    gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, sceneDepth);
     if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) {
-      throw new Error('Scene resolve framebuffer setup failed.');
+      throw new Error('Scene framebuffer setup failed.');
     }
 
+    lensTex = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, lensTex);
+    gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, w, h);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+
+    gl.bindTexture(gl.TEXTURE_2D, null);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     targetW = w;
     targetH = h;
@@ -346,13 +477,17 @@ export function createRenderer(gl, parts, dynamicTerrain = null, dropletPass = n
   let shadowDirty = true;
 
   function renderShadowMap(lampView, tankScrollX, tankClipX) {
+    extractFrustumPlanes(lampView, lampPlanes);
+    const tankMinX = Math.min(-9.2, tankClipX[0] - 0.5);
+    const tankMaxX = Math.max(9.2, tankClipX[1] + 0.5);
+    const tankInShadow = isWorldBoxInFrustum(lampPlanes, tankMinX, -4.0, -3.8, tankMaxX, 4.0, 3.8);
+
     gl.activeTexture(gl.TEXTURE4);
-    gl.bindTexture(gl.TEXTURE_2D, null);
-    gl.activeTexture(gl.TEXTURE7);
     gl.bindTexture(gl.TEXTURE_2D, null);
     gl.viewport(0, 0, SHADOW_SIZE, SHADOW_SIZE);
     gl.enable(gl.DEPTH_TEST);
     gl.depthMask(true);
+    gl.depthFunc(gl.LESS);
     gl.disable(gl.BLEND);
     gl.disable(gl.CULL_FACE);
 
@@ -360,19 +495,22 @@ export function createRenderer(gl, parts, dynamicTerrain = null, dropletPass = n
     if (staticShadowDirty) {
       gl.bindFramebuffer(gl.FRAMEBUFFER, staticShadowTarget);
       gl.clear(gl.DEPTH_BUFFER_BIT);
-      gl.useProgram(pbrShadow.program);
-      gl.uniformMatrix4fv(pbrShadow.loc.lampView, false, lampView);
+      let staticBound = false;
       const modelLoc = pbrShadow.loc.model;
       const clipLoc = pbrShadow.loc.clipX;
       for (const part of staticShadowCasters) {
-        if (part.hidden) continue;
+        if (part.hidden || !isBoxInFrustum(lampPlanes, part.model, part.localMin, part.localMax)) continue;
+        if (!staticBound) {
+          gl.useProgram(pbrShadow.program);
+          gl.uniformMatrix4fv(pbrShadow.loc.lampView, false, lampView);
+          staticBound = true;
+        }
         if (part.clipInTank) gl.uniform2f(clipLoc, tankClipX[0], tankClipX[1]);
         else gl.uniform2f(clipLoc, -1000.0, 1000.0);
         gl.uniformMatrix4fv(modelLoc, false, part.model);
         drawPart(gl, part);
       }
-      if (cabinetPass) cabinetPass.drawShadows(gl, programs.pbrInstShadow, lampView);
-      if (dynamicTerrain && !dynamicTerrain.hidden) {
+      if (dynamicTerrain && !dynamicTerrain.hidden && tankInShadow) {
         const tp = programs.plasterShadow;
         gl.useProgram(tp.program);
         gl.uniformMatrix4fv(tp.loc.lampView, false, lampView);
@@ -392,7 +530,7 @@ export function createRenderer(gl, parts, dynamicTerrain = null, dropletPass = n
     const dynModelLoc = pbrShadow.loc.model;
     const dynClipLoc = pbrShadow.loc.clipX;
     for (const part of dynamicShadowCasters) {
-      if (part.hidden) continue;
+      if (part.hidden || !isBoxInFrustum(lampPlanes, part.model, part.localMin, part.localMax)) continue;
       if (!pbrBound) {
         gl.useProgram(pbrShadow.program);
         gl.uniformMatrix4fv(pbrShadow.loc.lampView, false, lampView);
@@ -403,7 +541,10 @@ export function createRenderer(gl, parts, dynamicTerrain = null, dropletPass = n
       gl.uniformMatrix4fv(dynModelLoc, false, part.model);
       drawPart(gl, part);
     }
-    if (dropletPass && !dropletPass.hidden && dropletPass.count > 0) {
+    if (cabinetPass && isWorldBoxInFrustum(lampPlanes, -21.5, -11.0, -56.0, 21.5, 14.5, -49.0)) {
+      cabinetPass.drawDynamicShadows(gl, programs.pbrInstShadow, lampView);
+    }
+    if (dropletPass && !dropletPass.hidden && dropletPass.count > 0 && tankInShadow) {
       const dp = programs.dropletShadow;
       gl.useProgram(dp.program);
       gl.uniformMatrix4fv(dp.loc.lampView, false, lampView);
@@ -426,101 +567,261 @@ export function createRenderer(gl, parts, dynamicTerrain = null, dropletPass = n
     const hasDroplets = Boolean(dropletPass && !dropletPass.hidden && dropletPass.count > 0);
     if (hasDroplets) dropletPass.uploadPoses(gl);
     const glows = hasDroplets ? dropletPass.glows : EMPTY_GLOWS;
+    const glowCount = hasDroplets ? dropletPass.glowCount : 0;
     if (shadowDirty) renderShadowMap(camera.lampView, tankScrollX, tankClipX);
 
-    gl.bindFramebuffer(gl.FRAMEBUFFER, msaaFbo);
+    extractFrustumPlanes(camera.viewProj, viewPlanes);
+    const tankMinX = Math.min(-9.2, tankClipX[0] - 0.5);
+    const tankMaxX = Math.max(9.2, tankClipX[1] + 0.5);
+    const tankVisible = isWorldBoxInFrustum(viewPlanes, tankMinX, -4.0, -3.8, tankMaxX, 4.0, 3.8);
+    const cabinetVisible = isWorldBoxInFrustum(viewPlanes, -21.5, -11.0, -56.0, 21.5, 14.5, -49.0);
+
+    visibleOpaque.length = 0;
+    visibleOpaqueCab.length = 0;
+    visibleOpaqueClipped.length = 0;
+    for (let i = 0; i < opaque.length; i++) {
+      const part = opaque[i];
+      if (part.hidden || !isBoxInFrustum(viewPlanes, part.model, part.localMin, part.localMax)) continue;
+      if (part.isCabinet) visibleOpaqueCab.push(part);
+      else visibleOpaque.push(part);
+      if (part.clipInTank) visibleOpaqueClipped.push(part);
+    }
+
+    gl.bindFramebuffer(gl.FRAMEBUFFER, sceneFbo);
     gl.viewport(0, 0, w, h);
     gl.clearColor(0.02, 0.035, 0.05, 1);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
 
+    gl.colorMask(false, false, false, false);
     gl.enable(gl.DEPTH_TEST);
     gl.depthMask(true);
+    gl.depthFunc(gl.LESS);
     gl.disable(gl.BLEND);
     gl.enable(gl.CULL_FACE);
     gl.cullFace(gl.BACK);
-    gl.activeTexture(gl.TEXTURE4);
-    gl.bindTexture(gl.TEXTURE_2D, shadows);
-    gl.bindSampler(4, shadowCompareSampler);
-    gl.activeTexture(gl.TEXTURE7);
-    gl.bindTexture(gl.TEXTURE_2D, shadows);
-    gl.bindSampler(7, shadowRawSampler);
-
-    const pbrProg = programs.pbr;
-    const pbrLoc = pbrProg.loc;
-    gl.useProgram(pbrProg.program);
-    gl.uniformMatrix4fv(pbrLoc.view, false, camera.viewProj);
-    gl.uniformMatrix4fv(pbrLoc.lampView, false, camera.lampView);
-    gl.uniform3fv(pbrLoc.camera, camera.position);
-    gl.uniform3fv(pbrLoc.slotLightPos, slotLight.position);
-    gl.uniform3fv(pbrLoc.slotLightColor, slotLight.color);
-    gl.uniform4fv(pbrLoc.hoverLightPos, hoverLight.posSpread);
-    gl.uniform3fv(pbrLoc.hoverLightColor, hoverLight.color);
-    gl.uniform1f(pbrLoc.cabinetFocus, cabinetFocus);
-    gl.uniform1i(pbrLoc.drawerLightCount, drawerLights.count);
-    if (drawerLights.count > 0) {
-      gl.uniform3fv(pbrLoc.drawerLightPos, drawerLights.positions);
-      gl.uniform3fv(pbrLoc.drawerLightColor, drawerLights.colors);
-    }
 
     let cullEnabled = true;
-    let lastMat = null;
-    let lastBaseMap = null;
-    let lastMrMap = null;
-    let lastNormalMap = null;
-    let lastEmissiveMap = null;
-
-    for (const part of opaque) {
-      if (part.hidden) continue;
-      const m = part.material;
-      const wantCull = !m.doubleSided;
+    const depthProg = programs.pbrDepth;
+    const depthModelLoc = depthProg.loc.model;
+    let depthBound = false;
+    for (let i = 0; i < visibleOpaque.length; i++) {
+      const part = visibleOpaque[i];
+      if (part.clipInTank) continue;
+      if (!depthBound) {
+        gl.useProgram(depthProg.program);
+        gl.uniformMatrix4fv(depthProg.loc.view, false, camera.viewProj);
+        depthBound = true;
+      }
+      const wantCull = !part.material.doubleSided;
       if (wantCull !== cullEnabled) {
         if (wantCull) gl.enable(gl.CULL_FACE);
         else gl.disable(gl.CULL_FACE);
         cullEnabled = wantCull;
       }
-      if (m !== lastMat) {
-        if (m.baseMap !== lastBaseMap) {
-          gl.activeTexture(gl.TEXTURE0);
-          gl.bindTexture(gl.TEXTURE_2D, m.baseMap);
-          lastBaseMap = m.baseMap;
-        }
-        if (m.mrMap !== lastMrMap) {
-          gl.activeTexture(gl.TEXTURE1);
-          gl.bindTexture(gl.TEXTURE_2D, m.mrMap);
-          lastMrMap = m.mrMap;
-        }
-        if (m.normalMap !== lastNormalMap) {
-          gl.activeTexture(gl.TEXTURE2);
-          gl.bindTexture(gl.TEXTURE_2D, m.normalMap);
-          lastNormalMap = m.normalMap;
-        }
-        if (m.emissiveMap !== lastEmissiveMap) {
-          gl.activeTexture(gl.TEXTURE3);
-          gl.bindTexture(gl.TEXTURE_2D, m.emissiveMap);
-          lastEmissiveMap = m.emissiveMap;
-        }
-        gl.uniform4fv(pbrLoc.baseColorFactor, m.baseColor);
-        gl.uniform1f(pbrLoc.metallicFactor, m.metallic);
-        gl.uniform1f(pbrLoc.roughnessFactor, m.roughness);
-        gl.uniform3fv(pbrLoc.emissiveFactor, m.emissive);
-        gl.uniform1f(pbrLoc.normalScale, m.normalScale);
-        gl.uniform1f(pbrLoc.hasNormalMap, m.hasNormalMap ? 1.0 : 0.0);
-        lastMat = m;
-      }
-      if (part.clipInTank) gl.uniform2f(pbrLoc.clipX, tankClipX[0], tankClipX[1]);
-      else gl.uniform2f(pbrLoc.clipX, -1000.0, 1000.0);
-      gl.uniformMatrix4fv(pbrLoc.model, false, part.model);
+      gl.uniformMatrix4fv(depthModelLoc, false, part.model);
       drawPart(gl, part);
     }
-
-    if (!cullEnabled) gl.enable(gl.CULL_FACE);
-
-    if (cabinetPass) {
-      cabinetPass.drawOpaque(gl, programs.pbrInst, camera, slotLight, hoverLight, cabinetFocus);
-      cabinetPass.drawRoom(gl, programs.studioRoom, camera, cabinetFocus);
+    for (let i = 0; i < visibleOpaqueCab.length; i++) {
+      const part = visibleOpaqueCab[i];
+      if (!depthBound) {
+        gl.useProgram(depthProg.program);
+        gl.uniformMatrix4fv(depthProg.loc.view, false, camera.viewProj);
+        depthBound = true;
+      }
+      const wantCull = !part.material.doubleSided;
+      if (wantCull !== cullEnabled) {
+        if (wantCull) gl.enable(gl.CULL_FACE);
+        else gl.disable(gl.CULL_FACE);
+        cullEnabled = wantCull;
+      }
+      gl.uniformMatrix4fv(depthModelLoc, false, part.model);
+      drawPart(gl, part);
+    }
+    if (visibleOpaqueClipped.length > 0) {
+      const clipDepthProg = programs.pbrShadow;
+      const clipModelLoc = clipDepthProg.loc.model;
+      gl.useProgram(clipDepthProg.program);
+      gl.uniformMatrix4fv(clipDepthProg.loc.lampView, false, camera.viewProj);
+      gl.uniform2f(clipDepthProg.loc.clipX, tankClipX[0], tankClipX[1]);
+      for (let i = 0; i < visibleOpaqueClipped.length; i++) {
+        const part = visibleOpaqueClipped[i];
+        const wantCull = !part.material.doubleSided;
+        if (wantCull !== cullEnabled) {
+          if (wantCull) gl.enable(gl.CULL_FACE);
+          else gl.disable(gl.CULL_FACE);
+          cullEnabled = wantCull;
+        }
+        gl.uniformMatrix4fv(clipModelLoc, false, part.model);
+        drawPart(gl, part);
+      }
+    }
+    if (!cullEnabled) {
+      gl.enable(gl.CULL_FACE);
+      cullEnabled = true;
+    }
+    if (cabinetPass && cabinetVisible) {
+      cabinetPass.drawDepth(gl, programs.pbrInstShadow, camera.viewProj, cabinetFocus);
+    }
+    if (dynamicTerrain && !dynamicTerrain.hidden && tankVisible) {
+      const tpDepth = programs.plasterShadow;
+      gl.useProgram(tpDepth.program);
+      gl.uniformMatrix4fv(tpDepth.loc.lampView, false, camera.viewProj);
+      gl.uniform1f(tpDepth.loc.tankScrollX, tankScrollX);
+      gl.uniform2f(tpDepth.loc.tankClipX, tankClipX[0], tankClipX[1]);
+      dynamicTerrain.draw(gl, false);
     }
 
-    if (dynamicTerrain && !dynamicTerrain.hidden) {
+    gl.colorMask(true, true, true, true);
+    gl.depthMask(false);
+    gl.depthFunc(gl.EQUAL);
+    gl.activeTexture(gl.TEXTURE4);
+    gl.bindTexture(gl.TEXTURE_2D, shadows);
+    gl.bindSampler(4, shadowCompareSampler);
+
+    if (visibleOpaque.length > 0) {
+      const pbrProg = programs.pbr;
+      const pbrLoc = pbrProg.loc;
+      gl.useProgram(pbrProg.program);
+      gl.uniformMatrix4fv(pbrLoc.view, false, camera.viewProj);
+      gl.uniformMatrix4fv(pbrLoc.lampView, false, camera.lampView);
+      gl.uniform3fv(pbrLoc.camera, camera.position);
+      gl.uniform3fv(pbrLoc.slotLightPos, slotLight.position);
+      gl.uniform3fv(pbrLoc.slotLightColor, slotLight.color);
+      gl.uniform4fv(pbrLoc.hoverLightPos, hoverLight.posSpread);
+      gl.uniform3fv(pbrLoc.hoverLightColor, hoverLight.color);
+      gl.uniform1f(pbrLoc.cabinetFocus, cabinetFocus);
+
+      let lastMat = null;
+      let lastBaseMap = null;
+      let lastMrMap = null;
+      let lastNormalMap = null;
+      let lastEmissiveMap = null;
+
+      for (let i = 0; i < visibleOpaque.length; i++) {
+        const part = visibleOpaque[i];
+        const m = part.material;
+        const wantCull = !m.doubleSided;
+        if (wantCull !== cullEnabled) {
+          if (wantCull) gl.enable(gl.CULL_FACE);
+          else gl.disable(gl.CULL_FACE);
+          cullEnabled = wantCull;
+        }
+        if (m !== lastMat) {
+          if (m.baseMap !== lastBaseMap) {
+            gl.activeTexture(gl.TEXTURE0);
+            gl.bindTexture(gl.TEXTURE_2D, m.baseMap);
+            lastBaseMap = m.baseMap;
+          }
+          if (m.mrMap !== lastMrMap) {
+            gl.activeTexture(gl.TEXTURE1);
+            gl.bindTexture(gl.TEXTURE_2D, m.mrMap);
+            lastMrMap = m.mrMap;
+          }
+          if (m.normalMap !== lastNormalMap) {
+            gl.activeTexture(gl.TEXTURE2);
+            gl.bindTexture(gl.TEXTURE_2D, m.normalMap);
+            lastNormalMap = m.normalMap;
+          }
+          if (m.emissiveMap !== lastEmissiveMap) {
+            gl.activeTexture(gl.TEXTURE3);
+            gl.bindTexture(gl.TEXTURE_2D, m.emissiveMap);
+            lastEmissiveMap = m.emissiveMap;
+          }
+          gl.uniform4fv(pbrLoc.baseColorFactor, m.baseColor);
+          gl.uniform1f(pbrLoc.metallicFactor, m.metallic);
+          gl.uniform1f(pbrLoc.roughnessFactor, m.roughness);
+          gl.uniform3fv(pbrLoc.emissiveFactor, m.emissive);
+          gl.uniform1f(pbrLoc.normalScale, m.normalScale);
+          gl.uniform1f(pbrLoc.hasMrMap, m.hasMrMap ? 1.0 : 0.0);
+          gl.uniform1f(pbrLoc.hasNormalMap, m.hasNormalMap ? 1.0 : 0.0);
+          lastMat = m;
+        }
+        gl.uniformMatrix4fv(pbrLoc.model, false, part.model);
+        drawPart(gl, part);
+      }
+
+      if (!cullEnabled) {
+        gl.enable(gl.CULL_FACE);
+        cullEnabled = true;
+      }
+    }
+
+    if (visibleOpaqueCab.length > 0) {
+      const cabProg = programs.pbrCab;
+      const cabLoc = cabProg.loc;
+      gl.useProgram(cabProg.program);
+      gl.uniformMatrix4fv(cabLoc.view, false, camera.viewProj);
+      gl.uniformMatrix4fv(cabLoc.lampView, false, camera.lampView);
+      gl.uniform3fv(cabLoc.camera, camera.position);
+      gl.uniform4fv(cabLoc.hoverLightPos, hoverLight.posSpread);
+      gl.uniform3fv(cabLoc.hoverLightColor, hoverLight.color);
+      gl.uniform1f(cabLoc.cabinetFocus, cabinetFocus);
+      gl.uniform1i(cabLoc.drawerLightCount, drawerLights.count);
+      if (drawerLights.count > 0) {
+        gl.uniform3fv(cabLoc.drawerLightPos, drawerLights.positions);
+        gl.uniform3fv(cabLoc.drawerLightColor, drawerLights.colors);
+      }
+
+      let lastMat = null;
+      let lastBaseMap = null;
+      let lastMrMap = null;
+      let lastNormalMap = null;
+      let lastEmissiveMap = null;
+
+      for (let i = 0; i < visibleOpaqueCab.length; i++) {
+        const part = visibleOpaqueCab[i];
+        const m = part.material;
+        const wantCull = !m.doubleSided;
+        if (wantCull !== cullEnabled) {
+          if (wantCull) gl.enable(gl.CULL_FACE);
+          else gl.disable(gl.CULL_FACE);
+          cullEnabled = wantCull;
+        }
+        if (m !== lastMat) {
+          if (m.baseMap !== lastBaseMap) {
+            gl.activeTexture(gl.TEXTURE0);
+            gl.bindTexture(gl.TEXTURE_2D, m.baseMap);
+            lastBaseMap = m.baseMap;
+          }
+          if (m.mrMap !== lastMrMap) {
+            gl.activeTexture(gl.TEXTURE1);
+            gl.bindTexture(gl.TEXTURE_2D, m.mrMap);
+            lastMrMap = m.mrMap;
+          }
+          if (m.normalMap !== lastNormalMap) {
+            gl.activeTexture(gl.TEXTURE2);
+            gl.bindTexture(gl.TEXTURE_2D, m.normalMap);
+            lastNormalMap = m.normalMap;
+          }
+          if (m.emissiveMap !== lastEmissiveMap) {
+            gl.activeTexture(gl.TEXTURE3);
+            gl.bindTexture(gl.TEXTURE_2D, m.emissiveMap);
+            lastEmissiveMap = m.emissiveMap;
+          }
+          gl.uniform4fv(cabLoc.baseColorFactor, m.baseColor);
+          gl.uniform1f(cabLoc.metallicFactor, m.metallic);
+          gl.uniform1f(cabLoc.roughnessFactor, m.roughness);
+          gl.uniform3fv(cabLoc.emissiveFactor, m.emissive);
+          gl.uniform1f(cabLoc.normalScale, m.normalScale);
+          gl.uniform1f(cabLoc.hasMrMap, m.hasMrMap ? 1.0 : 0.0);
+          gl.uniform1f(cabLoc.hasNormalMap, m.hasNormalMap ? 1.0 : 0.0);
+          lastMat = m;
+        }
+        gl.uniformMatrix4fv(cabLoc.model, false, part.model);
+        drawPart(gl, part);
+      }
+
+      if (!cullEnabled) {
+        gl.enable(gl.CULL_FACE);
+        cullEnabled = true;
+      }
+    }
+
+    if (cabinetPass && cabinetVisible) {
+      cabinetPass.drawOpaque(gl, programs.pbrInst, camera, hoverLight, cabinetFocus);
+    }
+
+    if (dynamicTerrain && !dynamicTerrain.hidden && tankVisible) {
       const tp = programs.plaster;
       gl.useProgram(tp.program);
       gl.uniformMatrix4fv(tp.loc.view, false, camera.viewProj);
@@ -530,12 +831,19 @@ export function createRenderer(gl, parts, dynamicTerrain = null, dropletPass = n
       gl.uniform3fv(tp.loc.slotLightColor, slotLight.color);
       gl.uniform1f(tp.loc.cabinetFocus, cabinetFocus);
       gl.uniform1f(tp.loc.tankScrollX, tankScrollX);
-      gl.uniform2f(tp.loc.tankClipX, tankClipX[0], tankClipX[1]);
-      gl.uniform4fv(tp.loc.glows, glows);
+      gl.uniform1i(tp.loc.glowCount, glowCount);
+      if (glowCount > 0) gl.uniform4fv(tp.loc.glows, glows);
       dynamicTerrain.draw(gl, false);
     }
 
-    if (hasDroplets) {
+    gl.depthMask(true);
+    gl.depthFunc(gl.LESS);
+
+    if (cabinetPass) {
+      cabinetPass.drawRoom(gl, programs.studioRoom, camera, cabinetFocus);
+    }
+
+    if (hasDroplets && tankVisible) {
       const dp = programs.droplet;
       gl.useProgram(dp.program);
       gl.uniformMatrix4fv(dp.loc.view, false, camera.viewProj);
@@ -557,16 +865,20 @@ export function createRenderer(gl, parts, dynamicTerrain = null, dropletPass = n
     const fluidProg = programs.bloodFluid;
     const fluidLoc = fluidProg.loc;
     if (fluidOpaque.length > 0) {
-      gl.enable(gl.CULL_FACE);
-      gl.cullFace(gl.BACK);
-      gl.useProgram(fluidProg.program);
-      gl.uniformMatrix4fv(fluidLoc.view, false, camera.viewProj);
-      gl.uniformMatrix4fv(fluidLoc.lampView, false, camera.lampView);
-      gl.uniform3fv(fluidLoc.camera, camera.position);
-      gl.uniform1f(fluidLoc.fluidClock, fluidClock);
+      let fluidBound = false;
       for (let i = 0; i < fluidOpaque.length; i++) {
         const { part, desc } = fluidOpaque[i];
-        if (part.hidden) continue;
+        if (part.hidden || !isBoxInFrustum(viewPlanes, part.model, part.localMin, part.localMax)) continue;
+        if (!fluidBound) {
+          gl.enable(gl.CULL_FACE);
+          gl.cullFace(gl.BACK);
+          gl.useProgram(fluidProg.program);
+          gl.uniformMatrix4fv(fluidLoc.view, false, camera.viewProj);
+          gl.uniformMatrix4fv(fluidLoc.lampView, false, camera.lampView);
+          gl.uniform3fv(fluidLoc.camera, camera.position);
+          gl.uniform1f(fluidLoc.fluidClock, fluidClock);
+          fluidBound = true;
+        }
         if (part.clipInTank) gl.uniform2f(fluidLoc.clipX, tankClipX[0], tankClipX[1]);
         else gl.uniform2f(fluidLoc.clipX, -1000.0, 1000.0);
         gl.uniformMatrix4fv(fluidLoc.model, false, part.model);
@@ -584,30 +896,31 @@ export function createRenderer(gl, parts, dynamicTerrain = null, dropletPass = n
     gl.depthFunc(gl.LESS);
 
     if (fluidOverlay.length > 0) {
-      gl.enable(gl.BLEND);
-      gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
-      gl.depthMask(false);
-      gl.enable(gl.CULL_FACE);
-      gl.cullFace(gl.BACK);
-      gl.useProgram(fluidProg.program);
-      gl.uniformMatrix4fv(fluidLoc.view, false, camera.viewProj);
-      gl.uniformMatrix4fv(fluidLoc.lampView, false, camera.lampView);
-      gl.uniform3fv(fluidLoc.camera, camera.position);
-      gl.uniform1f(fluidLoc.fluidClock, fluidClock);
+      let overlayBound = false;
       for (let i = 0; i < fluidOverlay.length; i++) {
         const { part, desc } = fluidOverlay[i];
-        if (part.hidden) continue;
+        if (part.hidden || !isBoxInFrustum(viewPlanes, part.model, part.localMin, part.localMax)) continue;
+        if (!overlayBound) {
+          gl.enable(gl.BLEND);
+          gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+          gl.depthMask(false);
+          gl.enable(gl.CULL_FACE);
+          gl.cullFace(gl.BACK);
+          gl.useProgram(fluidProg.program);
+          gl.uniformMatrix4fv(fluidLoc.view, false, camera.viewProj);
+          gl.uniformMatrix4fv(fluidLoc.lampView, false, camera.lampView);
+          gl.uniform3fv(fluidLoc.camera, camera.position);
+          gl.uniform1f(fluidLoc.fluidClock, fluidClock);
+          overlayBound = true;
+        }
         if (part.clipInTank) gl.uniform2f(fluidLoc.clipX, tankClipX[0], tankClipX[1]);
         else gl.uniform2f(fluidLoc.clipX, -1000.0, 1000.0);
         gl.uniformMatrix4fv(fluidLoc.model, false, part.model);
         gl.uniform4f(fluidLoc.fluidParams, desc.kind, desc.radius, desc.density, fluidEnergy[desc.vessel] ?? 0);
         drawPart(gl, part);
       }
-      gl.disable(gl.CULL_FACE);
+      if (overlayBound) gl.disable(gl.CULL_FACE);
     }
-
-    const glassProg = programs.glass;
-    const glassLoc = glassProg.loc;
 
     function drawGlass(items) {
       if (items.length === 0) return;
@@ -615,36 +928,69 @@ export function createRenderer(gl, parts, dynamicTerrain = null, dropletPass = n
       gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
       gl.depthMask(false);
       gl.disable(gl.CULL_FACE);
-      gl.useProgram(glassProg.program);
-      gl.uniformMatrix4fv(glassLoc.view, false, camera.viewProj);
-      gl.uniform3fv(glassLoc.camera, camera.position);
-      gl.uniform3fv(glassLoc.slotLightPos, slotLight.position);
-      gl.uniform3fv(glassLoc.slotLightColor, slotLight.color);
-      gl.uniform4fv(glassLoc.hoverLightPos, hoverLight.posSpread);
-      gl.uniform3fv(glassLoc.hoverLightColor, hoverLight.color);
+      gl.cullFace(gl.BACK);
       gl.activeTexture(gl.TEXTURE0);
+      let activeProg = null;
+      let glassInit = false;
+      let glassClipInit = false;
       let lastGlassMat = null;
       let lastGlassMap = null;
-      for (const { part } of items) {
+      let cullBack = false;
+      let lastDoubleLayer = -1;
+      for (const item of items) {
+        const part = item.part;
+        const prog = part.clipInTank ? programs.glassClip : programs.glass;
+        const loc = prog.loc;
+        if (prog !== activeProg) {
+          gl.useProgram(prog.program);
+          activeProg = prog;
+          lastGlassMat = null;
+          lastDoubleLayer = -1;
+          if (part.clipInTank ? !glassClipInit : !glassInit) {
+            gl.uniformMatrix4fv(loc.view, false, camera.viewProj);
+            gl.uniform3fv(loc.camera, camera.position);
+            gl.uniform3fv(loc.slotLightPos, slotLight.position);
+            gl.uniform3fv(loc.slotLightColor, slotLight.color);
+            gl.uniform4fv(loc.hoverLightPos, hoverLight.posSpread);
+            gl.uniform3fv(loc.hoverLightColor, hoverLight.color);
+            if (part.clipInTank) {
+              gl.uniform2f(loc.clipX, tankClipX[0], tankClipX[1]);
+              glassClipInit = true;
+            } else {
+              glassInit = true;
+            }
+          }
+        }
+        const wantCull = item.isSingleSlab;
+        if (wantCull !== cullBack) {
+          if (wantCull) gl.enable(gl.CULL_FACE);
+          else gl.disable(gl.CULL_FACE);
+          cullBack = wantCull;
+        }
+        const dl = wantCull ? 1.0 : 0.0;
+        if (dl !== lastDoubleLayer) {
+          gl.uniform1f(loc.doubleLayer, dl);
+          lastDoubleLayer = dl;
+        }
         const m = part.material;
         if (m !== lastGlassMat) {
           if (m.baseMap !== lastGlassMap) {
             gl.bindTexture(gl.TEXTURE_2D, m.baseMap);
             lastGlassMap = m.baseMap;
           }
-          gl.uniform4fv(glassLoc.baseColorFactor, m.baseColor);
-          gl.uniform1f(glassLoc.roughnessFactor, m.roughness);
+          gl.uniform4fv(loc.baseColorFactor, m.baseColor);
+          gl.uniform1f(loc.roughnessFactor, m.roughness);
+          gl.uniform1f(loc.hasBaseMap, m.hasBaseMap ? 1.0 : 0.0);
           lastGlassMat = m;
         }
-        if (part.clipInTank) gl.uniform2f(glassLoc.clipX, tankClipX[0], tankClipX[1]);
-        else gl.uniform2f(glassLoc.clipX, -1000.0, 1000.0);
-        gl.uniformMatrix4fv(glassLoc.model, false, part.model);
+        gl.uniformMatrix4fv(loc.model, false, part.model);
         drawPart(gl, part);
       }
+      if (cullBack) gl.disable(gl.CULL_FACE);
     }
 
     function drawBubbles() {
-      if (!hasDroplets || !dropletPass.hasBubbles) return;
+      if (!hasDroplets || !tankVisible || !dropletPass.hasBubbles) return;
       gl.enable(gl.BLEND);
       gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
       gl.depthMask(false);
@@ -665,7 +1011,7 @@ export function createRenderer(gl, parts, dynamicTerrain = null, dropletPass = n
     for (let i = 0; i < transparentItems.length; i++) {
       const item = transparentItems[i];
       const part = item.part;
-      if (part.hidden) continue;
+      if (part.hidden || !isBoxInFrustum(viewPlanes, part.model, part.localMin, part.localMax)) continue;
       const m = part.model;
       const lc = part.localCenter;
       const cx = m[0] * lc[0] + m[4] * lc[1] + m[8] * lc[2] + m[12];
@@ -678,7 +1024,10 @@ export function createRenderer(gl, parts, dynamicTerrain = null, dropletPass = n
 
     visibleLenses.length = 0;
     for (let i = 0; i < loupeLenses.length; i++) {
-      if (!loupeLenses[i].hidden) visibleLenses.push(loupeLenses[i]);
+      const lens = loupeLenses[i];
+      if (!lens.hidden && isBoxInFrustum(viewPlanes, lens.model, lens.localMin, lens.localMax)) {
+        visibleLenses.push(lens);
+      }
     }
     tankInterior.length = 0;
     tankFront.length = 0;
@@ -692,42 +1041,44 @@ export function createRenderer(gl, parts, dynamicTerrain = null, dropletPass = n
         else if (item.isTankFront) tankFront.push(item);
         else tankInterior.push(item);
       }
-      if (cabinetPass) cabinetPass.drawGlass(gl, programs.glassInst, camera, slotLight);
+      if (cabinetPass && cabinetVisible && cabinetFocus > 0.02) cabinetPass.drawGlass(gl, programs.glassInst, camera, slotLight);
       drawGlass(tankInterior);
       drawBubbles();
       drawGlass(tankFront);
 
       projectBounds(camera.viewProj, visibleLenses, w, h, lensBounds);
-      if (lensBounds[2] > lensBounds[0] && lensBounds[3] > lensBounds[1]) {
-        gl.bindFramebuffer(gl.READ_FRAMEBUFFER, msaaFbo);
-        gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, sceneFbo);
-        gl.blitFramebuffer(lensBounds[0], lensBounds[1], lensBounds[2], lensBounds[3], lensBounds[0], lensBounds[1], lensBounds[2], lensBounds[3], gl.COLOR_BUFFER_BIT, gl.NEAREST);
-      }
+      const x0 = lensBounds[0];
+      const y0 = lensBounds[1];
+      const bw = lensBounds[2] - x0;
+      const bh = lensBounds[3] - y0;
+      if (bw > 0 && bh > 0) {
+        gl.bindFramebuffer(gl.READ_FRAMEBUFFER, sceneFbo);
+        gl.activeTexture(gl.TEXTURE0);
+        gl.bindTexture(gl.TEXTURE_2D, lensTex);
+        gl.copyTexSubImage2D(gl.TEXTURE_2D, 0, x0, y0, x0, y0, bw, bh);
 
-      gl.bindFramebuffer(gl.FRAMEBUFFER, msaaFbo);
-      gl.disable(gl.BLEND);
-      gl.depthMask(true);
-      gl.enable(gl.CULL_FACE);
-      const lensProg = programs.loupeLens;
-      const lensLoc = lensProg.loc;
-      gl.useProgram(lensProg.program);
-      gl.uniformMatrix4fv(lensLoc.view, false, camera.viewProj);
-      gl.uniform3fv(lensLoc.camera, camera.position);
-      gl.uniform3fv(lensLoc.slotLightPos, slotLight.position);
-      gl.uniform3fv(lensLoc.slotLightColor, slotLight.color);
-      gl.uniform2f(lensLoc.resolution, w, h);
-      gl.uniform1f(lensLoc.lensTarget, lensTarget);
-      gl.activeTexture(gl.TEXTURE0);
-      gl.bindTexture(gl.TEXTURE_2D, sceneTex);
-      for (let i = 0; i < visibleLenses.length; i++) {
-        const part = visibleLenses[i];
-        projectUv(camera.viewProj, part.model, part.localCenter, lensUv);
-        gl.activeTexture(gl.TEXTURE1);
-        gl.bindTexture(gl.TEXTURE_2D, part.material.baseMap);
-        gl.uniformMatrix4fv(lensLoc.model, false, part.model);
-        gl.uniform2f(lensLoc.lensCenterUv, lensUv[0], lensUv[1]);
-        gl.uniform1f(lensLoc.roughnessFactor, part.material.roughness);
-        drawPart(gl, part);
+        gl.disable(gl.BLEND);
+        gl.depthMask(true);
+        gl.enable(gl.CULL_FACE);
+        const lensProg = programs.loupeLens;
+        const lensLoc = lensProg.loc;
+        gl.useProgram(lensProg.program);
+        gl.uniformMatrix4fv(lensLoc.view, false, camera.viewProj);
+        gl.uniform3fv(lensLoc.camera, camera.position);
+        gl.uniform3fv(lensLoc.slotLightPos, slotLight.position);
+        gl.uniform3fv(lensLoc.slotLightColor, slotLight.color);
+        gl.uniform2f(lensLoc.resolution, w, h);
+        gl.uniform1f(lensLoc.lensTarget, lensTarget);
+        for (let i = 0; i < visibleLenses.length; i++) {
+          const part = visibleLenses[i];
+          projectUv(camera.viewProj, part.model, part.localCenter, lensUv);
+          gl.activeTexture(gl.TEXTURE1);
+          gl.bindTexture(gl.TEXTURE_2D, part.material.baseMap);
+          gl.uniformMatrix4fv(lensLoc.model, false, part.model);
+          gl.uniform2f(lensLoc.lensCenterUv, lensUv[0], lensUv[1]);
+          gl.uniform1f(lensLoc.roughnessFactor, part.material.roughness);
+          drawPart(gl, part);
+        }
       }
       drawGlass(afterLens);
     } else {
@@ -736,16 +1087,29 @@ export function createRenderer(gl, parts, dynamicTerrain = null, dropletPass = n
         if (item.isTankFront) tankFront.push(item);
         else tankInterior.push(item);
       }
-      if (cabinetPass) cabinetPass.drawGlass(gl, programs.glassInst, camera, slotLight);
+      if (cabinetPass && cabinetVisible && cabinetFocus > 0.02) cabinetPass.drawGlass(gl, programs.glassInst, camera, slotLight);
       drawGlass(tankInterior);
       drawBubbles();
       drawGlass(tankFront);
     }
 
-    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, msaaFbo);
-    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, null);
-    gl.blitFramebuffer(0, 0, w, h, 0, 0, w, h, gl.COLOR_BUFFER_BIT, gl.NEAREST);
-    gl.invalidateFramebuffer(gl.READ_FRAMEBUFFER, msaaAttachments);
+    gl.invalidateFramebuffer(gl.FRAMEBUFFER, depthAttachment);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.viewport(0, 0, w, h);
+    gl.disable(gl.DEPTH_TEST);
+    gl.disable(gl.BLEND);
+    gl.disable(gl.CULL_FACE);
+    gl.depthMask(false);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, sceneTex);
+    const fxaaProg = programs.fxaa;
+    gl.useProgram(fxaaProg.program);
+    gl.uniform2f(fxaaProg.loc.invRes, 1 / w, 1 / h);
+    gl.bindVertexArray(emptyVao);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    gl.bindTexture(gl.TEXTURE_2D, null);
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, sceneFbo);
+    gl.invalidateFramebuffer(gl.READ_FRAMEBUFFER, colorAttachment);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
 
     gl.depthMask(true);

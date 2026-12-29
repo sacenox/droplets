@@ -1862,12 +1862,16 @@ pub fn Scene.step(mut s: Scene, raw_dt: f32, aspect: f32) -> u32 {
         s.minimap.overlay_dirty = true
         flags = flags | FLAG_TERRAIN_SYNC | FLAG_STATIC_SHADOWS | FLAG_MINIMAP
     }
-    let con_changed = con_res.moving || con_res.counters_changed || con_res.knobs_changed || con_res.buttons_changed || con_res.lifts_changed || con_res.hover_changed || min_res.keys_changed || min_res.hover_changed || min_res.moving || man_res.keys_changed || man_res.hover_changed
-    if con_changed || props_static || cab_res.shadow_changed || s.cabinet.vials_dirty {
+    let con_geom = con_res.counters_changed || con_res.knobs_changed || con_res.buttons_changed || con_res.lifts_changed || min_res.keys_changed || man_res.keys_changed
+    let con_anim = con_res.moving || con_res.hover_changed || min_res.hover_changed || min_res.moving || man_res.hover_changed
+    if con_geom || props_static {
         flags = flags | FLAG_STATIC_SHADOWS
         s.dirty = true
     }
-    if sim_moved || loupe_moved || scroll_moved || cab_res.ladder_moved || man_res.leaf_changed || s.dynamic_shadow_needed {
+    if con_anim {
+        s.dirty = true
+    }
+    if sim_moved || loupe_moved || scroll_moved || cab_res.shadow_changed || cab_res.ladder_moved || man_res.leaf_changed || s.dynamic_shadow_needed {
         s.dynamic_shadow_needed = false
         flags = flags | FLAG_DYNAMIC_SHADOWS
         s.dirty = true

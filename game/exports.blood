@@ -244,6 +244,11 @@ pub fn cabinet_body(mut s: Scene, mut out: [f32]) -> u32 {
     s.cabinet.write_body_instances(mut out)
 }
 
+@export("droplets_cabinet_open_shadow")
+pub fn cabinet_open_shadow(s: Scene, mut out: [f32]) -> u32 {
+    s.cabinet.write_open_shadow_instances(mut out)
+}
+
 @export("droplets_cabinet_glass")
 pub fn cabinet_glass(mut s: Scene, mut out: [f32]) -> u32 {
     s.cabinet.write_glass_instances(mut out)
