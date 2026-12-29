@@ -1,0 +1,11 @@
+use baku;
+
+pub fn screw(mut p: Part, f: Frame, turn: f32) {
+    let g = frame(f.o, f.z, add([f.x[0] * turn.cos(), f.x[1] * turn.cos(), f.x[2] * turn.cos()], f.y, turn.sin()))
+    lathe(mut p, g, [[0.05, -0.005], [0.049, 0.012], [0.038, 0.024]], Lathe { segments: 14 })
+    fan(mut p, moved(g, 0.0, 0.0, 0.024), circle(0.038, 14), SLOT)
+}
+
+pub fn rivet(mut p: Part, f: Frame) {
+    lathe(mut p, f, [[0.026, -0.005], [0.022, 0.012], [0.012, 0.018], [0.0, 0.02]], Lathe { segments: 10 })
+}

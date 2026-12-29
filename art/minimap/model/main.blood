@@ -1,0 +1,15 @@
+use baku;
+
+pub fn run(s: baku.Scene) needs { baku.Baku } fails { baku.BaError } {
+    let body = part(7.6, 7.9)
+    housing(mut body)
+    mounts(mut body)
+    pack(mut body)
+    let left = beside(body)
+    let _ = finish(s, body, Piece { name: "MinimapBody", pivot: HUB })?.mat(aged_brass(s, "Minimap brass", Finish { polish: 0.32, gain: 1.15 })?)?
+    let brass = aged_brass(s, "Minimap key brass", Finish { polish: 0.66, gain: 1.85, matte: 0.14 })?
+    let right = key(s, mut left, -1.0, "MinimapScrollLeft", brass)?
+    let _ = key(s, mut right, 1.0, "MinimapScrollRight", brass)?
+    screen(s)?
+    s.save_blend_ex("build/minimap-parts.blend", baku.SaveBlendOptions { relative_remap: true, autopack: true })?
+}

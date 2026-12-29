@@ -1,0 +1,39 @@
+use baku;
+
+priv const METALS: [str; 2] = ["Minimap brass", "Minimap key brass"]
+priv const PARTS: [str; 3] = ["MinimapBody", "MinimapScrollLeft", "MinimapScrollRight"]
+
+priv fn bake(s: baku.Scene, o: baku.Obj, kind: baku.BakeType, map: str, samples: u32, format: baku.BakeFormat) needs { baku.Baku } fails { baku.BaError } {
+    let _ = s.bake_object(o, baku.BakeOptions {
+        kind: kind, pass_filter: [.Color], uv_layer: "UVMap", width: 2048, height: 2128, samples: samples, device: "GPU"
+        margin: 6, format: format, path: "build/maps/minimap-$map.png"
+    })?
+}
+
+priv fn maps(s: baku.Scene, o: baku.Obj) needs { baku.Baku } fails { baku.BaError } {
+    bake(s, o, baku.BakeType.Normal, "normal", 16u32, baku.BakeFormat.Png8)?
+    bake(s, o, baku.BakeType.Roughness, "roughness", 8u32, baku.BakeFormat.Png8)?
+    for name in METALS { let _ = s.find_material(name)?.graph().bsdf().float("roughness", 1.0)? }
+    bake(s, o, baku.BakeType.Roughness, "metallic", 4u32, baku.BakeFormat.Png8)?
+    for name in METALS { let _ = s.find_material(name)?.graph().bsdf().float("metallic", 0.0)?.float("specular_ior_level", 0.0)? }
+    bake(s, o, baku.BakeType.Diffuse, "albedo", 32u32, baku.BakeFormat.Png16)?
+}
+
+pub fn run(s: baku.Scene) needs { baku.Baku } fails { baku.BaError } {
+    let only = baku.arg_str("only", "")
+    if only == "local" {
+        for o in s.objects("*")? { let _ = o.at(0.0, 0.0, 0.0)?.rot(0.0, 0.0, 0.0)? }
+        return
+    }
+    let _ = s.import_asset("build/minimap-parts.blend")?
+    if only == "maps" {
+        maps(s, s.object(PARTS[0])?.join([s.object(PARTS[1])?, s.object(PARTS[2])?])?)?
+        return
+    }
+    let brass = s.material("Game minimap", baku.Pbr { base_color: [1.0, 1.0, 1.0], roughness: 1.0, metallic: 1.0 })?
+        .albedo_map("build/maps/minimap-albedo.jpg")?
+        .normal_map("build/maps/minimap-normal.jpg", 1.0)?
+        .roughness_map("build/maps/minimap-roughness-game.png")?
+        .metallic_map("build/maps/minimap-metallic-game.png")?
+    for name in PARTS { let _ = s.object(name)?.clear_materials()?.mat(brass)?.uv_remove("Mark")? }
+}

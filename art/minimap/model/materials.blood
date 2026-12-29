@@ -1,0 +1,42 @@
+use baku;
+
+pub struct Finish { pub polish: f32, pub gain: f32 = 1.0, pub matte: f32 = 0.0 }
+
+pub fn aged_brass(s: baku.Scene, name: str, look: Finish) -> baku.Mat needs { baku.Baku } fails { baku.BaError } {
+    let polish = look.polish
+    let k = look.gain
+    let g = s.graph(name)?
+    let at = g.geometry()?
+    let cloud = g.noise(0.9, 7.0, 0.66)?.input("vector", at, "position")?
+    let speck = g.noise(9.0, 5.0, 0.7)?.input("vector", at, "position")?
+    let blend = g.math("MULTIPLY_ADD")?.input("Value", speck, "fac")?.float("Value_001", 0.5)?.input("Value_002", cloud, "fac")?
+    let tone = g.map_range(0.55, 0.95, polish, 1.0, true)?.input("value", blend, "value")?
+    let ramp = g.color_ramp([
+        baku.RampStop { pos: 0.0, color: [0.066 * k, 0.049 * k, 0.026 * k, 1.0] }
+        baku.RampStop { pos: 0.45, color: [0.16 * k, 0.118 * k, 0.062 * k, 1.0] }
+        baku.RampStop { pos: 1.0, color: [0.27 * k, 0.202 * k, 0.108 * k, 1.0] }
+    ])?.input("fac", tone, "result")?
+    let hollow = g.ao(0.22, 16)?
+    let grime = g.map_range(0.35, 0.9, polish, 1.0, true)?.input("value", hollow, "ao")?
+    let dirty = g.mix_color("MIX", 0.5)?.vec("a", [0.028, 0.017, 0.009])?.input("b", ramp, "color")?.input("factor", grime, "result")?
+    let corners = g.ao(0.045, 16)?.flag("inside", true)?
+    let edge = g.map_range(0.8, 0.45, 0.0, 0.85, true)?.input("value", corners, "ao")?
+    let worn = g.math("MULTIPLY")?.input("Value", edge, "result")?.input("Value_001", tone, "result")?
+    let rubbed = g.mix_color("MIX", 0.5)?.vec("b", [0.36 * k, 0.275 * k, 0.145 * k])?.input("a", dirty, "result")?.input("factor", worn, "value")?
+    let map = g.mapping([0.0, 0.0, 0.0], [0.0, 0.0, 0.0], [1.0, 1.0, 1.0])?.uv_map("Mark")?
+    let ink = g.image_tex("build/maps/minimap-marks.png", "Non-Color")?.input("vector", map, "vector")?
+    let colour = g.mix_color("MIX", 0.5)?.vec("b", [0.009, 0.006, 0.004])?.input("a", rubbed, "result")?.input("factor", ink, "color")?
+    let base = g.map_range(0.0, 1.0, 0.62, 0.42 + look.matte, true)?.input("value", tone, "result")?
+    let sheen = g.math("MULTIPLY_ADD")?.input("Value", worn, "value")?.float("Value_001", -0.1)?.input("Value_002", base, "result")?
+    let rough = g.math("MULTIPLY_ADD")?.input("Value", ink, "color")?.float("Value_001", 0.3)?.input("Value_002", sheen, "value")?
+    let dents = g.noise(2.6, 7.0, 0.66)?.input("vector", at, "position")?
+    let bump = g.bump(0.22, 0.03)?.input("height", dents, "fac")?
+    let sunk = g.math("SUBTRACT")?.float("Value", 1.0)?.input("Value_001", ink, "color")?
+    let pressed = g.bump(0.7, 0.02)?.input("height", sunk, "value")?.input("normal", bump, "normal")?
+    let _ = g.bsdf().float("metallic", 1.0)?.input("base_color", colour, "result")?.input("roughness", rough, "value")?.input("normal", pressed, "normal")?
+    g.mat
+}
+
+pub fn display(s: baku.Scene) -> baku.Mat needs { baku.Baku } fails { baku.BaError } {
+    s.material("Display MinimapScreen", baku.Pbr { base_color: [1.0, 1.0, 1.0], roughness: 0.2, metallic: 0.0, emission: [1.0, 1.0, 1.0], emission_strength: 0.0 })?.albedo_map("build/maps/minimap-screen.png")?
+}

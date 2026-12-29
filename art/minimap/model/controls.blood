@@ -1,0 +1,54 @@
+use baku;
+
+priv const BASE: f32 = -0.02
+priv const TOP: f32 = 0.2
+priv const SCREEN_DEPTH: f32 = -0.015
+
+priv fn arrow(side: f32) -> Vec<[f32; 2]> {
+    let raw: [[f32; 2]; 3] = if side < 0.0 { [[-0.205, 0.0], [0.15, -0.225], [0.15, 0.225]] } else { [[0.205, 0.0], [-0.15, 0.225], [-0.15, -0.225]] }
+    let radius: f32 = 0.022
+    let out: Vec<[f32; 2]> = []
+    for i in 0u64..3u64 {
+        let a = raw[(i + 2u64) % 3u64]
+        let b = raw[i]
+        let c = raw[(i + 1u64) % 3u64]
+        let u = unit([b[1] - a[1], a[0] - b[0], 0.0])
+        let v = unit([c[1] - b[1], b[0] - c[0], 0.0])
+        let k = radius / (1.0 + dot(u, v))
+        for step in 0u32..5u32 {
+            let t = step.to_f32() / 4.0
+            let n = unit([u[0] * (1.0 - t) + v[0] * t, u[1] * (1.0 - t) + v[1] * t, 0.0])
+            out.push([b[0] - (u[0] + v[0]) * k + n[0] * radius, b[1] - (u[1] + v[1]) * k + n[1] * radius])
+        }
+    }
+    out
+}
+
+priv fn keycap(mut p: Part, side: f32) {
+    let f = origin()
+    let crown = rounded(grown(KEY, -0.074), 0.04)
+    let mark = arrow(side)
+    let lip = inset(mark.clone(), -0.005)
+    let bed = inset(mark.clone(), 0.01)
+    skin(mut p, [
+        loop3(f, rounded(KEY, 0.06), 0.0), loop3(f, rounded(KEY, 0.06), 0.035), loop3(f, rounded(grown(KEY, -0.038), 0.055), 0.165)
+        loop3(f, rounded(grown(KEY, -0.048), 0.05), 0.188), loop3(f, rounded(grown(KEY, -0.064), 0.044), TOP), loop3(f, crown.clone(), TOP)
+    ], 1.0, true)
+    collar(mut p, moved(f, 0.0, 0.0, TOP), crown, lip.clone(), 1.0)
+    skin(mut p, [loop3(f, lip, TOP), loop3(f, mark, TOP - 0.014), loop3(f, bed.clone(), TOP - 0.036)], 1.0, true)
+    fan(mut p, moved(f, 0.0, 0.0, TOP - 0.036), bed, INK)
+}
+
+pub fn key(s: baku.Scene, mut p: Part, side: f32, name: str, brass: baku.Mat) -> Part needs { baku.Baku } fails { baku.BaError } {
+    keycap(mut p, side)
+    let next = beside(p)
+    let at = place(front(), side * REACH, 0.0, BASE)
+    let _ = finish(s, p, Piece { name: name.clone(), pivot: [0.0, 0.0, 0.0] })?.mat(brass)?.at(at[0], at[1], at[2])?.rot(PRESS, 0.0, 0.0)?
+    next
+}
+
+pub fn screen(s: baku.Scene) needs { baku.Baku } fails { baku.BaError } {
+    let at = place(front(), 0.0, 0.0, SCREEN_DEPTH)
+    let _ = s.mesh("MinimapScreen", [SCREEN.x0, SCREEN.y0, 0.0, SCREEN.x1, SCREEN.y0, 0.0, SCREEN.x1, SCREEN.y1, 0.0, SCREEN.x0, SCREEN.y1, 0.0], [0u32, 1u32, 2u32, 0u32, 2u32, 3u32])?
+        .uv_named("UVMap", [0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 0.0, 0.0, 1.0, 1.0, 0.0, 1.0])?.mat(display(s)?)?.at(at[0], at[1], at[2])?.rot(PRESS, 0.0, 0.0)?
+}

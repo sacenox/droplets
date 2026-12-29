@@ -1,0 +1,15 @@
+use baku;
+
+pub const LID: f32 = 3.82
+pub const RAIL_TOP: f32 = 3.812
+pub const HUB: [f32; 3] = [5.25, -2.3, 4.5]
+pub const FACE: Rect = Rect { x0: -3.65, y0: -0.605, x1: 3.65, y1: 0.585 }
+pub const SCREEN: Rect = Rect { x0: -2.4, y0: -0.43, x1: 2.4, y1: 0.43 }
+pub const KEY: Rect = Rect { x0: -0.38, y0: -0.38, x1: 0.38, y1: 0.38 }
+pub const REACH: f32 = 3.03
+pub const WELL: f32 = 0.1
+pub const PRESS: f32 = 1.3089969
+
+pub fn front() -> Frame { frame([5.25, -2.59, 4.51], [0.0, -PRESS.sin(), PRESS.cos()], RIGHT) }
+
+pub fn well(side: f32) -> Rect { Rect { x0: side * REACH - 0.415, y0: -0.415, x1: side * REACH + 0.415, y1: 0.415 } }
