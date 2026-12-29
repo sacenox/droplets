@@ -47,7 +47,8 @@ pub const NODE_SPAWNER_BUBBLE_BASE: u64 = 83
 pub const NODE_EXIT_VIAL_MENISCUS: u64 = 87
 pub const NODE_EXIT_VIAL_RIPPLE_BASE: u64 = 88
 pub const NODE_EXIT_VIAL_BUBBLE_BASE: u64 = 90
-pub const SCENE_NODE_COUNT: u64 = 95
+pub const NODE_SLOT_BULB_BASE: u64 = 95
+pub const SCENE_NODE_COUNT: u64 = 103
 
 pub const FLAG_REDRAW: u32 = 1
 pub const FLAG_STATIC_SHADOWS: u32 = 2
@@ -107,14 +108,18 @@ pub struct Scene {
     pub source_vial: SourceVialState
     pub spawner_fluid: SpawnerFluidState
     pub exit_vial: ExitVialState
-    pub node_t: [Vec3; 95]
-    pub node_r: [Quat; 95]
-    pub node_s: [Vec3; 95]
-    pub node_min: [Vec3; 95]
-    pub node_max: [Vec3; 95]
-    pub node_reg: [u8; 95]
-    pub node_model: [Mat4; 95]
-    pub node_hidden: [u8; 95]
+    pub node_t: [Vec3; 103]
+    pub node_r: [Quat; 103]
+    pub node_s: [Vec3; 103]
+    pub node_min: [Vec3; 103]
+    pub node_max: [Vec3; 103]
+    pub node_reg: [u8; 103]
+    pub node_model: [Mat4; 103]
+    pub node_hidden: [u8; 103]
+    pub hover_light_pos: Vec3
+    pub hover_light_col: Vec3
+    pub hover_light_spread: f32
+    pub cursor_hint: u32
     pub burner_emissive: [f32; 4]
     pub last_press_dy: [f32; 3]
     pub traps_layout_dirty: bool
@@ -169,14 +174,18 @@ pub fn Scene.init(
     s.source_vial.init(s.console.rate)
     s.spawner_fluid.init()
     s.exit_vial.init(s.game.saved, s.game.total_to_spawn)
-    s.node_t = [ZERO; 95]
-    s.node_r = [NO_TURN; 95]
-    s.node_s = [UNIT_SCALE; 95]
-    s.node_min = [ZERO; 95]
-    s.node_max = [ZERO; 95]
-    s.node_reg = [0u8; 95]
-    s.node_model = [IDENTITY_MAT4; 95]
-    s.node_hidden = [0u8; 95]
+    s.node_t = [ZERO; 103]
+    s.node_r = [NO_TURN; 103]
+    s.node_s = [UNIT_SCALE; 103]
+    s.node_min = [ZERO; 103]
+    s.node_max = [ZERO; 103]
+    s.node_reg = [0u8; 103]
+    s.node_model = [IDENTITY_MAT4; 103]
+    s.node_hidden = [0u8; 103]
+    s.hover_light_pos = ZERO
+    s.hover_light_col = ZERO
+    s.hover_light_spread = 2.0
+    s.cursor_hint = 0
     s.burner_emissive = [0.0f32; 4]
     s.last_press_dy = [0.0f32; 3]
     s.traps_layout_dirty = true
@@ -303,6 +312,9 @@ priv fn Scene.emit_drawer_slide(mut s: Scene, drawer: u32) {
 pub fn Scene.set_cabinet_view(mut s: Scene, active: bool) {
     if !s.camera.set_cabinet_view(active) { return }
     s.emit_ui(SoundId.CabinetView, 0.0, if active { 1.0 } else { 0.92 }, 0.78)
+    let _ = s.console.set_hover(-1)
+    let _ = s.console.set_pressed(-1)
+    let _ = s.cabinet.set_bg_hover(.None)
     if active {
         s.cabinet.set_drawer_open(s.cabinet.active_drawer)
         s.loupe.clear_hover()
@@ -359,7 +371,27 @@ priv fn Scene.pick_console(s: Scene, ray: Ray) -> i32 {
     let best_t: f32 = 1.0e9
     for idx in NODE_KNOB_RATE_DOWN..(NODE_AMPOULE_BASE + 8) {
         if s.node_reg[idx] == 0 || s.node_hidden[idx] != 0 { continue }
-        if ray_hit_local_box(ray, s.node_model[idx], s.node_min[idx], s.node_max[idx]) is .Some(t) {
+        let lo = s.node_min[idx]
+        let hi = s.node_max[idx]
+        let pick_model = if idx >= NODE_AMPOULE_BASE {
+            let slot_i = idx - NODE_AMPOULE_BASE
+            let slot = (slot_i + 1).to_u32()
+            let count = s.game.skill_count(slot)
+            let base_y: f32 = if count == 0 {
+                SINK_LIFT * LIFT_HEIGHT
+            } else if s.console.selected == slot {
+                LIFT_HEIGHT
+            } else {
+                0.0
+            }
+            if count > 0 && s.console.hovered_node == idx.to_i32() {
+                hi = vec3(hi.x, hi.y + HOVER_LIFT * LIFT_HEIGHT + 0.05, hi.z)
+            }
+            mat4_compose_trs(s.node_t[idx].plus(vec3(0.0, base_y, 0.0)), s.node_r[idx], s.node_s[idx])
+        } else {
+            mat4_compose_trs(s.node_t[idx], s.node_r[idx], s.node_s[idx])
+        }
+        if ray_hit_local_box(ray, pick_model, lo, hi) is .Some(t) {
             if t < best_t {
                 best_t = t
                 best = idx.to_i32()
@@ -367,6 +399,12 @@ priv fn Scene.pick_console(s: Scene, ray: Ray) -> i32 {
         }
     }
     best
+}
+
+priv fn Scene.emit_rate_stop(mut s: Scene, dir: i32) {
+    let pan: f32 = if dir < 0 { -0.55 } else { -0.42 }
+    let pitch: f32 = if dir < 0 { 0.70 } else { 1.32 }
+    s.emit_ui(SoundId.ConsoleKnob, pan, pitch, 0.40)
 }
 
 priv fn Scene.handle_click(mut s: Scene, nx: f32, ny: f32) {
@@ -404,16 +442,22 @@ priv fn Scene.handle_click(mut s: Scene, nx: f32, ny: f32) {
             if s.console.select_skill(s.game, slot) {
                 s.emit_ui(SoundId.ConsoleAmpoule, -0.35 + (slot - 1).to_f32() * 0.10, 0.93 + (slot - 1).to_f32() * 0.022, 0.85)
                 s.dirty = true
+            } else if s.game.skill_count(slot) == 0 {
+                s.console.trigger_reject_slot(slot)
+                s.emit_ui(SoundId.ConsoleButton, -0.35 + (slot - 1).to_f32() * 0.10, 0.58, 0.36)
+                s.dirty = true
             }
         } else if p == NODE_KNOB_RATE_DOWN {
             let before = s.console.rate
             s.console.click_rate(mut s.game, -1)
             if s.console.rate != before { s.emit_rate_knob(-1) }
+            else { s.emit_rate_stop(-1) }
             s.dirty = true
         } else if p == NODE_KNOB_RATE_UP {
             let before = s.console.rate
             s.console.click_rate(mut s.game, 1)
             if s.console.rate != before { s.emit_rate_knob(1) }
+            else { s.emit_rate_stop(1) }
             s.dirty = true
         } else if p == NODE_BUTTON_PAUSE {
             s.console.paused = !s.console.paused
@@ -469,7 +513,7 @@ priv fn Scene.handle_click(mut s: Scene, nx: f32, ny: f32) {
     }
 }
 
-pub fn Scene.pointer_down(mut s: Scene, px: f32, py: f32, orbit: bool) {
+pub fn Scene.pointer_down(mut s: Scene, px: f32, py: f32, nx: f32, ny: f32, orbit: bool) {
     s.dragging = true
     s.drag_moved = false
     s.drag_orbit = orbit
@@ -477,16 +521,54 @@ pub fn Scene.pointer_down(mut s: Scene, px: f32, py: f32, orbit: bool) {
     s.drag_start_y = py
     s.drag_x = px
     s.drag_y = py
+    if !orbit && !s.camera.cabinet_active && s.camera.transition <= 0.1 {
+        if s.camera.pointer_ray(nx, ny, s.aspect) is .Some(ray) {
+            let picked = s.pick_console(ray)
+            if picked >= 0 && picked < NODE_AMPOULE_BASE.to_i32() {
+                if s.console.set_pressed(picked) { s.dirty = true }
+            }
+        }
+    }
+}
+
+priv fn ray_hits_tank_front(ray: Ray) -> bool {
+    if ray_hit_plane_z(ray, PLAY_PLANE_Z) is .Some(hit) {
+        if std.f32.abs(hit[0]) <= TANK_HIT_X && hit[1] >= -3.4 && hit[1] <= TANK_HIT_Y {
+            return true
+        }
+    }
+    if ray_hit_plane_z(ray, LOUPE_HERO_Z) is .Some(hit) {
+        if std.f32.abs(hit[0]) <= 9.05 && hit[1] >= -3.75 && hit[1] <= 3.82 {
+            return true
+        }
+    }
+    false
 }
 
 pub fn Scene.pointer_move(mut s: Scene, px: f32, py: f32, nx: f32, ny: f32) {
     if !s.dragging {
         if s.camera.cabinet_active && s.camera.transition > 0.65 {
+            if s.console.set_hover(-1) { s.dirty = true }
             let ray = s.camera.pointer_ray(nx, ny, s.aspect)
             if s.cabinet.set_hover(ray, true) { s.dirty = true }
-        } else if !s.loupe.locked && !s.camera.cabinet_active && s.camera.transition <= 0.1 {
+        } else if !s.camera.cabinet_active && s.camera.transition <= 0.1 {
+            if s.cabinet.set_hover(.None, false) { s.dirty = true }
             if s.camera.pointer_ray(nx, ny, s.aspect) is .Some(ray) {
-                if s.loupe.aim_from_ray(ray) { s.dirty = true }
+                let picked = s.pick_console(ray)
+                if s.console.set_hover(picked) { s.dirty = true }
+                if picked >= 0 {
+                    s.loupe.clear_hover()
+                    if s.cabinet.set_bg_hover(.None) { s.dirty = true }
+                } else {
+                    if !s.loupe.locked {
+                        if s.loupe.aim_from_ray(ray) { s.dirty = true }
+                    }
+                    if ray_hits_tank_front(ray) {
+                        if s.cabinet.set_bg_hover(.None) { s.dirty = true }
+                    } else {
+                        if s.cabinet.set_bg_hover(.Some(ray)) { s.dirty = true }
+                    }
+                }
             }
         }
         return
@@ -495,6 +577,7 @@ pub fn Scene.pointer_move(mut s: Scene, px: f32, py: f32, nx: f32, ny: f32) {
     let dy = py - s.drag_y
     if !s.drag_moved && std.f32.hypot(px - s.drag_start_x, py - s.drag_start_y) < 5.0 { return }
     s.drag_moved = true
+    if s.console.set_pressed(-1) { s.dirty = true }
     s.drag_x = px
     s.drag_y = py
     s.camera.drag(dx, dy, s.drag_orbit)
@@ -502,6 +585,7 @@ pub fn Scene.pointer_move(mut s: Scene, px: f32, py: f32, nx: f32, ny: f32) {
 }
 
 pub fn Scene.pointer_up(mut s: Scene, nx: f32, ny: f32, primary_button: bool) {
+    if s.console.set_pressed(-1) { s.dirty = true }
     if !s.dragging { return }
     let was_click = !s.drag_moved && primary_button
     s.dragging = false
@@ -510,10 +594,14 @@ pub fn Scene.pointer_up(mut s: Scene, nx: f32, ny: f32, primary_button: bool) {
 
 pub fn Scene.pointer_cancel(mut s: Scene) {
     s.dragging = false
+    if s.console.set_pressed(-1) { s.dirty = true }
 }
 
 pub fn Scene.pointer_leave(mut s: Scene) {
     s.loupe.clear_hover()
+    if s.console.set_hover(-1) { s.dirty = true }
+    if s.console.set_pressed(-1) { s.dirty = true }
+    if s.cabinet.set_bg_hover(.None) { s.dirty = true }
     if s.camera.cabinet_active {
         if s.cabinet.set_hover(.None, false) { s.dirty = true }
     } else if !s.loupe.locked && !s.dragging {
@@ -540,6 +628,7 @@ pub fn Scene.key_event(mut s: Scene, code: u32, down: bool) {
                 let before = s.console.rate
                 s.console.step_rate(mut s.game, -1)
                 if s.console.rate != before { s.emit_rate_knob(-1) }
+                else { s.emit_rate_stop(-1) }
                 s.rate_hold_dir = -1
                 s.rate_hold_timer = RATE_REPEAT_DELAY
                 s.dirty = true
@@ -555,6 +644,7 @@ pub fn Scene.key_event(mut s: Scene, code: u32, down: bool) {
                 let before = s.console.rate
                 s.console.step_rate(mut s.game, 1)
                 if s.console.rate != before { s.emit_rate_knob(1) }
+                else { s.emit_rate_stop(1) }
                 s.rate_hold_dir = 1
                 s.rate_hold_timer = RATE_REPEAT_DELAY
                 s.dirty = true
@@ -647,6 +737,7 @@ pub fn Scene.blur(mut s: Scene) {
     s.rate_hold_dir = 0
     s.rate_hold_timer = 0.0
     s.dragging = false
+    let _ = s.console.set_pressed(-1)
 }
 
 priv fn Scene.apply_console_nodes(mut s: Scene, status: ConsoleStepResult) {
@@ -659,13 +750,24 @@ priv fn Scene.apply_console_nodes(mut s: Scene, status: ConsoleStepResult) {
         s.set_node(NODE_COUNTER_RATE_ONES, ZERO, .Some(quat_axis_angle(1.0, 0.0, 0.0, (rate % 10).to_f32() * DIGIT_STEP)), .None)
     }
     if status.knobs_changed {
-        s.set_node(NODE_KNOB_RATE_DOWN, ZERO, .Some(quat_axis_angle(0.0, 1.0, 0.0, s.console.knob_down_angle)), .None)
-        s.set_node(NODE_KNOB_RATE_UP, ZERO, .Some(quat_axis_angle(0.0, 1.0, 0.0, s.console.knob_up_angle)), .None)
+        for k in 0u64..2u64 {
+            let dir: f32 = if k == 0 { -1.0 } else { 1.0 }
+            let base_angle = if k == 0 { s.console.knob_down_angle } else { s.console.knob_up_angle }
+            let lean = dir * s.console.knob_hover[k] * 0.14
+            let bump = dir * std.f32.sin(s.console.knob_reject[k] * std.f32.PI) * 0.10
+            let axial = s.console.knob_hover[k] * 0.026 - s.console.knob_press[k] * 0.048
+            let off = if std.f32.abs(axial) > 0.0005 {
+                vec3(0.0, axial * KNOB_NORMAL_Y, axial * KNOB_NORMAL_Z)
+            } else {
+                ZERO
+            }
+            s.set_node(NODE_KNOB_RATE_DOWN + k, off, .Some(quat_axis_angle(0.0, 1.0, 0.0, base_angle + lean + bump)), .None)
+        }
     }
     if status.buttons_changed {
         for i in 0u64..CONSOLE_BUTTON_COUNT {
             let p = s.console.presses[i]
-            let off = if p > 0.001 {
+            let off = if std.f32.abs(p) > 0.001 {
                 vec3(BUTTON_PRESS_X * p, BUTTON_PRESS_Y * p, BUTTON_PRESS_Z * p)
             } else {
                 ZERO
@@ -675,18 +777,125 @@ priv fn Scene.apply_console_nodes(mut s: Scene, status: ConsoleStepResult) {
     }
     if status.lifts_changed {
         for i in 0u64..8u64 {
-            let is_sel = s.console.selected == (i + 1).to_u32() && s.console.skill_counts[i] > 0
+            let slot = (i + 1).to_u32()
+            let is_sel = s.console.selected == slot && s.console.skill_counts[i] > 0
             let dip = if is_sel && s.console.spend_pulse > 0.0 {
                 std.f32.sin(s.console.spend_pulse * std.f32.PI) * 0.16
             } else {
                 0.0
             }
-            let lift_y = std.f32.max(0.0, s.console.lifts[i] * LIFT_HEIGHT - dip)
+            let shudder = if s.console.reject_slot == slot && s.console.reject_pulse > 0.0 {
+                std.f32.sin(s.console.reject_pulse * std.f32.TAU) * s.console.reject_pulse * 0.045
+            } else {
+                0.0
+            }
+            let lift_y = s.console.lifts[i] * LIFT_HEIGHT - dip + shudder
             let off = vec3(0.0, lift_y, 0.0)
             s.set_node(NODE_AMPOULE_BASE + i, off, .None, .None)
             s.set_node(NODE_AMPOULE_INSERT_BASE + i, off, .None, .None)
+            let bulb_y = std.f32.min(0.0, lift_y)
+            s.set_node(NODE_SLOT_BULB_BASE + i, vec3(0.0, bulb_y, 0.0), .None, .None)
         }
     }
+}
+
+priv fn Scene.update_hover_feedback(mut s: Scene, focus: f32) -> bool {
+    let next_pos = s.hover_light_pos
+    let next_col = ZERO
+    let next_spread: f32 = 2.2
+
+    if focus > 0.35 {
+        if s.cabinet.bay_hover_blend > 0.005 && s.cabinet.bay_hover_last >= 1 && s.cabinet.bay_hover_last <= CABINET_BAY_COUNT.to_u32() {
+            let b = s.cabinet.bays[(s.cabinet.bay_hover_last - 1).to_u64()]
+            next_pos = vec3(b.center_x, 11.15, s.cabinet.front_z + 1.85)
+            next_col = vec3(2.1, 1.34, 0.56).times(s.cabinet.bay_hover_blend)
+            next_spread = 0.18
+        }
+    } else if focus < 0.25 {
+        let best_w: f32 = 0.0
+        for i in 0u64..8u64 {
+            let slot = (i + 1).to_u32()
+            let w = s.console.ampoule_hover[i]
+            if w > best_w && s.console.skill_counts[i] > 0 && s.console.selected != slot {
+                best_w = w
+                next_pos = vec3(s.console.slot_bulb_x[i], -4.72, 5.65)
+                next_col = vec3(1.95, 1.12, 0.38).times(w)
+                next_spread = 1.45
+            }
+        }
+        if best_w <= 0.005 {
+            for k in 0u64..2u64 {
+                let w = s.console.knob_hover[k]
+                if w > best_w {
+                    best_w = w
+                    let idx = NODE_KNOB_RATE_DOWN + k
+                    next_pos = s.node_t[idx].plus(vec3(0.0, 0.62, 0.16))
+                    next_col = vec3(1.15, 0.76, 0.32).times(w)
+                    next_spread = 2.4
+                }
+            }
+        }
+        if best_w <= 0.005 {
+            for i in 0u64..CONSOLE_BUTTON_COUNT {
+                let w = s.console.button_hover[i]
+                if w > best_w {
+                    best_w = w
+                    let idx = NODE_BUTTON_PAUSE + i
+                    next_pos = s.node_t[idx].plus(vec3(0.0, 0.60, 0.15))
+                    next_col = if i == BUTTON_NUKE {
+                        vec3(1.85, 0.54, 0.24).times(w)
+                    } else {
+                        vec3(1.25, 0.82, 0.36).times(w)
+                    }
+                    next_spread = 2.4
+                }
+            }
+        }
+        if s.console.nuke_armed > 0.0 {
+            let pulse = 0.55 + 0.45 * std.f32.sin(s.console.nuke_armed * 22.0)
+            let w = std.f32.max(pulse, s.console.button_hover[BUTTON_NUKE])
+            next_pos = s.node_t[NODE_BUTTON_NUKE].plus(vec3(0.0, 0.60, 0.15))
+            next_col = vec3(2.35, 0.40, 0.15).times(w)
+            next_spread = 2.2
+        }
+    }
+
+    let next_cursor: u32 = if s.dragging && s.drag_moved {
+        2
+    } else if s.camera.cabinet_active && focus > 0.65 {
+        if s.cabinet.hovered_drawer > 0 || s.cabinet.hovered_bay > 0 { 1 } else { 0 }
+    } else if !s.camera.cabinet_active && focus < 0.1 {
+        let h = s.console.hovered_node
+        if h >= NODE_KNOB_RATE_DOWN.to_i32() && h < NODE_AMPOULE_BASE.to_i32() {
+            1
+        } else if h >= NODE_AMPOULE_BASE.to_i32() && h < (NODE_AMPOULE_BASE + 8).to_i32() {
+            let slot = (h.to_u64() - NODE_AMPOULE_BASE + 1).to_u32()
+            if s.game.skill_count(slot) > 0 { 1 } else { 0 }
+        } else if s.loupe.lens_target > 0.55 || (s.loupe.has_play_hover && s.console.last_outcome != Outcome.Playing) {
+            1
+        } else if s.cabinet.bg_hovered {
+            1
+        } else {
+            0
+        }
+    } else {
+        0
+    }
+
+    let changed = std.f32.abs(next_pos.x - s.hover_light_pos.x) > 0.001
+        || std.f32.abs(next_pos.y - s.hover_light_pos.y) > 0.001
+        || std.f32.abs(next_pos.z - s.hover_light_pos.z) > 0.001
+        || std.f32.abs(next_col.x - s.hover_light_col.x) > 0.001
+        || std.f32.abs(next_col.y - s.hover_light_col.y) > 0.001
+        || std.f32.abs(next_col.z - s.hover_light_col.z) > 0.001
+        || std.f32.abs(next_spread - s.hover_light_spread) > 0.001
+        || next_cursor != s.cursor_hint
+
+    s.hover_light_pos = next_pos
+    s.hover_light_col = next_col
+    s.hover_light_spread = next_spread
+    s.cursor_hint = next_cursor
+    changed
 }
 
 priv fn Scene.apply_props_and_loupe(mut s: Scene, dt: f32) -> (bool, bool, bool) {
@@ -956,6 +1165,7 @@ pub fn Scene.step(mut s: Scene, raw_dt: f32, aspect: f32) -> u32 {
     s.apply_console_nodes(con_res)
     let (props_static, loupe_moved, lens_changed) = s.apply_props_and_loupe(dt)
     let cab_res = s.cabinet.step(dt, focus)
+    let hover_light_changed = s.update_hover_feedback(focus)
 
     if cab_res.ladder_moved {
         let dx = s.cabinet.ladder_x - s.cabinet.ladder_rest_x
@@ -970,7 +1180,7 @@ pub fn Scene.step(mut s: Scene, raw_dt: f32, aspect: f32) -> u32 {
         s.terrain_sync_needed = false
         flags = flags | FLAG_TERRAIN_SYNC | FLAG_STATIC_SHADOWS
     }
-    let con_changed = con_res.moving || con_res.counters_changed || con_res.knobs_changed || con_res.buttons_changed || con_res.lifts_changed
+    let con_changed = con_res.moving || con_res.counters_changed || con_res.knobs_changed || con_res.buttons_changed || con_res.lifts_changed || con_res.hover_changed
     if con_changed || props_static || cab_res.shadow_changed || s.cabinet.vials_dirty {
         flags = flags | FLAG_STATIC_SHADOWS
         s.dirty = true
@@ -998,7 +1208,7 @@ pub fn Scene.step(mut s: Scene, raw_dt: f32, aspect: f32) -> u32 {
     }
 
     let active_droplets = s.game.active_count() > 0
-    if cam_res.moved || lens_changed || cab_res.moving || cab_res.instances_dirty || cab_res.sconce_changed || crumbs_moving || (!s.console.paused && !s.camera.cabinet_active && active_droplets) {
+    if cam_res.moved || lens_changed || hover_light_changed || cab_res.moving || cab_res.instances_dirty || cab_res.sconce_changed || crumbs_moving || (!s.console.paused && !s.camera.cabinet_active && active_droplets) {
         s.dirty = true
     }
 
@@ -1016,7 +1226,7 @@ pub fn Scene.step(mut s: Scene, raw_dt: f32, aspect: f32) -> u32 {
 }
 
 pub fn Scene.write_frame_uniforms(s: Scene, mut out: [f32]) -> u32 {
-    if out.len < 80 { return 0 }
+    if out.len < 88 { return 0 }
     for i in 0u64..16u64 { out[i] = s.camera_out.view_proj.m[i] }
     for i in 0u64..16u64 { out[16 + i] = s.camera_out.lamp_view.m[i] }
     out[32] = s.camera_out.position.x
@@ -1045,7 +1255,15 @@ pub fn Scene.write_frame_uniforms(s: Scene, mut out: [f32]) -> u32 {
     out[77] = s.source_vial.energy
     out[78] = s.spawner_fluid.energy
     out[79] = s.exit_vial.energy
-    80
+    out[80] = s.hover_light_pos.x
+    out[81] = s.hover_light_pos.y
+    out[82] = s.hover_light_pos.z
+    out[83] = s.hover_light_spread
+    out[84] = s.hover_light_col.x
+    out[85] = s.hover_light_col.y
+    out[86] = s.hover_light_col.z
+    out[87] = s.cursor_hint.to_f32()
+    88
 }
 
 pub fn Scene.write_node_models(s: Scene, mut models: [f32], mut hidden: [u8], mut bulb_emissive: [f32]) {

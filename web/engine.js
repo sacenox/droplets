@@ -19,7 +19,7 @@ const MAX_GLOWS = 6;
 const INST_FLOATS = 8;
 const ROOM_VERTS = 24;
 const ROOM_FLOATS = 7;
-const UNIFORM_FLOATS = 80;
+const UNIFORM_FLOATS = 88;
 const STR_BUF_BYTES = 2048;
 const MAX_AUDIO_EVENTS = 32;
 const AUDIO_EVENT_FLOATS = 4;
@@ -219,7 +219,7 @@ export async function loadEngine(gl, drawerParts, { initialLevel = 0, startCabin
   const instPtr = reserve(cabinetCount * INST_FLOATS * 4);
   const roomPtr = reserve(ROOM_VERTS * ROOM_FLOATS * 4);
   const strPtr = reserve(STR_BUF_BYTES);
-  const debugPtr = reserve(17 * 4);
+  const debugPtr = reserve(20 * 4);
   const audioEventsPtr = reserve(MAX_AUDIO_EVENTS * AUDIO_EVENT_FLOATS * 4);
 
   const poseTexture = gl.createTexture();
@@ -432,6 +432,7 @@ export async function loadEngine(gl, drawerParts, { initialLevel = 0, startCabin
   const labelRect = new Float32Array(4);
   const drawerLights = { count: 0, positions: new Float32Array(12), colors: new Float32Array(12) };
   const slotLight = { position: new Float32Array(3), color: new Float32Array(3) };
+  const hoverLight = { posSpread: new Float32Array(4), color: new Float32Array(3) };
   const camera = {
     viewProj: new Float32Array(16),
     lampView: new Float32Array(16),
@@ -526,7 +527,7 @@ export async function loadEngine(gl, drawerParts, { initialLevel = 0, startCabin
         if (b.count > 0) drawPartInstanced(glCtx, b.part, b.count);
       }
     },
-    drawOpaque(glCtx, prog, cam, sLight, cabinetFocus) {
+    drawOpaque(glCtx, prog, cam, sLight, hLight, cabinetFocus) {
       const loc = prog.loc;
       glCtx.useProgram(prog.program);
       glCtx.uniformMatrix4fv(loc.view, false, cam.viewProj);
@@ -534,6 +535,8 @@ export async function loadEngine(gl, drawerParts, { initialLevel = 0, startCabin
       glCtx.uniform3fv(loc.camera, cam.position);
       glCtx.uniform3fv(loc.slotLightPos, sLight.position);
       glCtx.uniform3fv(loc.slotLightColor, sLight.color);
+      glCtx.uniform4fv(loc.hoverLightPos, hLight.posSpread);
+      glCtx.uniform3fv(loc.hoverLightColor, hLight.color);
       glCtx.uniform1f(loc.cabinetFocus, cabinetFocus);
       glCtx.uniform1i(loc.drawerLightCount, drawerLights.count);
       if (drawerLights.count > 0) {
@@ -640,10 +643,13 @@ export async function loadEngine(gl, drawerParts, { initialLevel = 0, startCabin
       drawerLights.positions.set(u.subarray(47, 59));
       drawerLights.colors.set(u.subarray(59, 71));
       labelRect.set(u.subarray(72, 76));
+      hoverLight.posSpread.set(u.subarray(80, 84));
+      hoverLight.color.set(u.subarray(84, 87));
       return {
         camera,
         lighting: {
           slotLight,
+          hoverLight,
           drawerLights,
           cabinetFocus: u[38],
           lensTarget: u[39],
@@ -651,6 +657,7 @@ export async function loadEngine(gl, drawerParts, { initialLevel = 0, startCabin
           fluidEnergy: [u[77], u[78], u[79]],
         },
         sconcePower: u[71],
+        cursorHint: Math.round(u[87]),
       };
     },
     readNodes() {
@@ -682,7 +689,7 @@ export async function loadEngine(gl, drawerParts, { initialLevel = 0, startCabin
     syncCrumbs,
     syncCabinetInstances,
     updatePoses,
-    pointerDown: (px, py, orbit) => blood.droplets_scene_pointer_down(scenePtr, px, py, orbit ? 1 : 0),
+    pointerDown: (px, py, nx, ny, orbit) => blood.droplets_scene_pointer_down(scenePtr, px, py, nx, ny, orbit ? 1 : 0),
     pointerMove: (px, py, nx, ny) => blood.droplets_scene_pointer_move(scenePtr, px, py, nx, ny),
     pointerUp: (nx, ny, primary) => blood.droplets_scene_pointer_up(scenePtr, nx, ny, primary ? 1 : 0),
     pointerCancel: () => blood.droplets_scene_pointer_cancel(scenePtr),
@@ -697,8 +704,8 @@ export async function loadEngine(gl, drawerParts, { initialLevel = 0, startCabin
     openDrawer: n => blood.droplets_scene_open_drawer(scenePtr, n),
     markCompleted: (n, r) => blood.droplets_scene_mark_completed(scenePtr, n, r),
     debugState() {
-      blood.droplets_scene_debug(scenePtr, debugPtr, 17);
-      const d = floatsAt(debugPtr, 17);
+      blood.droplets_scene_debug(scenePtr, debugPtr, 20);
+      const d = floatsAt(debugPtr, 20);
       return {
         cabinetActive: d[0] !== 0,
         transition: d[1],
@@ -717,6 +724,9 @@ export async function loadEngine(gl, drawerParts, { initialLevel = 0, startCabin
         heroPanY: d[14],
         heroYaw: d[15],
         heroPitch: d[16],
+        hoveredNode: Math.round(d[17]),
+        hoveredBay: Math.round(d[18]),
+        cursorHint: Math.round(d[19]),
       };
     },
   };

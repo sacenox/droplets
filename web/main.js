@@ -52,6 +52,7 @@ const NODE_NAMES = [
   'ExitVialMeniscus',
   'ExitVialRipple0', 'ExitVialRipple1',
   'ExitVialBubble0', 'ExitVialBubble1', 'ExitVialBubble2', 'ExitVialBubble3', 'ExitVialBubble4',
+  'SlotBulb1', 'SlotBulb2', 'SlotBulb3', 'SlotBulb4', 'SlotBulb5', 'SlotBulb6', 'SlotBulb7', 'SlotBulb8',
 ];
 
 const KEY_MAP = {
@@ -329,7 +330,8 @@ async function run() {
     audio.unlock();
     capturedPointer = e.pointerId;
     canvas.setPointerCapture(e.pointerId);
-    engine.pointerDown(e.clientX, e.clientY, e.shiftKey || e.button === 1 || e.button === 2);
+    const [nx, ny] = toNdc(e.clientX, e.clientY);
+    engine.pointerDown(e.clientX, e.clientY, nx, ny, e.shiftKey || e.button === 1 || e.button === 2);
   });
   canvas.addEventListener('pointermove', e => {
     if (capturedPointer !== null && e.pointerId !== capturedPointer) return;
@@ -391,6 +393,7 @@ async function run() {
   let last = performance.now();
   let lastSconce = -1;
   let lastMuted = null;
+  let lastCursor = -1;
 
   function frame(now) {
     const dt = (now - last) * 0.001;
@@ -462,7 +465,11 @@ async function run() {
           coils[k].material.emissive[2] = base[2] * gain;
         }
       }
-      const { camera, lighting, sconcePower } = engine.readFrameUniforms();
+      const { camera, lighting, sconcePower, cursorHint } = engine.readFrameUniforms();
+      if (cursorHint !== lastCursor) {
+        lastCursor = cursorHint;
+        canvas.style.cursor = cursorHint === 2 ? 'grabbing' : cursorHint === 1 ? 'pointer' : '';
+      }
       if (Math.abs(sconcePower - lastSconce) > 0.01) {
         lastSconce = sconcePower;
         for (let k = 0; k < sconceBulbs.length; k++) {

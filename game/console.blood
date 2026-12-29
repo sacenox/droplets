@@ -15,7 +15,12 @@ pub const TONE_WARN: u32 = 2
 pub const BUTTON_PRESS_X: f32 = 0.0
 pub const BUTTON_PRESS_Y: f32 = -0.078
 pub const BUTTON_PRESS_Z: f32 = -0.019
+pub const KNOB_NORMAL_Y: f32 = 0.972
+pub const KNOB_NORMAL_Z: f32 = 0.235
 pub const LIFT_HEIGHT: f32 = 0.72
+pub const SINK_LIFT: f32 = -0.68
+pub const HOVER_LIFT: f32 = 0.25
+pub const SELECTED_HOVER_LIFT: f32 = 1.07
 pub const DIGIT_STEP: f32 = std.f32.TAU / 10.0
 pub const NUKE_ARM_SECONDS: f32 = 0.65
 pub const RATE_DBLCLICK_SECONDS: f32 = 0.25
@@ -98,14 +103,23 @@ pub struct ConsoleState {
     pub fast_forward: bool
     pub restart_pulse: f32
     pub muted: bool
+    pub hovered_node: i32
+    pub pressed_node: i32
     pub knob_down_angle: f32
     pub knob_down_target: f32
     pub knob_up_angle: f32
     pub knob_up_target: f32
+    pub knob_hover: [f32; 2]
+    pub knob_press: [f32; 2]
+    pub knob_reject: [f32; 2]
     pub rate_down_dbl: f32
     pub rate_up_dbl: f32
     pub presses: [f32; 6]
+    pub button_hover: [f32; 6]
     pub lifts: [f32; 8]
+    pub ampoule_hover: [f32; 8]
+    pub reject_slot: u32
+    pub reject_pulse: f32
     pub skill_counts: [u32; 8]
     pub slot_bulb_x: [f32; 8]
     pub slot_bulb_strength: [f32; 8]
@@ -117,6 +131,49 @@ pub struct ConsoleState {
     pub last_outcome: Outcome
     pub level_end_timer: f32
     pub initialized: bool
+}
+
+pub const EMPTY_CONSOLE: ConsoleState = ConsoleState {
+    selected: 0
+    min_rate: 0
+    rate: 0
+    last_min_rate: 0
+    last_rate: 0
+    paused: false
+    nuked: false
+    nuke_armed: 0.0
+    spend_pulse: 0.0
+    fast_forward: false
+    restart_pulse: 0.0
+    muted: false
+    hovered_node: -1
+    pressed_node: -1
+    knob_down_angle: 0.0
+    knob_down_target: 0.0
+    knob_up_angle: 0.0
+    knob_up_target: 0.0
+    knob_hover: [0.0f32; 2]
+    knob_press: [0.0f32; 2]
+    knob_reject: [0.0f32; 2]
+    rate_down_dbl: 0.0
+    rate_up_dbl: 0.0
+    presses: [0.0f32; 6]
+    button_hover: [0.0f32; 6]
+    lifts: [0.0f32; 8]
+    ampoule_hover: [0.0f32; 8]
+    reject_slot: 0
+    reject_pulse: 0.0
+    skill_counts: [0u32; 8]
+    slot_bulb_x: [-3.5f32; 8]
+    slot_bulb_strength: [0.0f32; 8]
+    slot_light_pos: ZERO
+    slot_light_col: ZERO
+    readout_out: EMPTY_READOUT
+    readout_in: EMPTY_READOUT
+    readout_time: EMPTY_READOUT
+    last_outcome: Outcome.Playing
+    level_end_timer: 0.0
+    initialized: false
 }
 
 pub fn ConsoleState.init(mut c: ConsoleState, game: Game) {
@@ -131,14 +188,23 @@ pub fn ConsoleState.init(mut c: ConsoleState, game: Game) {
     c.fast_forward = false
     c.restart_pulse = 0.0
     c.muted = false
+    c.hovered_node = -1
+    c.pressed_node = -1
     c.knob_down_angle = 0.0
     c.knob_down_target = 0.0
     c.knob_up_angle = 0.0
     c.knob_up_target = 0.0
+    c.knob_hover = [0.0f32; 2]
+    c.knob_press = [0.0f32; 2]
+    c.knob_reject = [0.0f32; 2]
     c.rate_down_dbl = 0.0
     c.rate_up_dbl = 0.0
     c.presses = [0.0f32; 6]
-    c.lifts = [0.0f32; 8]
+    c.button_hover = [0.0f32; 6]
+    c.lifts = [SINK_LIFT; 8]
+    c.ampoule_hover = [0.0f32; 8]
+    c.reject_slot = 0
+    c.reject_pulse = 0.0
     c.skill_counts = [0u32; 8]
     c.slot_bulb_x = [-3.5f32; 8]
     c.slot_bulb_strength = [0.0f32; 8]
@@ -151,7 +217,18 @@ pub fn ConsoleState.init(mut c: ConsoleState, game: Game) {
     c.level_end_timer = 0.0
     c.initialized = false
     c.selected = default_skill_slot(game)
-    if c.selected > 0 { c.lifts[(c.selected - 1).to_u64()] = 1.0 }
+    for i in 0u64..8u64 {
+        let slot = (i + 1).to_u32()
+        let count = game.skill_count(slot)
+        c.skill_counts[i] = count
+        if count == 0 {
+            c.lifts[i] = SINK_LIFT
+        } else if c.selected == slot {
+            c.lifts[i] = 1.0
+        } else {
+            c.lifts[i] = 0.0
+        }
+    }
 }
 
 pub fn default_skill_slot(game: Game) -> u32 {
@@ -171,8 +248,29 @@ pub fn ConsoleState.reset_for_level(mut c: ConsoleState, game: Game) {
     c.spend_pulse = 0.0
     c.fast_forward = false
     c.restart_pulse = 0.18
+    c.reject_slot = 0
+    c.reject_pulse = 0.0
     c.last_outcome = Outcome.Playing
     c.level_end_timer = 0.0
+}
+
+pub fn ConsoleState.set_hover(mut c: ConsoleState, node: i32) -> bool {
+    if c.hovered_node == node { return false }
+    c.hovered_node = node
+    true
+}
+
+pub fn ConsoleState.set_pressed(mut c: ConsoleState, node: i32) -> bool {
+    if c.pressed_node == node { return false }
+    c.pressed_node = node
+    true
+}
+
+pub fn ConsoleState.trigger_reject_slot(mut c: ConsoleState, slot: u32) {
+    if slot >= 1 && slot <= 8 {
+        c.reject_slot = slot
+        c.reject_pulse = 1.0
+    }
 }
 
 pub fn ConsoleState.select_skill(mut c: ConsoleState, game: Game, slot: u32) -> bool {
@@ -188,11 +286,14 @@ pub fn ConsoleState.reconcile_skill(mut c: ConsoleState, game: Game) {
 }
 
 pub fn ConsoleState.step_rate(mut c: ConsoleState, mut game: Game, delta: i32) {
+    let prev = c.rate
     c.rate = game.set_release_rate(c.rate + delta)
     if delta < 0 {
-        c.knob_down_target -= 0.16
+        if c.rate != prev { c.knob_down_target -= 0.16 }
+        else { c.knob_reject[0] = 1.0 }
     } else {
-        c.knob_up_target += 0.16
+        if c.rate != prev { c.knob_up_target += 0.16 }
+        else { c.knob_reject[1] = 1.0 }
     }
 }
 
@@ -200,8 +301,10 @@ pub fn ConsoleState.click_rate(mut c: ConsoleState, mut game: Game, dir: i32) {
     if dir < 0 {
         if c.rate_down_dbl > 0.0 {
             c.rate_down_dbl = 0.0
+            let prev = c.rate
             c.rate = game.set_release_rate(game.min_rate)
-            c.knob_down_target -= 0.65
+            if c.rate != prev { c.knob_down_target -= 0.65 }
+            else { c.knob_reject[0] = 1.0 }
         } else {
             c.rate_down_dbl = RATE_DBLCLICK_SECONDS
             c.step_rate(mut game, -1)
@@ -209,8 +312,10 @@ pub fn ConsoleState.click_rate(mut c: ConsoleState, mut game: Game, dir: i32) {
     } else {
         if c.rate_up_dbl > 0.0 {
             c.rate_up_dbl = 0.0
+            let prev = c.rate
             c.rate = game.set_release_rate(99)
-            c.knob_up_target += 0.65
+            if c.rate != prev { c.knob_up_target += 0.65 }
+            else { c.knob_reject[1] = 1.0 }
         } else {
             c.rate_up_dbl = RATE_DBLCLICK_SECONDS
             c.step_rate(mut game, 1)
@@ -230,7 +335,7 @@ pub fn ConsoleState.trigger_nuke(mut c: ConsoleState, mut game: Game) -> bool {
     true
 }
 
-priv fn button_target(c: ConsoleState, idx: u64, cabinet_active: bool) -> f32 {
+priv fn button_base_target(c: ConsoleState, idx: u64, cabinet_active: bool) -> f32 {
     if idx == BUTTON_PAUSE { return if c.paused { 1.0 } else { 0.0 } }
     if idx == BUTTON_NUKE {
         if c.nuked { return 1.0 }
@@ -243,6 +348,30 @@ priv fn button_target(c: ConsoleState, idx: u64, cabinet_active: bool) -> f32 {
     if c.muted { 1.0 } else { 0.0 }
 }
 
+priv fn button_target(c: ConsoleState, idx: u64, cabinet_active: bool) -> f32 {
+    let base = button_base_target(c, idx, cabinet_active)
+    let node_id = (NODE_BUTTON_PAUSE + idx).to_i32()
+    if c.pressed_node == node_id {
+        return if base > 0.5 { 1.16 } else { 0.95 }
+    }
+    let hw = c.button_hover[idx]
+    if hw > 0.001 {
+        let lift = if base > 0.5 { 0.24 } else if base > 0.1 { 0.14 } else { 0.34 }
+        return base - lift * hw
+    }
+    base
+}
+
+priv fn blend_towards(cur: f32, tgt: f32, alpha: f32, eps: f32) -> (f32, bool) {
+    if cur == tgt { return (cur, false) }
+    let cand = cur + (tgt - cur) * alpha
+    if std.f32.abs(cand - tgt) > eps {
+        (cand, true)
+    } else {
+        (tgt, true)
+    }
+}
+
 @repr(C)
 @derive(Copy)
 pub struct ConsoleStepResult {
@@ -252,6 +381,7 @@ pub struct ConsoleStepResult {
     pub lifts_changed: bool
     pub knobs_changed: bool
     pub buttons_changed: bool
+    pub hover_changed: bool
 }
 
 pub fn ConsoleState.step(mut c: ConsoleState, game: Game, dt: f32, cabinet_active: bool) -> ConsoleStepResult {
@@ -260,10 +390,12 @@ pub fn ConsoleState.step(mut c: ConsoleState, game: Game, dt: f32, cabinet_activ
     let counters_changed = false
     let knobs_changed = false
     let buttons_changed = false
+    let hover_changed = false
 
     if c.nuke_armed > 0.0 {
         c.nuke_armed = std.f32.max(0.0, c.nuke_armed - dt)
         moving = true
+        hover_changed = true
     }
     if c.rate_down_dbl > 0.0 {
         c.rate_down_dbl = std.f32.max(0.0, c.rate_down_dbl - dt)
@@ -276,9 +408,52 @@ pub fn ConsoleState.step(mut c: ConsoleState, game: Game, dt: f32, cabinet_activ
         c.spend_pulse = std.f32.max(0.0, c.spend_pulse - dt * 7.0)
         moving = true
     }
+    let had_reject_pulse = c.reject_pulse > 0.0
+    if c.reject_pulse > 0.0 {
+        c.reject_pulse = std.f32.max(0.0, c.reject_pulse - dt * 6.0)
+        moving = true
+    }
     if c.restart_pulse > 0.0 {
         c.restart_pulse = std.f32.max(0.0, c.restart_pulse - dt)
         moving = true
+    }
+
+    let hover_blend = std.f32.min(1.0, dt * 15.0)
+    let press_blend = std.f32.min(1.0, dt * 22.0)
+
+    for k in 0u64..2u64 {
+        let node_id = (NODE_KNOB_RATE_DOWN + k).to_i32()
+        let htgt: f32 = if !cabinet_active && c.hovered_node == node_id { 1.0 } else { 0.0 }
+        let (nh, hc) = blend_towards(c.knob_hover[k], htgt, hover_blend, 0.002)
+        if hc {
+            c.knob_hover[k] = nh
+            knobs_changed = true
+            hover_changed = true
+            if nh != htgt { moving = true }
+        }
+        let ptgt: f32 = if !cabinet_active && c.pressed_node == node_id { 1.0 } else { 0.0 }
+        let (np, pc) = blend_towards(c.knob_press[k], ptgt, press_blend, 0.002)
+        if pc {
+            c.knob_press[k] = np
+            knobs_changed = true
+            if np != ptgt { moving = true }
+        }
+        if c.knob_reject[k] > 0.0 {
+            c.knob_reject[k] = std.f32.max(0.0, c.knob_reject[k] - dt * 7.5)
+            knobs_changed = true
+            moving = true
+        }
+    }
+
+    for i in 0u64..CONSOLE_BUTTON_COUNT {
+        let node_id = (NODE_BUTTON_PAUSE + i).to_i32()
+        let htgt: f32 = if !cabinet_active && c.hovered_node == node_id { 1.0 } else { 0.0 }
+        let (nh, hc) = blend_towards(c.button_hover[i], htgt, hover_blend, 0.002)
+        if hc {
+            c.button_hover[i] = nh
+            hover_changed = true
+            if nh != htgt { moving = true }
+        }
     }
 
     let active = game.active_count()
@@ -365,13 +540,29 @@ pub fn ConsoleState.step(mut c: ConsoleState, game: Game, dt: f32, cabinet_activ
     if !c.initialized { buttons_changed = true }
 
     let lift_blend = std.f32.min(1.0, dt * 10.0)
-    let lifts_changed = !c.initialized || had_spend_pulse
+    let lifts_changed = !c.initialized || had_spend_pulse || had_reject_pulse
     for i in 0u64..8u64 {
-        let count = game.skill_count((i + 1).to_u32())
+        let slot = (i + 1).to_u32()
+        let count = game.skill_count(slot)
         let count_changed = count != c.skill_counts[i]
         if count_changed { c.skill_counts[i] = count }
-        let is_selected = c.selected == (i + 1).to_u32() && count > 0
-        let tgt: f32 = if is_selected { 1.0 } else { 0.0 }
+        let node_id = (NODE_AMPOULE_BASE + i).to_i32()
+        let htgt: f32 = if !cabinet_active && count > 0 && c.hovered_node == node_id { 1.0 } else { 0.0 }
+        let (nh, hc) = blend_towards(c.ampoule_hover[i], htgt, hover_blend, 0.002)
+        if hc {
+            c.ampoule_hover[i] = nh
+            hover_changed = true
+            if nh != htgt { moving = true }
+        }
+
+        let is_selected = c.selected == slot && count > 0
+        let tgt: f32 = if count == 0 {
+            SINK_LIFT
+        } else if is_selected {
+            1.0 + c.ampoule_hover[i] * (SELECTED_HOVER_LIFT - 1.0)
+        } else {
+            c.ampoule_hover[i] * HOVER_LIFT
+        }
         let prev = c.lifts[i]
         let next = prev
         if prev != tgt {
@@ -384,10 +575,12 @@ pub fn ConsoleState.step(mut c: ConsoleState, game: Game, dt: f32, cabinet_activ
             }
             c.lifts[i] = next
         }
-        if !c.initialized || next != prev || count_changed || (is_selected && had_spend_pulse) {
+        if !c.initialized || next != prev || count_changed || hc || (is_selected && had_spend_pulse) {
             lifts_changed = true
             let pulse: f32 = if is_selected { c.spend_pulse * 2.2 } else { 0.0 }
-            c.slot_bulb_strength[i] = if count == 0 { 0.0 } else { 0.42 + next * 8.1 + pulse }
+            let lift_glow = std.f32.clamp(next, 0.0, 1.1)
+            let hover_glow: f32 = if is_selected { c.ampoule_hover[i] * 1.15 } else { c.ampoule_hover[i] * 2.35 }
+            c.slot_bulb_strength[i] = if count == 0 { 0.0 } else { 0.68 + lift_glow * 7.85 + hover_glow + pulse }
         }
     }
 
@@ -395,15 +588,18 @@ pub fn ConsoleState.step(mut c: ConsoleState, game: Game, dt: f32, cabinet_activ
         let max_glow: f32 = 0.0
         let glow_x: f32 = -3.5
         for i in 0u64..8u64 {
-            if c.lifts[i] > max_glow {
-                max_glow = c.lifts[i]
+            let g = c.lifts[i]
+            let is_sel = c.selected == (i + 1).to_u32() && c.skill_counts[i] > 0
+            if (is_sel || g > 0.30) && g > max_glow {
+                max_glow = g
                 glow_x = c.slot_bulb_x[i]
             }
         }
+        let clamped_glow = std.f32.clamp(max_glow, 0.0, 1.08)
         c.slot_light_pos = vec3(glow_x, -4.72, 5.65)
-        c.slot_light_col = vec3(max_glow * 4.5, max_glow * 2.5, max_glow * 0.85)
+        c.slot_light_col = vec3(clamped_glow * 4.5, clamped_glow * 2.5, clamped_glow * 0.85)
     }
 
     c.initialized = true
-    ConsoleStepResult { moving, readout_changed, counters_changed, lifts_changed, knobs_changed, buttons_changed }
+    ConsoleStepResult { moving, readout_changed, counters_changed, lifts_changed, knobs_changed, buttons_changed, hover_changed }
 }

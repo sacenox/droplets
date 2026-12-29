@@ -257,6 +257,17 @@ const PBR_SURFACE_LIGHTING = `
     total += ((1.0 - metal) * albedo * 0.18 + metal * f0 * 0.26) * slotLightColor * satten * wrapSlot * exp(-sdist2 * 0.45);
   }
 
+  if (dot(hoverLightColor, hoverLightColor) > 0.001) {
+    vec3 toHover = hoverLightPos.xyz - world;
+    float hdist2 = dot(toHover, toHover);
+    float spread = max(hoverLightPos.w, 0.05);
+    float hatten = exp(-hdist2 * spread * 0.42) / (0.10 + spread * hdist2);
+    vec3 hdir = toHover * inversesqrt(max(hdist2, 1e-4));
+    total += shadeLight(hdir, hoverLightColor * 1.45 * hatten, n, v, albedo, f0, metal, rough, a2, ndv);
+    float wrapHover = max(dot(n, hdir) * 0.5 + 0.5, 0.0);
+    total += ((1.0 - metal) * albedo * 0.16 + metal * f0 * 0.34) * hoverLightColor * hatten * wrapHover;
+  }
+
   for (int i = 0; i < 4; i++) {
     if (i >= drawerLightCount) break;
     vec3 d = drawerLightPos[i] - world;
@@ -332,6 +343,8 @@ void main() {
 uniform vec3 camera;
 uniform vec3 slotLightPos;
 uniform vec3 slotLightColor;
+uniform vec4 hoverLightPos;
+uniform vec3 hoverLightColor;
 uniform float cabinetFocus;
 uniform int drawerLightCount;
 uniform vec3 drawerLightPos[4];
@@ -409,6 +422,8 @@ void main() {
 uniform vec3 camera;
 uniform vec3 slotLightPos;
 uniform vec3 slotLightColor;
+uniform vec4 hoverLightPos;
+uniform vec3 hoverLightColor;
 uniform float cabinetFocus;
 uniform int drawerLightCount;
 uniform vec3 drawerLightPos[4];
@@ -675,6 +690,8 @@ void main() {
 uniform vec3 camera;
 uniform vec3 slotLightPos;
 uniform vec3 slotLightColor;
+uniform vec4 hoverLightPos;
+uniform vec3 hoverLightColor;
 uniform sampler2D baseMap;
 uniform vec4 baseColorFactor;
 uniform float roughnessFactor;
@@ -706,6 +723,14 @@ void main() {
     float sdist2 = dot(toSlot, toSlot);
     vec3 hSlot = normalize(v + toSlot * inversesqrt(max(sdist2, 1e-4)));
     highlight += slotLightColor * (1.0 / (0.16 + 0.95 * sdist2)) * (pow(max(dot(n, hSlot), 0.0), 80.0) * 0.48 + fresnel * 0.24);
+  }
+
+  if (dot(hoverLightColor, hoverLightColor) > 0.001) {
+    vec3 toHover = hoverLightPos.xyz - world;
+    float hdist2 = dot(toHover, toHover);
+    float spread = max(hoverLightPos.w, 0.05);
+    vec3 hHover = normalize(v + toHover * inversesqrt(max(hdist2, 1e-4)));
+    highlight += hoverLightColor * (exp(-hdist2 * spread * 0.35) / (0.16 + spread * hdist2)) * (pow(max(dot(n, hHover), 0.0), 70.0) * 0.55 + fresnel * 0.28);
   }
 
   vec4 sampled = texture(baseMap, vUv) * baseColorFactor;

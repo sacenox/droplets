@@ -128,7 +128,7 @@ export function createRenderer(gl, parts, dynamicTerrain = null, dropletPass = n
       gl,
       'pbr',
       [
-        'view', 'lampView', 'camera', 'slotLightPos', 'slotLightColor', 'cabinetFocus',
+        'view', 'lampView', 'camera', 'slotLightPos', 'slotLightColor', 'hoverLightPos', 'hoverLightColor', 'cabinetFocus',
         'drawerLightCount', 'drawerLightPos[0]', 'drawerLightColor[0]', 'model',
         'baseColorFactor', 'metallicFactor', 'roughnessFactor', 'emissiveFactor', 'normalScale', 'hasNormalMap',
       ],
@@ -138,7 +138,7 @@ export function createRenderer(gl, parts, dynamicTerrain = null, dropletPass = n
       gl,
       'pbrInst',
       [
-        'view', 'lampView', 'camera', 'slotLightPos', 'slotLightColor', 'cabinetFocus',
+        'view', 'lampView', 'camera', 'slotLightPos', 'slotLightColor', 'hoverLightPos', 'hoverLightColor', 'cabinetFocus',
         'drawerLightCount', 'drawerLightPos[0]', 'drawerLightColor[0]', 'labelRect',
         'baseColorFactor', 'metallicFactor', 'roughnessFactor', 'emissiveFactor', 'normalScale', 'hasNormalMap',
       ],
@@ -159,7 +159,7 @@ export function createRenderer(gl, parts, dynamicTerrain = null, dropletPass = n
     glass: buildProgram(
       gl,
       'glass',
-      ['view', 'camera', 'slotLightPos', 'slotLightColor', 'model', 'baseColorFactor', 'roughnessFactor'],
+      ['view', 'camera', 'slotLightPos', 'slotLightColor', 'hoverLightPos', 'hoverLightColor', 'model', 'baseColorFactor', 'roughnessFactor'],
       { baseMap: 0 },
     ),
     glassInst: buildProgram(
@@ -398,7 +398,7 @@ export function createRenderer(gl, parts, dynamicTerrain = null, dropletPass = n
   }
 
   function draw(camera, lighting) {
-    const { slotLight, drawerLights, cabinetFocus, lensTarget = 0, fluidClock = 0, fluidEnergy = [0, 0, 0] } = lighting;
+    const { slotLight, hoverLight, drawerLights, cabinetFocus, lensTarget = 0, fluidClock = 0, fluidEnergy = [0, 0, 0] } = lighting;
     const w = gl.canvas.width;
     const h = gl.canvas.height;
     ensureTargets(w, h);
@@ -432,6 +432,8 @@ export function createRenderer(gl, parts, dynamicTerrain = null, dropletPass = n
     gl.uniform3fv(pbrLoc.camera, camera.position);
     gl.uniform3fv(pbrLoc.slotLightPos, slotLight.position);
     gl.uniform3fv(pbrLoc.slotLightColor, slotLight.color);
+    gl.uniform4fv(pbrLoc.hoverLightPos, hoverLight.posSpread);
+    gl.uniform3fv(pbrLoc.hoverLightColor, hoverLight.color);
     gl.uniform1f(pbrLoc.cabinetFocus, cabinetFocus);
     gl.uniform1i(pbrLoc.drawerLightCount, drawerLights.count);
     if (drawerLights.count > 0) {
@@ -491,7 +493,7 @@ export function createRenderer(gl, parts, dynamicTerrain = null, dropletPass = n
     if (!cullEnabled) gl.enable(gl.CULL_FACE);
 
     if (cabinetPass) {
-      cabinetPass.drawOpaque(gl, programs.pbrInst, camera, slotLight, cabinetFocus);
+      cabinetPass.drawOpaque(gl, programs.pbrInst, camera, slotLight, hoverLight, cabinetFocus);
       cabinetPass.drawRoom(gl, programs.studioRoom, camera, cabinetFocus);
     }
 
@@ -587,6 +589,8 @@ export function createRenderer(gl, parts, dynamicTerrain = null, dropletPass = n
       gl.uniform3fv(glassLoc.camera, camera.position);
       gl.uniform3fv(glassLoc.slotLightPos, slotLight.position);
       gl.uniform3fv(glassLoc.slotLightColor, slotLight.color);
+      gl.uniform4fv(glassLoc.hoverLightPos, hoverLight.posSpread);
+      gl.uniform3fv(glassLoc.hoverLightColor, hoverLight.color);
       gl.activeTexture(gl.TEXTURE0);
       let lastGlassMat = null;
       let lastGlassMap = null;

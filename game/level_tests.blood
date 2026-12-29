@@ -502,18 +502,7 @@ test "level 12 patience bashes central tower and bridges pin pit at rate 99" {
 test "unattended droplets fail on trap maps and cabinet labels cover all 12 maps" {
     provide { std.sys.Host } {
         let layout_bytes = std.sys.Fs.read("../web/models/cabinet-layout.json")?
-        let cab = CabinetState {
-            loaded: false, drawers: [EMPTY_DRAWER; 120], bays: [EMPTY_BAY; 4], row_centers_y: [0.0f32; 10]
-            vial_off: ZERO, bulb_off: ZERO, label_rect: [0.0f32; 4]
-            front_z: 0.0, wall_z: 0.0, floor_y: 0.0, slide_dist: 0.0, half_w: 0.0, half_h: 0.0
-            ladder_rest_x: 0.0, ladder_min_x: 0.0, ladder_max_x: 0.0
-            active_drawer: 1, hovered_drawer: 0, open_drawer: 0, has_hover_x: false, hover_world_x: 0.0
-            ladder_x: 0.0, ladder_target_x: 0.0, ladder_vel: 0.0, sconce_power: -1.0
-            slides: [0.0f32; 120], glows: [0.0f32; 120], completed: [0.0f32; 120]
-            drawer_light_count: 0, drawer_light_pos: [0.0f32; 12], drawer_light_col: [0.0f32; 12]
-            body_dirty: true, glass_dirty: true, bulb_dirty: true, plaster_dirty: true, vials_dirty: true
-            progress_dirty: false, initialized: false
-        }
+        let cab = EMPTY_CABINET
         cab.load_layout(layout_bytes)?
         for idx in 0u32..LEVEL_COUNT {
             let buf = [0u8; 64]

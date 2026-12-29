@@ -115,8 +115,8 @@ pub fn scene_readout(s: Scene, which: u32, mut out: [u8]) -> u32 {
 }
 
 @export("droplets_scene_pointer_down")
-pub fn scene_pointer_down(mut s: Scene, px: f32, py: f32, orbit: u32) {
-    s.pointer_down(px, py, orbit != 0)
+pub fn scene_pointer_down(mut s: Scene, px: f32, py: f32, nx: f32, ny: f32, orbit: u32) {
+    s.pointer_down(px, py, nx, ny, orbit != 0)
 }
 
 @export("droplets_scene_pointer_move")
@@ -187,7 +187,7 @@ pub fn scene_mark_completed(mut s: Scene, drawer: u32, ratio: f32) {
 
 @export("droplets_scene_debug")
 pub fn scene_debug(s: Scene, mut out: [f32]) -> u32 {
-    if out.len < 17 { return 0 }
+    if out.len < 20 { return 0 }
     out[0] = if s.camera.cabinet_active { 1.0 } else { 0.0 }
     out[1] = s.camera.transition
     out[2] = s.cabinet.active_drawer.to_f32()
@@ -205,7 +205,10 @@ pub fn scene_debug(s: Scene, mut out: [f32]) -> u32 {
     out[14] = s.camera.hero_pan_y.value
     out[15] = s.camera.hero_yaw.value
     out[16] = s.camera.hero_pitch.value
-    17
+    out[17] = s.console.hovered_node.to_f32()
+    out[18] = s.cabinet.hovered_bay.to_f32()
+    out[19] = s.cursor_hint.to_f32()
+    20
 }
 
 @export("droplets_cabinet_body")

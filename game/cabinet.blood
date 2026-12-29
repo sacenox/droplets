@@ -59,7 +59,13 @@ pub struct CabinetState {
     pub ladder_max_x: f32
     pub active_drawer: u32
     pub hovered_drawer: u32
+    pub hovered_bay: u32
     pub open_drawer: u32
+    pub bg_hover_drawer: u32
+    pub bg_hovered: bool
+    pub bg_hover_blend: f32
+    pub bay_hover_blend: f32
+    pub bay_hover_last: u32
     pub has_hover_x: bool
     pub hover_world_x: f32
     pub ladder_x: f32
@@ -79,6 +85,53 @@ pub struct CabinetState {
     pub vials_dirty: bool
     pub progress_dirty: bool
     pub initialized: bool
+}
+
+pub const EMPTY_CABINET: CabinetState = CabinetState {
+    loaded: false
+    drawers: [EMPTY_DRAWER; 120]
+    bays: [EMPTY_BAY; 4]
+    row_centers_y: [0.0f32; 10]
+    vial_off: ZERO
+    bulb_off: ZERO
+    label_rect: [0.0f32; 4]
+    front_z: 0.0
+    wall_z: 0.0
+    floor_y: 0.0
+    slide_dist: 2.0
+    half_w: 1.395
+    half_h: 0.925
+    ladder_rest_x: 0.0
+    ladder_min_x: -18.0
+    ladder_max_x: 18.0
+    active_drawer: 1
+    hovered_drawer: 0
+    hovered_bay: 0
+    open_drawer: 0
+    bg_hover_drawer: 0
+    bg_hovered: false
+    bg_hover_blend: 0.0
+    bay_hover_blend: 0.0
+    bay_hover_last: 0
+    has_hover_x: false
+    hover_world_x: 0.0
+    ladder_x: 0.0
+    ladder_target_x: 0.0
+    ladder_vel: 0.0
+    sconce_power: -1.0
+    slides: [0.0f32; 120]
+    glows: [0.0f32; 120]
+    completed: [0.0f32; 120]
+    drawer_light_count: 0
+    drawer_light_pos: [0.0f32; 12]
+    drawer_light_col: [0.0f32; 12]
+    body_dirty: true
+    glass_dirty: true
+    bulb_dirty: true
+    plaster_dirty: true
+    vials_dirty: true
+    progress_dirty: false
+    initialized: false
 }
 
 priv fn read_vec3_json(c: std.json.Cursor) -> Vec3 fails { std.json.Bad } {
@@ -107,7 +160,13 @@ pub fn CabinetState.init_empty(mut cab: CabinetState) {
     cab.ladder_max_x = 18.0
     cab.active_drawer = 1
     cab.hovered_drawer = 0
+    cab.hovered_bay = 0
     cab.open_drawer = 0
+    cab.bg_hover_drawer = 0
+    cab.bg_hovered = false
+    cab.bg_hover_blend = 0.0
+    cab.bay_hover_blend = 0.0
+    cab.bay_hover_last = 0
     cab.has_hover_x = false
     cab.hover_world_x = 0.0
     cab.ladder_x = 0.0
@@ -408,6 +467,16 @@ pub fn CabinetState.pick_drawer(cab: CabinetState, ray: Ray) -> u32 {
             if ray_hit_aabb(ray, lo, hi).is_some() { return cab.open_drawer }
         }
     }
+    if cab.hovered_drawer > 0 && cab.hovered_drawer != cab.open_drawer {
+        let idx = (cab.hovered_drawer - 1).to_u64()
+        let d = cab.drawers[idx]
+        let dz = cab.slides[idx] * cab.slide_dist
+        if dz > 0.05 {
+            let lo = vec3(d.x - cab.half_w, d.y - cab.half_h, d.z - 1.3 + dz)
+            let hi = vec3(d.x + cab.half_w, d.y + cab.half_h, d.z + 1.75 + dz)
+            if ray_hit_aabb(ray, lo, hi).is_some() { return cab.hovered_drawer }
+        }
+    }
     let .Some(hit) = ray_hit_plane_z(ray, cab.front_z) else { return 0 }
     let wx = hit[0]
     let wy = hit[1]
@@ -453,8 +522,9 @@ pub fn CabinetState.hit_bounds(cab: CabinetState, ray: Ray) -> bool {
 
 pub fn CabinetState.set_hover(mut cab: CabinetState, ray: Option<Ray>, cabinet_active: bool) -> bool {
     if !cabinet_active || ray.is_none() {
-        let changed = cab.hovered_drawer != 0 || cab.has_hover_x
+        let changed = cab.hovered_drawer != 0 || cab.hovered_bay != 0 || cab.has_hover_x
         cab.hovered_drawer = 0
+        cab.hovered_bay = 0
         cab.has_hover_x = false
         return changed
     }
@@ -467,14 +537,34 @@ pub fn CabinetState.set_hover(mut cab: CabinetState, ray: Option<Ray>, cabinet_a
             next_x = hit[0]
         }
     }
-    let next_drawer = cab.pick_drawer(r)
-    let changed = next_drawer != cab.hovered_drawer || next_has_x != cab.has_hover_x || (next_has_x && next_x != cab.hover_world_x)
+    let next_bay = cab.pick_bay(r)
+    let next_drawer = if next_bay > 0 { 0u32 } else { cab.pick_drawer(r) }
+    let changed = next_drawer != cab.hovered_drawer || next_bay != cab.hovered_bay || next_has_x != cab.has_hover_x || (next_has_x && next_x != cab.hover_world_x)
     cab.hovered_drawer = next_drawer
+    cab.hovered_bay = next_bay
+    if next_bay > 0 { cab.bay_hover_last = next_bay }
+    cab.bg_hovered = false
+    cab.bg_hover_drawer = 0
     cab.has_hover_x = next_has_x
     cab.hover_world_x = next_x
     if next_has_x {
         cab.ladder_target_x = cab.compute_ladder_target()
     }
+    changed
+}
+
+pub fn CabinetState.set_bg_hover(mut cab: CabinetState, ray: Option<Ray>) -> bool {
+    let next_bg = false
+    let next_drawer: u32 = 0
+    if ray is .Some(r) {
+        if cab.hit_bounds(r) {
+            next_bg = true
+            next_drawer = cab.pick_drawer(r)
+        }
+    }
+    let changed = next_bg != cab.bg_hovered || next_drawer != cab.bg_hover_drawer
+    cab.bg_hovered = next_bg
+    cab.bg_hover_drawer = next_drawer
     changed
 }
 
@@ -499,7 +589,29 @@ pub fn CabinetState.step(mut cab: CabinetState, dt: f32, cabinet_focus: f32) -> 
     let slide_blend = std.f32.min(1.0, dt * 11.0)
     let glow_blend = std.f32.min(1.0, dt * 10.0)
 
-    let target_sconce = 1.35 + cabinet_focus * 2.65
+    let bg_tgt: f32 = if cab.bg_hovered && cabinet_focus < 0.15 { 1.0 } else { 0.0 }
+    if cab.bg_hover_blend != bg_tgt {
+        let cand = cab.bg_hover_blend + (bg_tgt - cab.bg_hover_blend) * std.f32.min(1.0, dt * 9.0)
+        if std.f32.abs(cand - bg_tgt) > 0.002 {
+            cab.bg_hover_blend = cand
+            moving = true
+        } else {
+            cab.bg_hover_blend = bg_tgt
+        }
+    }
+
+    let bay_tgt: f32 = if cab.hovered_bay > 0 && cabinet_focus > 0.35 { 1.0 } else { 0.0 }
+    if cab.bay_hover_blend != bay_tgt {
+        let cand = cab.bay_hover_blend + (bay_tgt - cab.bay_hover_blend) * std.f32.min(1.0, dt * 12.0)
+        if std.f32.abs(cand - bay_tgt) > 0.002 {
+            cab.bay_hover_blend = cand
+            moving = true
+        } else {
+            cab.bay_hover_blend = bay_tgt
+        }
+    }
+
+    let target_sconce = 1.35 + cabinet_focus * 2.65 + cab.bg_hover_blend * 1.15 + cab.bay_hover_blend * 0.45
     if std.f32.abs(target_sconce - cab.sconce_power) > 0.01 {
         cab.sconce_power = target_sconce
         sconce_changed = true
@@ -533,9 +645,20 @@ pub fn CabinetState.step(mut cab: CabinetState, dt: f32, cabinet_focus: f32) -> 
         let n = (i + 1).to_u32()
         let is_open = cab.open_drawer == n && cabinet_focus > 0.25
         let is_hovered = cab.hovered_drawer == n && cabinet_focus > 0.35
+        let is_bg_hovered = cab.bg_hover_drawer == n && cab.bg_hovered && cabinet_focus < 0.2
         let is_active = cab.active_drawer == n
 
-        let slide_tgt: f32 = if is_open { 1.0 } else { 0.0 }
+        let slide_tgt: f32 = if is_open && is_hovered {
+            1.05
+        } else if is_open {
+            1.0
+        } else if is_hovered {
+            0.22
+        } else if is_bg_hovered {
+            0.15
+        } else {
+            0.0
+        }
         let prev_slide = cab.slides[i]
         if prev_slide != slide_tgt {
             let cand = prev_slide + (slide_tgt - prev_slide) * slide_blend
@@ -550,12 +673,16 @@ pub fn CabinetState.step(mut cab: CabinetState, dt: f32, cabinet_focus: f32) -> 
             if cab.completed[i] > 0.0 { cab.vials_dirty = true }
         }
 
-        let glow_tgt: f32 = if is_open {
-            1.25
+        let glow_tgt: f32 = if is_open && is_hovered {
+            1.40
+        } else if is_open {
+            1.22
         } else if is_hovered {
-            0.95
+            1.0
+        } else if is_bg_hovered {
+            0.80
         } else if is_active {
-            if show_glow { 0.78 } else { 0.42 }
+            if show_glow { 0.78 } else { 0.42 + cab.bg_hover_blend * 0.28 }
         } else {
             0.0
         }
