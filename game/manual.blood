@@ -1,0 +1,255 @@
+namespace droplets
+
+pub const MANUAL_SPREAD_COUNT: u32 = 4
+pub const MANUAL_PAGE_COUNT: u32 = 8
+pub const MANUAL_FLIP_DURATION: f32 = 0.42
+pub const MANUAL_KEY_PRESS_DEPTH: f32 = 0.056
+pub const MANUAL_KEY_HOVER_LIFT: f32 = 0.015
+pub const MANUAL_KEY_NORMAL_X: f32 = -0.168053
+pub const MANUAL_KEY_NORMAL_Y: f32 = 0.719340
+pub const MANUAL_KEY_NORMAL_Z: f32 = 0.674024
+
+pub const MANUAL_KEY_PREV: u64 = 0
+pub const MANUAL_KEY_CLOSE: u64 = 1
+pub const MANUAL_KEY_NEXT: u64 = 2
+
+@repr(C)
+pub struct ManualState {
+    pub spread: u32
+    pub flip_dir: i32
+    pub flip_t: f32
+    pub left_page: u32
+    pub right_page: u32
+    pub leaf_front_page: u32
+    pub leaf_back_page: u32
+    pub leaf_angle: f32
+    pub leaf_visible: bool
+    pub pages_dirty: bool
+    pub hovered_node: i32
+    pub pressed_key: i32
+    pub body_hover: f32
+    pub key_hover: [f32; 3]
+    pub key_press: [f32; 3]
+    pub key_pulse: [f32; 3]
+    pub key_reject: [f32; 3]
+    pub initialized: bool
+}
+
+pub const EMPTY_MANUAL: ManualState = ManualState {
+    spread: 0
+    flip_dir: 0
+    flip_t: 0.0
+    left_page: 0
+    right_page: 1
+    leaf_front_page: 1
+    leaf_back_page: 0
+    leaf_angle: 0.0
+    leaf_visible: false
+    pages_dirty: true
+    hovered_node: -1
+    pressed_key: -1
+    body_hover: 0.0
+    key_hover: [0.0f32; 3]
+    key_press: [0.0f32; 3]
+    key_pulse: [0.0f32; 3]
+    key_reject: [0.0f32; 3]
+    initialized: false
+}
+
+@repr(C)
+@derive(Copy)
+pub struct ManualStepResult {
+    pub keys_changed: bool
+    pub leaf_changed: bool
+    pub hover_changed: bool
+    pub pages_changed: bool
+    pub moving: bool
+}
+
+pub fn ManualState.init(mut m: ManualState) {
+    m.spread = 0
+    m.flip_dir = 0
+    m.flip_t = 0.0
+    m.left_page = 0
+    m.right_page = 1
+    m.leaf_front_page = 1
+    m.leaf_back_page = 0
+    m.leaf_angle = 0.0
+    m.leaf_visible = false
+    m.pages_dirty = true
+    m.hovered_node = -1
+    m.pressed_key = -1
+    m.body_hover = 0.0
+    m.key_hover = [0.0f32; 3]
+    m.key_press = [0.0f32; 3]
+    m.key_pulse = [0.0f32; 3]
+    m.key_reject = [0.0f32; 3]
+    m.initialized = false
+}
+
+pub fn ManualState.set_hover(mut m: ManualState, node: i32) -> bool {
+    if m.hovered_node == node { return false }
+    m.hovered_node = node
+    true
+}
+
+pub fn ManualState.set_pressed(mut m: ManualState, key_idx: i32) -> bool {
+    if m.pressed_key == key_idx { return false }
+    m.pressed_key = key_idx
+    true
+}
+
+pub fn ManualState.pulse_key(mut m: ManualState, key_idx: u64) {
+    if key_idx < 3 {
+        m.key_pulse[key_idx] = 1.0
+    }
+}
+
+pub fn ManualState.finish_flip(mut m: ManualState) {
+    if m.flip_dir > 0 {
+        if m.spread + 1 < MANUAL_SPREAD_COUNT {
+            m.spread += 1
+        }
+    } else if m.flip_dir < 0 {
+        if m.spread > 0 {
+            m.spread -= 1
+        }
+    } else {
+        return
+    }
+    m.flip_dir = 0
+    m.flip_t = 0.0
+    m.leaf_angle = 0.0
+    m.leaf_visible = false
+    m.left_page = m.spread * 2
+    m.right_page = m.spread * 2 + 1
+    m.pages_dirty = true
+}
+
+pub fn ManualState.flip(mut m: ManualState, dir: i32) -> bool {
+    if dir == 0 { return false }
+    if m.flip_dir != 0 {
+        m.finish_flip()
+    }
+    if dir > 0 {
+        if m.spread + 1 >= MANUAL_SPREAD_COUNT {
+            m.key_reject[MANUAL_KEY_NEXT] = 1.0
+            return false
+        }
+        let next = m.spread + 1
+        m.flip_dir = 1
+        m.flip_t = 0.0
+        m.left_page = m.spread * 2
+        m.right_page = next * 2 + 1
+        m.leaf_front_page = m.spread * 2 + 1
+        m.leaf_back_page = next * 2
+        m.leaf_angle = 0.0
+        m.leaf_visible = true
+        m.pages_dirty = true
+        m.key_pulse[MANUAL_KEY_NEXT] = 1.0
+        return true
+    }
+    if m.spread == 0 {
+        m.key_reject[MANUAL_KEY_PREV] = 1.0
+        return false
+    }
+    let prev = m.spread - 1
+    m.flip_dir = -1
+    m.flip_t = 0.0
+    m.right_page = m.spread * 2 + 1
+    m.left_page = prev * 2
+    m.leaf_back_page = m.spread * 2
+    m.leaf_front_page = prev * 2 + 1
+    m.leaf_angle = std.f32.PI
+    m.leaf_visible = true
+    m.pages_dirty = true
+    m.key_pulse[MANUAL_KEY_PREV] = 1.0
+    true
+}
+
+pub fn ManualState.packed_pages(m: ManualState) -> u32 {
+    (m.left_page & 0xff)
+        | ((m.right_page & 0xff) << 8)
+        | ((m.leaf_front_page & 0xff) << 16)
+        | ((m.leaf_back_page & 0xff) << 24)
+}
+
+priv fn manual_blend(cur: f32, tgt: f32, alpha: f32) -> (f32, bool) {
+    if cur == tgt { return (cur, false) }
+    let cand = cur + (tgt - cur) * alpha
+    if std.f32.abs(cand - tgt) > 0.002 {
+        (cand, true)
+    } else {
+        (tgt, true)
+    }
+}
+
+pub fn ManualState.step(mut m: ManualState, dt: f32, manual_active: bool, cabinet_active: bool) -> ManualStepResult {
+    let keys_changed = !m.initialized
+    let leaf_changed = !m.initialized
+    let hover_changed = false
+    let pages_changed = m.pages_dirty
+    let moving = false
+
+    if m.flip_dir != 0 {
+        m.flip_t += dt / MANUAL_FLIP_DURATION
+        if m.flip_t >= 1.0 {
+            m.finish_flip()
+            leaf_changed = true
+            pages_changed = true
+            moving = true
+        } else {
+            let e = smootherstep(m.flip_t)
+            m.leaf_angle = if m.flip_dir > 0 { e * std.f32.PI } else { (1.0 - e) * std.f32.PI }
+            leaf_changed = true
+            moving = true
+        }
+    }
+
+    let hover_alpha = std.f32.min(1.0, dt * 16.0)
+    let press_alpha = std.f32.min(1.0, dt * 24.0)
+
+    let bh_tgt: f32 = if !manual_active && !cabinet_active && m.hovered_node >= NODE_MANUAL_BODY.to_i32() { 1.0 } else { 0.0 }
+    let (nbh, cbh) = manual_blend(m.body_hover, bh_tgt, hover_alpha)
+    if cbh {
+        m.body_hover = nbh
+        hover_changed = true
+        if nbh != bh_tgt { moving = true }
+    }
+
+    for k in 0u64..3u64 {
+        let node_id = (NODE_MANUAL_KEY_PREV + k).to_i32()
+        let kh_tgt: f32 = if manual_active && m.hovered_node == node_id { 1.0 } else { 0.0 }
+        let (nkh, ckh) = manual_blend(m.key_hover[k], kh_tgt, hover_alpha)
+        if ckh {
+            m.key_hover[k] = nkh
+            keys_changed = true
+            hover_changed = true
+            if nkh != kh_tgt { moving = true }
+        }
+
+        if m.key_pulse[k] > 0.0 {
+            m.key_pulse[k] = std.f32.max(0.0, m.key_pulse[k] - dt * 5.8)
+            keys_changed = true
+            moving = true
+        }
+
+        let kp_tgt: f32 = if manual_active && (m.pressed_key == k.to_i32() || m.key_pulse[k] > 0.25) { 1.0 } else { 0.0 }
+        let (nkp, ckp) = manual_blend(m.key_press[k], kp_tgt, press_alpha)
+        if ckp {
+            m.key_press[k] = nkp
+            keys_changed = true
+            if nkp != kp_tgt { moving = true }
+        }
+
+        if m.key_reject[k] > 0.0 {
+            m.key_reject[k] = std.f32.max(0.0, m.key_reject[k] - dt * 7.5)
+            keys_changed = true
+            moving = true
+        }
+    }
+
+    m.pages_dirty = false
+    m.initialized = true
+    ManualStepResult { keys_changed, leaf_changed, hover_changed, pages_changed, moving }
+}

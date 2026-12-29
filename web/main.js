@@ -7,6 +7,7 @@ import {
   FLAG_CABINET_VIAL,
   FLAG_CRUMBS,
   FLAG_DYNAMIC_SHADOWS,
+  FLAG_MANUAL_PAGES,
   FLAG_MINIMAP,
   FLAG_PROGRESS_SAVE,
   FLAG_READOUTS,
@@ -28,6 +29,7 @@ const SCENE_ASSETS = [
   'models/props-loupe.glb',
   'models/props-manifold.glb',
   'models/minimap.glb',
+  'models/manual.glb',
 ];
 
 function slotNames(prefix, count) {
@@ -70,6 +72,8 @@ const NODE_NAMES = [
   ...slotNames('TrapTroughRight', 8),
   ...slotNames('TrapTroughLiquid', 8),
   'MinimapScreen', 'MinimapScrollLeft', 'MinimapScrollRight',
+  'ManualBody', 'ManualPageLeft', 'ManualPageRight', 'ManualFlipLeafFront', 'ManualFlipLeafBack',
+  'ManualKeyPrev', 'ManualKeyClose', 'ManualKeyNext',
 ];
 
 const KEY_MAP = {
@@ -93,6 +97,7 @@ const KEY_MAP = {
   l: 29, L: 29,
   q: 30, Q: 30,
   e: 31, E: 31,
+  h: 32, H: 32,
 };
 
 const MAX_DPR = 1.5;
@@ -103,6 +108,57 @@ const CELL_W = 160;
 const CELL_H = 64;
 const READOUT_W = 256;
 const READOUT_H = 128;
+const MANUAL_PAGE_COUNT = 8;
+
+async function loadManualTextures(gl) {
+  const anisoExt = gl.getExtension('EXT_texture_filter_anisotropic');
+  const maxAniso = anisoExt ? Math.min(8, gl.getParameter(anisoExt.MAX_TEXTURE_MAX_ANISOTROPY_EXT)) : 1;
+  return Promise.all(Array.from({ length: MANUAL_PAGE_COUNT }, async (_, i) => {
+    const res = await fetch(`textures/manual/page-${i + 1}.jpg`);
+    if (!res.ok) throw new Error(`Loading textures/manual/page-${i + 1}.jpg failed with status ${res.status}.`);
+    const bitmap = await createImageBitmap(await res.blob());
+    const tex = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+    const levels = 1 + Math.floor(Math.log2(Math.max(bitmap.width, bitmap.height)));
+    gl.texStorage2D(gl.TEXTURE_2D, levels, gl.SRGB8_ALPHA8, bitmap.width, bitmap.height);
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, bitmap);
+    gl.generateMipmap(gl.TEXTURE_2D);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    if (anisoExt) gl.texParameterf(gl.TEXTURE_2D, anisoExt.TEXTURE_MAX_ANISOTROPY_EXT, maxAniso);
+    gl.bindTexture(gl.TEXTURE_2D, null);
+    bitmap.close();
+    return tex;
+  }));
+}
+
+function createManualDisplay(pageSlots, textures) {
+  for (let s = 0; s < pageSlots.length; s++) {
+    const parts = pageSlots[s];
+    if (!parts) continue;
+    for (let k = 0; k < parts.length; k++) {
+      parts[k].material.baseColor = [0.76, 0.74, 0.70, 1.0];
+      parts[k].material.roughness = 0.92;
+    }
+  }
+  let lastPacked = -1;
+  return {
+    apply(packed) {
+      if (packed === lastPacked) return;
+      lastPacked = packed;
+      for (let s = 0; s < 4; s++) {
+        const idx = (packed >>> (s * 8)) & 0xff;
+        const tex = textures[idx];
+        const parts = pageSlots[s];
+        if (!tex || !parts) continue;
+        for (let k = 0; k < parts.length; k++) parts[k].material.baseMap = tex;
+      }
+    },
+  };
+}
 
 function createMinimapDisplay(gl, partsList, width, height) {
   if (!partsList || partsList.length === 0) return { upload() {} };
@@ -252,10 +308,11 @@ async function run() {
   const rawLevel = Number(params.get('level') ?? 1);
   const initialLevel = Number.isFinite(rawLevel) && rawLevel >= 1 ? Math.floor(rawLevel) - 1 : 0;
   const startCabinet = params.get('view') === 'cabinet';
+  const startManual = params.get('view') === 'manual';
   const warmup = Math.max(0, Number(params.get('warmup') ?? 0) || 0);
 
   const fallbacks = createFallbackTextures(gl);
-  const [sceneLoaded, sourceParts, spawnerParts, vialParts, cabinetParts, drawerParts, trapPinsParts, trapBurnerParts, trapPressParts, trapTroughParts] = await Promise.all([
+  const [sceneLoaded, sourceParts, spawnerParts, vialParts, cabinetParts, drawerParts, trapPinsParts, trapBurnerParts, trapPressParts, trapTroughParts, manualTextures] = await Promise.all([
     Promise.all(SCENE_ASSETS.map(url => loadGlb(gl, url, fallbacks))),
     loadGlb(gl, 'models/props-source.glb', fallbacks),
     loadGlb(gl, 'models/props-spawner.glb', fallbacks),
@@ -266,6 +323,7 @@ async function run() {
     loadGlb(gl, 'models/traps-burner.glb', fallbacks),
     loadGlb(gl, 'models/traps-press.glb', fallbacks),
     loadGlb(gl, 'models/traps-trough.glb', fallbacks),
+    loadManualTextures(gl),
   ]);
 
   function cloneSlots(templateParts, matchName, prefix, count, cloneMaterial, startHidden) {
@@ -324,7 +382,7 @@ async function run() {
     ...cloneSlots(trapTroughParts, 'TrapTroughLiquid', 'TrapTroughLiquid', 8, false, true),
   ];
 
-  const engine = await loadEngine(gl, drawerParts, { initialLevel, startCabinet, warmup });
+  const engine = await loadEngine(gl, drawerParts, { initialLevel, startCabinet, startManual, warmup });
   for (const part of cabinetParts) {
     part.restTranslation[2] += engine.cabinetShiftZ;
     composeTrs(part.restTranslation, part.restRotation, part.restScale, part.model);
@@ -372,6 +430,16 @@ async function run() {
     createReadoutDisplay(gl, byName.get('ReadoutTime')),
   ];
   const minimapDisplay = createMinimapDisplay(gl, byName.get('MinimapScreen'), engine.minimapWidth, engine.minimapHeight);
+  const manualDisplay = createManualDisplay(
+    [
+      byName.get('ManualPageLeft'),
+      byName.get('ManualPageRight'),
+      byName.get('ManualFlipLeafFront'),
+      byName.get('ManualFlipLeafBack'),
+    ],
+    manualTextures,
+  );
+  manualDisplay.apply(engine.manualPages());
 
   const audio = createAudioPlayer();
   const draw = createRenderer(gl, parts, engine.terrain, engine.droplets, engine.cabinetPass);
@@ -438,6 +506,8 @@ async function run() {
     get state() { return engine.debugState(); },
     get audio() { return audio.stats(); },
     setCabinetView: active => engine.setCabinetView(active),
+    setManualView: active => engine.setManualView(active),
+    flipManual: dir => engine.flipManual(dir),
     focusBay: bay => engine.focusBay(bay),
     resetCamera: () => engine.resetCamera(),
     openDrawer: n => engine.openDrawer(n),
@@ -493,6 +563,9 @@ async function run() {
     }
     if (flags & FLAG_MINIMAP) {
       minimapDisplay.upload(engine.readMinimapRgba());
+    }
+    if (flags & FLAG_MANUAL_PAGES) {
+      manualDisplay.apply(engine.manualPages());
     }
     engine.syncCabinetInstances(flags);
     if (flags & FLAG_PROGRESS_SAVE) writeStoredProgress(engine.saveProgress());

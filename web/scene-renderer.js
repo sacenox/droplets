@@ -221,10 +221,10 @@ export function createRenderer(gl, parts, dynamicTerrain = null, dropletPass = n
       && !p.name.startsWith('ExitVialMeniscus'),
   );
   const staticShadowCasters = shadowCasters.filter(
-    p => !p.name.startsWith('Loupe') && p.name !== 'CabinetLadder' && !p.name.startsWith('TrapPressHammer') && !p.name.startsWith('ExitVialFill'),
+    p => !p.name.startsWith('Loupe') && p.name !== 'CabinetLadder' && !p.name.startsWith('TrapPressHammer') && !p.name.startsWith('ExitVialFill') && !p.name.startsWith('ManualFlipLeaf'),
   );
   const dynamicShadowCasters = shadowCasters.filter(
-    p => p.name.startsWith('Loupe') || p.name === 'CabinetLadder' || p.name.startsWith('TrapPressHammer') || p.name.startsWith('ExitVialFill'),
+    p => p.name.startsWith('Loupe') || p.name === 'CabinetLadder' || p.name.startsWith('TrapPressHammer') || p.name.startsWith('ExitVialFill') || p.name.startsWith('ManualFlipLeaf'),
   );
   const loupeLenses = parts.filter(p => p.name === 'LoupeLens');
   const transparentItems = parts

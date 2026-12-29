@@ -38,6 +38,7 @@ pub enum SoundId {
     CabinetView
     LevelWin
     LevelLose
+    PageFlip
 }
 
 pub fn SoundId.to_u32(id: SoundId) -> u32 {
@@ -73,6 +74,7 @@ pub fn SoundId.to_u32(id: SoundId) -> u32 {
         SoundId.CabinetView => 28
         SoundId.LevelWin => 29
         SoundId.LevelLose => 30
+        SoundId.PageFlip => 31
     }
 }
 
@@ -109,6 +111,7 @@ priv fn sound_min_interval(id: SoundId) -> f32 {
         SoundId.CabinetView => 0.080
         SoundId.LevelWin => 0.200
         SoundId.LevelLose => 0.200
+        SoundId.PageFlip => 0.045
     }
 }
 
@@ -130,6 +133,7 @@ priv fn sound_pitch_jitter(id: SoundId) -> f32 {
         SoundId.TrapBurner => 0.06
         SoundId.TrapPressSlam => 0.03
         SoundId.DrawerSlide => 0.03
+        SoundId.PageFlip => 0.04
         _ => 0.0
     }
 }

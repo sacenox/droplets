@@ -30,6 +30,7 @@ const SOUND_NAMES = [
   'cabinet_view',
   'level_win',
   'level_lose',
+  'page_flip',
 ];
 
 const MASTER_GAIN = 0.45;

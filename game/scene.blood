@@ -57,7 +57,15 @@ pub const NODE_TRAP_TROUGH_LIQUID_BASE: u64 = 213
 pub const NODE_MINIMAP_SCREEN: u64 = 221
 pub const NODE_MINIMAP_SCROLL_LEFT: u64 = 222
 pub const NODE_MINIMAP_SCROLL_RIGHT: u64 = 223
-pub const SCENE_NODE_COUNT: u64 = 224
+pub const NODE_MANUAL_BODY: u64 = 224
+pub const NODE_MANUAL_PAGE_LEFT: u64 = 225
+pub const NODE_MANUAL_PAGE_RIGHT: u64 = 226
+pub const NODE_MANUAL_FLIP_FRONT: u64 = 227
+pub const NODE_MANUAL_FLIP_BACK: u64 = 228
+pub const NODE_MANUAL_KEY_PREV: u64 = 229
+pub const NODE_MANUAL_KEY_CLOSE: u64 = 230
+pub const NODE_MANUAL_KEY_NEXT: u64 = 231
+pub const SCENE_NODE_COUNT: u64 = 232
 
 pub const FLAG_REDRAW: u32 = 1
 pub const FLAG_STATIC_SHADOWS: u32 = 2
@@ -74,6 +82,7 @@ pub const FLAG_CRUMBS: u32 = 2048
 pub const FLAG_TERRAIN_RESET: u32 = 4096
 pub const FLAG_AUDIO: u32 = 8192
 pub const FLAG_MINIMAP: u32 = 16384
+pub const FLAG_MANUAL_PAGES: u32 = 32768
 
 pub const KEY_LEFT: u32 = 1
 pub const KEY_RIGHT: u32 = 2
@@ -97,6 +106,7 @@ pub const KEY_RESTART: u32 = 28
 pub const KEY_LOUPE_LOCK: u32 = 29
 pub const KEY_ZOOM_OUT: u32 = 30
 pub const KEY_ZOOM_IN: u32 = 31
+pub const KEY_MANUAL: u32 = 32
 
 pub const CURSOR_DEFAULT: u32 = 0
 pub const CURSOR_POINTER: u32 = 1
@@ -136,18 +146,19 @@ pub struct Scene {
     pub cabinet: CabinetState
     pub console: ConsoleState
     pub minimap: MinimapState
+    pub manual: ManualState
     pub loupe: LoupeState
     pub source_vial: SourceVialState
     pub spawner_fluid: SpawnerFluidState
     pub exit_vial: ExitVialState
-    pub node_t: [Vec3; 224]
-    pub node_r: [Quat; 224]
-    pub node_s: [Vec3; 224]
-    pub node_min: [Vec3; 224]
-    pub node_max: [Vec3; 224]
-    pub node_reg: [u8; 224]
-    pub node_model: [Mat4; 224]
-    pub node_hidden: [u8; 224]
+    pub node_t: [Vec3; 232]
+    pub node_r: [Quat; 232]
+    pub node_s: [Vec3; 232]
+    pub node_min: [Vec3; 232]
+    pub node_max: [Vec3; 232]
+    pub node_reg: [u8; 232]
+    pub node_model: [Mat4; 232]
+    pub node_hidden: [u8; 232]
     pub hover_light_pos: Vec3
     pub hover_light_col: Vec3
     pub hover_light_spread: f32
@@ -203,29 +214,33 @@ pub fn Scene.init(
     levels_bin: [u8],
     initial_level: u32,
     start_cabinet: bool,
+    start_manual: bool,
     warmup_ticks: u32,
 ) fails { ModelError, std.json.Bad } {
     s.game.init(model, levels_bin, initial_level)?
     s.audio.init()
     s.crumbs.init()
-    s.camera.init(start_cabinet)
+    s.camera.init(start_cabinet, start_manual)
     s.cabinet.load_layout(layout_json)?
     s.cabinet.set_active_drawer(s.game.level + 1)
     if start_cabinet { s.cabinet.set_drawer_open(s.cabinet.active_drawer) }
     s.console.init(s.game)
     s.minimap.init()
+    s.manual.init()
     s.loupe.init()
     s.source_vial.init(s.console.rate)
     s.spawner_fluid.init()
     s.exit_vial.init(s.game.saved, s.game.total_to_spawn)
-    s.node_t = [ZERO; 224]
-    s.node_r = [NO_TURN; 224]
-    s.node_s = [UNIT_SCALE; 224]
-    s.node_min = [ZERO; 224]
-    s.node_max = [ZERO; 224]
-    s.node_reg = [0u8; 224]
-    s.node_model = [IDENTITY_MAT4; 224]
-    s.node_hidden = [0u8; 224]
+    s.node_t = [ZERO; 232]
+    s.node_r = [NO_TURN; 232]
+    s.node_s = [UNIT_SCALE; 232]
+    s.node_min = [ZERO; 232]
+    s.node_max = [ZERO; 232]
+    s.node_reg = [0u8; 232]
+    s.node_model = [IDENTITY_MAT4; 232]
+    s.node_hidden = [0u8; 232]
+    s.node_hidden[NODE_MANUAL_FLIP_FRONT] = 1u8
+    s.node_hidden[NODE_MANUAL_FLIP_BACK] = 1u8
     s.hover_light_pos = ZERO
     s.hover_light_col = ZERO
     s.hover_light_spread = 2.0
@@ -391,6 +406,8 @@ pub fn Scene.set_cabinet_view(mut s: Scene, active: bool) {
     let _ = s.minimap.set_hover(-1)
     let _ = s.minimap.end_hold()
     s.minimap.scrubbing = false
+    let _ = s.manual.set_hover(-1)
+    let _ = s.manual.set_pressed(-1)
     s.edge_scroll_dir = 0
     s.edge_scroll_weight = 0.0
     s.edge_scroll_timer = 0.0
@@ -407,6 +424,48 @@ pub fn Scene.set_cabinet_view(mut s: Scene, active: bool) {
     s.dirty = true
 }
 
+pub fn Scene.set_manual_view(mut s: Scene, active: bool) {
+    if !s.camera.set_manual_view(active) { return }
+    if active {
+        s.emit_ui(SoundId.PageFlip, 0.42, 0.94, 0.62)
+    } else {
+        s.emit_ui(SoundId.CabinetView, 0.35, 1.08, 0.56)
+    }
+    let _ = s.console.set_hover(-1)
+    let _ = s.console.set_pressed(-1)
+    let _ = s.minimap.set_hover(-1)
+    let _ = s.minimap.end_hold()
+    s.minimap.scrubbing = false
+    let _ = s.manual.set_hover(-1)
+    let _ = s.manual.set_pressed(-1)
+    s.edge_scroll_dir = 0
+    s.edge_scroll_weight = 0.0
+    s.edge_scroll_timer = 0.0
+    let _ = s.cabinet.set_bg_hover(.None)
+    let _ = s.cabinet.set_hover(.None, false)
+    if active {
+        s.loupe.clear_hover()
+        s.loupe.target_x = LOUPE_HERO_X
+        s.loupe.target_y = LOUPE_HERO_Y
+    }
+    s.dynamic_shadow_needed = true
+    s.dirty = true
+}
+
+pub fn Scene.flip_manual(mut s: Scene, dir: i32) -> bool {
+    let pan: f32 = if dir < 0 { -0.18 } else { 0.18 }
+    if s.manual.flip(dir) {
+        s.emit_ui(SoundId.ConsoleButton, pan, if dir < 0 { 0.96 } else { 1.04 }, 0.64)
+        s.emit_ui(SoundId.PageFlip, pan, if dir < 0 { 0.95 } else { 1.03 }, 0.88)
+        s.dynamic_shadow_needed = true
+        s.dirty = true
+        return true
+    }
+    s.emit_ui(SoundId.ConsoleButton, pan, 0.62, 0.34)
+    s.dirty = true
+    false
+}
+
 pub fn Scene.focus_bay(mut s: Scene, bay_id: u32) {
     if !s.camera.cabinet_active || bay_id < 1 || bay_id > CABINET_BAY_COUNT.to_u32() { return }
     let center_x = s.cabinet.bays[(bay_id - 1).to_u64()].center_x
@@ -417,7 +476,7 @@ pub fn Scene.focus_bay(mut s: Scene, bay_id: u32) {
 
 pub fn Scene.reset_camera(mut s: Scene) {
     s.camera.reset()
-    if !s.camera.cabinet_active {
+    if !s.camera.cabinet_active && !s.camera.manual_active {
         s.loupe.reset()
     }
     s.dirty = true
@@ -506,6 +565,48 @@ priv fn Scene.pick_minimap(s: Scene, ray: Ray) -> (i32, f32) {
     (best, best_u)
 }
 
+priv fn Scene.pick_manual(s: Scene, ray: Ray) -> i32 {
+    let best_key: i32 = -1
+    let best_key_t: f32 = 1.0e9
+    for idx in NODE_MANUAL_KEY_PREV..=NODE_MANUAL_KEY_NEXT {
+        if s.node_reg[idx] == 0 || s.node_hidden[idx] != 0 { continue }
+        let lo = s.node_min[idx].minus(vec3(0.02, 0.02, 0.02))
+        let hi = s.node_max[idx].plus(vec3(0.02, 0.04, 0.02))
+        let pick_model = mat4_compose_trs(s.node_t[idx], s.node_r[idx], s.node_s[idx])
+        if ray_hit_local_box(ray, pick_model, lo, hi) is .Some(t) {
+            if t < best_key_t {
+                best_key_t = t
+                best_key = idx.to_i32()
+            }
+        }
+    }
+    if best_key >= 0 { return best_key }
+
+    let best_page: i32 = -1
+    let best_page_t: f32 = 1.0e9
+    for idx in NODE_MANUAL_PAGE_LEFT..=NODE_MANUAL_PAGE_RIGHT {
+        if s.node_reg[idx] == 0 || s.node_hidden[idx] != 0 { continue }
+        let lo = s.node_min[idx].minus(vec3(0.0, 0.04, 0.0))
+        let hi = s.node_max[idx].plus(vec3(0.0, 0.04, 0.0))
+        let pick_model = mat4_compose_trs(s.node_t[idx], s.node_r[idx], s.node_s[idx])
+        if ray_hit_local_box(ray, pick_model, lo, hi) is .Some(t) {
+            if t < best_page_t {
+                best_page_t = t
+                best_page = idx.to_i32()
+            }
+        }
+    }
+    if best_page >= 0 { return best_page }
+
+    if s.node_reg[NODE_MANUAL_BODY] != 0 && s.node_hidden[NODE_MANUAL_BODY] == 0 {
+        let pick_model = mat4_compose_trs(s.node_t[NODE_MANUAL_BODY], s.node_r[NODE_MANUAL_BODY], s.node_s[NODE_MANUAL_BODY])
+        if ray_hit_local_box(ray, pick_model, s.node_min[NODE_MANUAL_BODY], s.node_max[NODE_MANUAL_BODY]).is_some() {
+            return NODE_MANUAL_BODY.to_i32()
+        }
+    }
+    -1
+}
+
 priv fn Scene.minimap_scrub_u(s: Scene, ray: Ray) -> Option<f32> {
     if s.node_reg[NODE_MINIMAP_SCREEN] == 0 { return .None }
     let model = mat4_compose_trs(s.node_t[NODE_MINIMAP_SCREEN], s.node_r[NODE_MINIMAP_SCREEN], s.node_s[NODE_MINIMAP_SCREEN])
@@ -569,6 +670,21 @@ priv fn Scene.try_assign_at_ray(mut s: Scene, ray: Ray) -> bool {
 
 priv fn Scene.handle_click(mut s: Scene, nx: f32, ny: f32) {
     let .Some(ray) = s.camera.pointer_ray(nx, ny, s.aspect) else { return }
+    if s.camera.manual_active {
+        let mp = s.pick_manual(ray)
+        if mp == NODE_MANUAL_KEY_PREV.to_i32() || mp == NODE_MANUAL_PAGE_LEFT.to_i32() {
+            let _ = s.flip_manual(-1)
+        } else if mp == NODE_MANUAL_KEY_NEXT.to_i32() || mp == NODE_MANUAL_PAGE_RIGHT.to_i32() {
+            let _ = s.flip_manual(1)
+        } else if mp == NODE_MANUAL_KEY_CLOSE.to_i32() {
+            s.manual.pulse_key(MANUAL_KEY_CLOSE)
+            s.emit_ui(SoundId.ConsoleButton, 0.0, 0.96, 0.80)
+            s.set_manual_view(false)
+        } else if mp < 0 {
+            s.set_manual_view(false)
+        }
+        return
+    }
     if s.camera.cabinet_active {
         let bay_id = s.cabinet.pick_bay(ray)
         if bay_id > 0 {
@@ -646,7 +762,11 @@ priv fn Scene.handle_click(mut s: Scene, nx: f32, ny: f32) {
         return
     }
 
-    if !s.camera.cabinet_active && s.camera.transition <= 0.1 {
+    if !s.camera.cabinet_active && s.camera.transition <= 0.1 && s.camera.manual_transition <= 0.1 {
+        if s.pick_manual(ray) >= 0 {
+            s.set_manual_view(true)
+            return
+        }
         if ray_hit_plane_z(ray, PLAY_PLANE_Z) is .Some(hit) {
             if std.f32.abs(hit[0]) <= TANK_HIT_X && hit[1] >= -3.4 && hit[1] <= TANK_HIT_Y {
                 if s.console.last_outcome != Outcome.Playing {
@@ -699,7 +819,14 @@ pub fn Scene.pointer_down(mut s: Scene, px: f32, py: f32, nx: f32, ny: f32, orbi
     s.edge_scroll_dir = 0
     s.edge_scroll_weight = 0.0
     s.edge_scroll_timer = 0.0
-    if !orbit && !s.camera.cabinet_active && s.camera.transition <= 0.1 {
+    if !orbit && s.camera.manual_active && s.camera.manual_transition > 0.65 {
+        if s.camera.pointer_ray(nx, ny, s.aspect) is .Some(ray) {
+            let mp = s.pick_manual(ray)
+            if mp >= NODE_MANUAL_KEY_PREV.to_i32() && mp <= NODE_MANUAL_KEY_NEXT.to_i32() {
+                if s.manual.set_pressed(mp - NODE_MANUAL_KEY_PREV.to_i32()) { s.dirty = true }
+            }
+        }
+    } else if !orbit && !s.camera.cabinet_active && !s.camera.manual_active && s.camera.transition <= 0.1 && s.camera.manual_transition <= 0.1 {
         if s.camera.pointer_ray(nx, ny, s.aspect) is .Some(ray) {
             let picked = s.pick_console(ray)
             if picked >= 0 && picked < NODE_AMPOULE_BASE.to_i32() {
@@ -726,7 +853,7 @@ pub fn Scene.pointer_down(mut s: Scene, px: f32, py: f32, nx: f32, ny: f32, orbi
                         s.emit_ui(SoundId.ConsoleKnob, 0.40, 1.08, 0.45)
                     }
                     s.dirty = true
-                } else if ray_hits_tank_front(ray) {
+                } else if s.pick_manual(ray) < 0 && ray_hits_tank_front(ray) {
                     s.drag_in_tank = true
                 }
             }
@@ -751,18 +878,29 @@ pub fn Scene.pointer_move(mut s: Scene, px: f32, py: f32, nx: f32, ny: f32) {
         return
     }
     if !s.dragging {
-        if s.camera.cabinet_active && s.camera.transition > 0.65 {
+        if s.camera.manual_active && s.camera.manual_transition > 0.65 {
             if s.console.set_hover(-1) { s.dirty = true }
             if s.minimap.set_hover(-1) { s.dirty = true }
+            if s.cabinet.set_hover(.None, false) { s.dirty = true }
+            if s.cabinet.set_bg_hover(.None) { s.dirty = true }
+            if s.camera.pointer_ray(nx, ny, s.aspect) is .Some(ray) {
+                let mp = s.pick_manual(ray)
+                if s.manual.set_hover(mp) { s.dirty = true }
+            }
+        } else if s.camera.cabinet_active && s.camera.transition > 0.65 {
+            if s.console.set_hover(-1) { s.dirty = true }
+            if s.minimap.set_hover(-1) { s.dirty = true }
+            if s.manual.set_hover(-1) { s.dirty = true }
             let ray = s.camera.pointer_ray(nx, ny, s.aspect)
             if s.cabinet.set_hover(ray, true) { s.dirty = true }
-        } else if !s.camera.cabinet_active && s.camera.transition <= 0.1 {
+        } else if !s.camera.cabinet_active && !s.camera.manual_active && s.camera.transition <= 0.1 && s.camera.manual_transition <= 0.1 {
             if s.cabinet.set_hover(.None, false) { s.dirty = true }
             if s.camera.pointer_ray(nx, ny, s.aspect) is .Some(ray) {
                 let picked = s.pick_console(ray)
                 if s.console.set_hover(picked) { s.dirty = true }
                 if picked >= 0 {
                     if s.minimap.set_hover(-1) { s.dirty = true }
+                    if s.manual.set_hover(-1) { s.dirty = true }
                     s.edge_scroll_dir = 0
                     s.edge_scroll_weight = 0.0
                     s.edge_scroll_timer = 0.0
@@ -772,20 +910,31 @@ pub fn Scene.pointer_move(mut s: Scene, px: f32, py: f32, nx: f32, ny: f32) {
                     let (mp, _) = s.pick_minimap(ray)
                     if s.minimap.set_hover(mp) { s.dirty = true }
                     if mp >= 0 {
+                        if s.manual.set_hover(-1) { s.dirty = true }
                         s.edge_scroll_dir = 0
                         s.edge_scroll_weight = 0.0
                         s.edge_scroll_timer = 0.0
                         s.loupe.clear_hover()
                         if s.cabinet.set_bg_hover(.None) { s.dirty = true }
                     } else {
-                        if !s.loupe.locked {
-                            if s.loupe.aim_from_ray(ray) { s.dirty = true }
-                        }
-                        s.update_edge_scroll_from_ray(ray)
-                        if ray_hits_tank_front(ray) {
+                        let man = s.pick_manual(ray)
+                        if s.manual.set_hover(man) { s.dirty = true }
+                        if man >= 0 {
+                            s.edge_scroll_dir = 0
+                            s.edge_scroll_weight = 0.0
+                            s.edge_scroll_timer = 0.0
+                            s.loupe.clear_hover()
                             if s.cabinet.set_bg_hover(.None) { s.dirty = true }
                         } else {
-                            if s.cabinet.set_bg_hover(.Some(ray)) { s.dirty = true }
+                            if !s.loupe.locked {
+                                if s.loupe.aim_from_ray(ray) { s.dirty = true }
+                            }
+                            s.update_edge_scroll_from_ray(ray)
+                            if ray_hits_tank_front(ray) {
+                                if s.cabinet.set_bg_hover(.None) { s.dirty = true }
+                            } else {
+                                if s.cabinet.set_bg_hover(.Some(ray)) { s.dirty = true }
+                            }
                         }
                     }
                 }
@@ -802,13 +951,14 @@ pub fn Scene.pointer_move(mut s: Scene, px: f32, py: f32, nx: f32, ny: f32) {
         }
         s.drag_moved = true
         if s.console.set_pressed(-1) { s.dirty = true }
+        if s.manual.set_pressed(-1) { s.dirty = true }
     }
     let dx = px - s.drag_x
     let dy = py - s.drag_y
     s.drag_x = px
     s.drag_y = py
     let max_sx = s.max_scroll_x()
-    if !s.drag_orbit && !s.camera.cabinet_active && s.drag_in_tank && max_sx > 0.01 && s.camera.hero_zoom.target >= 0.90 {
+    if !s.drag_orbit && !s.camera.cabinet_active && !s.camera.manual_active && s.drag_in_tank && max_sx > 0.01 && s.camera.hero_zoom.target >= 0.90 {
         s.tank_scroll_target = std.f32.clamp(s.tank_scroll_target - dx * 0.032, 0.0, max_sx)
     } else {
         s.camera.drag(dx, dy, s.drag_orbit)
@@ -818,6 +968,7 @@ pub fn Scene.pointer_move(mut s: Scene, px: f32, py: f32, nx: f32, ny: f32) {
 
 pub fn Scene.pointer_up(mut s: Scene, nx: f32, ny: f32, primary_button: bool) {
     if s.console.set_pressed(-1) { s.dirty = true }
+    if s.manual.set_pressed(-1) { s.dirty = true }
     if s.minimap.scrubbing {
         s.minimap.scrubbing = false
         s.dirty = true
@@ -853,6 +1004,7 @@ pub fn Scene.pointer_cancel(mut s: Scene) {
     let _ = s.minimap.end_hold()
     s.loupe.clear_hover()
     if s.console.set_pressed(-1) { s.dirty = true }
+    if s.manual.set_pressed(-1) { s.dirty = true }
 }
 
 pub fn Scene.pointer_leave(mut s: Scene) {
@@ -863,10 +1015,12 @@ pub fn Scene.pointer_leave(mut s: Scene) {
     if s.console.set_hover(-1) { s.dirty = true }
     if s.console.set_pressed(-1) { s.dirty = true }
     if s.minimap.set_hover(-1) { s.dirty = true }
+    if s.manual.set_hover(-1) { s.dirty = true }
+    if s.manual.set_pressed(-1) { s.dirty = true }
     if s.cabinet.set_bg_hover(.None) { s.dirty = true }
     if s.camera.cabinet_active {
         if s.cabinet.set_hover(.None, false) { s.dirty = true }
-    } else if !s.loupe.locked && !s.dragging {
+    } else if !s.camera.manual_active && !s.loupe.locked && !s.dragging {
         s.loupe.target_x = LOUPE_HERO_X
         s.loupe.target_y = LOUPE_HERO_Y
         s.dirty = true
@@ -878,13 +1032,28 @@ pub fn Scene.wheel(mut s: Scene, delta_y: f32, nx: f32, ny: f32) {
 }
 
 pub fn Scene.key_event(mut s: Scene, code: u32, down: bool) {
-    if code == KEY_LEFT { s.move_left = down; return }
-    if code == KEY_RIGHT { s.move_right = down; return }
+    if code == KEY_LEFT {
+        if s.camera.manual_active {
+            if down { let _ = s.flip_manual(-1) }
+            return
+        }
+        s.move_left = down
+        return
+    }
+    if code == KEY_RIGHT {
+        if s.camera.manual_active {
+            if down { let _ = s.flip_manual(1) }
+            return
+        }
+        s.move_right = down
+        return
+    }
     if code == KEY_UP { s.move_up = down; return }
     if code == KEY_DOWN { s.move_down = down; return }
     if code == KEY_ZOOM_OUT { s.zoom_out = down; return }
     if code == KEY_ZOOM_IN { s.zoom_in = down; return }
     if code == KEY_RATE_DOWN {
+        if s.camera.manual_active { return }
         if down {
             if s.rate_hold_dir != -1 {
                 let before = s.console.rate
@@ -901,6 +1070,7 @@ pub fn Scene.key_event(mut s: Scene, code: u32, down: bool) {
         return
     }
     if code == KEY_RATE_UP {
+        if s.camera.manual_active { return }
         if down {
             if s.rate_hold_dir != 1 {
                 let before = s.console.rate
@@ -918,10 +1088,17 @@ pub fn Scene.key_event(mut s: Scene, code: u32, down: bool) {
     }
     if !down { return }
 
-    if code == KEY_RESET { s.reset_camera() }
+    if code == KEY_MANUAL { s.set_manual_view(!s.camera.manual_active) }
+    else if code == KEY_RESET { s.reset_camera() }
     else if code == KEY_CABINET { s.set_cabinet_view(!s.camera.cabinet_active) }
     else if code == KEY_ESCAPE {
-        if s.camera.cabinet_active {
+        if s.camera.manual_active {
+            if s.camera.is_manual_moved() {
+                s.reset_camera()
+            } else {
+                s.set_manual_view(false)
+            }
+        } else if s.camera.cabinet_active {
             if s.camera.cab_zoom.target < 0.92 || std.f32.abs(s.camera.cab_yaw.target) > 0.02 {
                 s.reset_camera()
             } else {
@@ -931,12 +1108,15 @@ pub fn Scene.key_event(mut s: Scene, code: u32, down: bool) {
             s.reset_camera()
         }
     } else if code == KEY_ENTER {
-        if s.camera.cabinet_active {
+        if s.camera.manual_active {
+            s.set_manual_view(false)
+        } else if s.camera.cabinet_active {
             s.set_cabinet_view(false)
         } else if s.console.last_outcome != Outcome.Playing {
             s.advance_after_end()
         }
     } else if code >= KEY_DIGIT_1 && code <= KEY_DIGIT_8 {
+        if s.camera.manual_active { return }
         let digit = code - KEY_DIGIT_1 + 1
         if s.camera.cabinet_active {
             if digit <= 4 { s.focus_bay(digit) }
@@ -947,16 +1127,28 @@ pub fn Scene.key_event(mut s: Scene, code: u32, down: bool) {
             }
         }
     } else if code == KEY_PREV_LEVEL {
+        if s.camera.manual_active {
+            let _ = s.flip_manual(-1)
+            return
+        }
         let prev = ((s.cabinet.active_drawer + 118) % 120) + 1
         s.emit_drawer_slide(prev)
         s.reset_game((prev - 1) % LEVEL_COUNT, prev)
         if s.camera.cabinet_active { s.cabinet.set_drawer_open(prev) }
     } else if code == KEY_NEXT_LEVEL {
+        if s.camera.manual_active {
+            let _ = s.flip_manual(1)
+            return
+        }
         let next = (s.cabinet.active_drawer % 120) + 1
         s.emit_drawer_slide(next)
         s.reset_game((next - 1) % LEVEL_COUNT, next)
         if s.camera.cabinet_active { s.cabinet.set_drawer_open(next) }
     } else if code == KEY_PAUSE {
+        if s.camera.manual_active {
+            s.set_manual_view(false)
+            return
+        }
         if s.camera.cabinet_active { return }
         if s.console.last_outcome != Outcome.Playing {
             s.advance_after_end()
@@ -967,11 +1159,12 @@ pub fn Scene.key_event(mut s: Scene, code: u32, down: bool) {
         }
     } else if code == KEY_NUKE {
         let was_armed = s.console.nuke_armed > 0.0
-        if !s.camera.cabinet_active && s.console.trigger_nuke(mut s.game) {
+        if !s.camera.cabinet_active && !s.camera.manual_active && s.console.trigger_nuke(mut s.game) {
             s.emit_ui(if was_armed { SoundId.NukeFire } else { SoundId.NukeArm }, 0.50, 1.0, 0.95)
             s.dirty = true
         }
     } else if code == KEY_FAST_FORWARD {
+        if s.camera.manual_active { return }
         s.console.fast_forward = !s.console.fast_forward
         s.emit_ui(SoundId.ConsoleButton, 0.52, if s.console.fast_forward { 1.12 } else { 0.96 }, 0.85)
         s.dirty = true
@@ -980,9 +1173,11 @@ pub fn Scene.key_event(mut s: Scene, code: u32, down: bool) {
         if !s.console.muted { s.emit_ui(SoundId.ConsoleButton, 0.58, 1.06, 0.82) }
         s.dirty = true
     } else if code == KEY_RESTART {
+        if s.camera.manual_active { return }
         s.emit_ui(SoundId.ConsoleButton, 0.55, 0.88, 0.88)
         s.reset_game(s.game.level, s.cabinet.active_drawer)
     } else if code == KEY_LOUPE_LOCK {
+        if s.camera.manual_active { return }
         s.loupe.locked = !s.loupe.locked
         if s.loupe.locked { s.loupe.clear_hover() }
         s.emit_ui(SoundId.ConsoleKnob, 0.0, if s.loupe.locked { 1.15 } else { 0.90 }, 0.72)
@@ -1010,6 +1205,33 @@ pub fn Scene.blur(mut s: Scene) {
     s.loupe.clear_hover()
     let _ = s.console.set_pressed(-1)
     let _ = s.minimap.set_hover(-1)
+    let _ = s.manual.set_hover(-1)
+    let _ = s.manual.set_pressed(-1)
+}
+
+priv fn Scene.apply_manual_nodes(mut s: Scene, status: ManualStepResult) {
+    if status.keys_changed {
+        for k in 0u64..3u64 {
+            let bump = std.f32.sin(s.manual.key_reject[k] * std.f32.PI) * 0.016
+            let disp = s.manual.key_hover[k] * MANUAL_KEY_HOVER_LIFT - s.manual.key_press[k] * MANUAL_KEY_PRESS_DEPTH - bump
+            s.set_node(
+                NODE_MANUAL_KEY_PREV + k,
+                vec3(disp * MANUAL_KEY_NORMAL_X, disp * MANUAL_KEY_NORMAL_Y, disp * MANUAL_KEY_NORMAL_Z),
+                .None,
+                .None,
+            )
+        }
+    }
+    if status.leaf_changed {
+        let hide: u8 = if s.manual.leaf_visible { 0u8 } else { 1u8 }
+        s.node_hidden[NODE_MANUAL_FLIP_FRONT] = hide
+        s.node_hidden[NODE_MANUAL_FLIP_BACK] = hide
+        if s.manual.leaf_visible {
+            let rot = quat_axis_angle(0.0, 0.0, 1.0, s.manual.leaf_angle)
+            s.set_node(NODE_MANUAL_FLIP_FRONT, ZERO, .Some(rot), .None)
+            s.set_node(NODE_MANUAL_FLIP_BACK, ZERO, .Some(rot), .None)
+        }
+    }
 }
 
 priv fn Scene.apply_minimap_nodes(mut s: Scene, status: MinimapStepResult) {
@@ -1082,12 +1304,16 @@ priv fn Scene.apply_console_nodes(mut s: Scene, status: ConsoleStepResult) {
     }
 }
 
-priv fn Scene.update_hover_feedback(mut s: Scene, focus: f32) -> bool {
+priv fn Scene.update_hover_feedback(mut s: Scene, focus: f32, manual_focus: f32) -> bool {
     let next_pos = s.hover_light_pos
     let next_col = ZERO
     let next_spread: f32 = 2.2
 
-    if focus > 0.35 {
+    if manual_focus > 0.02 {
+        next_pos = vec3(10.2, -1.2, 4.6)
+        next_col = vec3(0.34, 0.25, 0.15).times(manual_focus)
+        next_spread = 0.08
+    } else if focus > 0.35 {
         if s.cabinet.bay_hover_blend > 0.005 && s.cabinet.bay_hover_last >= 1 && s.cabinet.bay_hover_last <= CABINET_BAY_COUNT.to_u32() {
             let b = s.cabinet.bays[(s.cabinet.bay_hover_last - 1).to_u64()]
             next_pos = vec3(b.center_x, 11.15, s.cabinet.front_z + 1.85)
@@ -1145,6 +1371,11 @@ priv fn Scene.update_hover_feedback(mut s: Scene, focus: f32) -> bool {
                 next_pos = s.node_t[NODE_MINIMAP_SCROLL_RIGHT].plus(vec3(0.0, 0.20, 0.55))
                 next_col = vec3(1.35, 0.88, 0.40).times(best_w)
                 next_spread = 2.6
+            } else if s.manual.body_hover > 0.005 {
+                best_w = s.manual.body_hover
+                next_pos = vec3(11.3, -2.4, 3.8)
+                next_col = vec3(1.25, 0.92, 0.52).times(best_w)
+                next_spread = 0.16
             }
         }
         if s.console.nuke_armed > 0.0 {
@@ -1158,17 +1389,31 @@ priv fn Scene.update_hover_feedback(mut s: Scene, focus: f32) -> bool {
 
     let next_cursor: u32 = if (s.dragging && s.drag_moved) || s.minimap.scrubbing {
         CURSOR_GRABBING
+    } else if s.camera.manual_active && manual_focus > 0.65 {
+        let mh = s.manual.hovered_node
+        if mh == NODE_MANUAL_KEY_CLOSE.to_i32() {
+            CURSOR_POINTER
+        } else if (mh == NODE_MANUAL_KEY_PREV.to_i32() || mh == NODE_MANUAL_PAGE_LEFT.to_i32()) && s.manual.spread > 0 {
+            CURSOR_POINTER
+        } else if (mh == NODE_MANUAL_KEY_NEXT.to_i32() || mh == NODE_MANUAL_PAGE_RIGHT.to_i32()) && s.manual.spread + 1 < MANUAL_SPREAD_COUNT {
+            CURSOR_POINTER
+        } else {
+            CURSOR_DEFAULT
+        }
     } else if s.camera.cabinet_active && focus > 0.65 {
         if s.cabinet.hovered_drawer > 0 || s.cabinet.hovered_bay > 0 { CURSOR_POINTER } else { CURSOR_DEFAULT }
-    } else if !s.camera.cabinet_active && focus < 0.1 {
+    } else if !s.camera.cabinet_active && !s.camera.manual_active && focus < 0.1 && manual_focus < 0.1 {
         let h = s.console.hovered_node
         let mh = s.minimap.hovered_node
+        let manh = s.manual.hovered_node
         if h >= NODE_KNOB_RATE_DOWN.to_i32() && h < NODE_AMPOULE_BASE.to_i32() {
             CURSOR_POINTER
         } else if h >= NODE_AMPOULE_BASE.to_i32() && h < (NODE_AMPOULE_BASE + 8).to_i32() {
             let slot = (h.to_u64() - NODE_AMPOULE_BASE + 1).to_u32()
             if s.game.skill_count(slot) > 0 { CURSOR_POINTER } else { CURSOR_DEFAULT }
         } else if mh == NODE_MINIMAP_SCROLL_LEFT.to_i32() || mh == NODE_MINIMAP_SCROLL_RIGHT.to_i32() || (mh == NODE_MINIMAP_SCREEN.to_i32() && s.max_scroll_x() > 0.01) {
+            CURSOR_POINTER
+        } else if manh >= NODE_MANUAL_BODY.to_i32() {
             CURSOR_POINTER
         } else if s.loupe.tracking && !s.loupe.locked {
             CURSOR_HIDDEN
@@ -1208,7 +1453,7 @@ priv fn Scene.apply_props_and_loupe(mut s: Scene, dt: f32) -> (bool, bool, bool)
     let static_changed = scroll_changed
 
     let target_lens: f32 = 0.0
-    if !s.camera.cabinet_active && s.camera.transition < 0.05 && s.game.outcome == Outcome.Playing && s.console.selected > 0 {
+    if !s.camera.cabinet_active && !s.camera.manual_active && s.camera.transition < 0.05 && s.camera.manual_transition < 0.05 && s.game.outcome == Outcome.Playing && s.console.selected > 0 {
         if s.loupe.has_play_hover || s.loupe.locked {
             let hx = (if s.loupe.has_play_hover { s.loupe.play_hover_x } else { s.loupe.pos_x }) + s.tank_scroll_x
             let hy = if s.loupe.has_play_hover { s.loupe.play_hover_y } else { s.loupe.pos_y }
@@ -1505,9 +1750,11 @@ pub fn Scene.step(mut s: Scene, raw_dt: f32, aspect: f32) -> u32 {
     let max_sx = s.max_scroll_x()
     let scroll_moved = false
     let cam_pan_x = pan_x
-    let min_res = s.minimap.step(dt, s.camera.cabinet_active, max_sx)
+    let min_res = s.minimap.step(dt, s.camera.cabinet_active || s.camera.manual_active, max_sx)
     s.apply_minimap_nodes(min_res)
-    if !s.camera.cabinet_active && s.camera.transition < 0.05 && max_sx > 0.01 {
+    let man_res = s.manual.step(dt, s.camera.manual_active, s.camera.cabinet_active)
+    s.apply_manual_nodes(man_res)
+    if !s.camera.cabinet_active && !s.camera.manual_active && s.camera.transition < 0.05 && s.camera.manual_transition < 0.05 && max_sx > 0.01 {
         if std.f32.abs(min_res.scroll_delta) > 0.0001 {
             s.tank_scroll_target = std.f32.clamp(s.tank_scroll_target + min_res.scroll_delta, 0.0, max_sx)
         }
@@ -1535,9 +1782,10 @@ pub fn Scene.step(mut s: Scene, raw_dt: f32, aspect: f32) -> u32 {
 
     let cam_res = s.camera.step(dt, cam_pan_x, pan_y, zoom_dir)
     let focus = smootherstep(s.camera.transition)
+    let manual_focus = smootherstep(s.camera.manual_transition)
     if cam_res.shadow_mode_changed { flags = flags | FLAG_STATIC_SHADOWS }
 
-    if s.rate_hold_dir != 0 && !s.camera.cabinet_active {
+    if s.rate_hold_dir != 0 && !s.camera.cabinet_active && !s.camera.manual_active {
         s.rate_hold_timer -= dt
         while s.rate_hold_timer <= 0.0 {
             let before = s.console.rate
@@ -1550,7 +1798,7 @@ pub fn Scene.step(mut s: Scene, raw_dt: f32, aspect: f32) -> u32 {
 
     let sim_moved = false
     let crumbs_moving = false
-    if !s.console.paused && !s.camera.cabinet_active && s.camera.transition < 0.05 {
+    if !s.console.paused && !s.camera.cabinet_active && !s.camera.manual_active && s.camera.transition < 0.05 && s.camera.manual_transition < 0.05 {
         let mult: f32 = if s.console.fast_forward { FAST_FORWARD_MULT } else { 1.0 }
         s.unspent += dt * mult
         while s.unspent >= STEP_SECONDS {
@@ -1591,11 +1839,11 @@ pub fn Scene.step(mut s: Scene, raw_dt: f32, aspect: f32) -> u32 {
         }
     }
 
-    let con_res = s.console.step(s.game, dt, s.camera.cabinet_active)
+    let con_res = s.console.step(s.game, dt, s.camera.cabinet_active || s.camera.manual_active)
     s.apply_console_nodes(con_res)
     let (props_static, loupe_moved, lens_changed) = s.apply_props_and_loupe(dt)
     let cab_res = s.cabinet.step(dt, focus)
-    let hover_light_changed = s.update_hover_feedback(focus)
+    let hover_light_changed = s.update_hover_feedback(focus, manual_focus)
 
     if cab_res.ladder_moved {
         let dx = s.cabinet.ladder_x - s.cabinet.ladder_rest_x
@@ -1614,14 +1862,18 @@ pub fn Scene.step(mut s: Scene, raw_dt: f32, aspect: f32) -> u32 {
         s.minimap.overlay_dirty = true
         flags = flags | FLAG_TERRAIN_SYNC | FLAG_STATIC_SHADOWS | FLAG_MINIMAP
     }
-    let con_changed = con_res.moving || con_res.counters_changed || con_res.knobs_changed || con_res.buttons_changed || con_res.lifts_changed || con_res.hover_changed || min_res.keys_changed || min_res.hover_changed || min_res.moving
+    let con_changed = con_res.moving || con_res.counters_changed || con_res.knobs_changed || con_res.buttons_changed || con_res.lifts_changed || con_res.hover_changed || min_res.keys_changed || min_res.hover_changed || min_res.moving || man_res.keys_changed || man_res.hover_changed
     if con_changed || props_static || cab_res.shadow_changed || s.cabinet.vials_dirty {
         flags = flags | FLAG_STATIC_SHADOWS
         s.dirty = true
     }
-    if sim_moved || loupe_moved || scroll_moved || cab_res.ladder_moved || s.dynamic_shadow_needed {
+    if sim_moved || loupe_moved || scroll_moved || cab_res.ladder_moved || man_res.leaf_changed || s.dynamic_shadow_needed {
         s.dynamic_shadow_needed = false
         flags = flags | FLAG_DYNAMIC_SHADOWS
+        s.dirty = true
+    }
+    if man_res.pages_changed {
+        flags = flags | FLAG_MANUAL_PAGES
         s.dirty = true
     }
     if sim_moved || scroll_moved || s.minimap.terrain_dirty || s.minimap.overlay_dirty {
@@ -1647,7 +1899,7 @@ pub fn Scene.step(mut s: Scene, raw_dt: f32, aspect: f32) -> u32 {
     }
 
     let active_droplets = s.game.active_count() > 0
-    if cam_res.moved || scroll_moved || lens_changed || hover_light_changed || cab_res.moving || cab_res.instances_dirty || cab_res.sconce_changed || crumbs_moving || (!s.console.paused && !s.camera.cabinet_active && active_droplets) {
+    if cam_res.moved || scroll_moved || lens_changed || hover_light_changed || cab_res.moving || cab_res.instances_dirty || cab_res.sconce_changed || man_res.moving || man_res.leaf_changed || crumbs_moving || (!s.console.paused && !s.camera.cabinet_active && !s.camera.manual_active && active_droplets) {
         s.dirty = true
     }
 

@@ -180,13 +180,14 @@ test "scene audio handles console clicks, mute suppression, cabinet, and nuke" {
             cabinet: EMPTY_CABINET
             console: EMPTY_CONSOLE
             minimap: EMPTY_MINIMAP
+            manual: EMPTY_MANUAL
             loupe: EMPTY_LOUPE
             source_vial: EMPTY_SOURCE_VIAL
             spawner_fluid: EMPTY_SPAWNER_FLUID
             exit_vial: EMPTY_EXIT_VIAL
-            node_t: [ZERO; 224], node_r: [NO_TURN; 224], node_s: [vec3(1.0, 1.0, 1.0); 224]
-            node_min: [ZERO; 224], node_max: [ZERO; 224], node_reg: [0u8; 224]
-            node_model: [IDENTITY_MAT4; 224], node_hidden: [0u8; 224]
+            node_t: [ZERO; 232], node_r: [NO_TURN; 232], node_s: [vec3(1.0, 1.0, 1.0); 232]
+            node_min: [ZERO; 232], node_max: [ZERO; 232], node_reg: [0u8; 232]
+            node_model: [IDENTITY_MAT4; 232], node_hidden: [0u8; 232]
             hover_light_pos: ZERO, hover_light_col: ZERO, hover_light_spread: 2.0, cursor_hint: 0
             burner_emissive: [0.0f32; 8], last_press_dy: [0.0f32; 6], traps_layout_dirty: false
             camera_out: CameraOutput { view_proj: IDENTITY_MAT4, lamp_view: IDENTITY_MAT4, position: ZERO, forward: ZERO, cabinet_focus: 0.0 }
@@ -198,7 +199,7 @@ test "scene audio handles console clicks, mute suppression, cabinet, and nuke" {
             rate_hold_dir: 0, rate_hold_timer: 0.0, dragging: false, drag_moved: false, drag_orbit: false, drag_in_tank: false, drag_time: 0.0
             drag_start_x: 0.0, drag_start_y: 0.0, drag_start_nx: 0.0, drag_start_ny: 0.0, drag_x: 0.0, drag_y: 0.0, frame_count: 0
         }
-        s.init(model, layout, pack_bytes, 0, false, 60)?
+        s.init(model, layout, pack_bytes, 0, false, false, 60)?
         assert s.audio.count == 0
 
         s.key_event(KEY_RATE_UP, true)

@@ -33,11 +33,12 @@ pub fn scene_start(
     levels_bin: [u8],
     level: u32,
     start_cabinet: u32,
+    start_manual: u32,
     warmup: u32,
     mut problem: [u8],
 ) -> u32 {
     try {
-        s.init(model, layout_json, levels_bin, level, start_cabinet != 0, warmup)?
+        s.init(model, layout_json, levels_bin, level, start_cabinet != 0, start_manual != 0, warmup)?
         0u32
     } catch {
         ModelError { message } => report(message, mut problem)
@@ -112,6 +113,11 @@ pub fn minimap_rgba(mut s: Scene, mut out: [u8]) -> u32 {
     s.minimap.write_rgba(s.game, s.tank_scroll_x, mut out)
 }
 
+@export("droplets_manual_pages")
+pub fn manual_pages(s: Scene) -> u32 {
+    s.manual.packed_pages()
+}
+
 @export("droplets_scene_readout")
 pub fn scene_readout(s: Scene, which: u32, mut out: [u8]) -> u32 {
     let r = if which == 0 {
@@ -176,6 +182,16 @@ pub fn scene_set_cabinet(mut s: Scene, active: u32) {
     s.set_cabinet_view(active != 0)
 }
 
+@export("droplets_scene_set_manual")
+pub fn scene_set_manual(mut s: Scene, active: u32) {
+    s.set_manual_view(active != 0)
+}
+
+@export("droplets_scene_flip_manual")
+pub fn scene_flip_manual(mut s: Scene, dir: i32) -> u32 {
+    if s.flip_manual(dir) { 1 } else { 0 }
+}
+
 @export("droplets_scene_focus_bay")
 pub fn scene_focus_bay(mut s: Scene, bay: u32) {
     s.focus_bay(bay)
@@ -194,7 +210,7 @@ pub fn scene_mark_completed(mut s: Scene, drawer: u32, ratio: f32) {
 
 @export("droplets_scene_debug")
 pub fn scene_debug(s: Scene, mut out: [f32]) -> u32 {
-    if out.len < 22 { return 0 }
+    if out.len < 25 { return 0 }
     out[0] = if s.camera.cabinet_active { 1.0 } else { 0.0 }
     out[1] = s.camera.transition
     out[2] = s.cabinet.active_drawer.to_f32()
@@ -217,7 +233,10 @@ pub fn scene_debug(s: Scene, mut out: [f32]) -> u32 {
     out[19] = s.cursor_hint.to_f32()
     out[20] = s.tank_scroll_x
     out[21] = s.max_scroll_x()
-    22
+    out[22] = if s.camera.manual_active { 1.0 } else { 0.0 }
+    out[23] = s.camera.manual_transition
+    out[24] = s.manual.spread.to_f32()
+    25
 }
 
 @export("droplets_cabinet_body")

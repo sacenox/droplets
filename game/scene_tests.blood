@@ -26,13 +26,14 @@ priv fn make_empty_scene(model: [u8]) -> Scene fails { ModelError, std.json.Bad 
         cabinet: EMPTY_CABINET
         console: EMPTY_CONSOLE
         minimap: EMPTY_MINIMAP
+        manual: EMPTY_MANUAL
         loupe: EMPTY_LOUPE
         source_vial: EMPTY_SOURCE_VIAL
         spawner_fluid: EMPTY_SPAWNER_FLUID
         exit_vial: EMPTY_EXIT_VIAL
-        node_t: [ZERO; 224], node_r: [NO_TURN; 224], node_s: [vec3(1.0, 1.0, 1.0); 224]
-        node_min: [ZERO; 224], node_max: [ZERO; 224], node_reg: [0u8; 224]
-        node_model: [IDENTITY_MAT4; 224], node_hidden: [0u8; 224]
+        node_t: [ZERO; 232], node_r: [NO_TURN; 232], node_s: [vec3(1.0, 1.0, 1.0); 232]
+        node_min: [ZERO; 232], node_max: [ZERO; 232], node_reg: [0u8; 232]
+        node_model: [IDENTITY_MAT4; 232], node_hidden: [0u8; 232]
         hover_light_pos: ZERO, hover_light_col: ZERO, hover_light_spread: 2.0, cursor_hint: 0
         burner_emissive: [0.0f32; 8], last_press_dy: [0.0f32; 6], traps_layout_dirty: false
         camera_out: CameraOutput { view_proj: IDENTITY_MAT4, lamp_view: IDENTITY_MAT4, position: ZERO, forward: ZERO, cabinet_focus: 0.0 }
@@ -118,7 +119,7 @@ test "console supports 100 droplet readouts and rate knob steps" {
         let layout = std.sys.Fs.read("../web/models/cabinet-layout.json")?
         let pack_bytes = std.sys.Fs.read("../web/levels.bin")?
         let s = make_empty_scene(model)?
-        s.init(model, layout, pack_bytes, 0, false, 0)?
+        s.init(model, layout, pack_bytes, 0, false, false, 0)?
         for i in 0u64..100u64 {
             s.game.droplets[i] = Droplet.make(Action.Walk { x: 0, y: 0 }, Heading.Right)
         }
@@ -137,7 +138,7 @@ test "wide level scrolls plaster specimen aperture within bounds" {
         let layout = std.sys.Fs.read("../web/models/cabinet-layout.json")?
         let pack_bytes = std.sys.Fs.read("../web/levels.bin")?
         let s = make_empty_scene(model)?
-        s.init(model, layout, pack_bytes, 119, false, 0)?
+        s.init(model, layout, pack_bytes, 119, false, false, 0)?
         let max_sx = s.max_scroll_x()
         assert max_sx > 30.0
         let initial = s.tank_scroll_x
@@ -175,7 +176,7 @@ test "minimap rasterizes wide level, handles press-hold buttons and screen scrub
         let layout = std.sys.Fs.read("../web/models/cabinet-layout.json")?
         let pack_bytes = std.sys.Fs.read("../web/levels.bin")?
         let s = make_empty_scene(model)?
-        s.init(model, layout, pack_bytes, 90, false, 40)?
+        s.init(model, layout, pack_bytes, 90, false, false, 40)?
         let max_sx = s.max_scroll_x()
         assert max_sx > 20.0
 
@@ -229,7 +230,7 @@ test "ampoule hitboxes only trigger in their middle section and clear lower tank
         let layout = std.sys.Fs.read("../web/models/cabinet-layout.json")?
         let pack_bytes = std.sys.Fs.read("../web/levels.bin")?
         let s = make_empty_scene(model)?
-        s.init(model, layout, pack_bytes, 8, false, 0)?
+        s.init(model, layout, pack_bytes, 8, false, false, 0)?
         for i in 0u64..8u64 {
             let ax = -4.9 + 1.4 * i.to_f32()
             s.register_node((NODE_AMPOULE_BASE + i).to_u32(), ax, -5.0, 5.65, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0, -0.37, 0.0, -0.37, 0.37, 2.953, 0.37)
@@ -247,5 +248,56 @@ test "ampoule hitboxes only trigger in their middle section and clear lower tank
         assert s.pick_console(ray_from(eye, vec3(seated_x, -5.0 + 2.20, 5.65))) == -1
         assert s.pick_console(ray_from(eye, vec3(seated_x, -5.0 + 0.05, 5.65 + 0.37))) == -1
         assert s.pick_console(ray_from(eye, vec3(seated_x, -3.30, PLAY_PLANE_Z))) == -1
+    }
+}
+
+test "manual focuses camera, flips across all four spreads with turning leaf, and closes cleanly" {
+    provide { std.sys.Host } {
+        let model = std.sys.Fs.read("../web/models/droplet.glb")?
+        let layout = std.sys.Fs.read("../web/models/cabinet-layout.json")?
+        let pack_bytes = std.sys.Fs.read("../web/levels.bin")?
+        let s = make_empty_scene(model)?
+        s.init(model, layout, pack_bytes, 0, false, false, 0)?
+        assert !s.camera.manual_active
+        assert s.manual.spread == 0
+        assert s.node_hidden[NODE_MANUAL_FLIP_FRONT] == 1u8
+        assert s.node_hidden[NODE_MANUAL_FLIP_BACK] == 1u8
+
+        s.key_event(KEY_MANUAL, true)
+        assert s.camera.manual_active
+        for _ in 0u32..50u32 { let _ = s.step(0.02, HERO_ASPECT) }
+        assert s.camera.manual_transition >= 0.99
+
+        assert !s.flip_manual(-1)
+        assert s.flip_manual(1)
+        assert s.manual.leaf_visible
+        assert s.manual.left_page == 0 && s.manual.right_page == 3
+        assert s.manual.leaf_front_page == 1 && s.manual.leaf_back_page == 2
+        let mid_flags: u32 = 0
+        for _ in 0u32..10u32 { mid_flags = mid_flags | s.step(0.02, HERO_ASPECT) }
+        assert (mid_flags & FLAG_DYNAMIC_SHADOWS) != 0
+        assert s.node_hidden[NODE_MANUAL_FLIP_FRONT] == 0u8
+        assert s.manual.leaf_angle > 0.5 && s.manual.leaf_angle < 2.6
+
+        for _ in 0u32..30u32 { let _ = s.step(0.02, HERO_ASPECT) }
+        assert !s.manual.leaf_visible
+        assert s.node_hidden[NODE_MANUAL_FLIP_FRONT] == 1u8
+        assert s.manual.spread == 1
+        assert s.manual.left_page == 2 && s.manual.right_page == 3
+
+        assert s.flip_manual(1)
+        assert s.flip_manual(1)
+        for _ in 0u32..30u32 { let _ = s.step(0.02, HERO_ASPECT) }
+        assert s.manual.spread == 3
+        assert !s.flip_manual(1)
+
+        s.key_event(KEY_LEFT, true)
+        for _ in 0u32..30u32 { let _ = s.step(0.02, HERO_ASPECT) }
+        assert s.manual.spread == 2
+
+        s.key_event(KEY_ESCAPE, true)
+        assert !s.camera.manual_active
+        for _ in 0u32..50u32 { let _ = s.step(0.02, HERO_ASPECT) }
+        assert s.camera.manual_transition <= 0.01
     }
 }

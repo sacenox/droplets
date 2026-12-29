@@ -24,7 +24,7 @@ cd tools && blood test
 
 ## Controls
 
-Interact directly with the 3D brass console, minimap panel, specimen cabinet, and optical loupe, or use keyboard shortcuts:
+Interact directly with the 3D brass console, minimap panel, desk manual, specimen cabinet, and optical loupe, or use keyboard shortcuts:
 
 | Input | Action |
 | --- | --- |
@@ -36,6 +36,7 @@ Interact directly with the 3D brass console, minimap panel, specimen cabinet, an
 | Nuke button / `N` | Arm nuke, then press again to detonate all droplets |
 | Restart button / `Backspace` | Restart current level |
 | Cabinet button / `C` / `Tab` | Toggle specimen cabinet view (`Esc` resets view first, then closes; `Enter` closes) |
+| Click manual / `H` | Focus or close the desk manual (`◄` `►` / `←` `→` flip pages, `↩` / `Esc` closes) |
 | Audio button / `M` | Toggle mute state |
 | Drag / Minimap / `W` `A` `S` `D` / Arrow keys | Pan camera across the tank or cabinet |
 | Right-, middle-, or `Shift`+drag / Wheel or `Q` `E` / `R` | Orbit camera, zoom, and reset view |
@@ -47,6 +48,6 @@ Interact directly with the 3D brass console, minimap panel, specimen cabinet, an
 - `game/` — 60 Hz simulation, destructible terrain mask, cutaway plaster mesh, traps, rig, scene/camera/console/minimap/cabinet/loupe controllers, and WebAssembly exports written in Blood
 - `web/` — Thin WebGL2 browser shell: renderer, shaders, GLB loader, WASM bridge, and exported `.glb` models
 - `tools/` — Blood asset pipeline tools for compiling the 120-level pack, synthesizing SFX, GLB pivot baking, cabinet layout generation, and texture optimization
-- `art/` — Baku (Blood) asset pipelines for `environment`, `lamp`, `console`, `minimap`, `props`, `traps`, `cabinet`, and `droplet`
+- `art/` — Baku (Blood) asset pipelines for `environment`, `lamp`, `console`, `minimap`, `manual`, `props`, `traps`, `cabinet`, and `droplet`
 - `docs/concepts/` — Concept art and visual targets for gameplay, console, specimen cabinet, intro sequence, and droplet animations
 - `scripts/` — Build (`build.sh`), static server (`serve.sh`), Baku wrapper targeting the temporary `../Baku` fork (`baku.sh`), Blood tool runner (`tool.sh`), droplet build and renders (`droplet.sh`), screenshots (`shots.sh`), 120-level tier contact sheets (`tier-sheets.sh`), and art delegation (`art.sh`)
