@@ -146,10 +146,10 @@ test "press trap kills single victim and lets crowd walk through during cooldown
     traps[0] = TrapState.from_spec(trap_spec(TrapKind.Press, 2000, 0, 120, 200))
     traps[1] = TrapState.from_spec(trap_spec(TrapKind.Trough, 5000, 0, 400, 300))
     let drops = [NOBODY; 100]
-    drops[0] = Droplet { action: Action.Walk { x: 2000, y: 0 }, heading: Heading.Right, step: 0, trans: Transition.None, trans_step: 0, climber: false, floater: false, nuked: false, fuse: 0 }
-    drops[1] = Droplet { action: Action.Walk { x: 2000, y: 0 }, heading: Heading.Right, step: 0, trans: Transition.None, trans_step: 0, climber: false, floater: false, nuked: false, fuse: 0 }
-    drops[2] = Droplet { action: Action.Walk { x: 5100, y: -40 }, heading: Heading.Right, step: 0, trans: Transition.None, trans_step: 0, climber: false, floater: false, nuked: false, fuse: 0 }
-    drops[3] = Droplet { action: Action.Walk { x: 4900, y: -40 }, heading: Heading.Right, step: 0, trans: Transition.None, trans_step: 0, climber: false, floater: false, nuked: false, fuse: 0 }
+    drops[0] = Droplet { action: Action.Walk { x: 2000, y: 0 }, heading: Heading.Right, step: 0, climber: false, floater: false, nuked: false, fuse: 0 }
+    drops[1] = Droplet { action: Action.Walk { x: 2000, y: 0 }, heading: Heading.Right, step: 0, climber: false, floater: false, nuked: false, fuse: 0 }
+    drops[2] = Droplet { action: Action.Walk { x: 5100, y: -40 }, heading: Heading.Right, step: 0, climber: false, floater: false, nuked: false, fuse: 0 }
+    drops[3] = Droplet { action: Action.Walk { x: 4900, y: -40 }, heading: Heading.Right, step: 0, climber: false, floater: false, nuked: false, fuse: 0 }
     let aq = EMPTY_SOUND_QUEUE
     step_traps(mut traps, 2, mut drops, mut aq)
     assert drops[0].action is Action.Splat { .. }

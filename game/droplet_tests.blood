@@ -41,7 +41,7 @@ test "walker steps up 6 cells and turns at 7 cell wall" {
     for cy in 27i32..=34 {
         for cx in 140i32..150 { let _ = t.set_cell(cx, cy, Cell.Plaster, false) }
     }
-    let d = Droplet { action: Action.Walk { x: cell_center_milli_x(112), y: cell_top_milli_y(20) }, heading: Heading.Right, step: 0, trans: Transition.None, trans_step: 0, climber: false, floater: false, nuked: false, fuse: 0 }
+    let d = Droplet { action: Action.Walk { x: cell_center_milli_x(112), y: cell_top_milli_y(20) }, heading: Heading.Right, step: 0, climber: false, floater: false, nuked: false, fuse: 0 }
     let aq = EMPTY_SOUND_QUEUE
     let climbed_step = false
     let turned_wall = false
@@ -60,8 +60,8 @@ test "fatal fall splats at 63 cells while floater deploys at 16 cells and surviv
     let t = flat_terrain(400, 10)
     let aq = EMPTY_SOUND_QUEUE
     let high_y = cell_top_milli_y(10) + FATAL_FALL_MILLI + CELL_MILLI * 2
-    let normal = Droplet { action: Action.Fall { x: 0, y: high_y, fallen: 0 }, heading: Heading.Right, step: 0, trans: Transition.None, trans_step: 0, climber: false, floater: false, nuked: false, fuse: 0 }
-    let floater = Droplet { action: Action.Fall { x: 800, y: high_y, fallen: 0 }, heading: Heading.Right, step: 0, trans: Transition.None, trans_step: 0, climber: false, floater: true, nuked: false, fuse: 0 }
+    let normal = Droplet { action: Action.Fall { x: 0, y: high_y, fallen: 0 }, heading: Heading.Right, step: 0, climber: false, floater: false, nuked: false, fuse: 0 }
+    let floater = Droplet { action: Action.Fall { x: 800, y: high_y, fallen: 0 }, heading: Heading.Right, step: 0, climber: false, floater: true, nuked: false, fuse: 0 }
     let saw_float = false
     let splatted = false
     let floated_safe = false
@@ -82,7 +82,7 @@ test "builder lays 12 bricks spanning 24 by 12 cells and finishes" {
     let aq = EMPTY_SOUND_QUEUE
     let start_x = cell_center_milli_x(100)
     let start_y = cell_top_milli_y(20)
-    let b = Droplet { action: Action.Build { x: start_x, y: start_y, laid: 0 }, heading: Heading.Right, step: 0, trans: Transition.None, trans_step: 0, climber: false, floater: false, nuked: false, fuse: 0 }
+    let b = Droplet { action: Action.Build { x: start_x, y: start_y, laid: 0 }, heading: Heading.Right, step: 0, climber: false, floater: false, nuked: false, fuse: 0 }
     let ended = false
     let end_x: i32 = 0
     let end_y: i32 = 0
@@ -105,7 +105,7 @@ test "climber scales vertical wall and hoists onto ledge" {
     for cy in 21i32..=44 {
         for cx in 140i32..170 { let _ = t.set_cell(cx, cy, Cell.Plaster, false) }
     }
-    let d = Droplet { action: Action.Walk { x: cell_center_milli_x(132), y: cell_top_milli_y(20) }, heading: Heading.Right, step: 0, trans: Transition.None, trans_step: 0, climber: true, floater: false, nuked: false, fuse: 0 }
+    let d = Droplet { action: Action.Walk { x: cell_center_milli_x(132), y: cell_top_milli_y(20) }, heading: Heading.Right, step: 0, climber: true, floater: false, nuked: false, fuse: 0 }
     let aq = EMPTY_SOUND_QUEUE
     let climbed = false
     let topped = false
@@ -129,7 +129,7 @@ test "climber scales stepped inward wall bevels without embedding" {
     for cy in 33i32..=48 {
         for cx in 141i32..170 { let _ = t.set_cell(cx, cy, Cell.Plaster, false) }
     }
-    let d = Droplet { action: Action.Walk { x: cell_center_milli_x(132), y: cell_top_milli_y(20) }, heading: Heading.Right, step: 0, trans: Transition.None, trans_step: 0, climber: true, floater: false, nuked: false, fuse: 0 }
+    let d = Droplet { action: Action.Walk { x: cell_center_milli_x(132), y: cell_top_milli_y(20) }, heading: Heading.Right, step: 0, climber: true, floater: false, nuked: false, fuse: 0 }
     let aq = EMPTY_SOUND_QUEUE
     let topped = false
     for _ in 0..700 {
@@ -148,12 +148,12 @@ test "basher and miner respect one-way walls and clank when facing wrong way" {
         for cx in 150i32..165 { let _ = t.set_cell(cx, cy, Cell.OneWayLeft, false) }
     }
     let aq = EMPTY_SOUND_QUEUE
-    let wrong = Droplet { action: Action.Bash { x: cell_center_milli_x(146), y: cell_top_milli_y(20) }, heading: Heading.Right, step: BASH_START_STEP, trans: Transition.None, trans_step: 0, climber: false, floater: false, nuked: false, fuse: 0 }
+    let wrong = Droplet { action: Action.Bash { x: cell_center_milli_x(146), y: cell_top_milli_y(20) }, heading: Heading.Right, step: BASH_START_STEP, climber: false, floater: false, nuked: false, fuse: 0 }
     for _ in 0..40 { let _ = wrong.step_terrain(mut t, mut aq) }
     assert wrong.action is Action.Walk { .. }
     assert wrong.heading == Heading.Left
 
-    let right = Droplet { action: Action.Bash { x: cell_center_milli_x(167), y: cell_top_milli_y(20) }, heading: Heading.Left, step: BASH_START_STEP, trans: Transition.None, trans_step: 0, climber: false, floater: false, nuked: false, fuse: 0 }
+    let right = Droplet { action: Action.Bash { x: cell_center_milli_x(167), y: cell_top_milli_y(20) }, heading: Heading.Left, step: BASH_START_STEP, climber: false, floater: false, nuked: false, fuse: 0 }
     let initial = t.solid_now
     for _ in 0..40 { let _ = right.step_terrain(mut t, mut aq) }
     assert t.solid_now < initial
@@ -182,7 +182,7 @@ test "droplet falling directly onto an exit floor enters the exit" {
         let ey = cell_top_milli_y(20)
         g.exits[0] = [ex, ey]
         g.exit_count = 1
-        g.droplets[0] = Droplet { action: Action.Fall { x: ex, y: ey + 300, fallen: 0 }, heading: Heading.Right, step: 0, trans: Transition.None, trans_step: 0, climber: false, floater: false, nuked: false, fuse: 0 }
+        g.droplets[0] = Droplet { action: Action.Fall { x: ex, y: ey + 300, fallen: 0 }, heading: Heading.Right, step: 0, climber: false, floater: false, nuked: false, fuse: 0 }
         for _ in 0..120 { let _ = g.advance() }
         assert g.saved == 1
         assert g.outcome == Outcome.Won
@@ -197,7 +197,7 @@ test "walker turns at lattice holes instead of stepping inside solid walls" {
             if !hole { let _ = t.set_cell(cx, cy, Cell.Plaster, false) }
         }
     }
-    let d = Droplet { action: Action.Walk { x: cell_center_milli_x(132), y: cell_top_milli_y(20) }, heading: Heading.Right, step: 0, trans: Transition.None, trans_step: 0, climber: false, floater: false, nuked: false, fuse: 0 }
+    let d = Droplet { action: Action.Walk { x: cell_center_milli_x(132), y: cell_top_milli_y(20) }, heading: Heading.Right, step: 0, climber: false, floater: false, nuked: false, fuse: 0 }
     let aq = EMPTY_SOUND_QUEUE
     let turned = false
     for _ in 0..80 {
@@ -221,7 +221,7 @@ test "walker stops at Fun 5 inner pyramid lattice instead of climbing inside hol
             width: 400, level: 0, tick: 0, solid_initial: 0, solid_now: 0
         }
         t.init_from_pack(pack, pack.level_spec(4))
-        let d = Droplet { action: Action.Walk { x: cell_center_milli_x(515), y: cell_top_milli_y(28) }, heading: Heading.Right, step: 0, trans: Transition.None, trans_step: 0, climber: false, floater: false, nuked: false, fuse: 0 }
+        let d = Droplet { action: Action.Walk { x: cell_center_milli_x(515), y: cell_top_milli_y(28) }, heading: Heading.Right, step: 0, climber: false, floater: false, nuked: false, fuse: 0 }
         let aq = EMPTY_SOUND_QUEUE
         let turned = false
         for _ in 0..160 {
@@ -244,7 +244,7 @@ test "climber climbs past narrow lattice holes without hoisting into solid wall"
             if !hole { let _ = t.set_cell(cx, cy, Cell.Plaster, false) }
         }
     }
-    let d = Droplet { action: Action.Walk { x: cell_center_milli_x(132), y: cell_top_milli_y(20) }, heading: Heading.Right, step: 0, trans: Transition.None, trans_step: 0, climber: true, floater: false, nuked: false, fuse: 0 }
+    let d = Droplet { action: Action.Walk { x: cell_center_milli_x(132), y: cell_top_milli_y(20) }, heading: Heading.Right, step: 0, climber: true, floater: false, nuked: false, fuse: 0 }
     let aq = EMPTY_SOUND_QUEUE
     let topped = false
     for _ in 0..550 {
