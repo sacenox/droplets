@@ -397,6 +397,8 @@ priv fn apply_blocker_build_ahead(mut game: Game, i: u64, x: i32, y: i32) -> boo
         let hit_next = blocker_overlaps_y(next_y, by) && (bx - next_x) * sign > -BLOCK_STOP && (bx - next_x) * sign < BLOCK_STOP
         let hit_brick = blocker_overlaps_y(y, by) && (bx - brick_far) * sign > -BODY_RADIUS_MILLI && (bx - x) * sign >= 0 && (bx - brick_far) * sign < BODY_RADIUS_MILLI
         if hit_next || hit_brick {
+            game.droplets[i].begin_blend(POSE_BLEND_STEPS)
+            game.droplets[i].clear_transition()
             game.droplets[i].heading = game.droplets[i].heading.flip()
             return true
         }
@@ -425,7 +427,11 @@ priv fn apply_blocker_air(mut game: Game, i: u64, x: i32, y: i32, fallen: i32, i
                     push_dir = -push_dir
                 }
             }
-            game.droplets[i].heading = if push_dir > 0 { Heading.Right } else { Heading.Left }
+            let next_heading = if push_dir > 0 { Heading.Right } else { Heading.Left }
+            if next_heading != game.droplets[i].heading {
+                game.droplets[i].begin_blend(POSE_BLEND_STEPS)
+                game.droplets[i].heading = next_heading
+            }
             game.droplets[i].action = if is_float {
                 Action.Float { x: safe_x, y, open: float_open }
             } else {

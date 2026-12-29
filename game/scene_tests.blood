@@ -218,3 +218,34 @@ test "minimap rasterizes wide level, handles press-hold buttons and screen scrub
         assert s.tank_scroll_x > 1.5
     }
 }
+
+priv fn ray_from(eye: Vec3, target: Vec3) -> Ray {
+    Ray { p0: eye, p1: target.plus(target.minus(eye)) }
+}
+
+test "ampoule hitboxes only trigger in their middle section and clear lower tank surfaces" {
+    provide { std.sys.Host } {
+        let model = std.sys.Fs.read("../web/models/droplet.glb")?
+        let layout = std.sys.Fs.read("../web/models/cabinet-layout.json")?
+        let pack_bytes = std.sys.Fs.read("../web/levels.bin")?
+        let s = make_empty_scene(model)?
+        s.init(model, layout, pack_bytes, 8, false, 0)?
+        for i in 0u64..8u64 {
+            let ax = -4.9 + 1.4 * i.to_f32()
+            s.register_node((NODE_AMPOULE_BASE + i).to_u32(), ax, -5.0, 5.65, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0, -0.37, 0.0, -0.37, 0.37, 2.953, 0.37)
+        }
+        let cam = s.camera.hero_pose()
+        let eye = cam.eye
+
+        let sel_x = -4.9
+        assert s.pick_console(ray_from(eye, vec3(sel_x, -5.0 + 0.72 + 0.75, 5.65))) == NODE_AMPOULE_BASE.to_i32()
+        assert s.pick_console(ray_from(eye, vec3(sel_x, -5.0 + 0.72 + 2.40, 5.65))) == -1
+        assert s.pick_console(ray_from(eye, vec3(sel_x, -3.30, PLAY_PLANE_Z))) == -1
+
+        let seated_x = -4.9 + 1.4 * 3.0
+        assert s.pick_console(ray_from(eye, vec3(seated_x, -5.0 + 0.75, 5.65))) == (NODE_AMPOULE_BASE + 3).to_i32()
+        assert s.pick_console(ray_from(eye, vec3(seated_x, -5.0 + 2.20, 5.65))) == -1
+        assert s.pick_console(ray_from(eye, vec3(seated_x, -5.0 + 0.05, 5.65 + 0.37))) == -1
+        assert s.pick_console(ray_from(eye, vec3(seated_x, -3.30, PLAY_PLANE_Z))) == -1
+    }
+}

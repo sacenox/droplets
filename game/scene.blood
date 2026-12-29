@@ -122,6 +122,9 @@ priv const SCROLL_EDGE_SPEED: f32 = 13.5
 priv const STEP_SECONDS: f32 = 1.0 / 60.0
 priv const DRAG_START_PX: f32 = 8.0
 priv const DRAG_PAN_DELAY: f32 = 0.18
+priv const AMPOULE_PICK_MIN_Y: f32 = 0.22
+priv const AMPOULE_PICK_MAX_Y: f32 = 1.36
+priv const AMPOULE_PICK_CAP_Y: f32 = 1.85
 priv const UNIT_SCALE: Vec3 = Vec3 { x: 1.0, y: 1.0, z: 1.0 }
 
 @repr(C)
@@ -420,17 +423,6 @@ pub fn Scene.reset_camera(mut s: Scene) {
     s.dirty = true
 }
 
-pub fn Scene.dblclick(mut s: Scene, nx: f32, ny: f32) {
-    if !s.camera.cabinet_active {
-        if s.camera.pointer_ray(nx, ny, s.aspect) is .Some(ray) {
-            if s.pick_console(ray) >= 0 { return }
-            let (mp, _) = s.pick_minimap(ray)
-            if mp >= 0 { return }
-        }
-    }
-    s.reset_camera()
-}
-
 priv fn Scene.advance_after_end(mut s: Scene) {
     if s.console.last_outcome == Outcome.Won {
         let next_drawer = std.num.min(CABINET_COUNT.to_u32(), s.cabinet.active_drawer + 1)
@@ -445,7 +437,7 @@ priv fn Scene.advance_after_end(mut s: Scene) {
     }
 }
 
-priv fn Scene.pick_console(s: Scene, ray: Ray) -> i32 {
+pub fn Scene.pick_console(s: Scene, ray: Ray) -> i32 {
     let best: i32 = -1
     let best_t: f32 = 1.0e9
     for idx in NODE_KNOB_RATE_DOWN..(NODE_AMPOULE_BASE + 8) {
@@ -463,9 +455,16 @@ priv fn Scene.pick_console(s: Scene, ray: Ray) -> i32 {
             } else {
                 0.0
             }
-            if count > 0 && s.console.hovered_node == idx.to_i32() {
-                hi = vec3(hi.x, hi.y + HOVER_LIFT * LIFT_HEIGHT + 0.05, hi.z)
+            let min_y = std.f32.max(lo.y, AMPOULE_PICK_MIN_Y)
+            let raw_max_y = std.f32.min(hi.y, AMPOULE_PICK_MAX_Y)
+            let hover_pad: f32 = if count > 0 && s.console.selected != slot && s.console.hovered_node == idx.to_i32() {
+                HOVER_LIFT * LIFT_HEIGHT * 0.5
+            } else {
+                0.0
             }
+            let max_y = std.f32.min(raw_max_y + hover_pad, AMPOULE_PICK_CAP_Y - base_y)
+            lo = vec3(lo.x, std.f32.max(min_y, -base_y), lo.z)
+            hi = vec3(hi.x, std.f32.max(lo.y + 0.20, max_y), hi.z)
             mat4_compose_trs(s.node_t[idx].plus(vec3(0.0, base_y, 0.0)), s.node_r[idx], s.node_s[idx])
         } else {
             mat4_compose_trs(s.node_t[idx], s.node_r[idx], s.node_s[idx])

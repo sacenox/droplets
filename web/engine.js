@@ -716,7 +716,6 @@ export async function loadEngine(gl, drawerParts, { initialLevel = 0, startCabin
     pointerCancel: () => blood.droplets_scene_pointer_cancel(scenePtr),
     pointerLeave: () => blood.droplets_scene_pointer_leave(scenePtr),
     wheel: (dy, nx, ny) => blood.droplets_scene_wheel(scenePtr, dy, nx, ny),
-    dblclick: (nx, ny) => blood.droplets_scene_dblclick(scenePtr, nx, ny),
     resetCamera: () => blood.droplets_scene_reset_camera(scenePtr),
     key: (code, down) => blood.droplets_scene_key(scenePtr, code, down ? 1 : 0),
     blur: () => blood.droplets_scene_blur(scenePtr),

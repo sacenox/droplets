@@ -416,10 +416,6 @@ async function run() {
     const pinch = e.ctrlKey ? 3.5 : 1;
     engine.wheel(e.deltaY * unit * pinch, nx, ny);
   }, { passive: false });
-  canvas.addEventListener('dblclick', e => {
-    const [nx, ny] = toNdc(e.clientX, e.clientY);
-    engine.dblclick(nx, ny);
-  });
 
   window.addEventListener('keydown', e => {
     if (e.ctrlKey || e.metaKey || e.altKey) return;

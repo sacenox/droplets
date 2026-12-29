@@ -156,11 +156,6 @@ pub fn scene_wheel(mut s: Scene, delta_y: f32, nx: f32, ny: f32) {
     s.wheel(delta_y, nx, ny)
 }
 
-@export("droplets_scene_dblclick")
-pub fn scene_dblclick(mut s: Scene, nx: f32, ny: f32) {
-    s.dblclick(nx, ny)
-}
-
 @export("droplets_scene_reset_camera")
 pub fn scene_reset_camera(mut s: Scene) {
     s.reset_camera()
