@@ -49,7 +49,7 @@ pub fn vial(s: baku.Scene) needs { baku.Baku } fails { baku.BaError } {
     begin(mut p)
     ripple(mut p, 0.08, 0.32, 0.016)
     begin(mut p)
-    bubble(mut p, 0.054, 0.044)
+    bubble(mut p, 0.054, 0.044, 48)
     pack(mut p)
     let fluid = s.find_material("Prop blood")?
     let base: [f32; 3] = [FOOT[0], FOOT[1], -1.66]

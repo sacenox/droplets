@@ -1,0 +1,110 @@
+use baku;
+
+pub const RAIL: [f32; 3] = [0.0, -2.15, 3.36]
+pub const PIPE: f32 = 0.062
+priv const REACH: f32 = 8.6
+priv const INLET: f32 = -8.42
+priv const COUPLINGS: [f32; 4] = [-6.9, -2.3, 2.3, 6.9]
+priv const HOSE: f32 = 0.12
+priv const ROUTE: [[f32; 3]; 12] = [
+    [-8.42, -2.15, 3.9], [-8.42, -2.15, 4.12], [-8.56, -2.16, 4.6], [-8.98, -2.2, 4.9], [-9.5, -2.23, 4.72], [-9.94, -2.22, 4.05]
+    [-10.32, -2.13, 3.05], [-10.7, -1.97, 1.95], [-11.12, -1.75, 0.85], [-11.44, -1.56, -0.15], [-11.55, -1.5, -0.8], [-11.55, -1.5, -0.92]
+]
+
+priv fn socket(mut p: Part, side: f32) {
+    let f = frame([side * REACH, 0.0, 0.0], [-side, 0.0, 0.0], UP)
+    plate(mut p, f, [[0.0895, -0.13], [0.0895, 0.13], [0.05, 0.155], [-0.06, 0.155], [-0.105, 0.115], [-0.105, -0.115], [-0.06, -0.155], [0.05, -0.155]], 0.03, 0.006)
+    lathe(mut p, f, [[0.086, 0.02], [0.086, 0.054], [0.078, 0.063], [0.07, 0.067], [0.07, 0.084], [PIPE - 0.001, 0.09]], Lathe { segments: 20 })
+    for y in [-0.12f32, 0.12] {
+        lathe(mut p, frame(place(f, -0.01, y, 0.0), f.z, UP), [[0.019, 0.026], [0.019, 0.034], [0.013, 0.041], [0.0, 0.043]], Lathe { segments: 10 })
+    }
+}
+
+priv fn coupling(mut p: Part, x: f32) {
+    lathe(mut p, frame([x, 0.0, 0.0], RIGHT, TOWARD), [
+        [PIPE - 0.001, -0.065], [0.073, -0.065], [0.073, -0.047], [0.067, -0.041], [0.078, -0.03], [0.078, 0.03], [0.067, 0.041], [0.073, 0.047], [0.073, 0.065], [PIPE - 0.001, 0.065]
+    ], Lathe { segments: 16 })
+}
+
+priv fn riser(mut p: Part) {
+    let f = frame([INLET, 0.0, 0.0], UP, RIGHT)
+    lathe(mut p, f, [
+        [0.0, -0.088], [0.044, -0.077], [0.076, -0.044], [0.087, 0.0], [0.08, 0.036], [0.066, 0.056], [0.066, 0.064], [0.122, 0.066], [0.128, 0.072], [0.128, 0.0895], [0.066, 0.0895], [0.066, 0.4605]
+        [0.158, 0.4605], [0.168, 0.467], [0.168, 0.48], [0.156, 0.49], [0.1, 0.496], [0.09, 0.503], [0.09, 0.512], [0.126, 0.517], [0.134, 0.524], [0.134, 0.534], [0.128, 0.54], [0.098, 0.54], [0.098, 0.66], [0.0, 0.66]
+    ], Lathe { segments: 24 })
+    lathe(mut p, f, [
+        [HOSE - 0.004, 0.585], [0.128, 0.585], [0.133, 0.591], [0.133, 0.602], [0.127, 0.608], [0.127, 0.62], [0.133, 0.626], [0.133, 0.637], [0.128, 0.643], [HOSE - 0.004, 0.643]
+    ], Lathe { segments: 24 })
+}
+
+priv fn rail(mut p: Part) {
+    for k in 0u32..12u32 {
+        let from = -REACH + REACH * k.to_f32() / 6.0
+        lathe(mut p, frame([0.0, 0.0, 0.0], RIGHT, TOWARD), [[PIPE, from], [PIPE, from + REACH / 6.0]], Lathe { segments: 16 })
+    }
+    for side in [-1.0f32, 1.0] { socket(mut p, side) }
+    for x in COUPLINGS { coupling(mut p, x) }
+    riser(mut p)
+}
+
+priv fn route(i: u64, t: f32) -> [f32; 3] {
+    let n = ROUTE.len()
+    let a = ROUTE[i]
+    let b = ROUTE[i + 1u64]
+    let gap = span(a, b)
+    let lead: [f32; 3] = if i == 0u64 { [0.0, 0.0, 1.0] } else { unit(add(unit(add(b, a, -1.0)), unit(add(a, ROUTE[i - 1u64], -1.0)), gap / span(a, ROUTE[i - 1u64]))) }
+    let trail: [f32; 3] = if i + 2u64 == n { unit(add(b, a, -1.0)) } else { unit(add(unit(add(b, a, -1.0)), unit(add(ROUTE[i + 2u64], b, -1.0)), gap / span(ROUTE[i + 2u64], b))) }
+    let s = 1.0 - t
+    let c = add(a, lead, gap / 3.0)
+    let d = add(b, trail, -gap / 3.0)
+    let q = [0.0f32, 0.0, 0.0]
+    for k in 0u64..3u64 { q[k] = s * s * s * a[k] + 3.0 * s * s * t * c[k] + 3.0 * s * t * t * d[k] + t * t * t * b[k] }
+    q
+}
+
+priv fn hose(mut p: Part) {
+    let path: Vec<[f32; 3]> = [ROUTE[0]]
+    let before = ROUTE[0]
+    let heading = UP
+    for i in 0u64..(ROUTE.len() - 1u64) {
+        for k in 1u32..41u32 {
+            let q = route(i, k.to_f32() / 40.0)
+            let course = unit(add(q, before, -1.0))
+            let gap = span(q, path[path.len() - 1u64])
+            if gap >= 0.5 || (gap > 0.05 && dot(course, heading) < 0.9985) {
+                path.push(q)
+                heading = course
+            }
+            before = q
+        }
+    }
+    path[path.len() - 1u64] = ROUTE[ROUTE.len() - 1u64]
+    let rings: Vec<Vec<[f32; 3]>> = []
+    let side: [f32; 3] = [0.0, -1.0, 0.0]
+    let last = path.len() - 1u64
+    for i in 0u64..path.len() {
+        let ahead = if i == 0u64 { UP } else { add(path[if i == last { i } else { i + 1u64 }], path[i - 1u64], -1.0) }
+        let f = frame(add(path[i], ROUTE[0], -1.0), ahead, side)
+        side = f.x
+        let lips: Vec<[f32; 2]> = [[HOSE, 0.0]]
+        if i == 0u64 { lips = [[0.098, 0.03], [0.098, 0.004], [0.104, 0.0], [HOSE - 0.008, 0.0], [HOSE, 0.01]] }
+        if i == last { lips = [[HOSE, -0.01], [HOSE - 0.008, 0.0], [0.1, 0.0], [0.1, -0.14], [0.0, -0.14]] }
+        for lip in lips {
+            let loop3: Vec<[f32; 3]> = []
+            for q in ring(lip[0], lip[1], 16) { loop3.push(place(f, q[0], q[1], q[2])) }
+            rings.push(loop3)
+        }
+    }
+    skin(mut p, rings, Skin { scale: 0.6, rows: 5 })
+}
+
+pub fn manifold(s: baku.Scene) needs { baku.Baku } fails { baku.BaError } {
+    let p = part(6.2, 3.4)
+    begin(mut p)
+    rail(mut p)
+    begin(mut p)
+    hose(mut p)
+    pack(mut p)
+    let _ = finish(s, p, Piece { index: 0, name: "SpawnerManifold", pivot: RAIL })?.mat(s.find_material("Spawner brass")?)?
+    let _ = finish(s, p, Piece { index: 1, name: "SpawnerTube", pivot: ROUTE[0], crease: 60.0 })?.mat(rubber(s)?)?
+}

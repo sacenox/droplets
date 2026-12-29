@@ -1,12 +1,12 @@
 use baku;
 
-priv const METALS: [str; 3] = ["Trap brass", "Trap iron", "Trap steel"]
-priv const OTHERS: [str; 3] = ["Trap ebony", "Trap soot", "Trap ember"]
+priv const METALS: [str; 5] = ["Trap brass", "Trap iron", "Trap steel", "Trap drawn brass", "Trap drawn iron"]
+priv const OTHERS: [str; 4] = ["Trap ebony", "Trap soot", "Trap ember", "Trap brine"]
 
 priv fn bake(s: baku.Scene, o: baku.Obj, key: str, kind: baku.BakeType, map: str, samples: u32, format: baku.BakeFormat) needs { baku.Baku } fails { baku.BaError } {
-    let size = if key == "coils" { 512u32 } else { 1024u32 }
+    let size = if key == "coils" || key == "brine" { 512u32 } else { 1024u32 }
     let _ = s.bake_object(o, baku.BakeOptions {
-        kind: kind, pass_filter: [.Color], uv_layer: "UVMap", width: size, height: size, samples: samples, device: "GPU"
+        kind: kind, pass_filter: [.Color], uv_layer: "UVMap", width: if key == "channel" { 512u32 } else { size }, height: size, samples: samples, device: "GPU"
         margin: 6, format: format, path: "build/maps/traps-$key-$map.png"
     })?
 }
@@ -23,10 +23,8 @@ priv fn maps(s: baku.Scene, o: baku.Obj, key: str) needs { baku.Baku } fails { b
     if key == "coils" { bake(s, o, key, baku.BakeType.Emit, "emission", 32u32, baku.BakeFormat.Png16)? }
     for name in finishes() { let _ = s.find_material(name)?.graph().bsdf().float("metallic", 1.0)?.float("emission_strength", 0.0)? }
     bake(s, o, key, baku.BakeType.Roughness, "roughness", 32u32, baku.BakeFormat.Png8)?
-    for name in finishes() {
-        let metal: f32 = if name == "Trap brass" || name == "Trap iron" || name == "Trap steel" { 1.0 } else { 0.0 }
-        let _ = s.find_material(name)?.graph().bsdf().float("roughness", metal)?
-    }
+    for name in METALS { let _ = s.find_material(name)?.graph().bsdf().float("roughness", 1.0)? }
+    for name in OTHERS { let _ = s.find_material(name)?.graph().bsdf().float("roughness", 0.0)? }
     bake(s, o, key, baku.BakeType.Roughness, "metallic", 8u32, baku.BakeFormat.Png8)?
     for name in finishes() { let _ = s.find_material(name)?.graph().bsdf().float("metallic", 0.0)?.float("specular_ior_level", 0.0)? }
     bake(s, o, key, baku.BakeType.Diffuse, "albedo", 64u32, baku.BakeFormat.Png16)?
@@ -48,6 +46,12 @@ priv fn baked(s: baku.Scene, key: str) -> baku.Mat needs { baku.Baku } fails { b
     mat
 }
 
+priv fn fluid(s: baku.Scene) -> baku.Mat needs { baku.Baku } fails { baku.BaError } {
+    s.material("Game trap brine", baku.Pbr { base_color: [1.0, 1.0, 1.0], roughness: 0.06, metallic: 0.0, ior: 1.33 })?
+        .albedo_map("build/maps/traps-brine-albedo.jpg")?
+        .normal_map("build/maps/traps-brine-normal-game.png", 1.0)?
+}
+
 priv fn dress(s: baku.Scene, name: str, mat: baku.Mat) needs { baku.Baku } fails { baku.BaError } {
     let _ = s.object(name)?.clear_materials()?.mat(mat)?
 }
@@ -59,6 +63,17 @@ pub fn run(s: baku.Scene) needs { baku.Baku } fails { baku.BaError } {
     if only == "burner" { maps(s, s.object("TrapBurnerFrame")?, only)? }
     if only == "coils" { maps(s, s.object("TrapBurnerCoils")?, only)? }
     if only == "press" { maps(s, s.object("TrapPressFrame")?.join([s.object("TrapPressHammer")?.move_by(0.0, 12.0, 0.0)?])?, only)? }
+    let run = s.object("TrapTroughRun")?
+    if only == "channel" { maps(s, s.object("TrapTroughMid")?.join([run])?, only)? }
+    if only == "caps" { maps(s, run.join([s.object("TrapTroughLeft")?.move_by(-1.5, 0.0, 0.0)?, s.object("TrapTroughRight")?.move_by(1.5, 0.0, 0.0)?])?, only)? }
+    if only == "brine" { maps(s, s.object("TrapTroughLiquid")?, only)? }
+    if only == "trough" {
+        let caps = baked(s, "caps")?
+        dress(s, "TrapTroughLeft", caps)?
+        dress(s, "TrapTroughRight", caps)?
+        dress(s, "TrapTroughMid", baked(s, "channel")?)?
+        dress(s, "TrapTroughLiquid", fluid(s)?)?
+    }
     if only == "" {
         dress(s, "TrapPins", baked(s, "pins")?)?
         dress(s, "TrapBurnerFrame", baked(s, "burner")?)?

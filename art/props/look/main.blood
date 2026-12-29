@@ -37,13 +37,19 @@ priv fn view(name: str) -> baku.Camera {
     if name == "hero" {
         baku.camera(65.0).at(0.0, -48.95, 11.8).look_at(0.0, 0.0, 5.79).dof(47.3, 2.8)
     } else if name == "spawner-close" {
-        baku.camera(70.0).at(-6.4, -20.0, 6.6).look_at(-7.5, -2.2, 3.1).dof(18.0, 8.0)
+        baku.camera(75.0).at(-5.6, -19.0, 5.2).look_at(-6.5, -2.2, 3.1).dof(17.0, 8.0)
     } else if name == "vial-brick-close" {
         baku.camera(85.0).at(3.2, -19.0, 2.2).look_at(3.75, -2.0, -1.0).dof(17.2, 8.0)
     } else if name == "source-macro" {
         baku.camera(100.0).at(-11.9, -11.5, -0.9).look_at(-11.5, -1.5, -3.0).dof(9.3, 11.0)
     } else if name == "spawner-macro" {
-        baku.camera(135.0).at(-6.2, -13.0, 3.6).look_at(-5.9, -2.15, 2.02).dof(10.5, 11.0)
+        baku.camera(112.0).at(-6.3, -13.0, 3.3).look_at(-5.9, -2.15, 2.5).dof(10.7, 13.0)
+    } else if name == "inlet" {
+        baku.camera(75.0).at(-6.6, -12.0, 6.2).look_at(-8.85, -2.15, 3.95).dof(10.3, 13.0)
+    } else if name == "outlet" {
+        baku.camera(75.0).at(6.6, -12.0, 5.4).look_at(8.0, -2.15, 3.45).dof(10.3, 13.0)
+    } else if name == "stem" {
+        baku.camera(150.0).at(-5.2, -11.0, 3.2).look_at(-5.9, -2.15, 3.12).dof(8.75, 16.0)
     } else if name == "vial-macro" {
         baku.camera(120.0).at(5.0, -12.5, 0.6).look_at(5.82, -1.85, -0.85).dof(10.3, 11.0)
     } else if name == "loupe-close" {
@@ -65,10 +71,16 @@ priv fn view(name: str) -> baku.Camera {
     }
 }
 
+priv fn spots(shot: str) -> Vec<[f32; 2]> {
+    if shot == "hero" { return [[-4.5, 2.4], [3.2, 1.4]] }
+    if shot == "spawner-close" { return [[-5.9, 2.55], [-4.3, 1.4]] }
+    [[-5.9, 2.55]]
+}
+
 pub fn run(s: baku.Scene) needs { baku.Baku } fails { baku.BaError } {
     let shot = baku.arg_str("shot", "hero")
     if baku.arg_bool("game", false) {
-        for name in ["spawner", "vial", "source", "loupe", "brick"] { let _ = s.import_asset("web/models/props-$name.glb")? }
+        for name in ["manifold", "spawner", "vial", "source", "loupe", "brick"] { let _ = s.import_asset("web/models/props-$name.glb")? }
     } else {
         let _ = s.import_asset("build/props-parts.blend")?
         let _ = s.object("BuilderBrick")?.delete()?
@@ -81,7 +93,8 @@ pub fn run(s: baku.Scene) needs { baku.Baku } fails { baku.BaError } {
     stairs(s, s.object(if baku.arg_bool("game", false) { "BuilderBrick" } else { "BrickHigh" })?)?
     pour(s, baku.arg_bool("game", false))?
     simmer(s, baku.arg_f32("fill", 0.55))?
-    for name in ["spawner-close", "vial-brick-close", "spawner-macro", "vial-macro"] { if shot == name { open_stage(s)? } }
+    hang(s, spots(shot.clone()))?
+    for name in ["hero", "spawner-close", "vial-brick-close", "spawner-macro", "stem", "vial-macro"] { if shot == name { open_stage(s)? } }
     let film = baku.Film { width: 1280, height: 720, samples: baku.arg_u32("spp", 64u32), device: "GPU", shutter: 0.0, denoise: true }
     if shot != "hero" {
         film.width = 1600u32

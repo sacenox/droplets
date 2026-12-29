@@ -46,7 +46,8 @@ export_models() {
     baku run art/props/game/ --session "$session" --no-qa
     ./scripts/baku.sh --session "$session" scene.inspect --type_filter MESH > build/props-pivots.json
     baku run art/props/game/ --session "$session" --no-qa -- only=local
-    write spawner '"SpawnerBody","SpawnerGlass","SpawnerTube","SpawnerBlood","SpawnerMeniscus","SpawnerDrop","SpawnerBubble"'
+    write manifold '"SpawnerManifold","SpawnerTube"'
+    write spawner '"SpawnerClamp","SpawnerStem","SpawnerBody","SpawnerGlass","SpawnerBlood","SpawnerMeniscus","SpawnerDrop","SpawnerBubble"'
     write vial '"ExitVialGlass","ExitVialCollar","ExitVialFill","ExitVialMeniscus","ExitVialRipple","ExitVialBubble"'
     write source '"SourceVialStand","SourceVialGlass","SourceVialBlood","SourceVialMeniscus","SourceVialBubble","SourceVialRipple","SourceVialNeedle"'
     write loupe '"LoupeMount","LoupeArmOuter","LoupeArmInner","LoupeArmStage1","LoupeArmStage2","LoupeArmStage3","LoupeArmStage4","LoupeArmStage5","LoupeRing","LoupeLens"'
@@ -68,17 +69,20 @@ case "${1:-all}" in
     all)
         surroundings
         model
-        pair "bake spawner" "bake loupe"
+        pair "bake manifold" "bake spawner"
         pair "bake vial" "bake brick"
         pair "bake dripper" "bake jar"
         pair "bake source" "bake flask"
-        "$self" bake lens
+        pair "bake loupe" "bake lens"
         export_models
-        pair "shot props-hero shot=hero save=true" "shot props-game-hero shot=hero game=true"
+        pair "shot props-hero shot=hero x=-1.6 z=-0.9 save=true" "shot props-game-hero shot=hero game=true x=-1.6 z=-0.9"
         pair "shot props-spawner-close shot=spawner-close" "shot props-vial-brick-close shot=vial-brick-close"
         pair "shot props-source-close shot=source-close" "shot props-game-source-close shot=source-close game=true"
         pair "shot props-source-macro shot=source-macro" "shot props-game-source-macro shot=source-macro game=true"
         pair "shot props-spawner-macro shot=spawner-macro" "shot props-game-spawner-macro shot=spawner-macro game=true"
+        pair "shot props-inlet shot=inlet" "shot props-game-inlet shot=inlet game=true"
+        pair "shot props-outlet shot=outlet" "shot props-game-outlet shot=outlet game=true"
+        pair "shot props-stem shot=stem" "shot props-game-stem shot=stem game=true"
         pair "shot props-vial-macro shot=vial-macro" "shot props-game-vial-macro shot=vial-macro game=true"
         pair "shot props-vial-empty shot=vial-macro game=true fill=0.06" "shot props-vial-full shot=vial-macro game=true fill=1.0"
         pair "shot props-hose shot=hose" "shot props-game-hose shot=hose game=true"

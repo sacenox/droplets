@@ -113,7 +113,7 @@ pub fn source(s: baku.Scene) needs { baku.Baku } fails { baku.BaError } {
     begin(mut p)
     meniscus(mut p, CARBOY)
     begin(mut p)
-    bubble(mut p, 0.115, 0.095)
+    bubble(mut p, 0.115, 0.095, 48)
     begin(mut p)
     pointer(mut p)
     begin(mut p)

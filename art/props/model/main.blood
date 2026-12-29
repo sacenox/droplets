@@ -1,9 +1,11 @@
 use baku;
 
 pub fn run(s: baku.Scene) needs { baku.Baku } fails { baku.BaError } {
-    let _ = aged_brass(s, "Prop brass", 0.25)?
-    let _ = aged_brass(s, "Loupe brass", 0.35)?
+    let _ = aged_brass(s, "Prop brass", 0.25, 1.0)?
+    let _ = aged_brass(s, "Loupe brass", 0.35, 1.0)?
+    let _ = aged_brass(s, "Spawner brass", 0.3, 0.52)?
     let _ = wet(s)?
+    manifold(s)?
     spawner(s)?
     vial(s)?
     source(s)?

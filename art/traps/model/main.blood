@@ -6,5 +6,6 @@ pub fn run(s: baku.Scene) needs { baku.Baku } fails { baku.BaError } {
     pins(s)?
     burner(s)?
     press(s)?
+    trough(s)?
     s.save_blend_ex("build/traps-parts.blend", baku.SaveBlendOptions { relative_remap: true, autopack: true })?
 }

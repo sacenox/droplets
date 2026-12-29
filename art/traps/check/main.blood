@@ -1,0 +1,60 @@
+use baku;
+
+priv fn world(s: baku.Scene, name: str) -> Vec<[f32; 3]> needs { baku.Baku } fails { baku.BaError } {
+    let m = s.object(name)?.read_mesh()?
+    let t = m.info.matrix_world
+    let out: Vec<[f32; 3]> = []
+    for i in 0u64..(m.positions.len() / 3u64) {
+        let p = [m.positions[i * 3u64], m.positions[i * 3u64 + 1u64], m.positions[i * 3u64 + 2u64]]
+        out.push([t[0] * p[0] + t[4] * p[1] + t[8] * p[2] + t[12], t[1] * p[0] + t[5] * p[1] + t[9] * p[2] + t[13], t[2] * p[0] + t[6] * p[1] + t[10] * p[2] + t[14]])
+    }
+    out
+}
+
+priv fn expect(good: bool) fails { baku.BaError } { if !good { fail baku.BaError { status: 1 } } }
+
+priv fn boxed(points: Vec<[f32; 3]>, low: [f32; 3], high: [f32; 3]) fails { baku.BaError } {
+    for k in 0u64..3u64 {
+        let least: f32 = 100.0
+        let most: f32 = -100.0
+        for p in points {
+            least = least.min(p[k])
+            most = most.max(p[k])
+        }
+        expect((least - low[k]).abs() < 0.0001 && (most - high[k]).abs() < 0.0001)?
+    }
+}
+
+priv fn meets(from: Vec<[f32; 3]>, at: f32, to: Vec<[f32; 3]>, seam: f32) fails { baku.BaError } {
+    for p in from {
+        if (p[0] - at).abs() < 0.00001 {
+            let near: f32 = 100.0
+            for q in to { if (q[0] - seam).abs() < 0.00001 { near = near.min((p[1] - q[1]).abs() + (p[2] - q[2]).abs()) } }
+            expect(near < 0.0001)?
+        }
+    }
+}
+
+pub fn run(s: baku.Scene) needs { baku.Baku } fails { baku.BaError } {
+    let _ = s.import_asset("web/models/traps-trough.glb")?
+    let left = world(s, "TrapTroughLeft")?
+    let right = world(s, "TrapTroughRight")?
+    let mid = world(s, "TrapTroughMid")?
+    let liquid = world(s, "TrapTroughLiquid")?
+    boxed(left, [-0.18, -0.52, -0.42], [0.0, 0.52, 0.05])?
+    boxed(right, [0.0, -0.52, -0.42], [0.18, 0.52, 0.05])?
+    boxed(mid, [-0.5, -0.52, -0.42], [0.5, 0.52, 0.05])?
+    boxed(liquid, [-0.5, -0.44, -0.04], [0.5, 0.44, -0.015])?
+    meets(mid, -0.5, left, 0.0)?
+    meets(mid, 0.5, right, 0.0)?
+    meets(mid, -0.5, mid, 0.5)?
+    meets(liquid, -0.5, liquid, 0.5)?
+    let total: u64 = 0
+    for name in ["TrapTroughLeft", "TrapTroughRight", "TrapTroughMid", "TrapTroughLiquid"] {
+        let o = s.object(name)?
+        let p = o.pos()?
+        expect(p[0] == 0.0 && p[1] == 0.0 && p[2] == 0.0)?
+        total = total + o.read_mesh()?.info.triangles
+    }
+    expect(total < 6000u64)?
+}

@@ -1,12 +1,36 @@
 use baku;
 
-priv struct Metal { pub name: str, pub dark: [f32; 3], pub mid: [f32; 3], pub light: [f32; 3], pub grime: [f32; 3], pub rub: [f32; 3], pub floor: f32, pub rough: [f32; 2], pub dent: f32 }
+priv const SEAM: f32 = 1.5
+
+priv struct Metal { pub name: str, pub dark: [f32; 3], pub mid: [f32; 3], pub light: [f32; 3], pub grime: [f32; 3], pub rub: [f32; 3], pub floor: f32, pub rough: [f32; 2], pub dent: f32, pub drawn: bool }
+
+priv struct Along { pub at: baku.ShaderNode, pub turn: baku.ShaderNode }
+
+priv fn along_run(g: baku.MatGraph, reach: f32, source: baku.ShaderNode, outlet: str) -> Along needs { baku.Baku } fails { baku.BaError } {
+    let place = g.node("separate_xyz")?.input("vector", source, outlet)?
+    let inside = g.map_range(-SEAM, SEAM, -SEAM, SEAM, true)?.input("value", place, "x")?
+    let past = g.math("SUBTRACT")?.input("Value", place, "x")?.input("Value_001", inside, "result")?
+    let angle = g.math("MULTIPLY")?.input("Value", inside, "result")?.float("Value_001", TURN)?
+    let sine = g.math("SINE")?.input("Value", angle, "value")?
+    let cosine = g.math("COSINE")?.input("Value", angle, "value")?
+    let x = g.math("MULTIPLY_ADD")?.input("Value", sine, "value")?.float("Value_001", reach)?.input("Value_002", past, "value")?
+    let turn = g.math("MULTIPLY")?.input("Value", cosine, "value")?.float("Value_001", reach)?
+    Along { at: g.node("combine_xyz")?.input("x", x, "value")?.input("y", place, "y")?.input("z", place, "z")?, turn: turn }
+}
+
+priv fn drawn_noise(g: baku.MatGraph, along: Along, scale: f32, detail: f32, roughness: f32) -> baku.ShaderNode needs { baku.Baku } fails { baku.BaError } {
+    g.noise(scale, detail, roughness)?.text("noise_dimensions", "4D")?.input("vector", along.at, "vector")?.input("w", along.turn, "value")?
+}
 
 priv fn worn(s: baku.Scene, m: Metal) -> baku.Mat needs { baku.Baku } fails { baku.BaError } {
     let g = s.graph(m.name)?
     let at = g.geometry()?
-    let cloud = g.noise(1.7, 7.0, 0.66)?.input("vector", at, "position")?
-    let speck = g.noise(11.0, 5.0, 0.7)?.input("vector", at, "position")?
+    let grain = [[1.7f32, 7.0, 0.66], [11.0, 5.0, 0.7], [4.5, 7.0, 0.68]]
+    let layers: Vec<baku.ShaderNode> = []
+    for n in grain { layers.push(if m.drawn { drawn_noise(g, along_run(g, 0.3, at, "position")?, n[0], n[1], n[2])? } else { g.noise(n[0], n[1], n[2])?.input("vector", at, "position")? }) }
+    let cloud = layers[0]
+    let speck = layers[1]
+    let dents = layers[2]
     let blend = g.math("MULTIPLY_ADD")?.input("Value", speck, "fac")?.float("Value_001", 0.5)?.input("Value_002", cloud, "fac")?
     let tone = g.map_range(0.55, 0.95, m.floor, 1.0, true)?.input("value", blend, "value")?
     let ramp = g.color_ramp([
@@ -23,25 +47,49 @@ priv fn worn(s: baku.Scene, m: Metal) -> baku.Mat needs { baku.Baku } fails { ba
     let colour = g.mix_color("MIX", 0.5)?.vec("b", m.rub)?.input("a", dirty, "result")?.input("factor", rubbed, "value")?
     let base = g.map_range(0.0, 1.0, m.rough[0], m.rough[1], true)?.input("value", tone, "result")?
     let rough = g.math("MULTIPLY_ADD")?.input("Value", rubbed, "value")?.float("Value_001", -0.1)?.input("Value_002", base, "result")?
-    let dents = g.noise(4.5, 7.0, 0.68)?.input("vector", at, "position")?
     let round = g.bevel_node(0.012, 8)?
     let bump = g.bump(m.dent, 0.02)?.input("height", dents, "fac")?.input("normal", round, "normal")?
     let _ = g.bsdf().float("metallic", 1.0)?.input("base_color", colour, "result")?.input("roughness", rough, "value")?.input("normal", bump, "normal")?
     g.mat
 }
 
-pub fn aged_brass(s: baku.Scene) -> baku.Mat needs { baku.Baku } fails { baku.BaError } {
+priv fn brass(s: baku.Scene, name: str, drawn: bool) -> baku.Mat needs { baku.Baku } fails { baku.BaError } {
     worn(s, Metal {
-        name: "Trap brass", dark: [0.066, 0.049, 0.026], mid: [0.19, 0.14, 0.071], light: [0.33, 0.246, 0.128]
-        grime: [0.028, 0.017, 0.009], rub: [0.46, 0.35, 0.18], floor: 0.3, rough: [0.58, 0.36], dent: 0.2
+        name: name.clone(), dark: [0.066, 0.049, 0.026], mid: [0.19, 0.14, 0.071], light: [0.33, 0.246, 0.128]
+        grime: [0.028, 0.017, 0.009], rub: [0.46, 0.35, 0.18], floor: 0.3, rough: [0.58, 0.36], dent: 0.2, drawn: drawn
     })?
 }
 
-pub fn oiled_iron(s: baku.Scene) -> baku.Mat needs { baku.Baku } fails { baku.BaError } {
+priv fn iron(s: baku.Scene, name: str, drawn: bool) -> baku.Mat needs { baku.Baku } fails { baku.BaError } {
     worn(s, Metal {
-        name: "Trap iron", dark: [0.034, 0.028, 0.023], mid: [0.062, 0.055, 0.048], light: [0.088, 0.08, 0.071]
-        grime: [0.017, 0.011, 0.008], rub: [0.25, 0.228, 0.2], floor: 0.15, rough: [0.62, 0.42], dent: 0.38
+        name: name.clone(), dark: [0.034, 0.028, 0.023], mid: [0.062, 0.055, 0.048], light: [0.088, 0.08, 0.071]
+        grime: [0.017, 0.011, 0.008], rub: [0.25, 0.228, 0.2], floor: 0.15, rough: [0.62, 0.42], dent: 0.38, drawn: drawn
     })?
+}
+
+pub fn aged_brass(s: baku.Scene) -> baku.Mat needs { baku.Baku } fails { baku.BaError } { brass(s, "Trap brass", false)? }
+
+pub fn oiled_iron(s: baku.Scene) -> baku.Mat needs { baku.Baku } fails { baku.BaError } { iron(s, "Trap iron", false)? }
+
+pub fn drawn_brass(s: baku.Scene) -> baku.Mat needs { baku.Baku } fails { baku.BaError } { brass(s, "Trap drawn brass", true)? }
+
+pub fn drawn_iron(s: baku.Scene) -> baku.Mat needs { baku.Baku } fails { baku.BaError } { iron(s, "Trap drawn iron", true)? }
+
+pub fn brine(s: baku.Scene) -> baku.Mat needs { baku.Baku } fails { baku.BaError } {
+    let g = s.graph("Trap brine")?
+    let place = g.node("separate_xyz")?.input("vector", g.tex_coord()?, "object")?
+    let thin = g.map_range(-0.034, -0.013, 0.0, 1.0, true)?.input("value", place, "z")?
+    let along = along_run(g, 0.48, g.tex_coord()?, "object")?
+    let cloud = drawn_noise(g, along, 1.1, 3.0, 0.5)?
+    let depth = g.color_ramp([
+        baku.RampStop { pos: 0.35, color: [0.007, 0.0006, 0.0012, 1.0] }
+        baku.RampStop { pos: 0.7, color: [0.024, 0.0011, 0.0024, 1.0] }
+    ])?.input("fac", cloud, "fac")?
+    let colour = g.mix_color("MIX", 0.5)?.vec("b", [0.05, 0.0012, 0.0028])?.input("a", depth, "color")?.input("factor", thin, "result")?
+    let swell = drawn_noise(g, along, 4.2, 2.0, 0.45)?
+    let bump = g.bump(0.3, 0.035)?.input("height", swell, "fac")?
+    let _ = g.bsdf().input("base_color", colour, "result")?.float("roughness", 0.06)?.float("ior", 1.33)?.input("normal", bump, "normal")?
+    g.mat
 }
 
 pub fn burnished_steel(s: baku.Scene) -> baku.Mat needs { baku.Baku } fails { baku.BaError } {

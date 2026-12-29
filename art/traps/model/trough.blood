@@ -1,0 +1,142 @@
+use baku;
+
+priv const LIP: [[f32; 4]; 15] = [
+    [0.476, -0.012, 0.136, 0.03], [0.514, -0.012, 0.174, 0.03], [0.52, -0.006, 0.18, 0.034], [0.52, 0.01, 0.18, 0.034], [0.518, 0.017, 0.178, 0.032]
+    [0.512, 0.02, 0.172, 0.026], [0.487, 0.02, 0.047, 0.026], [0.484, 0.024, 0.044, 0.024], [0.481, 0.036, 0.041, 0.022], [0.473, 0.046, 0.033, 0.016]
+    [0.4625, 0.05, 0.0225, 0.01], [0.452, 0.046, 0.012, 0.004], [0.444, 0.036, 0.004, 0.0], [0.44, 0.022, 0.0, 0.0], [0.44, -0.02, 0.0, 0.0]
+]
+priv const SHELL: [[f32; 4]; 4] = [[0.38, -0.42, 0.05, 0.0], [0.398, -0.402, 0.068, 0.03], [0.47, -0.05, 0.13, 0.03], [0.476, -0.012, 0.136, 0.03]]
+priv const BASIN: [[f32; 2]; 6] = [[0.44, -0.02], [0.434, -0.045], [0.372, -0.33], [0.358, -0.358], [0.335, -0.374], [0.3, -0.38]]
+priv const POOL: [[f32; 2]; 10] = [
+    [0.44, -0.015], [0.4365, -0.0196], [0.432, -0.0241], [0.426, -0.0286], [0.418, -0.0326], [0.407, -0.0361], [0.393, -0.0383], [0.375, -0.0395], [0.35, -0.04], [0.0, -0.04]
+]
+
+priv fn across(half: Vec<[f32; 2]>) -> Vec<[f32; 2]> {
+    let out = half.clone()
+    for i in 0u64..half.len() {
+        let q = half[half.len() - 1u64 - i]
+        if q[0] > 0.0 { out.push([-q[0], q[1]]) }
+    }
+    out
+}
+
+priv fn length(line: Vec<[f32; 2]>) -> f32 {
+    let total: f32 = 0.0
+    for i in 1u64..line.len() { total = total + span([0.0, line[i - 1u64][0], line[i - 1u64][1]], [0.0, line[i][0], line[i][1]]) }
+    total
+}
+
+priv fn extrude(mut p: Part, line: Vec<[f32; 2]>, ends: [f32; 2], v: [f32; 2], shift: f32) {
+    let base = (p.xyz.len() / 3u64).to_u32()
+    let total = length(line)
+    let passed: f32 = 0.0
+    let rise: Vec<f32> = []
+    for i in 0u64..line.len() {
+        if i > 0u64 { passed = passed + span([0.0, line[i - 1u64][0], line[i - 1u64][1]], [0.0, line[i][0], line[i][1]]) }
+        rise.push(v[0] + (v[1] - v[0]) * passed / total)
+        for x in ends { for value in [x, line[i][0], line[i][1]] { p.xyz.push(value) } }
+    }
+    for i in 0u64..(line.len() - 1u64) {
+        let a = i.to_u32() * 2u32
+        for q in [[0u32, 0u32], [1u32, 0u32], [1u32, 1u32], [0u32, 0u32], [1u32, 1u32], [0u32, 1u32]] {
+            p.tris.push(base + a + q[0] * 2u32 + q[1])
+            p.uv.push(q[1].to_f32() + shift)
+            p.uv.push(rise[i + q[0].to_u64()])
+        }
+    }
+}
+
+priv fn channel(s: baku.Scene, name: str, runs: Vec<[f32; 2]>, shift: f32) needs { baku.Baku } fails { baku.BaError } {
+    let shell: Vec<[f32; 2]> = []
+    let lip: Vec<[f32; 2]> = []
+    let far: Vec<[f32; 2]> = []
+    let back: Vec<[f32; 2]> = []
+    let basin: Vec<[f32; 2]> = []
+    for q in SHELL { shell.push([q[0], q[1]]) }
+    for q in LIP { lip.push([q[0], q[1]]) }
+    for i in 0u64..15u64 { far.push([-LIP[14u64 - i][0], LIP[14u64 - i][1]]) }
+    for i in 0u64..4u64 { back.push([-SHELL[3u64 - i][0], SHELL[3u64 - i][1]]) }
+    for q in BASIN { basin.push(q) }
+    let p = part()
+    begin(mut p)
+    for x in runs {
+        extrude(mut p, shell, x, [0.0, 0.09], shift)
+        extrude(mut p, across(basin), x, [0.34, 0.66], shift)
+        extrude(mut p, back, x, [0.91, 0.97], shift)
+        extrude(mut p, [[-0.38, -0.42], [0.38, -0.42]], x, [0.97, 1.0], shift)
+    }
+    begin(mut p)
+    for x in runs {
+        extrude(mut p, lip, x, [0.09, 0.34], shift)
+        extrude(mut p, far, x, [0.66, 0.91], shift)
+    }
+    finish(s, p, 0, name, [s.find_material("Trap drawn iron")?, s.find_material("Trap drawn brass")?])?
+}
+
+priv fn wrap(mut p: Part, profile: Vec<[f32; 4]>, side: f32) {
+    let rings: Vec<Vec<[f32; 3]>> = []
+    for station in 0u32..14u32 {
+        let ring: Vec<[f32; 3]> = []
+        for i in 0u64..profile.len() {
+            let q = profile[if side < 0.0 { profile.len() - 1u64 - i } else { i }]
+            let way: f32 = if station < 7u32 { 1.0 } else { -1.0 }
+            let step = if station < 7u32 { station } else { 13u32 - station }
+            if step == 0u32 {
+                ring.push([0.0, way * q[0], q[1]])
+            } else {
+                let angle = TURN * 0.25 * (step - 1u32).to_f32() / 5.0
+                ring.push([side * (q[2] - q[3] + q[3] * angle.sin()), way * (q[0] - q[3] + q[3] * angle.cos()), q[1]])
+            }
+        }
+        rings.push(ring)
+    }
+    skin(mut p, rings, Skin { closed: false })
+}
+
+priv fn cap_iron(mut p: Part, side: f32) {
+    let shell: Vec<[f32; 4]> = []
+    for q in SHELL { shell.push(q) }
+    wrap(mut p, shell, side)
+    let half: Vec<[f32; 2]> = []
+    for q in BASIN { half.push(q) }
+    let wall: Vec<[f32; 2]> = []
+    for q in across(half) { wall.push([-side * q[0], q[1]]) }
+    let rim: Vec<[f32; 2]> = []
+    for i in 0u64..wall.len() { rim.push(wall[if side < 0.0 { wall.len() - 1u64 - i } else { i }]) }
+    fan(mut p, Frame { o: [0.0, 0.0, 0.0], x: [0.0, -side, 0.0], y: UP, z: [-side, 0.0, 0.0] }, rim, 0.45)
+    fan(mut p, Frame { o: [side * 0.025, 0.0, -0.42], x: RIGHT, y: [0.0, -1.0, 0.0], z: [0.0, 0.0, -1.0] }, [[-0.025, -0.38], [0.025, -0.38], [0.025, 0.38], [-0.025, 0.38]], 0.3)
+    for sy in [-1.0f32, 1.0] {
+        let seat = stand(side * 0.113, sy * 0.452, 0.02)
+        lathe(mut p, seat, [[0.044, -0.002], [0.044, 0.005], [0.04, 0.008], [0.028, 0.008]], Lathe { segments: 16 })
+        lathe(mut p, seat, [[0.033, 0.007], [0.033, 0.0245], [0.028, 0.0295], [0.0, 0.03]], Lathe { segments: 6, phase: 0.3 * sy })
+    }
+}
+
+priv fn cap_brass(mut p: Part, side: f32) {
+    let lip: Vec<[f32; 4]> = []
+    for q in LIP { lip.push(q) }
+    wrap(mut p, lip, side)
+    for y in [-0.27f32, -0.09, 0.09, 0.27] { rivet(mut p, stand(side * 0.113, y, 0.02), 0.022) }
+}
+
+pub fn trough(s: baku.Scene) needs { baku.Baku } fails { baku.BaError } {
+    let metals: Vec<baku.Mat> = [drawn_iron(s)?, drawn_brass(s)?]
+    channel(s, "TrapTroughMid", [[-0.5, 0.5]], 0.0)?
+    channel(s, "TrapTroughRun", [[-1.5, -0.5], [0.5, 1.5]], 3.0)?
+    let p = part()
+    for side in [-1.0f32, 1.0] {
+        begin(mut p)
+        cap_iron(mut p, side)
+        begin(mut p)
+        cap_brass(mut p, side)
+    }
+    pack(mut p, 0.007)
+    finish(s, p, 0, "TrapTroughLeft", metals.clone())?
+    finish(s, p, 2, "TrapTroughRight", metals.clone())?
+    let pool: Vec<[f32; 2]> = []
+    for q in POOL { pool.push(q) }
+    let l = part()
+    begin(mut l)
+    extrude(mut l, across(pool), [-0.5, 0.5], [0.0, 1.0], 0.0)
+    finish(s, l, 0, "TrapTroughLiquid", [brine(s)?])?
+}

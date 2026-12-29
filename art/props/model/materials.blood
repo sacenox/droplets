@@ -1,10 +1,10 @@
 use baku;
 
-pub fn aged_brass(s: baku.Scene, name: str, polish: f32) -> baku.Mat needs { baku.Baku } fails { baku.BaError } {
+pub fn aged_brass(s: baku.Scene, name: str, polish: f32, scale: f32) -> baku.Mat needs { baku.Baku } fails { baku.BaError } {
     let g = s.graph(name)?
     let at = g.geometry()?
-    let cloud = g.noise(0.9, 7.0, 0.66)?.input("vector", at, "position")?
-    let speck = g.noise(9.0, 5.0, 0.7)?.input("vector", at, "position")?
+    let cloud = g.noise(0.9 / scale, 7.0, 0.66)?.input("vector", at, "position")?
+    let speck = g.noise(9.0 / scale, 5.0, 0.7)?.input("vector", at, "position")?
     let blend = g.math("MULTIPLY_ADD")?.input("Value", speck, "fac")?.float("Value_001", 0.5)?.input("Value_002", cloud, "fac")?
     let tone = g.map_range(0.55, 0.95, polish, 1.0, true)?.input("value", blend, "value")?
     let ramp = g.color_ramp([
@@ -12,17 +12,17 @@ pub fn aged_brass(s: baku.Scene, name: str, polish: f32) -> baku.Mat needs { bak
         baku.RampStop { pos: 0.45, color: [0.16, 0.118, 0.062, 1.0] }
         baku.RampStop { pos: 1.0, color: [0.27, 0.202, 0.108, 1.0] }
     ])?.input("fac", tone, "result")?
-    let hollow = g.ao(0.14, 16)?.flag("only_local", true)?
+    let hollow = g.ao(0.14 * scale, 16)?.flag("only_local", true)?
     let grime = g.map_range(0.3, 0.85, 0.5 * polish, 1.0, true)?.input("value", hollow, "ao")?
     let dirty = g.mix_color("MIX", 0.5)?.vec("a", [0.028, 0.017, 0.009])?.input("b", ramp, "color")?.input("factor", grime, "result")?
-    let corners = g.ao(0.03, 16)?.flag("inside", true)?.flag("only_local", true)?
+    let corners = g.ao(0.03 * scale, 16)?.flag("inside", true)?.flag("only_local", true)?
     let edge = g.map_range(0.8, 0.45, 0.0, 0.85, true)?.input("value", corners, "ao")?
     let worn = g.math("MULTIPLY")?.input("Value", edge, "result")?.input("Value_001", tone, "result")?
     let rubbed = g.mix_color("MIX", 0.5)?.vec("b", [0.4, 0.305, 0.16])?.input("a", dirty, "result")?.input("factor", worn, "value")?
     let base = g.map_range(0.0, 1.0, 0.6, 0.38, true)?.input("value", tone, "result")?
     let rough = g.math("MULTIPLY_ADD")?.input("Value", worn, "value")?.float("Value_001", -0.1)?.input("Value_002", base, "result")?
-    let dents = g.noise(2.6, 7.0, 0.66)?.input("vector", at, "position")?
-    let bump = g.bump(0.2, 0.025)?.input("height", dents, "fac")?
+    let dents = g.noise(2.6 / scale, 7.0, 0.66)?.input("vector", at, "position")?
+    let bump = g.bump(0.2, 0.025 * scale)?.input("height", dents, "fac")?
     let _ = g.bsdf().float("metallic", 1.0)?.input("base_color", rubbed, "result")?.input("roughness", rough, "value")?.input("normal", bump, "normal")?
     g.mat
 }

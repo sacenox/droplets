@@ -54,7 +54,7 @@ priv fn carved(x: f32, t: f32) -> f32 {
     0.55 * swell(bent * 0.7 + 9.0, t * 0.8) + 0.22 * swell(bent * 1.9 + 4.0, t * 1.6 + 3.0) + 0.07 * swell(bent * 4.5, t * 4.1 + 7.0) + 0.025 * swell(bent * 11.0, t * 10.0)
 }
 
-priv fn stage(s: baku.Scene) needs { baku.Baku } fails { baku.BaError } {
+priv fn stage(s: baku.Scene, pits: Vec<[f32; 2]>) needs { baku.Baku } fails { baku.BaError } {
     let across = 420u32
     let along = 260u32
     let xyz: Vec<f32> = []
@@ -76,6 +76,7 @@ priv fn stage(s: baku.Scene) needs { baku.Baku } fails { baku.BaError } {
                 let calm = ((y.abs() - 0.7) / 0.9).max(0.0).min(1.0)
                 z = 0.22 * relief * calm * calm - 0.004
                 if t < 1.65 { y = y - 0.28 * relief * (1.65 - t) / 0.15 }
+                for pit in pits { if (x - pit[0]).abs() < pit[1] * 0.5 + 0.11 && y.abs() < 0.482 { z = -0.7 } }
             } else {
                 let rise = t - 4.4
                 let ease = (rise / 0.9).min(1.0)
@@ -127,6 +128,16 @@ priv fn view(name: str) -> baku.Camera {
         baku.camera(85.0).at(-1.2, -6.7, 2.3).look_at(0.0, 0.0, 0.14).dof(6.7, 11.0)
     } else if name == "press" {
         baku.camera(85.0).at(-2.6, -8.0, 2.6).look_at(0.0, 0.0, 1.0).dof(8.1, 11.0)
+    } else if name == "trough" {
+        baku.camera(68.0).at(-2.4, -10.2, 7.6).look_at(0.0, 0.0, 0.15).dof(12.9, 11.0)
+    } else if name == "trough-end" {
+        baku.camera(100.0).at(-3.7, -4.6, 2.9).look_at(-1.72, 0.0, -0.02).dof(5.6, 16.0)
+    } else if name == "trough-seam" {
+        baku.camera(100.0).at(-2.6, -2.2, 3.2).look_at(-1.95, 0.22, -0.02).dof(4.0, 22.0)
+    } else if name == "trough-widths" {
+        baku.camera(56.0).at(0.0, -18.0, 12.2).look_at(0.0, 0.0, -0.1).dof(21.7, 11.0)
+    } else if name == "trough-tank-close" {
+        baku.camera(110.0).at(-5.6, -24.0, 4.4).look_at(-1.6, -2.15, -2.1).dof(23.2, 5.6)
     } else if name == "front" {
         baku.camera(85.0).at(0.0, -17.0, 1.2).look_at(0.0, 0.0, 0.82).dof(17.0, 11.0)
     } else {
@@ -134,14 +145,49 @@ priv fn view(name: str) -> baku.Camera {
     }
 }
 
-pub fn run(s: baku.Scene) needs { baku.Baku } fails { baku.BaError } {
-    let shot = baku.arg_str("shot", "overview")
+priv fn assemble(s: baku.Scene, width: f32, at: [f32; 3], game: bool) needs { baku.Baku } fails { baku.BaError } {
+    let from = if game { "web/models/traps-trough.glb" } else { "build/traps-parts.blend" }
+    let kit = s.import_asset(from)?
+    let half = width * 0.5
+    let left = kit.part("TrapTroughLeft")?.at(at[0] - half, at[1], at[2])?
+    let right = kit.part("TrapTroughRight")?.at(at[0] + half, at[1], at[2])?
+    let mid = kit.part("TrapTroughMid")?.at(at[0], at[1], at[2])?.scale(width, 1.0, 1.0)?
+    let liquid = kit.part("TrapTroughLiquid")?.at(at[0], at[1], at[2])?.scale(width, 1.0, 1.0)?
+    if !game {
+        let _ = left.join([mid, right])?
+        for name in ["TrapPins", "TrapBurnerFrame", "TrapBurnerCoils", "TrapPressFrame", "TrapPressHammer", "TrapTroughRun"] { s.object(name)?.delete()? }
+    }
+}
+
+priv fn trough_set(s: baku.Scene, shot: str, game: bool) needs { baku.Baku } fails { baku.BaError } {
+    if shot.starts_with("trough-tank") {
+        let low = baku.arg_f32("low", -2.43)
+        let _ = s.import_asset("build/environment-parts.blend")?
+        let _ = s.object("Clay")?.hide()?
+        let clay = s.object("ClayHigh")?
+        let hole = s.box("Pit", 4.24, 0.96, 0.7)?.at(-1.6, -2.15, low - 0.25)?
+        let _ = clay.boolean("difference", hole)?.apply_modifiers()?
+        hole.delete()?
+        assemble(s, 4.0, [-1.6, -2.15, low], game)?
+        walkers(s, [[-5.2, -2.15, low, 3.0], [-4.35, -2.15, low, 9.0], [1.3, -2.15, low, 5.0]])?
+    } else if shot == "trough-widths" {
+        stage(s, [[-4.6, 1.2], [1.4, 8.0]])?
+        assemble(s, 1.2, [-4.6, 0.0, 0.0], game)?
+        assemble(s, 8.0, [1.4, 0.0, 0.0], game)?
+    } else {
+        stage(s, [[0.0, 4.0]])?
+        assemble(s, 4.0, [0.0, 0.0, 0.0], game)?
+        if shot == "trough" { walkers(s, [[-2.8, 0.0, 0.0, 3.0], [2.8, 0.0, 0.0, 9.0]])? }
+    }
+}
+
+priv fn fitting_set(s: baku.Scene, shot: str, game: bool) needs { baku.Baku } fails { baku.BaError } {
     let spots: Vec<Spot> = [
         Spot { names: ["TrapPins"], at: [-2.75, 0.0, 0.0] }
         Spot { names: ["TrapBurnerFrame", "TrapBurnerCoils"], at: [0.2, 0.0, 0.0] }
         Spot { names: ["TrapPressFrame", "TrapPressHammer"], at: [2.75, 0.0, 0.0] }
     ]
-    if baku.arg_bool("game", true) {
+    if game {
         for name in ["pins", "burner", "press"] { let _ = s.import_asset("web/models/traps-$name.glb")? }
         let coils = s.find_material("Game trap coils")?.graph()
         let heat = coils.image_tex("build/maps/traps-coils-emission.jpg", "sRGB")?
@@ -149,6 +195,7 @@ pub fn run(s: baku.Scene) needs { baku.Baku } fails { baku.BaError } {
         let _ = coils.bsdf().input("emission_color", tint, "result")?
     } else {
         let _ = s.import_asset("build/traps-parts.blend")?
+        for name in ["TrapTroughLeft", "TrapTroughRight", "TrapTroughMid", "TrapTroughLiquid", "TrapTroughRun"] { s.object(name)?.delete()? }
     }
     let wide = shot == "overview" || shot == "front"
     if shot == "tank" {
@@ -168,20 +215,27 @@ pub fn run(s: baku.Scene) needs { baku.Baku } fails { baku.BaError } {
         let _ = s.object("Clay")?.hide()?
         walkers(s, [[-6.4, -2.15, spots[0].at[2], 3.0], [-0.95, -2.15, spots[1].at[2], 9.0], [1.2, -2.15, spots[2].at[2], 5.0], [2.6, -2.15, spots[2].at[2] + 0.035, 12.0]])?
     } else {
-        stage(s)?
+        stage(s, [])?
         if wide { walkers(s, [[-1.2, 0.0, 0.0, 3.0], [2.75, 0.0, 0.035, 9.0]])? }
         if shot == "press" && baku.arg_bool("walkers", true) { walkers(s, [[0.0, 0.0, 0.035, 9.0]])? }
     }
     let strike = baku.arg_f32("strike", 0.0)
     if strike > 0.0 { let _ = s.object("TrapPressHammer")?.move_by(0.0, 0.0, -strike)? }
+}
+
+pub fn run(s: baku.Scene) needs { baku.Baku } fails { baku.BaError } {
+    let shot = baku.arg_str("shot", "overview")
+    let game = baku.arg_bool("game", true)
+    let tank = shot == "tank" || shot.starts_with("trough-tank")
+    if shot.starts_with("trough") { trough_set(s, shot, game)? } else { fitting_set(s, shot, game)? }
     room(s)?
-    s.color_config(baku.ColorConfig { view_transform: "AgX", look: "AgX - Medium High Contrast", exposure: baku.arg_f32("exposure", if shot == "tank" { 0.0 } else { 0.5 }), gamma: 1.0, curves: .Some(baku.CurveMapping { white_level: [1.32, 0.935, 0.535] }) })?
+    s.color_config(baku.ColorConfig { view_transform: "AgX", look: "AgX - Medium High Contrast", exposure: baku.arg_f32("exposure", if tank { 0.0 } else { 0.5 }), gamma: 1.0, curves: .Some(baku.CurveMapping { white_level: [1.32, 0.935, 0.535] }) })?
     s.render_settings(baku.RenderSettings { glossy_bounces: 12, max_bounces: 24, transmission_bounces: 16 })?
     s.shot(baku.Shot { frame: 0, name: shot.clone(), camera: view(shot.clone()) })?
-    if shot == "tank" { s.camera_ex(baku.CameraEx { shift_y: -0.2507 })? }
+    if shot == "tank" || shot == "trough-tank" { s.camera_ex(baku.CameraEx { shift_y: -0.2507 })? }
     let film = baku.Film { width: 1600, height: if shot == "press" { 1600 } else { 1000 }, samples: baku.arg_u32("spp", 64u32), device: "GPU", shutter: 0.0, denoise: true }
-    if wide { film.height = 800u32 }
-    if shot == "tank" { film.height = 900u32 }
+    if shot == "overview" || shot == "front" || shot == "trough-widths" { film.height = 800u32 }
+    if shot == "tank" || shot == "trough-tank" { film.height = 900u32 }
     s.render(film, baku.arg_str("out", "build/traps-$shot.png"), 0u32)?
     if baku.arg_bool("save", false) { s.save_blend_ex("build/traps.blend", baku.SaveBlendOptions { relative_remap: true, autopack: true })? }
 }

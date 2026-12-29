@@ -1,0 +1,22 @@
+use baku;
+
+priv const HUB: [f32; 2] = [-5.9, 2.55]
+priv const SOCKET: f32 = 0.32
+priv const RAIL_Z: f32 = 3.36
+
+pub fn hang(s: baku.Scene, spots: Vec<[f32; 2]>) needs { baku.Baku } fails { baku.BaError } {
+    let hung: Vec<str> = ["SpawnerBody", "SpawnerGlass", "SpawnerBlood", "SpawnerMeniscus", "SpawnerDrop", "SpawnerBubble", "SpawnerBubble 1", "SpawnerBubble 2"]
+    for i in 0u64..spots.len() {
+        let n = spots.len() - 1u64 - i
+        let x = spots[n][0] - HUB[0]
+        let z = spots[n][1] - HUB[1]
+        for name in hung { let _ = pick(s, name, n)?.move_by(x, 0.0, z)? }
+        let _ = pick(s, "SpawnerClamp", n)?.move_by(x, 0.0, 0.0)?
+        let _ = pick(s, "SpawnerStem", n)?.move_by(x, 0.0, 0.0)?.scale(1.0, 1.0, RAIL_Z - spots[n][1] - SOCKET)?
+    }
+}
+
+priv fn pick(s: baku.Scene, name: str, n: u64) -> baku.Obj needs { baku.Baku } fails { baku.BaError } {
+    let first = s.object(name.clone())?
+    if n == 0u64 { first } else { first.duplicate("$name at $n")? }
+}
