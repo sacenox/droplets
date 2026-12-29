@@ -23,7 +23,10 @@ pub fn write_model(bytes: [u8], mut vertices: [f32], mut indices: [u32]) -> Mesh
     let glb = Glb.open(bytes)?
     let doc = std.json.Cursor.new(bytes[glb.json_start..glb.json_end])
     let size = MeshSize { vertices: 0, indices: 0 }
-    for part in 0..2 {
+    let mesh_count: u64 = 0
+    let meshes_iter = doc.field("meshes")?
+    while meshes_iter.next_elem()? is .Some(_) { mesh_count += 1 }
+    for part in 0..mesh_count {
         let primitive = doc.field("meshes")?.index(part)?.field("primitives")?.index(0)?
         let attributes = primitive.field("attributes")?
         let position = glb.accessor(doc, attributes.field("POSITION")?.as_u64()?)?
@@ -34,7 +37,7 @@ pub fn write_model(bytes: [u8], mut vertices: [f32], mut indices: [u32]) -> Mesh
         let swell = glb.accessor(doc, primitive.field("targets")?.index(1)?.field("POSITION")?.as_u64()?)?
         let index = glb.accessor(doc, primitive.field("indices")?.as_u64()?)?
         let material = doc.field("materials")?.index(primitive.field("material")?.as_u64()?)?.field("name")?.as_str()?
-        let is_eye: f32 = if material == "Eye" { 1.0 } else { 0.0 }
+        let part_kind: f32 = if material == "Eye" { 1.0 } else if material == "Brass" { 2.0 } else { 0.0 }
         if (size.vertices + position.count) * MODEL_FLOATS > vertices.len || size.indices + index.count > indices.len {
             fail ModelError { message: "The droplet model needs more room than web/engine.js reserves. Raise MODEL_VERTICES or MODEL_INDICES." }
         }
@@ -48,7 +51,7 @@ pub fn write_model(bytes: [u8], mut vertices: [f32], mut indices: [u32]) -> Mesh
                 vertices[at + 12 + k] = joint.whole(bytes, i, k).to_f32()
                 vertices[at + 16 + k] = weight.real(bytes, i, k)
             }
-            vertices[at + 20] = is_eye
+            vertices[at + 20] = part_kind
         }
         for i in 0..index.count { indices[size.indices + i] = index.whole(bytes, i, 0) + size.vertices.to_u32() }
         size = MeshSize { vertices: size.vertices + position.count, indices: size.indices + index.count }

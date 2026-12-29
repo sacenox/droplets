@@ -1,6 +1,6 @@
 namespace droplets
 
-pub const ROW_FLOATS: u64 = 88
+pub const ROW_FLOATS: u64 = 92
 
 pub fn write_poses(game: Game, ahead: f32, scroll_x: f32, mut out: [f32]) -> u32 {
     let written: u64 = 0
@@ -21,9 +21,13 @@ pub fn write_poses(game: Game, ahead: f32, scroll_x: f32, mut out: [f32]) -> u32
         out[row + 1] = if burst > 0.0 { -burst } else if splash > 0.0 { 2.0 + splash } else { droplet.bubble() }
         out[row + 2] = droplet.phase(ahead)
         out[row + 3] = if burst > 0.0 { 0.0 } else if crust > 0.0 { -(crust + glow) } else { std.f32.max(pose.swell, glow) }
+        out[row + 4] = if droplet.climber { 1.0 } else { 0.0 }
+        out[row + 5] = if burst > 0.0 || splash > 0.0 { 0.0 } else { droplet.bubble_state(ahead) }
+        out[row + 6] = droplet.dust()
+        out[row + 7] = droplet.fuse_progress()
         for j in 0..JOINTS {
             let m = pose.joints[j]
-            let at = row + 4 + j * 12
+            let at = row + 8 + j * 12
             let origin: [f32; 3] = [m.origin.x, m.origin.y, m.origin.z]
             let x: [f32; 3] = [m.x.x, m.x.y, m.x.z]
             let y: [f32; 3] = [m.y.x, m.y.y, m.y.z]

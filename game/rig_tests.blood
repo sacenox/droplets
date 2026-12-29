@@ -466,6 +466,56 @@ test "all 20 transition clips meet their destination clips with zero swell" {
     }
 }
 
+test "droplet model exports body, eye, and brass ring part kinds" {
+    provide { std.sys.Host } {
+        let model = std.sys.Fs.read("../web/models/droplet.glb")?
+        let verts: Vec<f32> = Vec.filled(8192 * MODEL_FLOATS, 0.0)
+        let idxs: Vec<u32> = Vec.filled(32768, 0u32)
+        let size = write_model(model, mut verts, mut idxs)?
+        let bodies: u64 = 0
+        let eyes: u64 = 0
+        let rings: u64 = 0
+        for i in 0..size.vertices {
+            let kind = verts[i * MODEL_FLOATS + 20]
+            if kind > 1.5 { rings += 1 }
+            else if kind > 0.5 { eyes += 1 }
+            else { bodies += 1 }
+        }
+        assert bodies > 1000
+        assert eyes > 100
+        assert rings > 500
+    }
+}
+
+test "droplet state channels report climber, floater tip bubble, dust, and fuse" {
+    let w = Droplet.make(Action.Walk { x: 0, y: 0 }, Heading.Right)
+    assert w.bubble_state(0.0) == 0.0
+    assert w.dust() == 0.0
+    assert w.fuse_progress() == 0.0
+
+    let fl = Droplet.make(Action.Walk { x: 0, y: 0 }, Heading.Right)
+    fl.floater = true
+    assert std.f32.abs(fl.bubble_state(0.0) - TIP_BUBBLE_RADIUS) < 0.0001
+    let fl_open = Droplet.make(Action.Float { x: 0, y: 0, open: 0 }, Heading.Right)
+    fl_open.floater = true
+    assert std.f32.abs(fl_open.bubble() - TIP_BUBBLE_RADIUS) < 0.0001
+    assert fl_open.bubble_state(0.0) == 0.0
+    let fl_full = Droplet.make(Action.Float { x: 0, y: 0, open: FLOAT_OPEN_STEPS }, Heading.Right)
+    fl_full.floater = true
+    assert std.f32.abs(fl_full.bubble() - BUBBLE_RADIUS) < 0.0001
+    assert fl_full.bubble_state(0.0) == 1.0
+
+    let bld = Droplet.make(Action.Build { x: 0, y: 0, laid: 1 }, Heading.Right)
+    let mnr = Droplet.make(Action.Mine { x: 0, y: 0 }, Heading.Right)
+    assert bld.dust() > 0.3 && bld.dust() < 0.6
+    assert mnr.dust() > 0.8
+
+    let bmb = Droplet.make(Action.Walk { x: 0, y: 0 }, Heading.Right)
+    bmb.fuse = BOMB_COUNTDOWN_STEPS - 10
+    assert bmb.fuse_glow() > 0.2
+    assert bmb.fuse_progress() > 0.05
+}
+
 test "a file without a GLB header names the fix" {
     let bytes: Vec<u8> = Vec.filled(64, 0u8)
     let message = try {

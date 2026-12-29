@@ -7,7 +7,7 @@ const MOST_DROPLETS = 100;
 const MODEL_FLOATS = 21;
 const STAGE_FLOATS = 6;
 const BURST_FLOATS = 10;
-const ROW_FLOATS = 88;
+const ROW_FLOATS = 92;
 const TERRAIN_FLOATS = 8;
 const CHUNK_MAX_VERTS = 4096;
 const CHUNK_MAX_INDICES = 16384;
@@ -425,8 +425,9 @@ export async function loadEngine(gl, drawerParts, { initialLevel = 0, startCabin
     for (let i = 0; i < activePoseRows; i++) {
       const row = i * ROW_FLOATS;
       const shell = data[row + 1];
+      const bubbleState = data[row + 5];
       if ((shell < 0 && -shell < 0.92) || (shell >= 2.0 && shell < 2.99)) hasBursts = true;
-      else if (shell > 0 && shell <= 1.5) hasBubbles = true;
+      else if ((shell > 0 && shell <= 1.5) || (shell === 0 && bubbleState > 0.001)) hasBubbles = true;
       if (slot >= MAX_GLOWS) continue;
       const swell = data[row + 3];
       let strength = 0;
@@ -434,9 +435,9 @@ export async function loadEngine(gl, drawerParts, { initialLevel = 0, startCabin
       else if (swell < -1.02) strength = -swell - 1.0;
       else if (shell < 0 && -shell < 0.35) strength = (1 + shell / 0.35) * 1.45;
       if (strength <= 0) continue;
-      glows[slot * 4] = data[row + 7];
-      glows[slot * 4 + 1] = data[row + 11] + 0.22;
-      glows[slot * 4 + 2] = data[row + 15];
+      glows[slot * 4] = data[row + 11];
+      glows[slot * 4 + 1] = data[row + 15] + 0.22;
+      glows[slot * 4 + 2] = data[row + 19];
       glows[slot * 4 + 3] = strength;
       slot++;
     }

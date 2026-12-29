@@ -1185,12 +1185,13 @@ void main() {
 const JOINT_FETCH = `
 uniform highp sampler2D poses;
 mat4x3 joint(float index) {
-  int at = 1 + int(index) * 3;
+  int at = 2 + int(index) * 3;
   return transpose(mat3x4(
     texelFetch(poses, ivec2(at, gl_InstanceID), 0),
     texelFetch(poses, ivec2(at + 1, gl_InstanceID), 0),
     texelFetch(poses, ivec2(at + 2, gl_InstanceID), 0)));
 }
+vec4 dropletState() { return texelFetch(poses, ivec2(1, gl_InstanceID), 0); }
 `;
 
 const DROPLET_POSE = `${JOINT_FETCH}
@@ -1200,7 +1201,7 @@ layout(location=2) in vec3 squash;
 layout(location=3) in vec3 swell;
 layout(location=4) in vec4 joints;
 layout(location=5) in vec4 weights;
-layout(location=6) in float eye;
+layout(location=6) in float partKind;
 mat4x3 skin() {
   return joint(joints.x) * weights.x + joint(joints.y) * weights.y + joint(joints.z) * weights.z + joint(joints.w) * weights.w;
 }
@@ -1214,7 +1215,8 @@ uniform mat4 lampView;
 out float vWorldX;
 void main() {
   vec4 m = meta();
-  if (m.y < 0.0) {
+  vec4 st = dropletState();
+  if (m.y < 0.0 || (partKind > 1.5 && st.x < 0.5)) {
     vWorldX = 0.0;
     gl_Position = vec4(0.0, 0.0, 2.0, 1.0);
     return;
@@ -1238,12 +1240,16 @@ out vec3 world;
 out vec3 facing;
 out vec3 localPos;
 out float girth;
-out float isEye;
+out float vPart;
 out float heat;
 out float crust;
+out float vDust;
+out float vFuse;
+out float vPhase;
 void main() {
   vec4 m = meta();
-  if (m.y < 0.0) {
+  vec4 st = dropletState();
+  if (m.y < 0.0 || (partKind > 1.5 && st.x < 0.5)) {
     gl_Position = vec4(0.0, 0.0, 2.0, 1.0);
     return;
   }
@@ -1254,13 +1260,16 @@ void main() {
   float sx = max(1.0 + 0.124 * m.x * free * (1.0 - smoothstep(0.55, 0.95, position.y)), 0.35);
   float sy = max(1.0 - 0.14 * m.x * free, 0.45);
   vec3 bentNormal = normalize(vec3(normal.x / sx, normal.y / sy, normal.z / sx));
-  facing = mat3(skinMatrix) * bentNormal;
+  facing = mat3(skinMatrix) * (partKind > 1.5 ? normal : bentNormal);
   localPos = position;
   float leg = 1.0 - smoothstep(0.10, 0.22, p.y);
   girth = mix(length(p.xz), 0.07, leg);
-  isEye = eye;
+  vPart = partKind;
   heat = m.w >= 0.0 ? clamp(m.w, 0.0, 1.2) : clamp(-m.w - 1.0, 0.0, 1.0);
   crust = clamp(-m.w, 0.0, 1.0);
+  vDust = st.z;
+  vFuse = st.w;
+  vPhase = m.z;
   gl_Position = view * vec4(world, 1.0);
 }`,
   fragment: `${HEAD}${COMMON}${SHADOW}
@@ -1270,9 +1279,12 @@ in vec3 world;
 in vec3 facing;
 in vec3 localPos;
 in float girth;
-in float isEye;
+in float vPart;
 in float heat;
 in float crust;
+in float vDust;
+in float vFuse;
+in float vPhase;
 out vec4 color;
 
 vec3 hash3(vec3 p) {
@@ -1328,7 +1340,43 @@ void main() {
   if (!gl_FrontFacing) n = -n;
   vec3 v = normalize(camera - world);
 
-  if (isEye <= 0.5 && crust > 0.01) {
+  if (vPart > 1.5) {
+    float cloud = fbm2(localPos * 12.0 + vec3(2.3, 5.1, 1.7));
+    float speck = noise3(localPos * 46.0 + vec3(7.1, 3.4, 9.2));
+    float tone = clamp((cloud + 0.45 * speck - 0.42) / 0.52, 0.0, 1.0);
+    vec3 brass = mix(vec3(0.32, 0.225, 0.095), vec3(0.68, 0.51, 0.24), tone);
+    float rad = length(localPos.xz);
+    float rim = smoothstep(0.362, 0.390, rad);
+    float innerGroove = smoothstep(0.348, 0.368, rad);
+    brass = mix(vec3(0.14, 0.095, 0.040), brass, innerGroove);
+    brass = mix(brass, vec3(0.88, 0.70, 0.36), rim * 0.78);
+    float rough = clamp(mix(0.42, 0.24, tone) - rim * 0.08, 0.16, 0.48);
+    vec3 bn = bumpNormal(world, n, (speck - 0.5) * 0.30 + (cloud - 0.5) * 0.38, 0.005);
+    float ndv = clamp(dot(bn, v), 0.001, 1.0);
+    vec3 f0 = brass;
+    vec3 f = f0 + (1.0 - f0) * pow(1.0 - ndv, 4.2);
+    float bLit = lit(world, bn, KEY_DIR);
+    float bLamp = heroLampPool(world);
+    vec3 toB = BULB_POS - world;
+    float bd2 = dot(toB, toB);
+    vec3 bRad = BULB_COLOR * (bulbShadeCone(toB, bd2) / (1.0 + 0.14 * bd2));
+    vec3 hK = normalize(v + KEY_DIR);
+    vec3 hB = normalize(v + toB * inversesqrt(max(bd2, 1e-4)));
+    vec3 hF = normalize(v + FILL_DIR);
+    vec3 hR = normalize(v + RIM_R_DIR);
+    float shin = mix(58.0, 18.0, rough);
+    vec3 warmEnv = mix(envRadiance(reflect(-v, bn), rough), vec3(0.44, 0.38, 0.28), 0.34);
+    vec3 spec = warmEnv * f * mix(0.85, 1.35, bLit);
+    spec += KEY_COLOR * bLamp * f * pow(max(dot(bn, hK), 0.0), shin) * 1.55 * mix(0.45, 1.0, bLit);
+    spec += bRad * f * pow(max(dot(bn, hB), 0.0), shin * 1.1) * 0.65 * mix(0.45, 1.0, bLit);
+    spec += FILL_COLOR * f * pow(max(dot(bn, hF), 0.0), shin * 0.5) * 0.85;
+    spec += RIM_COLOR * f * pow(max(dot(bn, hR), 0.0), shin * 0.6) * 0.68;
+    vec3 diff = brass * 0.34 * (KEY_COLOR * max(dot(bn, KEY_DIR), 0.0) * bLit + FILL_COLOR * max(dot(bn, FILL_DIR), 0.0) + vec3(0.54, 0.48, 0.39));
+    color = vec4(display(diff + spec), 1.0);
+    return;
+  }
+
+  if (vPart <= 0.5 && crust > 0.01) {
     vec3 p = localPos;
     vec3 w1 = vec3(noise3(p * 6.0 + vec3(1.7, 9.2, 4.1)), noise3(p * 6.0 + vec3(8.3, 2.8, 13.4)), noise3(p * 6.0 + vec3(4.9, 11.5, 2.3))) - 0.5;
     vec3 q = p + w1 * 0.13;
@@ -1386,7 +1434,7 @@ void main() {
   shine += FILL_COLOR * pow(max(dot(n, hFill), 0.0), 54.0) * 0.85;
   shine += RIM_COLOR * pow(max(dot(n, normalize(v + RIM_R_DIR)), 0.0), 64.0) * 0.65;
 
-  if (isEye > 0.5) {
+  if (vPart > 0.5) {
     color = vec4(display(vec3(0.004) + shine * (0.04 + fresnel)), 1.0);
     return;
   }
@@ -1395,7 +1443,7 @@ void main() {
   float pulse = max(heat - 0.96, 0.0) * 3.0;
   vec3 through = refract(-v, n, 1.0 / 1.36);
   float depth = 0.16 + 2.0 * girth * straight;
-  vec3 absorb = vec3(mix(4.6, 1.95, glow), mix(28.0, 26.0, glow), mix(24.0, 22.0, glow));
+  vec3 absorb = vec3(mix(4.6, 1.65, glow), mix(28.0, 22.0, glow), mix(24.0, 20.0, glow));
   float floorGlow = smoothstep(0.25, -0.75, through.y);
   vec3 plasterBounce = vec3(0.76, 0.71, 0.64);
   vec3 behind = plasterBounce * mix(vec3(0.62, 0.64, 0.68), KEY_COLOR * 0.46, 0.38 + 0.62 * floorGlow);
@@ -1405,8 +1453,25 @@ void main() {
   vec3 cloudy = vec3(0.032, 0.0005, 0.0012) * (KEY_COLOR * mix(0.35, 1.0, light) * clamp(dot(n, KEY_DIR) * 0.6 + 0.4, 0.0, 1.0) + 0.45);
   float shade = 0.52 + 0.48 * clamp(dot(n, KEY_DIR) * 0.5 + 0.5, 0.0, 1.0);
   float core = pow(straight, 1.45);
-  vec3 furnace = vec3(0.84, 0.003, 0.008) * glow * shade * (0.14 + 0.86 * core + 0.24 * pulse);
-  color = vec4(display((clear * 0.88 + caustics + cloudy + furnace) * (1.0 - fresnel) + shine * fresnel), 1.0);
+  float fuseBubbles = vFuse > 0.01 ? smoothstep(0.64, 0.88, noise3(vec3(localPos.x * 26.0, localPos.y * 26.0 - vFuse * 20.0 - vPhase * 5.0, localPos.z * 26.0))) * vFuse : 0.0;
+  vec3 emberCol = mix(vec3(0.92, 0.03, 0.008), vec3(1.48, 0.34, 0.03), core * clamp(glow * 1.15, 0.0, 1.0));
+  vec3 furnace = emberCol * glow * shade * (0.16 + 0.84 * core + 0.24 * pulse + fuseBubbles * core * 0.70);
+  vec3 bloodCol = (clear * 0.88 + caustics + cloudy + furnace) * (1.0 - fresnel) + shine * fresnel;
+  if (vDust > 0.01) {
+    float footBand = 1.0 - smoothstep(0.05, 0.25, localPos.y);
+    float bodyCloud = fbm2(localPos * 12.5 + vec3(3.7, 1.9, 6.2));
+    float fineGrit = noise3(localPos * 48.0 + vec3(11.4, 4.8, 2.1));
+    float powderTex = bodyCloud * 0.62 + fineGrit * 0.38;
+    float upperVeil = smoothstep(0.28, 0.78, powderTex) * smoothstep(0.14, 0.55, localPos.y) * 0.64;
+    float builderMask = footBand * smoothstep(0.24, 0.66, powderTex) * 0.76;
+    float carverMask = clamp(footBand * 0.78 + upperVeil + (fineGrit - 0.5) * 0.10, 0.0, 0.68);
+    float powder = mix(builderMask, carverMask, smoothstep(0.55, 0.85, vDust)) * smoothstep(0.01, 0.25, vDust);
+    vec3 chalkAlbedo = mix(vec3(0.70, 0.66, 0.59), vec3(0.84, 0.80, 0.73), fineGrit);
+    vec3 chalkSky = mix(vec3(0.24, 0.21, 0.19), vec3(0.22, 0.24, 0.28), n.y * 0.5 + 0.5);
+    vec3 chalkLit = chalkAlbedo * (KEY_COLOR * 0.52 * max(dot(n, KEY_DIR), 0.0) * light + FILL_COLOR * max(dot(n, FILL_DIR), 0.0) + chalkSky * 1.08);
+    bloodCol = mix(bloodCol, chalkLit, powder);
+  }
+  color = vec4(display(bloodCol), 1.0);
 }`,
 };
 
@@ -1496,16 +1561,31 @@ layout(location=1) in vec3 normal;
 uniform mat4 view;
 out vec3 world;
 out vec3 facing;
+out float isTip;
 void main() {
   vec4 meta = texelFetch(poses, ivec2(0, gl_InstanceID), 0);
-  float radius = meta.y;
-  if (radius <= 0.0 || radius > 1.5) {
+  vec4 st = dropletState();
+  float radius = 0.0;
+  vec3 tipAnchor = vec3(0.0, 0.90 - 0.156 * meta.x + 0.165 * max(meta.w, 0.0), 0.18);
+  vec3 tipCenter = joint(4.0) * vec4(tipAnchor, 1.0);
+  vec3 fullCenter = (joint(0.0) * vec4(0.0, 0.0, 0.0, 1.0)) + vec3(0.0, 0.2436, 0.0);
+  vec3 center = fullCenter;
+  isTip = 0.0;
+  if (meta.y > 0.0 && meta.y <= 1.5) {
+    radius = meta.y;
+    float openMix = clamp(st.y, 0.0, 1.0);
+    center = mix(tipCenter, fullCenter, openMix);
+    isTip = 1.0 - openMix;
+  } else if (meta.y == 0.0 && st.y > 0.001) {
+    radius = st.y;
+    center = tipCenter;
+    isTip = 1.0;
+  } else {
     gl_Position = vec4(0.0, 0.0, 2.0, 1.0);
     return;
   }
-  float wobble = sin(meta.z * 6.2831853) * 0.014;
+  float wobble = sin(meta.z * 6.2831853) * mix(0.014, 0.022, isTip);
   vec3 stretch = vec3(1.0 - wobble * 0.5, 1.0 + wobble, 1.0 - wobble * 0.5);
-  vec3 center = (joint(0.0) * vec4(0.0, 0.0, 0.0, 1.0)) + vec3(0.0, 0.2436, 0.0);
   world = center + position * stretch * radius;
   facing = normalize(normal / stretch);
   gl_Position = view * vec4(world, 1.0);
@@ -1515,6 +1595,7 @@ uniform vec3 camera;
 uniform vec2 tankClipX;
 in vec3 world;
 in vec3 facing;
+in float isTip;
 out vec4 color;
 void main() {
   if (world.x < tankClipX.x || world.x > tankClipX.y) discard;
@@ -1529,17 +1610,19 @@ void main() {
   float windowHit = smoothstep(0.45, 1.5, dot(refl, vec3(0.3, 0.5, 0.2)));
   float spec = pow(max(dot(reflect(-KEY_DIR, n), v), 0.0), 80.0);
   float fillSpec = pow(max(dot(reflect(-FILL_DIR, n), v), 0.0), 32.0);
+  float rimBoost = mix(1.0, 1.32, isTip);
   if (!gl_FrontFacing) {
-    float alpha = 0.012 + 0.16 * fresnel;
+    float alpha = (0.012 + 0.16 * fresnel) * rimBoost;
     vec3 rimCol = mix(vec3(0.46, 0.44, 0.41), reflSrgb, 0.55);
     vec3 glint = vec3(0.98, 0.96, 0.93) * (0.28 * fillSpec + 0.18 * spec + 0.12 * windowHit);
     color = vec4(rimCol * alpha + glint, alpha);
     return;
   }
-  float alpha = clamp(0.02 + 0.34 * fresnel + 0.26 * edge + 0.14 * windowHit, 0.0, 0.85);
-  vec3 contour = mix(vec3(0.32, 0.31, 0.29), vec3(0.92, 0.90, 0.86), smoothstep(-0.2, 0.75, dot(n, KEY_DIR)));
-  vec3 coat = mix(contour, reflSrgb, 0.50 + 0.45 * windowHit);
-  vec3 highlight = vec3(1.0, 0.98, 0.94) * (0.62 * spec + 0.24 * windowHit + 0.16 * fillSpec);
+  float alpha = clamp((0.02 + 0.34 * fresnel + 0.26 * edge + 0.14 * windowHit) * rimBoost, 0.0, 0.90);
+  vec3 contour = mix(vec3(0.28, 0.27, 0.26), vec3(0.92, 0.90, 0.86), smoothstep(-0.2, 0.75, dot(n, KEY_DIR)));
+  contour = mix(contour, vec3(0.18, 0.18, 0.19), edge * isTip * 0.72);
+  vec3 coat = mix(contour, reflSrgb, mix(0.50 + 0.45 * windowHit, 0.36 + 0.34 * windowHit, isTip * edge));
+  vec3 highlight = vec3(1.0, 0.98, 0.94) * (0.68 * spec + 0.26 * windowHit + 0.18 * fillSpec);
   color = vec4(coat * alpha + highlight, alpha);
 }`,
 };

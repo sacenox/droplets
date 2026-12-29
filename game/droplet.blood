@@ -62,6 +62,7 @@ pub const BODY_RADIUS_MILLI: i32 = 42
 pub const BODY_HEIGHT_CELLS: i32 = 10
 pub const BODY_HEIGHT_MILLI: i32 = BODY_HEIGHT_CELLS * CELL_MILLI
 pub const BUBBLE_RADIUS: f32 = 0.2436
+pub const TIP_BUBBLE_RADIUS: f32 = 0.0735
 pub const BUBBLE_RADIUS_MILLI: i32 = 244
 pub const BUBBLE_CENTER_Y_MILLI: i32 = 244
 pub const FALL_CLEARANCE_MILLI: i32 = 150
@@ -460,8 +461,35 @@ pub fn Droplet.bubble(d: Droplet) -> f32 {
             if open >= FLOAT_OPEN_STEPS { return BUBBLE_RADIUS }
             let u = std.f32.clamp(open.to_f32() / FLOAT_OPEN_STEPS.to_f32(), 0.0, 1.0)
             let ease = 1.0 - (1.0 - u) * (1.0 - u) * (1.0 - u)
-            BUBBLE_RADIUS * (0.24 + 0.76 * ease)
+            TIP_BUBBLE_RADIUS + (BUBBLE_RADIUS - TIP_BUBBLE_RADIUS) * ease
         }
+        _ => 0.0
+    }
+}
+
+pub fn Droplet.bubble_state(d: Droplet, ahead: f32) -> f32 {
+    match d.action {
+        Action.Float { open, .. } => {
+            if open >= FLOAT_OPEN_STEPS { return 1.0 }
+            let u = std.f32.clamp(open.to_f32() / FLOAT_OPEN_STEPS.to_f32(), 0.0, 1.0)
+            1.0 - (1.0 - u) * (1.0 - u) * (1.0 - u)
+        }
+        Action.Gone => 0.0
+        Action.Spawn { .. } => 0.0
+        Action.Splat { .. } => 0.0
+        Action.Bomb { .. } => if d.floater && d.step < BOMB_SWELL_STEPS { TIP_BUBBLE_RADIUS } else { 0.0 }
+        Action.Exit { .. } => if d.floater { TIP_BUBBLE_RADIUS * (1.0 - smooth_range(0.35, 0.72, d.phase(ahead))) } else { 0.0 }
+        _ => if d.floater { TIP_BUBBLE_RADIUS } else { 0.0 }
+    }
+}
+
+pub fn Droplet.dust(d: Droplet) -> f32 {
+    match d.action {
+        Action.Build { .. } => 0.45
+        Action.BuildEnd { .. } => 0.45
+        Action.Bash { .. } => 0.95
+        Action.Mine { .. } => 0.95
+        Action.Dig { .. } => 0.95
         _ => 0.0
     }
 }
@@ -485,9 +513,21 @@ pub fn Droplet.fuse_glow(d: Droplet) -> f32 {
     if secs <= 0 || d.action is Action.Bomb { .. } || d.action is Action.Exit { .. } { return 0.0 }
     let elapsed = BOMB_COUNTDOWN_STEPS - d.fuse
     let beat = (elapsed % STEPS_PER_SECOND).to_f32() / STEPS_PER_SECOND.to_f32()
-    let pulse = std.f32.max(0.0, 1.0 - beat * 2.4)
-    let urgency = 0.16 + 0.44 * ((6 - secs).to_f32() / 5.0)
-    urgency * (0.35 + 0.65 * pulse)
+    let pulse = std.f32.max(0.0, 1.0 - beat * 2.2)
+    let urgency = 0.36 + 0.56 * ((6 - secs).to_f32() / 5.0)
+    urgency * (0.48 + 0.52 * pulse)
+}
+
+pub fn Droplet.fuse_progress(d: Droplet) -> f32 {
+    match d.action {
+        Action.Bomb { .. } => if d.step < BOMB_SWELL_STEPS { 1.0 } else { 0.0 }
+        Action.Exit { .. } => 0.0
+        _ => if d.fuse > 0 {
+            std.f32.clamp((BOMB_COUNTDOWN_STEPS - d.fuse).to_f32() / BOMB_COUNTDOWN_STEPS.to_f32(), 0.08, 1.0)
+        } else {
+            0.0
+        }
+    }
 }
 
 pub fn Droplet.burst(d: Droplet, ahead: f32) -> f32 {
