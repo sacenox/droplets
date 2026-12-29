@@ -121,7 +121,7 @@ function compareGlass(a, b) {
 export function createRenderer(gl, parts, dynamicTerrain = null, dropletPass = null, cabinetPass = null) {
   const programs = {
     backdrop: buildProgram(gl, 'backdrop'),
-    studioRoom: buildProgram(gl, 'studioRoom', ['view', 'lampView', 'camera', 'cabinetFocus'], { shadows: 4 }),
+    studioRoom: buildProgram(gl, 'studioRoom', ['view', 'lampView', 'camera', 'cabinetFocus'], { shadows: 4, shadowsRaw: 7 }),
     pbrShadow: buildProgram(gl, 'pbrShadow', ['lampView', 'model']),
     pbrInstShadow: buildProgram(gl, 'pbrInstShadow', ['lampView']),
     pbr: buildProgram(
@@ -132,7 +132,7 @@ export function createRenderer(gl, parts, dynamicTerrain = null, dropletPass = n
         'drawerLightCount', 'drawerLightPos[0]', 'drawerLightColor[0]', 'model',
         'baseColorFactor', 'metallicFactor', 'roughnessFactor', 'emissiveFactor', 'normalScale', 'hasNormalMap',
       ],
-      { baseMap: 0, mrMap: 1, normalMap: 2, emissiveMap: 3, shadows: 4 },
+      { baseMap: 0, mrMap: 1, normalMap: 2, emissiveMap: 3, shadows: 4, shadowsRaw: 7 },
     ),
     pbrInst: buildProgram(
       gl,
@@ -142,20 +142,20 @@ export function createRenderer(gl, parts, dynamicTerrain = null, dropletPass = n
         'drawerLightCount', 'drawerLightPos[0]', 'drawerLightColor[0]', 'labelRect',
         'baseColorFactor', 'metallicFactor', 'roughnessFactor', 'emissiveFactor', 'normalScale', 'hasNormalMap',
       ],
-      { baseMap: 0, mrMap: 1, normalMap: 2, emissiveMap: 3, shadows: 4, labelAtlas: 6 },
+      { baseMap: 0, mrMap: 1, normalMap: 2, emissiveMap: 3, shadows: 4, labelAtlas: 6, shadowsRaw: 7 },
     ),
     plasterShadow: buildProgram(gl, 'plasterShadow', ['lampView']),
     plaster: buildProgram(
       gl,
       'plaster',
       ['view', 'lampView', 'camera', 'slotLightPos', 'slotLightColor', 'cabinetFocus', 'glows[0]'],
-      { shadows: 4 },
+      { shadows: 4, shadowsRaw: 7 },
     ),
     dropletShadow: buildProgram(gl, 'dropletShadow', ['lampView'], { poses: 5 }),
-    droplet: buildProgram(gl, 'droplet', ['view', 'lampView', 'camera'], { shadows: 4, poses: 5 }),
+    droplet: buildProgram(gl, 'droplet', ['view', 'lampView', 'camera'], { shadows: 4, poses: 5, shadowsRaw: 7 }),
     burst: buildProgram(gl, 'burst', ['view', 'camera'], { poses: 5 }),
     bubble: buildProgram(gl, 'bubble', ['view', 'camera'], { poses: 5 }),
-    bloodFluid: buildProgram(gl, 'bloodFluid', ['view', 'lampView', 'camera', 'model', 'fluidParams', 'fluidClock'], { shadows: 4 }),
+    bloodFluid: buildProgram(gl, 'bloodFluid', ['view', 'lampView', 'camera', 'model', 'fluidParams', 'fluidClock'], { shadows: 4, shadowsRaw: 7 }),
     glass: buildProgram(
       gl,
       'glass',
@@ -252,12 +252,25 @@ export function createRenderer(gl, parts, dynamicTerrain = null, dropletPass = n
   const shadows = gl.createTexture();
   gl.bindTexture(gl.TEXTURE_2D, shadows);
   gl.texStorage2D(gl.TEXTURE_2D, 1, gl.DEPTH_COMPONENT24, SHADOW_SIZE, SHADOW_SIZE);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_COMPARE_MODE, gl.COMPARE_REF_TO_TEXTURE);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_COMPARE_FUNC, gl.LEQUAL);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+
+  const shadowCompareSampler = gl.createSampler();
+  gl.samplerParameteri(shadowCompareSampler, gl.TEXTURE_COMPARE_MODE, gl.COMPARE_REF_TO_TEXTURE);
+  gl.samplerParameteri(shadowCompareSampler, gl.TEXTURE_COMPARE_FUNC, gl.LEQUAL);
+  gl.samplerParameteri(shadowCompareSampler, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  gl.samplerParameteri(shadowCompareSampler, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.samplerParameteri(shadowCompareSampler, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.samplerParameteri(shadowCompareSampler, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+
+  const shadowRawSampler = gl.createSampler();
+  gl.samplerParameteri(shadowRawSampler, gl.TEXTURE_COMPARE_MODE, gl.NONE);
+  gl.samplerParameteri(shadowRawSampler, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+  gl.samplerParameteri(shadowRawSampler, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+  gl.samplerParameteri(shadowRawSampler, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.samplerParameteri(shadowRawSampler, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
 
   const shadowTarget = gl.createFramebuffer();
   gl.bindFramebuffer(gl.FRAMEBUFFER, shadowTarget);
@@ -326,6 +339,8 @@ export function createRenderer(gl, parts, dynamicTerrain = null, dropletPass = n
 
   function renderShadowMap(lampView) {
     gl.activeTexture(gl.TEXTURE4);
+    gl.bindTexture(gl.TEXTURE_2D, null);
+    gl.activeTexture(gl.TEXTURE7);
     gl.bindTexture(gl.TEXTURE_2D, null);
     gl.viewport(0, 0, SHADOW_SIZE, SHADOW_SIZE);
     gl.enable(gl.DEPTH_TEST);
@@ -404,6 +419,10 @@ export function createRenderer(gl, parts, dynamicTerrain = null, dropletPass = n
     gl.cullFace(gl.BACK);
     gl.activeTexture(gl.TEXTURE4);
     gl.bindTexture(gl.TEXTURE_2D, shadows);
+    gl.bindSampler(4, shadowCompareSampler);
+    gl.activeTexture(gl.TEXTURE7);
+    gl.bindTexture(gl.TEXTURE_2D, shadows);
+    gl.bindSampler(7, shadowRawSampler);
 
     const pbrProg = programs.pbr;
     const pbrLoc = pbrProg.loc;

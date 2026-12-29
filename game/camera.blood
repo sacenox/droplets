@@ -97,10 +97,10 @@ pub const EMPTY_CAMERA: CameraState = CameraState {
     cabinet_lamp_view: IDENTITY_MAT4
 }
 
-priv fn make_lamp_view(center: Vec3, half_w: f32, half_h: f32, far: f32, light_dir: Vec3) -> Mat4 {
+priv fn make_lamp_view(center: Vec3, half_w: f32, half_h: f32, eye_dist: f32, near: f32, far: f32, light_dir: Vec3) -> Mat4 {
     let dir = vec3_norm(light_dir)
-    let eye = center.plus(dir.times(35.0))
-    mat4_mul(mat4_ortho(-half_w, half_w, -half_h, half_h, 2.0, far), mat4_look_at(eye, center))
+    let eye = center.plus(dir.times(eye_dist))
+    mat4_mul(mat4_ortho(-half_w, half_w, -half_h, half_h, near, far), mat4_look_at(eye, center))
 }
 
 pub fn CameraState.init(mut cam: CameraState, start_cabinet: bool) {
@@ -118,8 +118,8 @@ pub fn CameraState.init(mut cam: CameraState, start_cabinet: bool) {
     cam.cab_yaw = spring_settled(0.0)
     cam.cab_pitch = spring_settled(0.0)
     cam.focused_bay = 0
-    cam.hero_lamp_view = make_lamp_view(vec3(-1.5, -1.5, -3.5), 28.0, 20.0, 95.0, vec3(-21.5, 16.8, 20.0))
-    cam.cabinet_lamp_view = make_lamp_view(vec3(0.0, 1.5, CABINET_FRONT_Z - 1.5), 25.0, 16.0, 95.0, vec3(-4.2, 10.5, 9.5))
+    cam.hero_lamp_view = make_lamp_view(vec3(0.4, -2.5, 0.2), 21.0, 13.5, 28.0, 4.0, 54.0, vec3(-18.5, 19.5, 18.0))
+    cam.cabinet_lamp_view = make_lamp_view(vec3(0.0, 1.5, CABINET_FRONT_Z - 0.5), 22.8, 12.6, 28.0, 4.0, 48.0, vec3(-0.8, 11.5, 7.5))
 }
 
 pub fn CameraState.clamp_hero_pan(mut cam: CameraState) {
