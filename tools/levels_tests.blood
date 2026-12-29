@@ -1,0 +1,33 @@
+namespace tools
+
+test "release rate conversion matches classic Original Lemmings" {
+    assert si_to_release_rate(4) == 99u8
+    assert si_to_release_rate(9) == 88u8
+    assert si_to_release_rate(28) == 50u8
+    assert si_to_release_rate(53) == 1u8
+}
+
+test "rle round trips arbitrary cell sequences" {
+    let input: Vec<u8> = []
+    for _ in 0u64..70u64 { input.push(CELL_PLASTER) }
+    input.push(CELL_STEEL)
+    input.push(CELL_ONE_WAY_LEFT)
+    input.push(CELL_ONE_WAY_RIGHT)
+    for _ in 0u64..40u64 { input.push(CELL_AIR) }
+    let enc = encode_rle(input)
+    let dec: Vec<u8> = []
+    for b in enc {
+        let run = (b >> 3).to_u64() + 1
+        let val = b & 7u8
+        for _ in 0u64..run { dec.push(val) }
+    }
+    assert dec.len() == input.len()
+    for i in 0u64..input.len() {
+        assert dec[i] == input[i]
+    }
+}
+
+test "plate title applies droplets theme and uppercase" {
+    assert plate_title("Smile if you love lemmings") == "SMILE IF YOU LOVE DROPLETS"
+    assert plate_title("Just dig!") == "JUST DIG!"
+}

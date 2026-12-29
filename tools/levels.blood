@@ -1,0 +1,866 @@
+namespace tools
+
+pub const PACK_MAGIC_0: u8 = 68
+pub const PACK_MAGIC_1: u8 = 76
+pub const PACK_MAGIC_2: u8 = 86
+pub const PACK_MAGIC_3: u8 = 80
+pub const PACK_VERSION: u16 = 1
+
+pub const LEVEL_HEIGHT: u64 = 160
+pub const VISIBLE_WIDTH: u64 = 400
+pub const MAX_LEVEL_WIDTH: u64 = 1600
+pub const MAX_SPAWNERS: u64 = 4
+pub const MAX_EXITS: u64 = 4
+pub const MAX_TRAPS: u64 = 32
+pub const MAX_NICHES: u64 = 4
+pub const TITLE_MAX_BYTES: u64 = 32
+
+pub const CELL_AIR: u8 = 0
+pub const CELL_PLASTER: u8 = 1
+pub const CELL_STEEL: u8 = 3
+pub const CELL_ONE_WAY_LEFT: u8 = 4
+pub const CELL_ONE_WAY_RIGHT: u8 = 5
+
+pub const TRAP_NONE: u8 = 0
+pub const TRAP_PINS: u8 = 1
+pub const TRAP_BURNER: u8 = 2
+pub const TRAP_PRESS: u8 = 3
+pub const TRAP_TROUGH: u8 = 4
+
+pub struct CompileError {
+    pub message: str
+}
+
+priv struct TerrainPiece {
+    pub w: u32
+    pub h: u32
+    pub is_steel: bool
+    pub alpha: Vec<u8>
+}
+
+@derive(Copy)
+priv struct GadgetMeta {
+    pub effect: u8
+    pub trigger_x: i32
+    pub trigger_y: i32
+    pub trigger_w: i32
+    pub trigger_h: i32
+    pub default_w: i32
+    pub default_h: i32
+    pub is_shredder: bool
+}
+
+priv const EFF_NONE: u8 = 0
+priv const EFF_ENTRANCE: u8 = 1
+priv const EFF_EXIT: u8 = 2
+priv const EFF_WATER: u8 = 3
+priv const EFF_FIRE: u8 = 4
+priv const EFF_TRAP: u8 = 5
+priv const EFF_OWA_LEFT: u8 = 6
+priv const EFF_OWA_RIGHT: u8 = 7
+
+priv struct TerrainPlacement {
+    pub style: str
+    pub piece: str
+    pub x: i32
+    pub y: i32
+    pub erase: bool
+    pub no_overwrite: bool
+    pub flip_h: bool
+    pub flip_v: bool
+    pub one_way: bool
+}
+
+priv struct GadgetPlacement {
+    pub style: str
+    pub piece: str
+    pub x: i32
+    pub y: i32
+    pub width: i32
+    pub height: i32
+    pub has_width: bool
+    pub has_height: bool
+}
+
+priv struct ParsedLevel {
+    pub title: str
+    pub width: i32
+    pub height: i32
+    pub start_x: i32
+    pub lemmings: u32
+    pub save_req: u32
+    pub time_limit: u32
+    pub max_si: i32
+    pub skills: [u8; 8]
+    pub terrains: Vec<TerrainPlacement>
+    pub gadgets: Vec<GadgetPlacement>
+}
+
+@derive(Copy)
+priv struct TrapOut {
+    pub kind: u8
+    pub x: u16
+    pub y: u16
+    pub w: u16
+    pub h: u16
+}
+
+@derive(Copy)
+priv struct NicheOut {
+    pub cx: i16
+    pub cy: i16
+    pub rx: u16
+    pub ry: u16
+    pub depth: u8
+}
+
+priv struct CompiledLevel {
+    pub title: str
+    pub terrain_id: u16
+    pub width: u16
+    pub start_scroll_x: u16
+    pub total_to_spawn: u16
+    pub save_target: u16
+    pub min_rate: u8
+    pub time_minutes: u8
+    pub skills: [u8; 8]
+    pub spawners: Vec<[u16; 2]>
+    pub exits: Vec<[u16; 2]>
+    pub traps: Vec<TrapOut>
+    pub niches: Vec<NicheOut>
+}
+
+priv struct UniqueTerrain {
+    pub hash: u64
+    pub width: u16
+    pub cells: Vec<u8>
+    pub rle: Vec<u8>
+}
+
+priv struct StyleCache {
+    pub styles_root: str
+    pub pieces: Map<str, TerrainPiece>
+    pub gadgets: Map<str, GadgetMeta>
+}
+
+priv fn split_key_val(line: str) -> (str, str) {
+    let t = line.trim()
+    let sp = t.find(" ") catch { NotFound => return (t, "") }
+    let k = t[0..sp].trim()
+    let v = t[(sp + 1)..t.len()].trim()
+    (k, v)
+}
+
+priv fn parse_i32_str(s: str) -> i32 fails { std.Malformed, std.Overflow } {
+    std.num.parse_i64(s.trim())?.to_i32()
+}
+
+priv fn parse_u32_str(s: str) -> u32 fails { std.Malformed, std.Overflow } {
+    std.num.parse_u64(s.trim())?.to_u32()
+}
+
+priv fn parse_nxlv(text: str) -> ParsedLevel fails { std.Malformed, std.Overflow } {
+    let lv = ParsedLevel {
+        title: ""
+        width: 1600
+        height: 160
+        start_x: 0
+        lemmings: 10
+        save_req: 1
+        time_limit: 300
+        max_si: 28
+        skills: [0u8; 8]
+        terrains: []
+        gadgets: []
+    }
+    let section: u8 = 0
+    let cur_t = TerrainPlacement { style: "", piece: "", x: 0, y: 0, erase: false, no_overwrite: false, flip_h: false, flip_v: false, one_way: false }
+    let cur_g = GadgetPlacement { style: "", piece: "", x: 0, y: 0, width: 0, height: 0, has_width: false, has_height: false }
+
+    let lines = text.lines()
+    for raw in lines {
+        let line = raw.trim()
+        if line.is_empty() || line.starts_with("#") { continue }
+        if line == "$$SKILLSET" { section = 1; continue }
+        if line == "$$TERRAIN" {
+            section = 2
+            cur_t = TerrainPlacement { style: "", piece: "", x: 0, y: 0, erase: false, no_overwrite: false, flip_h: false, flip_v: false, one_way: false }
+            continue
+        }
+        if line == "$$GADGET" {
+            section = 3
+            cur_g = GadgetPlacement { style: "", piece: "", x: 0, y: 0, width: 0, height: 0, has_width: false, has_height: false }
+            continue
+        }
+        if line.starts_with("$$") {
+            if line == "$$END" {
+                if section == 2 {
+                    lv.terrains.push(move cur_t)
+                    cur_t = TerrainPlacement { style: "", piece: "", x: 0, y: 0, erase: false, no_overwrite: false, flip_h: false, flip_v: false, one_way: false }
+                } else if section == 3 {
+                    lv.gadgets.push(move cur_g)
+                    cur_g = GadgetPlacement { style: "", piece: "", x: 0, y: 0, width: 0, height: 0, has_width: false, has_height: false }
+                }
+                section = 0
+            } else {
+                section = 4
+            }
+            continue
+        }
+        let (k, v) = split_key_val(line)
+        if section == 0 {
+            if k == "TITLE" { lv.title = v }
+            else if k == "WIDTH" { lv.width = parse_i32_str(v)? }
+            else if k == "HEIGHT" { lv.height = parse_i32_str(v)? }
+            else if k == "START_X" { lv.start_x = parse_i32_str(v)? }
+            else if k == "LEMMINGS" { lv.lemmings = parse_u32_str(v)? }
+            else if k == "SAVE_REQUIREMENT" { lv.save_req = parse_u32_str(v)? }
+            else if k == "TIME_LIMIT" { lv.time_limit = parse_u32_str(v)? }
+            else if k == "MAX_SPAWN_INTERVAL" { lv.max_si = parse_i32_str(v)? }
+        } else if section == 1 {
+            let cnt = std.num.min(99u32, parse_u32_str(v)?).to_u8()
+            if k == "CLIMBER" { lv.skills[0] = cnt }
+            else if k == "FLOATER" { lv.skills[1] = cnt }
+            else if k == "BOMBER" { lv.skills[2] = cnt }
+            else if k == "BLOCKER" { lv.skills[3] = cnt }
+            else if k == "BUILDER" { lv.skills[4] = cnt }
+            else if k == "BASHER" { lv.skills[5] = cnt }
+            else if k == "MINER" { lv.skills[6] = cnt }
+            else if k == "DIGGER" { lv.skills[7] = cnt }
+        } else if section == 2 {
+            if k == "STYLE" { cur_t.style = v }
+            else if k == "PIECE" { cur_t.piece = v }
+            else if k == "X" { cur_t.x = parse_i32_str(v)? }
+            else if k == "Y" { cur_t.y = parse_i32_str(v)? }
+            else if k == "ERASE" { cur_t.erase = true }
+            else if k == "NO_OVERWRITE" { cur_t.no_overwrite = true }
+            else if k == "FLIP_HORIZONTAL" { cur_t.flip_h = true }
+            else if k == "FLIP_VERTICAL" { cur_t.flip_v = true }
+            else if k == "ONE_WAY" { cur_t.one_way = true }
+        } else if section == 3 {
+            if k == "STYLE" { cur_g.style = v }
+            else if k == "PIECE" { cur_g.piece = v }
+            else if k == "X" { cur_g.x = parse_i32_str(v)? }
+            else if k == "Y" { cur_g.y = parse_i32_str(v)? }
+            else if k == "WIDTH" { cur_g.width = parse_i32_str(v)?; cur_g.has_width = true }
+            else if k == "HEIGHT" { cur_g.height = parse_i32_str(v)?; cur_g.has_height = true }
+        }
+    }
+    lv
+}
+
+priv fn StyleCache.load_piece(mut cache: StyleCache, style: str, piece: str) -> view TerrainPiece from { cache } needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, image.Error, CompileError } {
+    let key = "$style/$piece"
+    if !cache.pieces.contains(key) {
+        let png_path = "${cache.styles_root}/$style/terrain/$piece.png"
+        let bytes = std.sys.Fs.read(png_path)?
+        let img = image.decode(bytes, image.Caps {})?
+        let n = img.w.to_u64() * img.h.to_u64()
+        let alpha: Vec<u8> = Vec.with_capacity(n)
+        for i in 0u64..n {
+            alpha.push(if img.pixels[i * 4 + 3] >= 64 { 1u8 } else { 0u8 })
+        }
+        let nxmt_path = "${cache.styles_root}/$style/terrain/$piece.nxmt"
+        let is_steel = if std.sys.Fs.exists(nxmt_path)? {
+            std.sys.Fs.read_text(nxmt_path)?.contains("STEEL")
+        } else {
+            false
+        }
+        cache.pieces.insert(key.clone(), TerrainPiece { w: img.w, h: img.h, is_steel, alpha })
+    }
+    let .Some(found) = cache.pieces.get_view(key) else {
+        fail CompileError { message: "Missing cached terrain piece $key" }
+    }
+    found
+}
+
+priv fn StyleCache.load_gadget(mut cache: StyleCache, style: str, piece: str) -> GadgetMeta needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.Overflow, CompileError } {
+    let key = "$style/$piece"
+    if cache.gadgets.lookup(key) is .Some(g) { return g }
+    let path = "${cache.styles_root}/$style/objects/$piece.nxmo"
+    if !std.sys.Fs.exists(path)? {
+        fail CompileError { message: "Missing gadget metadata $path" }
+    }
+    let text = std.sys.Fs.read_text(path)?
+    let meta = GadgetMeta {
+        effect: EFF_NONE
+        trigger_x: 0
+        trigger_y: 0
+        trigger_w: 16
+        trigger_h: 16
+        default_w: 32
+        default_h: 32
+        is_shredder: piece == "shredder"
+    }
+    for raw in text.lines() {
+        let line = raw.trim()
+        if line.is_empty() || line.starts_with("$$") { continue }
+        let (k, v) = split_key_val(line)
+        if k == "EFFECT" {
+            if v == "ENTRANCE" { meta.effect = EFF_ENTRANCE }
+            else if v == "EXIT" { meta.effect = EFF_EXIT }
+            else if v == "WATER" { meta.effect = EFF_WATER }
+            else if v == "FIRE" { meta.effect = EFF_FIRE }
+            else if v == "TRAP" { meta.effect = EFF_TRAP }
+            else if v == "ONEWAYLEFT" { meta.effect = EFF_OWA_LEFT }
+            else if v == "ONEWAYRIGHT" { meta.effect = EFF_OWA_RIGHT }
+        } else if k == "TRIGGER_X" { meta.trigger_x = parse_i32_str(v)? }
+        else if k == "TRIGGER_Y" { meta.trigger_y = parse_i32_str(v)? }
+        else if k == "TRIGGER_WIDTH" { meta.trigger_w = parse_i32_str(v)? }
+        else if k == "TRIGGER_HEIGHT" { meta.trigger_h = parse_i32_str(v)? }
+        else if k == "DEFAULT_WIDTH" { meta.default_w = parse_i32_str(v)? }
+        else if k == "DEFAULT_HEIGHT" { meta.default_h = parse_i32_str(v)? }
+    }
+    cache.gadgets.insert(key, meta)
+    meta
+}
+
+priv fn si_to_release_rate(si: i32) -> u8 {
+    if si <= 4 { return 99u8 }
+    let rr = 106 - 2 * si
+    std.num.clamp(rr, 1, 99).to_u8()
+}
+
+priv fn plate_title(raw: str) -> str {
+    let up = ""
+    let bytes = std.bytes.of_str(raw.trim())
+    for i in 0u64..bytes.len() {
+        let b = bytes[i]
+        let c = if b >= 97 && b <= 122 { b - 32 } else { b }
+        let tmp: Vec<u8> = [c]
+        let ch = std.text.from_utf8(tmp) catch { Malformed => " " }
+        up.push(ch)
+    }
+    let themed = up.replace("LEMMINGS", "DROPLETS").replace("LEMMING", "DROPLET").replace("LEM ", "DROP ")
+    let tb = std.bytes.of_str(themed)
+    let limit = std.num.min(tb.len(), TITLE_MAX_BYTES)
+    let out = ""
+    for i in 0u64..limit {
+        let tmp: Vec<u8> = [tb[i]]
+        let ch = std.text.from_utf8(tmp) catch { Malformed => " " }
+        out.push(ch)
+    }
+    out.trim()
+}
+
+@overflow(wrap)
+priv fn hash_terrain(w: u16, cells: [u8]) -> u64 {
+    let h: u64 = 14695981039346656037u64 ^ w.to_u64()
+    for i in 0u64..cells.len {
+        h = (h ^ cells[i].to_u64()) * 1099511628211u64
+    }
+    h
+}
+
+priv fn encode_rle(cells: [u8]) -> Vec<u8> {
+    let out: Vec<u8> = []
+    let i: u64 = 0
+    while i < cells.len {
+        let v = cells[i] & 7u8
+        let run: u64 = 1
+        while i + run < cells.len && run < 32 && (cells[i + run] & 7u8) == v {
+            run += 1
+        }
+        out.push((((run - 1) << 3) | v.to_u64()).to_u8())
+        i += run
+    }
+    out
+}
+
+priv fn terrain_eq(a: [u8], b: [u8]) -> bool {
+    if a.len != b.len { return false }
+    for i in 0u64..a.len {
+        if a[i] != b[i] { return false }
+    }
+    true
+}
+
+priv fn add_unique_terrain(mut uniq: Vec<UniqueTerrain>, w: u16, move cells: Vec<u8>) -> u16 {
+    let h = hash_terrain(w, cells)
+    for i in 0u64..uniq.len() {
+        if uniq[i].hash == h && uniq[i].width == w && terrain_eq(uniq[i].cells, cells) {
+            return i.to_u16()
+        }
+    }
+    let rle = encode_rle(cells)
+    let id = uniq.len().to_u16()
+    uniq.push(UniqueTerrain { hash: h, width: w, cells, rle })
+    id
+}
+
+priv fn detect_niches(cells: [u8], w: u64) -> Vec<NicheOut> {
+    let niches: Vec<NicheOut> = []
+    let bands = std.num.clamp(w / 240, 2u64, MAX_NICHES)
+    for b in 0u64..bands {
+        let x0 = (b * w) / bands + 24
+        let x1 = ((b + 1) * w) / bands
+        if x1 <= x0 + 24 { continue }
+        let best_x: u64 = (x0 + x1) / 2
+        let best_y: u64 = 80
+        let best_score: u64 = 0
+        let cy: u64 = 28
+        while cy < 132 {
+            let cx = x0
+            while cx + 24 < x1 {
+                let air: u64 = 0
+                for dy in 0u64..12u64 {
+                    for dx in 0u64..16u64 {
+                        if cells[(cy + dy * 2 - 12) * w + (cx + dx * 2 - 16)] == CELL_AIR {
+                            air += 1
+                        }
+                    }
+                }
+                if air > best_score {
+                    best_score = air
+                    best_x = cx
+                    best_y = cy
+                }
+                cx += 24
+            }
+            cy += 20
+        }
+        if best_score >= 90 {
+            niches.push(NicheOut {
+                cx: best_x.to_i16()
+                cy: best_y.to_i16()
+                rx: 36u16
+                ry: 24u16
+                depth: 155u8
+            })
+        }
+    }
+    niches
+}
+
+@derive(Copy)
+priv struct RawHazard {
+    pub kind: u8
+    pub x0: i32
+    pub x1: i32
+    pub y_bot: i32
+    pub h: i32
+}
+
+priv fn merge_horizontal_hazards(raw: Vec<RawHazard>, kind: u8) -> Vec<RawHazard> {
+    let items: Vec<RawHazard> = []
+    for h in raw {
+        if h.kind == kind { items.push(h) }
+    }
+    items.sort_by { a, b =>
+        if a.y_bot != b.y_bot {
+            if a.y_bot < b.y_bot { Ordering.Less } else { Ordering.Greater }
+        } else if a.x0 < b.x0 {
+            Ordering.Less
+        } else if a.x0 > b.x0 {
+            Ordering.Greater
+        } else {
+            Ordering.Equal
+        }
+    }
+    let merged: Vec<RawHazard> = []
+    for it in items {
+        let did = for i in 0u64..merged.len() {
+            let m = merged[i]
+            let dy = if it.y_bot >= m.y_bot { it.y_bot - m.y_bot } else { m.y_bot - it.y_bot }
+            if dy <= 6 && it.x0 <= m.x1 + 4 && it.x1 >= m.x0 - 4 {
+                merged[i].x0 = std.num.min(m.x0, it.x0)
+                merged[i].x1 = std.num.max(m.x1, it.x1)
+                merged[i].h = std.num.max(m.h, it.h)
+                break true
+            }
+        } else { false }
+        if !did { merged.push(it) }
+    }
+    merged
+}
+
+priv fn compile_one(
+    mut cache: StyleCache,
+    mut uniq: Vec<UniqueTerrain>,
+    path: str,
+) -> CompiledLevel needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.Overflow, image.Error, CompileError } {
+    let text = std.sys.Fs.read_text(path)?
+    let lv = parse_nxlv(text)?
+    let ow = std.num.clamp(lv.width, 1, MAX_LEVEL_WIDTH.to_i32()).to_u64()
+    let oh = LEVEL_HEIGHT
+    let grid: Vec<u8> = Vec.filled(ow * oh, CELL_AIR)
+    let owa: Vec<u8> = Vec.filled(ow * oh, 0u8)
+
+    for tp in lv.terrains {
+        let piece = cache.load_piece(tp.style, tp.piece)?
+        let pw = piece.w.to_i32()
+        let ph = piece.h.to_i32()
+        let cell_val = if piece.is_steel { CELL_STEEL } else { CELL_PLASTER }
+        let allow: u8 = if tp.one_way && !piece.is_steel { 1u8 } else { 0u8 }
+        for py in 0i32..ph {
+            let sy = if tp.flip_v { ph - 1 - py } else { py }
+            let ty = tp.y + py
+            if ty < 0 || ty >= oh.to_i32() { continue }
+            for px in 0i32..pw {
+                let sx = if tp.flip_h { pw - 1 - px } else { px }
+                let tx = tp.x + px
+                if tx < 0 || tx >= ow.to_i32() { continue }
+                if piece.alpha[sy.to_u64() * piece.w.to_u64() + sx.to_u64()] == 0 { continue }
+                let idx = ty.to_u64() * ow + tx.to_u64()
+                if tp.erase {
+                    grid[idx] = CELL_AIR
+                    owa[idx] = 0u8
+                } else if tp.no_overwrite {
+                    if grid[idx] == CELL_AIR {
+                        grid[idx] = cell_val
+                        owa[idx] = allow
+                    }
+                } else {
+                    grid[idx] = cell_val
+                    owa[idx] = allow
+                }
+            }
+        }
+    }
+
+    let raw_spawners: Vec<[i32; 2]> = []
+    let raw_exits: Vec<[i32; 2]> = []
+    let raw_hazards: Vec<RawHazard> = []
+
+    for gp in lv.gadgets {
+        let meta = cache.load_gadget(gp.style, gp.piece)?
+        let gw = if gp.has_width { gp.width } else { meta.default_w }
+        let gh = if gp.has_height { gp.height } else { meta.default_h }
+        if meta.effect == EFF_OWA_LEFT || meta.effect == EFF_OWA_RIGHT {
+            let val = if meta.effect == EFF_OWA_LEFT { CELL_ONE_WAY_LEFT } else { CELL_ONE_WAY_RIGHT }
+            let x0 = std.num.max(0, gp.x)
+            let x1 = std.num.min(ow.to_i32(), gp.x + gw)
+            let y0 = std.num.max(0, gp.y)
+            let y1 = std.num.min(oh.to_i32(), gp.y + gh)
+            for ty in y0..y1 {
+                for tx in x0..x1 {
+                    let idx = ty.to_u64() * ow + tx.to_u64()
+                    if grid[idx] == CELL_PLASTER && owa[idx] != 0 {
+                        grid[idx] = val
+                    }
+                }
+            }
+        } else if meta.effect == EFF_ENTRANCE {
+            if raw_spawners.len() < MAX_SPAWNERS {
+                raw_spawners.push([gp.x + meta.trigger_x, gp.y + meta.trigger_y])
+            }
+        } else if meta.effect == EFF_EXIT {
+            if raw_exits.len() < MAX_EXITS {
+                let ex = gp.x + meta.trigger_x + meta.trigger_w / 2
+                let ey = gp.y + meta.trigger_y + meta.trigger_h - 1
+                raw_exits.push([ex, ey])
+            }
+        } else if meta.effect == EFF_WATER {
+            let x0 = gp.x + meta.trigger_x
+            let x1 = gp.x + std.num.max(gw, meta.trigger_w)
+            let y_top = gp.y + meta.trigger_y
+            let h = std.num.max(8, gh - meta.trigger_y)
+            raw_hazards.push(RawHazard { kind: TRAP_TROUGH, x0, x1, y_bot: y_top, h })
+        } else if meta.effect == EFF_FIRE {
+            let kind = if meta.is_shredder { TRAP_PINS } else { TRAP_BURNER }
+            let x0 = gp.x + meta.trigger_x
+            let x1 = x0 + meta.trigger_w
+            let y_bot = gp.y + meta.trigger_y + meta.trigger_h - 1
+            raw_hazards.push(RawHazard { kind, x0, x1, y_bot, h: meta.trigger_h })
+        } else if meta.effect == EFF_TRAP {
+            let x0 = gp.x + meta.trigger_x
+            let x1 = x0 + meta.trigger_w
+            let y_bot = gp.y + meta.trigger_y + meta.trigger_h - 1
+            raw_hazards.push(RawHazard { kind: TRAP_PRESS, x0, x1, y_bot, h: meta.trigger_h })
+        }
+    }
+
+    let min_x = ow.to_i32()
+    let max_x: i32 = 0
+    for ty in 0u64..oh {
+        for tx in 0u64..ow {
+            if grid[ty * ow + tx] != CELL_AIR {
+                if tx.to_i32() < min_x { min_x = tx.to_i32() }
+                if tx.to_i32() > max_x { max_x = tx.to_i32() }
+            }
+        }
+    }
+    for sp in raw_spawners {
+        min_x = std.num.min(min_x, sp[0] - 16)
+        max_x = std.num.max(max_x, sp[0] + 16)
+    }
+    for ex in raw_exits {
+        min_x = std.num.min(min_x, ex[0] - 16)
+        max_x = std.num.max(max_x, ex[0] + 16)
+    }
+    for hz in raw_hazards {
+        min_x = std.num.min(min_x, hz.x0)
+        max_x = std.num.max(max_x, hz.x1)
+    }
+    if min_x > max_x {
+        min_x = 0
+        max_x = ow.to_i32() - 1
+    }
+    let crop_x0 = std.num.max(0, min_x - 8)
+    let crop_x1 = std.num.min(ow.to_i32(), max_x + 9)
+    let span = crop_x1 - crop_x0
+
+    let out_w: u64 = if span <= VISIBLE_WIDTH.to_i32() {
+        VISIBLE_WIDTH
+    } else {
+        std.num.min(MAX_LEVEL_WIDTH, span.to_u64())
+    }
+    let shift_x: i32 = if span <= VISIBLE_WIDTH.to_i32() {
+        (VISIBLE_WIDTH.to_i32() - span) / 2 - crop_x0
+    } else {
+        -crop_x0
+    }
+
+    let out_cells: Vec<u8> = Vec.filled(out_w * oh, CELL_AIR)
+    for cy in 0u64..oh {
+        let src_y = oh - 1 - cy
+        for tx in 0u64..ow {
+            let ox = tx.to_i32() + shift_x
+            if ox >= 0 && ox < out_w.to_i32() {
+                out_cells[cy * out_w + ox.to_u64()] = grid[src_y * ow + tx]
+            }
+        }
+    }
+
+    let niches = detect_niches(out_cells, out_w)
+    let terrain_id = add_unique_terrain(mut uniq, out_w.to_u16(), move out_cells)
+
+    let spawners: Vec<[u16; 2]> = []
+    for sp in raw_spawners {
+        let sx = std.num.clamp(sp[0] + shift_x, 8, out_w.to_i32() - 9).to_u16()
+        let sy = std.num.clamp(oh.to_i32() - 1 - sp[1], 8, oh.to_i32() - 2).to_u16()
+        spawners.push([sx, sy])
+    }
+    let exits: Vec<[u16; 2]> = []
+    for ex in raw_exits {
+        let ex_x = std.num.clamp(ex[0] + shift_x, 8, out_w.to_i32() - 9).to_u16()
+        let ex_y = std.num.clamp(oh.to_i32() - 1 - ex[1], 0, oh.to_i32() - 2).to_u16()
+        exits.push([ex_x, ex_y])
+    }
+
+    let traps: Vec<TrapOut> = []
+    for hz in merge_horizontal_hazards(raw_hazards, TRAP_TROUGH) {
+        if traps.len() >= MAX_TRAPS { break }
+        let x0 = std.num.clamp(hz.x0 + shift_x, 0, out_w.to_i32() - 1)
+        let x1 = std.num.clamp(hz.x1 + shift_x, x0 + 4, out_w.to_i32())
+        let cx = ((x0 + x1) / 2).to_u16()
+        let cy = std.num.clamp(oh.to_i32() - 1 - hz.y_bot, 0, oh.to_i32() - 1).to_u16()
+        traps.push(TrapOut { kind: TRAP_TROUGH, x: cx, y: cy, w: (x1 - x0).to_u16(), h: hz.h.to_u16() })
+    }
+    for hz in merge_horizontal_hazards(raw_hazards, TRAP_BURNER) {
+        if traps.len() >= MAX_TRAPS { break }
+        let x0 = std.num.clamp(hz.x0 + shift_x, 0, out_w.to_i32() - 1)
+        let x1 = std.num.clamp(hz.x1 + shift_x, x0 + 4, out_w.to_i32())
+        let cx = ((x0 + x1) / 2).to_u16()
+        let cy = std.num.clamp(oh.to_i32() - 1 - hz.y_bot, 0, oh.to_i32() - 1).to_u16()
+        traps.push(TrapOut { kind: TRAP_BURNER, x: cx, y: cy, w: (x1 - x0).to_u16(), h: hz.h.to_u16() })
+    }
+    for hz in raw_hazards {
+        if hz.kind != TRAP_PINS && hz.kind != TRAP_PRESS { continue }
+        if traps.len() >= MAX_TRAPS { break }
+        let x0 = std.num.clamp(hz.x0 + shift_x, 0, out_w.to_i32() - 1)
+        let x1 = std.num.clamp(hz.x1 + shift_x, x0 + 2, out_w.to_i32())
+        let cx = ((x0 + x1) / 2).to_u16()
+        let cy = std.num.clamp(oh.to_i32() - 1 - hz.y_bot, 0, oh.to_i32() - 1).to_u16()
+        traps.push(TrapOut { kind: hz.kind, x: cx, y: cy, w: (x1 - x0).to_u16(), h: hz.h.to_u16() })
+    }
+
+    let max_scroll = if out_w > VISIBLE_WIDTH { (out_w - VISIBLE_WIDTH).to_i32() } else { 0 }
+    let start_scroll = if max_scroll == 0 {
+        0u16
+    } else {
+        std.num.clamp(lv.start_x + shift_x - 200, 0, max_scroll).to_u16()
+    }
+    let time_mins = std.num.clamp((lv.time_limit + 59) / 60, 1u32, 9u32).to_u8()
+
+    CompiledLevel {
+        title: plate_title(lv.title)
+        terrain_id
+        width: out_w.to_u16()
+        start_scroll_x: start_scroll
+        total_to_spawn: std.num.clamp(lv.lemmings, 1u32, 100u32).to_u16()
+        save_target: std.num.clamp(lv.save_req, 1u32, 100u32).to_u16()
+        min_rate: si_to_release_rate(lv.max_si)
+        time_minutes: time_mins
+        skills: lv.skills
+        spawners
+        exits
+        traps
+        niches
+    }
+}
+
+pub fn compile_pack(root: str, out_path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.Overflow, image.Error, CompileError } {
+    let cache = StyleCache {
+        styles_root: "$root/styles"
+        pieces: Map.new()
+        gadgets: Map.new()
+    }
+    let uniq: Vec<UniqueTerrain> = []
+    let levels: Vec<CompiledLevel> = []
+    let tiers: [str; 4] = ["Fun", "Tricky", "Taxing", "Mayhem"]
+    for tier in tiers {
+        let nxmi = std.sys.Fs.read_text("$root/levels/Lemmings/$tier/levels.nxmi")?
+        for raw in nxmi.lines() {
+            let (k, v) = split_key_val(raw)
+            if k != "LEVEL" { continue }
+            let lv = compile_one(mut cache, mut uniq, "$root/levels/Lemmings/$tier/$v")?
+            levels.push(move lv)
+        }
+    }
+
+    let compact_count: u64 = 0
+    let max_traps_seen: u64 = 0
+    let max_rle: u64 = 0
+    let total_rle: u64 = 0
+    let bad_spawners: u64 = 0
+    let bad_exits: u64 = 0
+    let max_troughs: u64 = 0
+    let max_burners: u64 = 0
+    let max_pins: u64 = 0
+    let max_presses: u64 = 0
+    for idx in 0u64..levels.len() {
+        let lv = levels[idx]
+        if lv.width <= VISIBLE_WIDTH.to_u16() { compact_count += 1 }
+        if lv.traps.len() > max_traps_seen { max_traps_seen = lv.traps.len() }
+        let u = uniq[lv.terrain_id.to_u64()]
+        let w = u.width.to_u64()
+        if lv.spawners.len() == 0 { bad_spawners += 1 }
+        for sp in lv.spawners {
+            let sx = sp[0].to_u64()
+            let sy = sp[1].to_u64()
+            if u.cells[sy * w + sx] != CELL_AIR { bad_spawners += 1 }
+        }
+        if lv.exits.len() == 0 { bad_exits += 1 }
+        for ex in lv.exits {
+            let ex_x = ex[0].to_u64()
+            let ex_y = ex[1].to_u64()
+            let has_floor = false
+            for dy in 0u64..5u64 {
+                if ex_y >= dy && u.cells[(ex_y - dy) * w + ex_x] != CELL_AIR {
+                    has_floor = true
+                }
+            }
+            if !has_floor { bad_exits += 1 }
+        }
+        let nt: u64 = 0
+        let nb: u64 = 0
+        let np: u64 = 0
+        let npr: u64 = 0
+        for tr in lv.traps {
+            if tr.kind == TRAP_TROUGH { nt += 1 }
+            else if tr.kind == TRAP_BURNER { nb += 1 }
+            else if tr.kind == TRAP_PINS { np += 1 }
+            else if tr.kind == TRAP_PRESS { npr += 1 }
+        }
+        if nt > max_troughs { max_troughs = nt }
+        if nb > max_burners { max_burners = nb }
+        if np > max_pins { max_pins = np }
+        if npr > max_presses { max_presses = npr }
+    }
+    for u in uniq {
+        total_rle += u.rle.len()
+        if u.rle.len() > max_rle { max_rle = u.rle.len() }
+    }
+
+    let buf = std.bytes.Bytes.new()
+    buf.push_byte(PACK_MAGIC_0)
+    buf.push_byte(PACK_MAGIC_1)
+    buf.push_byte(PACK_MAGIC_2)
+    buf.push_byte(PACK_MAGIC_3)
+    buf.push_u16_le(PACK_VERSION)
+    buf.push_u16_le(levels.len().to_u16())
+    buf.push_u16_le(uniq.len().to_u16())
+    buf.push_u16_le(0u16)
+    let record_bytes: u64 = 448
+    let terrain_table_off = 16 + levels.len() * record_bytes
+    buf.push_u32_le(terrain_table_off.to_u32())
+
+    for lv in levels {
+        let start = buf.len()
+        buf.push_u16_le(lv.terrain_id)
+        buf.push_u16_le(lv.width)
+        buf.push_u16_le(lv.start_scroll_x)
+        buf.push_u16_le(lv.total_to_spawn)
+        buf.push_u16_le(lv.save_target)
+        buf.push_byte(lv.min_rate)
+        buf.push_byte(lv.time_minutes)
+        for s in lv.skills { buf.push_byte(s) }
+        buf.push_byte(lv.spawners.len().to_u8())
+        buf.push_byte(lv.exits.len().to_u8())
+        buf.push_byte(lv.traps.len().to_u8())
+        let tb = std.bytes.of_str(lv.title)
+        let tlen = std.num.min(tb.len(), TITLE_MAX_BYTES)
+        buf.push_byte(tlen.to_u8())
+        for i in 0u64..MAX_SPAWNERS {
+            if i < lv.spawners.len() {
+                buf.push_u16_le(lv.spawners[i][0])
+                buf.push_u16_le(lv.spawners[i][1])
+            } else {
+                buf.push_u16_le(0u16)
+                buf.push_u16_le(0u16)
+            }
+        }
+        for i in 0u64..MAX_EXITS {
+            if i < lv.exits.len() {
+                buf.push_u16_le(lv.exits[i][0])
+                buf.push_u16_le(lv.exits[i][1])
+            } else {
+                buf.push_u16_le(0u16)
+                buf.push_u16_le(0u16)
+            }
+        }
+        for i in 0u64..MAX_TRAPS {
+            if i < lv.traps.len() {
+                let tr = lv.traps[i]
+                buf.push_byte(tr.kind)
+                buf.push_byte(0u8)
+                buf.push_u16_le(tr.x)
+                buf.push_u16_le(tr.y)
+                buf.push_u16_le(tr.w)
+                buf.push_u16_le(tr.h)
+            } else {
+                for _ in 0u64..10u64 { buf.push_byte(0u8) }
+            }
+        }
+        for i in 0u64..TITLE_MAX_BYTES {
+            buf.push_byte(if i < tlen { tb[i] } else { 0u8 })
+        }
+        buf.push_byte(lv.niches.len().to_u8())
+        buf.push_byte(0u8)
+        buf.push_byte(0u8)
+        buf.push_byte(0u8)
+        for i in 0u64..MAX_NICHES {
+            if i < lv.niches.len() {
+                let nc = lv.niches[i]
+                buf.push_u16_le(nc.cx.to_u16())
+                buf.push_u16_le(nc.cy.to_u16())
+                buf.push_u16_le(nc.rx)
+                buf.push_u16_le(nc.ry)
+                buf.push_byte(nc.depth)
+            } else {
+                for _ in 0u64..9u64 { buf.push_byte(0u8) }
+            }
+        }
+        let wrote = buf.len() - start
+        if wrote != record_bytes {
+            fail CompileError { message: "Record size mismatch: wrote $wrote expected $record_bytes" }
+        }
+    }
+
+    let data_start = terrain_table_off + uniq.len() * 8
+    let cursor = data_start
+    for u in uniq {
+        buf.push_u32_le(cursor.to_u32())
+        buf.push_u32_le(u.rle.len().to_u32())
+        cursor += u.rle.len()
+    }
+    for u in uniq {
+        buf.push_bytes(u.rle)
+    }
+
+    let out_bytes = std.bytes.Bytes.into_vec(move buf)
+    let total_bytes = out_bytes.len()
+    std.sys.Fs.write(out_path, out_bytes)?
+    "Compiled ${levels.len()} levels, ${uniq.len()} unique terrains, compact<=400: $compact_count, max_traps: $max_traps_seen (trough=$max_troughs burner=$max_burners pins=$max_pins press=$max_presses), bad_spawners=$bad_spawners bad_exits=$bad_exits, total_rle: $total_rle B, max_rle: $max_rle B, pack: $total_bytes B"
+}

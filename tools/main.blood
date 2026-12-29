@@ -18,12 +18,21 @@ priv fn fmt_mb(bytes: u64) -> str {
     s
 }
 
-priv fn run_cli(args: [str]) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError, std.sys.Nonzero, std.json.Bad, std.Malformed, std.Overflow, ToolError } {
+priv fn run_cli(args: [str]) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError, std.sys.Nonzero, std.json.Bad, std.Malformed, std.Overflow, ToolError, CompileError, image.Error } {
     if args.len == 0 {
-        std.sys.Stdio.eprintln("Usage: droplets-tool <pivots|pivots-pack|cabinet-layout|optimize-textures|synth-audio> [args...]")
+        std.sys.Stdio.eprintln("Usage: droplets-tool <pivots|pivots-pack|cabinet-layout|optimize-textures|synth-audio|compile-levels> [args...]")
         return 2
     }
     let cmd = args[0]
+    if cmd == "compile-levels" {
+        if args.len < 3 {
+            std.sys.Stdio.eprintln("Usage: droplets-tool compile-levels <extracted_root> <out.bin>")
+            return 2
+        }
+        let report = compile_pack(args[1], args[2])?
+        std.sys.Stdio.write_out(std.bytes.of_str("$report\n"))?
+        return 0
+    }
     if cmd == "synth-audio" {
         let out_dir = if args.len > 1 { args[1] } else { "web/audio" }
         let total_bytes = run_synth_audio(out_dir)?
@@ -84,6 +93,10 @@ pub fn main() -> u8 {
                 std.sys.Stdio.eprintln(message)
                 1u8
             }
+            CompileError { message } => {
+                std.sys.Stdio.eprintln(message)
+                1u8
+            }
             std.sys.IoError { .. } => {
                 std.sys.Stdio.eprintln("I/O error while running droplets-tool.")
                 1u8
@@ -102,6 +115,10 @@ pub fn main() -> u8 {
             }
             std.Overflow { .. } => {
                 std.sys.Stdio.eprintln("Numeric overflow while parsing image metadata.")
+                1u8
+            }
+            _ => {
+                std.sys.Stdio.eprintln("Image decode or encode error while running droplets-tool.")
                 1u8
             }
         }
