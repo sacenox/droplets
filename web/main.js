@@ -452,6 +452,15 @@ async function run() {
   let lastSconce = -1;
   let lastMuted = null;
   let lastCursor = -1;
+  let revealed = false;
+
+  function hideLoader() {
+    const loader = document.getElementById('loader');
+    if (!loader || loader.classList.contains('done')) return;
+    loader.classList.add('done');
+    loader.addEventListener('transitionend', () => loader.remove(), { once: true });
+    setTimeout(() => loader.remove(), 450);
+  }
 
   function frame(now) {
     const dt = (now - last) * 0.001;
@@ -540,6 +549,10 @@ async function run() {
         }
       }
       draw(camera, lighting);
+      if (!revealed) {
+        revealed = true;
+        hideLoader();
+      }
     }
     requestAnimationFrame(frame);
   }
@@ -547,6 +560,7 @@ async function run() {
 }
 
 run().catch(err => {
+  document.getElementById('loader')?.remove();
   const problem = document.getElementById('problem');
   if (problem) {
     problem.textContent = err instanceof Error ? err.message : String(err);
