@@ -69,7 +69,8 @@ test "droplet lifecycle emits spawn, float, splat, steel, builder warn, bomber, 
     assert queue_has(aq, SoundId.DripSpawn)
 
     aq.clear()
-    let fl = Droplet { action: Action.Fall { x: 0, y: cell_top_milli_y(25) + 1800, fallen: 0 }, heading: Heading.Right, step: 0, climber: false, floater: true, nuked: false, fuse: 0 }
+    let fl = Droplet.make(Action.Fall { x: 0, y: cell_top_milli_y(25) + 1800, fallen: 0 }, Heading.Right)
+    fl.floater = true
     for _ in 0..40 {
         aq.advance(1.0 / 60.0)
         let _ = fl.step_terrain(mut t, mut aq)
@@ -77,7 +78,7 @@ test "droplet lifecycle emits spawn, float, splat, steel, builder warn, bomber, 
     assert queue_has(aq, SoundId.FloatOpen)
 
     aq.clear()
-    let doom = Droplet { action: Action.Fall { x: 0, y: cell_top_milli_y(25) + 120, fallen: FATAL_FALL_MILLI }, heading: Heading.Right, step: 0, climber: false, floater: false, nuked: false, fuse: 0 }
+    let doom = Droplet.make(Action.Fall { x: 0, y: cell_top_milli_y(25) + 120, fallen: FATAL_FALL_MILLI }, Heading.Right)
     for _ in 0..10 {
         aq.advance(1.0 / 60.0)
         let _ = doom.step_terrain(mut t, mut aq)
@@ -86,7 +87,8 @@ test "droplet lifecycle emits spawn, float, splat, steel, builder warn, bomber, 
 
     aq.clear()
     let y0 = cell_top_milli_y(25)
-    let dig = Droplet { action: Action.Dig { x: 0, y: y0 }, heading: Heading.Right, step: DIG_CARVE_STEP_A - 1, climber: false, floater: false, nuked: false, fuse: 0 }
+    let dig = Droplet.make(Action.Dig { x: 0, y: y0 }, Heading.Right)
+    dig.step = DIG_CARVE_STEP_A - 1
     let _ = dig.step_terrain(mut t, mut aq)
     assert queue_has(aq, SoundId.DigCarve)
 
@@ -95,22 +97,26 @@ test "droplet lifecycle emits spawn, float, splat, steel, builder warn, bomber, 
     for cx in (scx - 4)..=(scx + 4) {
         let _ = t.set_cell(cx, 25, Cell.Steel, false)
     }
-    let dig_steel = Droplet { action: Action.Dig { x: 1000, y: y0 }, heading: Heading.Right, step: DIG_CARVE_STEP_A - 1, climber: false, floater: false, nuked: false, fuse: 0 }
+    let dig_steel = Droplet.make(Action.Dig { x: 1000, y: y0 }, Heading.Right)
+    dig_steel.step = DIG_CARVE_STEP_A - 1
     let _ = dig_steel.step_terrain(mut t, mut aq)
     assert queue_has(aq, SoundId.SteelClink)
 
     aq.clear()
-    let b0 = Droplet { action: Action.Build { x: -2000, y: y0, laid: 0 }, heading: Heading.Right, step: BUILD_LAY_STEP - 1, climber: false, floater: false, nuked: false, fuse: 0 }
+    let b0 = Droplet.make(Action.Build { x: -2000, y: y0, laid: 0 }, Heading.Right)
+    b0.step = BUILD_LAY_STEP - 1
     let _ = b0.step_terrain(mut t, mut aq)
     assert queue_has(aq, SoundId.BrickLay)
 
     aq.clear()
-    let b9 = Droplet { action: Action.Build { x: -1000, y: y0, laid: BUILD_WARN_BRICKS }, heading: Heading.Right, step: BUILD_LAY_STEP - 1, climber: false, floater: false, nuked: false, fuse: 0 }
+    let b9 = Droplet.make(Action.Build { x: -1000, y: y0, laid: BUILD_WARN_BRICKS }, Heading.Right)
+    b9.step = BUILD_LAY_STEP - 1
     let _ = b9.step_terrain(mut t, mut aq)
     assert queue_has(aq, SoundId.BrickWarn)
 
     aq.clear()
-    let bomb = Droplet { action: Action.Walk { x: -3000, y: y0 }, heading: Heading.Right, step: 0, climber: false, floater: false, nuked: false, fuse: STEPS_PER_SECOND + 1 }
+    let bomb = Droplet.make(Action.Walk { x: -3000, y: y0 }, Heading.Right)
+    bomb.fuse = STEPS_PER_SECOND + 1
     for _ in 0..(STEPS_PER_SECOND + BOMB_SWELL_STEPS + 5) {
         aq.advance(1.0 / 60.0)
         let _ = bomb.step_terrain(mut t, mut aq)
@@ -120,7 +126,7 @@ test "droplet lifecycle emits spawn, float, splat, steel, builder warn, bomber, 
     assert queue_has(aq, SoundId.BombBurst)
 
     aq.clear()
-    let ex = Droplet { action: Action.Exit { x: 4000, y: y0 }, heading: Heading.Right, step: 0, climber: false, floater: false, nuked: false, fuse: 0 }
+    let ex = Droplet.make(Action.Exit { x: 4000, y: y0, start_x: 3760, start_y: y0 }, Heading.Right)
     for _ in 0..EXIT_LEAP_STEPS {
         aq.advance(1.0 / 60.0)
         let _ = ex.step_terrain(mut t, mut aq)
@@ -134,9 +140,9 @@ test "traps emit pins, burner, press slam, and press lift cues" {
     traps[1] = TrapState.from_spec(trap_spec(TrapKind.Burner, 3000, 0, 200, 200))
     traps[2] = TrapState.from_spec(trap_spec(TrapKind.Press, 6000, 0, 200, 200))
     let drops = [NOBODY; 100]
-    drops[0] = Droplet { action: Action.Walk { x: 0, y: 0 }, heading: Heading.Right, step: 0, climber: false, floater: false, nuked: false, fuse: 0 }
-    drops[1] = Droplet { action: Action.Walk { x: 3000, y: 0 }, heading: Heading.Right, step: 0, climber: false, floater: false, nuked: false, fuse: 0 }
-    drops[2] = Droplet { action: Action.Walk { x: 6000, y: 0 }, heading: Heading.Right, step: 0, climber: false, floater: false, nuked: false, fuse: 0 }
+    drops[0] = Droplet.make(Action.Walk { x: 0, y: 0 }, Heading.Right)
+    drops[1] = Droplet.make(Action.Walk { x: 3000, y: 0 }, Heading.Right)
+    drops[2] = Droplet.make(Action.Walk { x: 6000, y: 0 }, Heading.Right)
     let aq = EMPTY_SOUND_QUEUE
     for _ in 0..PRESS_RESET_TICK {
         aq.advance(1.0 / 60.0)

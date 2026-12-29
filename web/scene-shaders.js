@@ -1505,7 +1505,7 @@ void main() {
   }
   float wobble = sin(meta.z * 6.2831853) * 0.014;
   vec3 stretch = vec3(1.0 - wobble * 0.5, 1.0 + wobble, 1.0 - wobble * 0.5);
-  vec3 center = (joint(0.0) * vec4(0.0, 0.0, 0.0, 1.0)) + vec3(0.0, 0.202, 0.0);
+  vec3 center = (joint(0.0) * vec4(0.0, 0.0, 0.0, 1.0)) + vec3(0.0, 0.2436, 0.0);
   world = center + position * stretch * radius;
   facing = normalize(normal / stretch);
   gl_Position = view * vec4(world, 1.0);

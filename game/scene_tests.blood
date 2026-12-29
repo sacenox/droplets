@@ -120,7 +120,7 @@ test "console supports 100 droplet readouts and rate knob steps" {
         let s = make_empty_scene(model)?
         s.init(model, layout, pack_bytes, 0, false, 0)?
         for i in 0u64..100u64 {
-            s.game.droplets[i] = Droplet { action: Action.Walk { x: 0, y: 0 }, heading: Heading.Right, step: 0, climber: false, floater: false, nuked: false, fuse: 0 }
+            s.game.droplets[i] = Droplet.make(Action.Walk { x: 0, y: 0 }, Heading.Right)
         }
         s.game.saved = 100
         let _ = s.console.step(s.game, 0.016, false)

@@ -106,10 +106,10 @@ pub const CURSOR_HIDDEN: u32 = 3
 pub const SPAWNER_RAIL_Y: f32 = 3.36
 pub const SPAWNER_REST_X: f32 = -5.9
 pub const SPAWNER_NOZZLE_REST_Y: f32 = 1.67
-pub const SPAWNER_CAP_TOP_ABOVE_NOZZLE: f32 = 1.20
+pub const SPAWNER_SCALE: f32 = 0.48
 pub const VIAL_REST_X: f32 = 5.82
 pub const VIAL_REST_Y: f32 = -1.76
-pub const VIAL_SCALE: f32 = 0.48
+pub const VIAL_SCALE: f32 = 0.42
 priv const SCROLL_KEY_SPEED: f32 = 14.0
 priv const SCROLL_EDGE_START: f32 = 7.35
 priv const SCROLL_EDGE_FULL: f32 = 8.60
@@ -1264,40 +1264,48 @@ priv fn Scene.apply_fluids(mut s: Scene, dt: f32) -> (bool, bool) {
     let interval = spawn_interval(s.game.release_rate)
     let spw = s.spawner_fluid.step(dt, s.console.rate, s.console.paused, spawning_active, can_spawn_more, s.game.spawn_timer, interval)
     let sp_count = std.num.min(s.game.spawner_count.to_u64(), MAX_SPAWNERS)
+    let ss = vec3(SPAWNER_SCALE, SPAWNER_SCALE, SPAWNER_SCALE)
     for si in 0u64..MAX_SPAWNERS {
         let active = si < sp_count
         let vis_x = if active { s.game.spawners[si][0].to_f32() / 1000.0 - s.tank_scroll_x } else { -99.0 }
         let raw_y = if active { s.game.spawners[si][1].to_f32() / 1000.0 } else { 0.0 }
-        let vis_y = std.f32.min(raw_y, SPAWNER_RAIL_Y - SPAWNER_CAP_TOP_ABOVE_NOZZLE)
+        let vis_y = std.f32.min(raw_y, SPAWNER_NOZZLE_MAX_Y)
         let visible = active && vis_x >= -8.50 && vis_x <= 8.50
         let hide: u8 = if visible { 0u8 } else { 1u8 }
+        let clinging = active && s.game.spawner_clinging(si)
+        let stem_len = SPAWNER_RAIL_Y - (vis_y + 0.54)
         s.node_hidden[NODE_SPAWNER_CLAMP_BASE + si] = hide
-        s.node_hidden[NODE_SPAWNER_STEM_BASE + si] = hide
+        s.node_hidden[NODE_SPAWNER_STEM_BASE + si] = if visible && stem_len > 0.02 { 0u8 } else { 1u8 }
         s.node_hidden[NODE_SPAWNER_BODY_BASE + si] = hide
         s.node_hidden[NODE_SPAWNER_GLASS_BASE + si] = hide
         s.node_hidden[NODE_SPAWNER_BLOOD_BASE + si] = hide
         s.node_hidden[NODE_SPAWNER_MENISCUS_BASE + si] = hide
-        s.node_hidden[NODE_SPAWNER_DROP_BASE + si] = if visible { spw.drop_hidden } else { 1u8 }
+        s.node_hidden[NODE_SPAWNER_DROP_BASE + si] = if visible && !clinging { 0u8 } else { 1u8 }
         for bi in 0u64..SPAWNER_BUBBLE_COUNT {
             s.node_hidden[NODE_SPAWNER_BUBBLE_BASE + si * SPAWNER_BUBBLE_COUNT + bi] = if visible { spw.bubble_hidden[bi] } else { 1u8 }
         }
         if visible {
-            let spawn_off = vec3(vis_x - SPAWNER_REST_X, vis_y - SPAWNER_NOZZLE_REST_Y, 0.0)
             let clamp_off = vec3(vis_x - SPAWNER_REST_X, 0.0, 0.0)
-            let stem_len = std.f32.max(0.02, SPAWNER_RAIL_Y - (vis_y + SPAWNER_CAP_TOP_ABOVE_NOZZLE))
             s.set_node(NODE_SPAWNER_CLAMP_BASE + si, clamp_off, .None, .None)
-            s.set_node(NODE_SPAWNER_STEM_BASE + si, clamp_off, .None, .Some(vec3(1.0, stem_len, 1.0)))
-            s.set_node(NODE_SPAWNER_BODY_BASE + si, spawn_off, .None, .None)
-            s.set_node(NODE_SPAWNER_GLASS_BASE + si, spawn_off, .None, .None)
-            s.set_node(NODE_SPAWNER_BLOOD_BASE + si, spawn_off, .None, .Some(vec3(1.0, spw.blood_scale_y, 1.0)))
-            s.set_node(NODE_SPAWNER_MENISCUS_BASE + si, spawn_off.plus(spw.meniscus_offset), .Some(spw.meniscus_rot), .None)
-            if spw.drop_hidden == 0u8 {
-                s.set_node(NODE_SPAWNER_DROP_BASE + si, spawn_off, .None, .Some(spw.drop_scale))
+            if stem_len > 0.02 {
+                s.set_node(NODE_SPAWNER_STEM_BASE + si, clamp_off, .None, .Some(vec3(0.62, stem_len, 0.62)))
+            }
+            let hub = vec3(vis_x, vis_y + 0.88 * SPAWNER_SCALE, PLAY_Z)
+            let blood_pos = vec3(vis_x, vis_y + 0.26 * SPAWNER_SCALE, PLAY_Z)
+            let men_pos = vec3(vis_x, vis_y + 0.60 * SPAWNER_SCALE, PLAY_Z).plus(spw.meniscus_offset.times(SPAWNER_SCALE))
+            let drop_pos = vec3(vis_x, vis_y, PLAY_Z)
+            let bub_base = vec3(vis_x, vis_y + 0.41 * SPAWNER_SCALE, PLAY_Z)
+            s.place_node_world(NODE_SPAWNER_BODY_BASE + si, hub, .None, ss)
+            s.place_node_world(NODE_SPAWNER_GLASS_BASE + si, hub, .None, ss)
+            s.place_node_world(NODE_SPAWNER_BLOOD_BASE + si, blood_pos, .None, vec3(SPAWNER_SCALE, SPAWNER_SCALE * spw.blood_scale_y, SPAWNER_SCALE))
+            s.place_node_world(NODE_SPAWNER_MENISCUS_BASE + si, men_pos, .Some(spw.meniscus_rot), ss)
+            if !clinging {
+                s.place_node_world(NODE_SPAWNER_DROP_BASE + si, drop_pos, .None, spw.drop_scale.times(SPAWNER_SCALE))
             }
             for bi in 0u64..SPAWNER_BUBBLE_COUNT {
                 if spw.bubble_hidden[bi] == 0u8 {
                     let bid = NODE_SPAWNER_BUBBLE_BASE + si * SPAWNER_BUBBLE_COUNT + bi
-                    s.set_node(bid, spawn_off.plus(spw.bubble_offset[bi]), .None, .Some(spw.bubble_scale[bi]))
+                    s.place_node_world(bid, bub_base.plus(spw.bubble_offset[bi].times(SPAWNER_SCALE)), .None, spw.bubble_scale[bi].times(SPAWNER_SCALE))
                 }
             }
         }

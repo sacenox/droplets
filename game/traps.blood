@@ -120,6 +120,8 @@ pub fn step_traps(mut traps: [TrapState; 32], trap_count: u32, mut droplets: [Dr
             for di in 0u64..MOST_DROPLETS {
                 let .Some(pos) = droplet_trap_foot(droplets[di]) else { continue }
                 if in_box(pos[0], pos[1], tr.x, tr.y, tr.half_x, -tr.height, 42) {
+                    droplets[di].begin_blend(3)
+                    droplets[di].clear_transition()
                     droplets[di].action = Action.Splat { x: pos[0], y: tr.y - 20 }
                     droplets[di].step = 0
                     audio.push_world(SoundId.Splat, pos[0], 0.82, 0.90)
@@ -129,6 +131,8 @@ pub fn step_traps(mut traps: [TrapState; 32], trap_count: u32, mut droplets: [Dr
             for di in 0u64..MOST_DROPLETS {
                 let .Some(pos) = droplet_trap_foot(droplets[di]) else { continue }
                 if in_box(pos[0], pos[1], tr.x, tr.y, tr.half_x, -42, tr.height) {
+                    droplets[di].begin_blend(3)
+                    droplets[di].clear_transition()
                     droplets[di].action = Action.Splat { x: pos[0], y: tr.y + 30 }
                     droplets[di].step = 0
                     audio.push_world(SoundId.TrapPins, pos[0], 1.0, 0.95)
@@ -138,6 +142,8 @@ pub fn step_traps(mut traps: [TrapState; 32], trap_count: u32, mut droplets: [Dr
             for di in 0u64..MOST_DROPLETS {
                 let .Some(pos) = droplet_trap_foot(droplets[di]) else { continue }
                 if in_box(pos[0], pos[1], tr.x, tr.y, tr.half_x, -42, tr.height) {
+                    droplets[di].begin_blend(3)
+                    droplets[di].clear_transition()
                     droplets[di].action = Action.Splat { x: pos[0], y: tr.y + 40 }
                     droplets[di].step = 0
                     audio.push_world(SoundId.TrapBurner, pos[0], 1.0, 0.95)
@@ -155,6 +161,8 @@ pub fn step_traps(mut traps: [TrapState; 32], trap_count: u32, mut droplets: [Dr
                 }
                 if victim >= 0 {
                     let vi = victim.to_u64()
+                    droplets[vi].begin_blend(3)
+                    droplets[vi].clear_transition()
                     droplets[vi].action = Action.Splat { x: tr.x, y: tr.y + 20 }
                     droplets[vi].step = 0
                     traps[ti].timer = 1

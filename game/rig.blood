@@ -17,6 +17,50 @@ pub struct Key { pub turn: Quat, pub offset: Vec3, pub scale: Vec3 }
 @repr(C)
 pub struct Clip { pub keys: [Key; 119], pub squash: [f32; 17], pub swell: [f32; 17] }
 
+pub const CLIP_WALK_RIGHT: u8 = 0
+pub const CLIP_WALK_LEFT: u8 = 1
+pub const CLIP_CLIMB_RIGHT: u8 = 2
+pub const CLIP_CLIMB_LEFT: u8 = 3
+pub const CLIP_HOIST_RIGHT: u8 = 4
+pub const CLIP_HOIST_LEFT: u8 = 5
+pub const CLIP_FLOAT_RIGHT: u8 = 6
+pub const CLIP_FLOAT_LEFT: u8 = 7
+pub const CLIP_BOMB: u8 = 8
+pub const CLIP_BLOCK: u8 = 9
+pub const CLIP_BUILD_RIGHT: u8 = 10
+pub const CLIP_BUILD_LEFT: u8 = 11
+pub const CLIP_BASH_RIGHT: u8 = 12
+pub const CLIP_BASH_LEFT: u8 = 13
+pub const CLIP_MINE_RIGHT: u8 = 14
+pub const CLIP_MINE_LEFT: u8 = 15
+pub const CLIP_DIG: u8 = 16
+pub const CLIP_FALL: u8 = 17
+pub const CLIP_SPLAT: u8 = 18
+pub const CLIP_EXIT_RIGHT: u8 = 19
+pub const CLIP_EXIT_LEFT: u8 = 20
+pub const CLIP_SPAWN: u8 = 21
+pub const CLIP_TURN_RL: u8 = 22
+pub const CLIP_TURN_LR: u8 = 23
+pub const CLIP_LAND_RIGHT: u8 = 24
+pub const CLIP_LAND_LEFT: u8 = 25
+pub const CLIP_FALL_ENTER_RIGHT: u8 = 26
+pub const CLIP_FALL_ENTER_LEFT: u8 = 27
+pub const CLIP_FLOAT_OPEN_RIGHT: u8 = 28
+pub const CLIP_FLOAT_OPEN_LEFT: u8 = 29
+pub const CLIP_CLIMB_ENTER_RIGHT: u8 = 30
+pub const CLIP_CLIMB_ENTER_LEFT: u8 = 31
+pub const CLIP_CLIMB_FALL_RIGHT: u8 = 32
+pub const CLIP_CLIMB_FALL_LEFT: u8 = 33
+pub const CLIP_BLOCK_ENTER: u8 = 34
+pub const CLIP_BUILD_END_RIGHT: u8 = 35
+pub const CLIP_BUILD_END_LEFT: u8 = 36
+pub const CLIP_DIG_ENTER: u8 = 37
+pub const CLIP_BASH_ENTER_RIGHT: u8 = 38
+pub const CLIP_BASH_ENTER_LEFT: u8 = 39
+pub const CLIP_MINE_ENTER_RIGHT: u8 = 40
+pub const CLIP_MINE_ENTER_LEFT: u8 = 41
+pub const CLIP_NONE: u8 = 255
+
 @repr(C)
 pub struct Rig {
     pub joints: [Joint; 7]
@@ -42,6 +86,26 @@ pub struct Rig {
     pub exit_right: Clip
     pub exit_left: Clip
     pub spawn: Clip
+    pub turn_rl: Clip
+    pub turn_lr: Clip
+    pub land_right: Clip
+    pub land_left: Clip
+    pub fall_enter_right: Clip
+    pub fall_enter_left: Clip
+    pub float_open_right: Clip
+    pub float_open_left: Clip
+    pub climb_enter_right: Clip
+    pub climb_enter_left: Clip
+    pub climb_fall_right: Clip
+    pub climb_fall_left: Clip
+    pub block_enter: Clip
+    pub build_end_right: Clip
+    pub build_end_left: Clip
+    pub dig_enter: Clip
+    pub bash_enter_right: Clip
+    pub bash_enter_left: Clip
+    pub mine_enter_right: Clip
+    pub mine_enter_left: Clip
 }
 
 pub struct Pose { pub joints: [Affine; 7], pub squash: f32, pub swell: f32 }
@@ -174,6 +238,74 @@ pub fn Rig.read(bytes: [u8]) -> Rig fails { ModelError, std.json.Bad } {
         exit_right: read_clip(glb, bytes, doc, "exit.right", joint_of, body)?
         exit_left: read_clip(glb, bytes, doc, "exit.left", joint_of, body)?
         spawn: read_clip(glb, bytes, doc, "spawn", joint_of, body)?
+        turn_rl: read_clip(glb, bytes, doc, "turn.right_to_left", joint_of, body)?
+        turn_lr: read_clip(glb, bytes, doc, "turn.left_to_right", joint_of, body)?
+        land_right: read_clip(glb, bytes, doc, "land.right", joint_of, body)?
+        land_left: read_clip(glb, bytes, doc, "land.left", joint_of, body)?
+        fall_enter_right: read_clip(glb, bytes, doc, "fall.enter.right", joint_of, body)?
+        fall_enter_left: read_clip(glb, bytes, doc, "fall.enter.left", joint_of, body)?
+        float_open_right: read_clip(glb, bytes, doc, "float.open.right", joint_of, body)?
+        float_open_left: read_clip(glb, bytes, doc, "float.open.left", joint_of, body)?
+        climb_enter_right: read_clip(glb, bytes, doc, "climb.enter.right", joint_of, body)?
+        climb_enter_left: read_clip(glb, bytes, doc, "climb.enter.left", joint_of, body)?
+        climb_fall_right: read_clip(glb, bytes, doc, "climb.fall.right", joint_of, body)?
+        climb_fall_left: read_clip(glb, bytes, doc, "climb.fall.left", joint_of, body)?
+        block_enter: read_clip(glb, bytes, doc, "block.enter", joint_of, body)?
+        build_end_right: read_clip(glb, bytes, doc, "build.end.right", joint_of, body)?
+        build_end_left: read_clip(glb, bytes, doc, "build.end.left", joint_of, body)?
+        dig_enter: read_clip(glb, bytes, doc, "dig.enter", joint_of, body)?
+        bash_enter_right: read_clip(glb, bytes, doc, "bash.enter.right", joint_of, body)?
+        bash_enter_left: read_clip(glb, bytes, doc, "bash.enter.left", joint_of, body)?
+        mine_enter_right: read_clip(glb, bytes, doc, "mine.enter.right", joint_of, body)?
+        mine_enter_left: read_clip(glb, bytes, doc, "mine.enter.left", joint_of, body)?
+    }
+}
+
+pub fn Rig.clip_by_id(rig: Rig, id: u8) -> Clip {
+    match id {
+        0 => rig.walk_right
+        1 => rig.walk_left
+        2 => rig.climb_right
+        3 => rig.climb_left
+        4 => rig.hoist_right
+        5 => rig.hoist_left
+        6 => rig.float_right
+        7 => rig.float_left
+        8 => rig.bomb
+        9 => rig.block
+        10 => rig.build_right
+        11 => rig.build_left
+        12 => rig.bash_right
+        13 => rig.bash_left
+        14 => rig.mine_right
+        15 => rig.mine_left
+        16 => rig.dig
+        17 => rig.fall
+        18 => rig.splat
+        19 => rig.exit_right
+        20 => rig.exit_left
+        21 => rig.spawn
+        22 => rig.turn_rl
+        23 => rig.turn_lr
+        24 => rig.land_right
+        25 => rig.land_left
+        26 => rig.fall_enter_right
+        27 => rig.fall_enter_left
+        28 => rig.float_open_right
+        29 => rig.float_open_left
+        30 => rig.climb_enter_right
+        31 => rig.climb_enter_left
+        32 => rig.climb_fall_right
+        33 => rig.climb_fall_left
+        34 => rig.block_enter
+        35 => rig.build_end_right
+        36 => rig.build_end_left
+        37 => rig.dig_enter
+        38 => rig.bash_enter_right
+        39 => rig.bash_enter_left
+        40 => rig.mine_enter_right
+        41 => rig.mine_enter_left
+        _ => rig.walk_right
     }
 }
 

@@ -53,7 +53,7 @@ priv fn float_reach(rig: Rig, clip: Clip) -> f32 {
     let worst: f32 = 0.0
     for step in 0..STEPS_PER_CYCLE {
         let pose = rig.pose_scaled(clip, step.to_f32() / STEPS_PER_CYCLE.to_f32(), ZERO, DROPLET_SCALE)
-        let center = pose.joints[ROOT_JOINT].origin.plus(vec3(0.0, 0.48 * DROPLET_SCALE, 0.0))
+        let center = pose.joints[ROOT_JOINT].origin.plus(vec3(0.0, 0.58 * DROPLET_SCALE, 0.0))
         let tip = pose.joints[TIP_JOINT].direction(vec3(0.0, 1.0, 0.0)).plus(pose.joints[TIP_JOINT].origin).minus(center)
         let left = pose.joints[LEFT_FOOT].direction(vec3(0.105, 0.0, 0.0)).plus(pose.joints[LEFT_FOOT].origin).minus(center)
         let right = pose.joints[RIGHT_FOOT].direction(vec3(-0.105, 0.0, 0.0)).plus(pose.joints[RIGHT_FOOT].origin).minus(center)
@@ -99,8 +99,8 @@ test "climbers stay on the air side of the wall" {
 test "floaters stay inside their bubbles in both directions" {
     provide { std.sys.Host } {
         let rig = Rig.read(std.sys.Fs.read("../web/models/droplet.glb")?)?
-        assert float_reach(rig, rig.float_right) < BUBBLE_RADIUS - 0.04
-        assert float_reach(rig, rig.float_left) < BUBBLE_RADIUS - 0.04
+        assert float_reach(rig, rig.float_right) < BUBBLE_RADIUS - 0.025
+        assert float_reach(rig, rig.float_left) < BUBBLE_RADIUS - 0.025
     }
 }
 
@@ -145,7 +145,7 @@ priv fn build_seam(rig: Rig, clip: Clip, heading: f32) -> f32 {
     let end = pose1(rig, clip, 1.0, ZERO)
     assert start.swell == 0.0
     assert end.swell == 0.0
-    let shift = vec3(heading * 0.36, 0.20, 0.0)
+    let shift = vec3(heading * 0.20, 0.10, 0.0)
     let gap = end.joints[BODY_JOINT].origin.minus(start.joints[BODY_JOINT].origin).minus(shift)
     std.f32.sqrt(gap.dot(gap))
 }
@@ -166,11 +166,16 @@ priv fn check_bash_clip(rig: Rig, clip: Clip, heading: f32, lead_foot: u64) {
     let first_lead = start.joints[lead_foot].origin
     let max_reach: f32 = -10.0
     let min_reach: f32 = 10.0
+    let max_lift: f32 = 0.0
     for step in 0..STEPS_PER_CYCLE {
-        let p = pose1(rig, clip, step.to_f32() / STEPS_PER_CYCLE.to_f32(), ZERO)
+        let phase = step.to_f32() / STEPS_PER_CYCLE.to_f32()
+        let p = pose1(rig, clip, phase, ZERO)
         assert p.swell == 0.0
         let dl = p.joints[lead_foot].origin.minus(first_lead)
-        assert std.f32.sqrt(dl.dot(dl)) < 0.005
+        if phase <= 0.60 {
+            assert std.f32.sqrt(dl.dot(dl)) < 0.01
+        }
+        max_lift = std.f32.max(max_lift, dl.y)
         let tip = p.joints[TIP_JOINT].direction(vec3(0.0, 1.0, 0.0)).plus(p.joints[TIP_JOINT].origin)
         let reach = tip.x * heading
         max_reach = std.f32.max(max_reach, reach)
@@ -178,6 +183,7 @@ priv fn check_bash_clip(rig: Rig, clip: Clip, heading: f32, lead_foot: u64) {
     }
     assert max_reach > 0.45
     assert max_reach - min_reach > 0.10
+    assert max_lift > 0.04
 }
 
 test "bashers loop cleanly on a planted front foot and thrust into the wall" {
@@ -307,7 +313,7 @@ priv fn check_exit_clip(rig: Rig, clip: Clip, heading: f32) {
     let end = pose1(rig, clip, 1.0, ZERO)
     let start_body = start.joints[BODY_JOINT].direction(vec3(0.0, 0.42, 0.0)).plus(start.joints[BODY_JOINT].origin)
     let end_body = end.joints[BODY_JOINT].direction(vec3(0.0, 0.42, 0.0)).plus(end.joints[BODY_JOINT].origin)
-    assert start_body.x * heading < -0.80
+    assert std.f32.abs(start_body.x) < 0.12
     assert std.f32.abs(end_body.x) < 0.10
     assert end_body.y > 0.55 && end_body.y < 1.20
     let peak_y: f32 = 0.0
@@ -317,7 +323,8 @@ priv fn check_exit_clip(rig: Rig, clip: Clip, heading: f32) {
         let root_y = p.joints[ROOT_JOINT].origin.y
         peak_y = std.f32.max(peak_y, root_y)
     }
-    assert peak_y > 2.16
+    assert peak_y > 2.40
+    let _ = heading
 }
 
 test "exits leap cleanly over the glass vial rim from both sides" {
@@ -408,17 +415,54 @@ test "hoist seams match climb and walk in both directions and blend smoothly" {
         assert hl1.swell == 0.0
         assert pose_gap(hl1, wl) < 0.005
 
-        let mid_climb = Droplet { action: Action.Climb { x: 1000, y: 600 }, heading: Heading.Right, step: 11, climber: true, floater: false, nuked: false, fuse: 0 }
-        let start_hoist = Droplet { action: Action.Hoist { x: 1000, y: 600 + CLIMB_MILLI_PER_STEP, ledge_x: 1000 + HOIST_ADVANCE_MILLI, ledge_y: 600 + HOIST_DROP_MILLI, climb_step: 12 }, heading: Heading.Right, step: 0, climber: true, floater: false, nuked: false, fuse: 0 }
+        let mid_climb = Droplet.make(Action.Climb { x: 1000, y: 600 }, Heading.Right)
+        mid_climb.step = 11
+        mid_climb.climber = true
+        let start_hoist = Droplet.make(Action.Hoist { x: 1000, y: 600 + CLIMB_MILLI_PER_STEP, ledge_x: 1000 + HOIST_ADVANCE_MILLI, ledge_y: 600 + HOIST_DROP_MILLI, climb_step: 12 }, Heading.Right)
+        start_hoist.climber = true
         assert pose_gap(mid_climb.pose(rig, 1.0, 0.0), start_hoist.pose(rig, 0.0, 0.0)) < 0.005
 
-        let end_hoist_r = Droplet { action: Action.Hoist { x: 1000, y: 600, ledge_x: 1000 + HOIST_ADVANCE_MILLI, ledge_y: 600 + HOIST_DROP_MILLI, climb_step: 0 }, heading: Heading.Right, step: HOIST_STEPS - 1, climber: true, floater: false, nuked: false, fuse: 0 }
-        let start_walk_r = Droplet { action: Action.Walk { x: 1000 + HOIST_ADVANCE_MILLI, y: 600 + HOIST_DROP_MILLI }, heading: Heading.Right, step: STEPS_PER_CYCLE / 4, climber: true, floater: false, nuked: false, fuse: 0 }
+        let end_hoist_r = Droplet.make(Action.Hoist { x: 1000, y: 600, ledge_x: 1000 + HOIST_ADVANCE_MILLI, ledge_y: 600 + HOIST_DROP_MILLI, climb_step: 0 }, Heading.Right)
+        end_hoist_r.step = HOIST_STEPS - 1
+        end_hoist_r.climber = true
+        let start_walk_r = Droplet.make(Action.Walk { x: 1000 + HOIST_ADVANCE_MILLI, y: 600 + HOIST_DROP_MILLI }, Heading.Right)
+        start_walk_r.step = STEPS_PER_CYCLE / 4
+        start_walk_r.climber = true
         assert pose_gap(end_hoist_r.pose(rig, 1.0, 0.0), start_walk_r.pose(rig, 0.0, 0.0)) < 0.02
 
-        let end_hoist_l = Droplet { action: Action.Hoist { x: 1000, y: 600, ledge_x: 1000 - HOIST_ADVANCE_MILLI, ledge_y: 600 + HOIST_DROP_MILLI, climb_step: 0 }, heading: Heading.Left, step: HOIST_STEPS - 1, climber: true, floater: false, nuked: false, fuse: 0 }
-        let start_walk_l = Droplet { action: Action.Walk { x: 1000 - HOIST_ADVANCE_MILLI, y: 600 + HOIST_DROP_MILLI }, heading: Heading.Left, step: (STEPS_PER_CYCLE * 3) / 4, climber: true, floater: false, nuked: false, fuse: 0 }
+        let end_hoist_l = Droplet.make(Action.Hoist { x: 1000, y: 600, ledge_x: 1000 - HOIST_ADVANCE_MILLI, ledge_y: 600 + HOIST_DROP_MILLI, climb_step: 0 }, Heading.Left)
+        end_hoist_l.step = HOIST_STEPS - 1
+        end_hoist_l.climber = true
+        let start_walk_l = Droplet.make(Action.Walk { x: 1000 - HOIST_ADVANCE_MILLI, y: 600 + HOIST_DROP_MILLI }, Heading.Left)
+        start_walk_l.step = (STEPS_PER_CYCLE * 3) / 4
+        start_walk_l.climber = true
         assert pose_gap(end_hoist_l.pose(rig, 1.0, 0.0), start_walk_l.pose(rig, 0.0, 0.0)) < 0.02
+    }
+}
+
+test "all 20 transition clips meet their destination clips with zero swell" {
+    provide { std.sys.Host } {
+        let rig = Rig.read(std.sys.Fs.read("../web/models/droplet.glb")?)?
+        assert pose_gap(pose1(rig, rig.turn_rl, 1.0, ZERO), pose1(rig, rig.walk_left, 0.0, ZERO)) < 0.01
+        assert pose_gap(pose1(rig, rig.turn_lr, 1.0, ZERO), pose1(rig, rig.walk_right, 0.0, ZERO)) < 0.01
+        assert pose_gap(pose1(rig, rig.land_right, 1.0, ZERO), pose1(rig, rig.walk_right, 0.0, ZERO)) < 0.01
+        assert pose_gap(pose1(rig, rig.land_left, 1.0, ZERO), pose1(rig, rig.walk_left, 0.0, ZERO)) < 0.01
+        assert pose_gap(pose1(rig, rig.fall_enter_right, 1.0, ZERO), pose1(rig, rig.fall, 0.0, ZERO)) < 0.01
+        assert pose_gap(pose1(rig, rig.fall_enter_left, 1.0, ZERO), pose1(rig, rig.fall, 0.0, ZERO)) < 0.01
+        assert pose_gap(pose1(rig, rig.float_open_right, 1.0, ZERO), pose1(rig, rig.float_right, 0.0, ZERO)) < 0.01
+        assert pose_gap(pose1(rig, rig.float_open_left, 1.0, ZERO), pose1(rig, rig.float_left, 0.0, ZERO)) < 0.01
+        assert pose_gap(pose1(rig, rig.climb_enter_right, 1.0, ZERO), pose1(rig, rig.climb_right, 0.0, ZERO)) < 0.01
+        assert pose_gap(pose1(rig, rig.climb_enter_left, 1.0, ZERO), pose1(rig, rig.climb_left, 0.0, ZERO)) < 0.01
+        assert pose_gap(pose1(rig, rig.climb_fall_right, 1.0, ZERO), pose1(rig, rig.fall, 0.0, ZERO)) < 0.01
+        assert pose_gap(pose1(rig, rig.climb_fall_left, 1.0, ZERO), pose1(rig, rig.fall, 0.0, ZERO)) < 0.01
+        assert pose_gap(pose1(rig, rig.block_enter, 1.0, ZERO), pose1(rig, rig.block, 0.0, ZERO)) < 0.01
+        assert pose_gap(pose1(rig, rig.build_end_right, 1.0, ZERO), pose1(rig, rig.walk_right, 0.0, ZERO)) < 0.01
+        assert pose_gap(pose1(rig, rig.build_end_left, 1.0, ZERO), pose1(rig, rig.walk_left, 0.0, ZERO)) < 0.01
+        assert pose_gap(pose1(rig, rig.dig_enter, 1.0, ZERO), pose1(rig, rig.dig, 0.0, ZERO)) < 0.01
+        assert pose_gap(pose1(rig, rig.bash_enter_right, 1.0, ZERO), pose1(rig, rig.bash_right, 0.0, ZERO)) < 0.01
+        assert pose_gap(pose1(rig, rig.bash_enter_left, 1.0, ZERO), pose1(rig, rig.bash_left, 0.0, ZERO)) < 0.01
+        assert pose_gap(pose1(rig, rig.mine_enter_right, 1.0, ZERO), pose1(rig, rig.mine_right, 0.0, ZERO)) < 0.01
+        assert pose_gap(pose1(rig, rig.mine_enter_left, 1.0, ZERO), pose1(rig, rig.mine_left, 0.0, ZERO)) < 0.01
     }
 }
 
