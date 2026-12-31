@@ -84,6 +84,8 @@ priv const HERO_ORBIT_CONFIG: gota.camera.OrbitConfig = gota.camera.OrbitConfig 
     drag_pitch_speed: 0.0042
     drag_pan_speed: 0.024 / HERO_BASE_DIST
     wheel_zoom_speed: 0.00125
+    wheel_pull: 0.75
+    wheel_recenter: 0.45
     pan_speed: HERO_PAN_SPEED
     zoom_key_speed: HERO_ZOOM_KEY_SPEED
     pan_omega: SPRING_PAN_OMEGA
@@ -119,6 +121,8 @@ priv const CABINET_ORBIT_CONFIG: gota.camera.OrbitConfig = gota.camera.OrbitConf
     drag_pitch_speed: 0.0045
     drag_pan_speed: 0.042 / CABINET_BASE_DIST
     wheel_zoom_speed: 0.00125
+    wheel_pull: 0.75
+    wheel_recenter: 0.45
     pan_speed: CABINET_PAN_SPEED
     zoom_key_speed: HERO_ZOOM_KEY_SPEED
     pan_omega: SPRING_CAB_PAN_OMEGA
