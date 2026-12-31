@@ -23,7 +23,7 @@ Lock {
       name: "gota.glb_tools"
       url: "https://github.com/sacenox/gota.git"
       version: "0.1.0"
-      ref: "refs/heads/main"
+      ref: "refs/tags/v0.7.0"
       commit: "e314ffaaeefe04ba8147bf51bdb9176639be45d1"
       hash: "blake3:02d9ced02ace22f3d71782251b352eee04c09b5aea88f81d8b3d7c57ddb64631"
       path: "tools/glb_tools"

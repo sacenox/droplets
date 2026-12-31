@@ -1,8 +1,12 @@
 # Droplets
 
-![Droplets concept art](docs/concepts/01-gameplay.png)
+![Droplets live WebGL2 gameplay diorama](assets/gameplay-diorama.png)
 
 A browser puzzle game inspired by classic Amiga Lemmings. Guide a crowd of blood droplets through a glass-cased plaster diorama using a 3D aged-brass desk console with no 2D web overlays.
+
+**Play:** [https://droplets.xonecas.io](https://droplets.xonecas.io)
+
+Built in Blood (WebAssembly) using [gota](https://github.com/sacenox/gota) `v0.7.0` Blood packages (`gota.math`, `gota.camera`, `gota.audio`, `gota.rig`, and `gota.glb_tools`) with its own bespoke WebGL2 diorama renderer.
 
 ## Run locally
 
@@ -44,6 +48,8 @@ Interact directly with the 3D brass console, minimap panel, desk manual, specime
 | `[` `]` | Switch between levels |
 | `L` | Lock or unlock the optical loupe |
 
+![Droplets 120-level specimen cabinet](assets/gameplay-cabinet.png)
+
 ## Layout
 
 - `game/` — 60 Hz simulation, destructible terrain mask, cutaway plaster mesh, traps, rig, scene/camera/console/minimap/cabinet/loupe controllers, and WebAssembly exports written in Blood
@@ -52,3 +58,7 @@ Interact directly with the 3D brass console, minimap panel, desk manual, specime
 - `art/` — Baku (Blood) asset pipelines for `environment`, `lamp`, `console`, `minimap`, `manual`, `props`, `traps`, `cabinet`, `droplet`, and `intro`
 - `docs/concepts/` — Concept art and visual targets for gameplay, console, specimen cabinet, intro sequence, and droplet animations
 - `scripts/` — Build (`build.sh`), static server (`serve.sh`), Baku wrapper targeting the temporary `../Baku` fork (`baku.sh`), Blood tool runner (`tool.sh`), droplet build and renders (`droplet.sh`), screenshots (`shots.sh`), 120-level tier contact sheets (`tier-sheets.sh`), Intel UHD 770 iGPU browser benchmark (`bench.sh`), and art delegation (`art.sh`)
+
+## License
+
+MIT. See [LICENSE](LICENSE).

@@ -5,5 +5,10 @@ Package {
     caps: []
     test_caps: [.Fs]
     ffi: Ffi { symbols: ["droplets_*"] }
-    deps: [Dep { name: "gota.math", source: .Git { url: "https://github.com/sacenox/gota.git", branch: "main", path: "pkg/math" } }, Dep { name: "gota.camera", source: .Git { url: "https://github.com/sacenox/gota.git", branch: "main", path: "pkg/camera" } }, Dep { name: "gota.audio", source: .Git { url: "https://github.com/sacenox/gota.git", branch: "main", path: "pkg/audio" } }, Dep { name: "gota.rig", source: .Git { url: "https://github.com/sacenox/gota.git", branch: "main", path: "pkg/rig" } }]
+    deps: [
+        Dep { name: "gota.math", source: .Git { url: "https://github.com/sacenox/gota.git", tag: "v0.7.0", path: "pkg/math" } },
+        Dep { name: "gota.camera", source: .Git { url: "https://github.com/sacenox/gota.git", tag: "v0.7.0", path: "pkg/camera" } },
+        Dep { name: "gota.audio", source: .Git { url: "https://github.com/sacenox/gota.git", tag: "v0.7.0", path: "pkg/audio" } },
+        Dep { name: "gota.rig", source: .Git { url: "https://github.com/sacenox/gota.git", tag: "v0.7.0", path: "pkg/rig" } },
+    ]
 }
