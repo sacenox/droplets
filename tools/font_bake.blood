@@ -1,0 +1,213 @@
+namespace tools
+
+priv const B64_ALPHABET: str = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+
+priv const READOUT_FONT_PATH: str = "/usr/share/fonts/TTF/DejaVuSansCondensed-Bold.ttf"
+priv const SERIF_FONT_PATH: str = "/usr/share/fonts/liberation/LiberationSerif-Bold.ttf"
+
+priv const READOUT_GLYPHS: str = "0123456789:KNO- "
+priv const READOUT_W: u64 = 24
+priv const READOUT_H: u64 = 32
+priv const READOUT_SS: u64 = 4
+priv const READOUT_PT: u64 = 92
+priv const READOUT_BASE_Y: u64 = 98
+
+priv const SERIF_W: u64 = 20
+priv const SERIF_H: u64 = 24
+priv const SERIF_SS: u64 = 4
+priv const SERIF_PT: u64 = 58
+priv const SERIF_BASE_Y: u64 = 72
+
+priv struct BakedFont {
+    pub cell_w: u64
+    pub cell_h: u64
+    pub count: u64
+    pub advances: Vec<u32>
+    pub data: str
+}
+
+priv fn escape_draw_char(ch: str) -> str {
+    if ch == "\\" { return "\\\\" }
+    if ch == "'" { return "\\'" }
+    if ch == "%" { return "%%" }
+    ch.clone()
+}
+
+priv fn serif_glyph_str(idx: u64) -> str {
+    if idx == 64 { return "·" }
+    let b: [u8; 1] = [(32u64 + idx).to_u8()]
+    try { std.text.from_utf8_slice(b)? } catch { std.Malformed { .. } => " " }
+}
+
+priv fn readout_glyph_str(idx: u64) -> str {
+    let b: [u8; 1] = [READOUT_GLYPHS.byte(idx)]
+    try { std.text.from_utf8_slice(b)? } catch { std.Malformed { .. } => " " }
+}
+
+priv fn bake_font_sheet(
+    font_path: str,
+    count: u64,
+    cols: u64,
+    cell_w: u64,
+    cell_h: u64,
+    ss: u64,
+    pointsize: u64,
+    base_y: u64,
+    is_readout: bool,
+) -> BakedFont needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero, std.Malformed, image.Error } {
+    let rows = (count + cols - 1) / cols
+    let cw = cell_w * ss
+    let ch = cell_h * ss
+    let sheet_w = cols * cw
+    let sheet_h = rows * ch
+
+    let tmp_png = if is_readout { "/tmp/droplets_bake_readout.png" } else { "/tmp/droplets_bake_serif.png" }
+    let args: Vec<str> = [
+        "-size", "${sheet_w}x${sheet_h}",
+        "xc:none",
+        "-font", font_path.clone(),
+        "-pointsize", "$pointsize",
+        "-fill", "white",
+        "-gravity", "NorthWest",
+        "-antialias",
+    ]
+    for i in 0u64..count {
+        let gstr = if is_readout { readout_glyph_str(i) } else { serif_glyph_str(i) }
+        if gstr == " " { continue }
+        let gx = (i % cols) * cw
+        let gy = (i / cols) * ch
+        let cx = gx + cw / 2
+        let cy = gy + base_y
+        let esc = escape_draw_char(gstr)
+        args.push("-draw")
+        args.push("text-align center text $cx,$cy '$esc'")
+    }
+    args.push("PNG32:$tmp_png")
+
+    let cmd = std.sys.command("magick")
+    cmd.args = move args
+    let _ = std.sys.Process.run(cmd)?
+    let png_bytes = std.sys.Fs.read(tmp_png)?
+    std.sys.Fs.remove(tmp_png)?
+    let img = image.decode(png_bytes, image.Caps {})?
+
+    let sw = img.w.to_u64()
+    let spread: f64 = 12.0
+    let max_r: i64 = 12
+    let advances: Vec<u32> = Vec.with_capacity(count)
+    let encoded = std.bytes.Bytes.with_capacity(count * cell_w * cell_h)
+
+    let digit_max_w: u64 = 0
+    let raw_widths: Vec<u64> = Vec.with_capacity(count)
+    for i in 0u64..count {
+        let ox = (i % cols) * cw
+        let oy = (i / cols) * ch
+        let min_x = cw
+        let max_x: u64 = 0
+        for y in 0u64..ch {
+            for x in 0u64..cw {
+                let a = img.pixels[((oy + y) * sw + (ox + x)) * 4 + 3]
+                if a >= 96u8 {
+                    if x < min_x { min_x = x }
+                    if x > max_x { max_x = x }
+                }
+            }
+        }
+        let ink_w = if max_x >= min_x { max_x - min_x + 1 } else { 0 }
+        raw_widths.push(ink_w)
+        let is_digit = if is_readout { i < 10 } else { i >= 16 && i < 26 }
+        if is_digit && ink_w > digit_max_w { digit_max_w = ink_w }
+    }
+
+    let side_pad: u64 = if is_readout { 10 } else { 8 }
+    let space_adv: u64 = if is_readout { cw * 45 / 100 } else { cw * 38 / 100 }
+
+    for i in 0u64..count {
+        let ox = (i % cols) * cw
+        let oy = (i / cols) * ch
+        let is_digit = if is_readout { i < 10 } else { i >= 16 && i < 26 }
+        let gstr = if is_readout { readout_glyph_str(i) } else { serif_glyph_str(i) }
+        let ink_w = raw_widths[i]
+        let adv_px = if gstr == " " {
+            space_adv
+        } else if is_digit {
+            digit_max_w + side_pad
+        } else if gstr == "·" {
+            ink_w + side_pad * 2
+        } else if ink_w == 0 {
+            space_adv
+        } else {
+            ink_w + side_pad
+        }
+        let adv_norm = std.num.clamp((adv_px * 1000) / cw, 160u64, 1100u64).to_u32()
+        advances.push(adv_norm)
+
+        for gy in 0u64..cell_h {
+            let cy = (gy * ss + ss / 2).to_i64()
+            for gx in 0u64..cell_w {
+                let cx = (gx * ss + ss / 2).to_i64()
+                let inside = img.pixels[((oy + cy.to_u64()) * sw + (ox + cx.to_u64())) * 4 + 3] >= 128u8
+                let best_d2: f64 = spread * spread
+                let y0 = std.num.max(0i64, cy - max_r)
+                let y1 = std.num.min(ch.to_i64() - 1, cy + max_r)
+                let x0 = std.num.max(0i64, cx - max_r)
+                let x1 = std.num.min(cw.to_i64() - 1, cx + max_r)
+                for sy in y0..=y1 {
+                    let dy = (sy - cy).to_f64()
+                    let dy2 = dy * dy
+                    if dy2 >= best_d2 { continue }
+                    let row_off = (oy + sy.to_u64()) * sw + ox
+                    for sx in x0..=x1 {
+                        let dx = (sx - cx).to_f64()
+                        let d2 = dx * dx + dy2
+                        if d2 >= best_d2 { continue }
+                        let s_in = img.pixels[(row_off + sx.to_u64()) * 4 + 3] >= 128u8
+                        if s_in != inside {
+                            best_d2 = d2
+                        }
+                    }
+                }
+                let d = std.f64.sqrt(best_d2)
+                let sd = if inside { d } else { -d }
+                let u = std.f64.max(0.0, std.f64.min(1.0, sd / spread * 0.5 + 0.5))
+                let q = std.num.clamp(std.f64.round(u * 63.0).to_u64(), 0u64, 63u64)
+                encoded.push_byte(B64_ALPHABET.byte(q))
+            }
+        }
+    }
+
+    let data_str = std.text.from_utf8_slice(encoded.view_of())?
+    BakedFont { cell_w, cell_h, count, advances, data: move data_str }
+}
+
+priv fn push_u32_array(mut out: str, name: str, vals: [u32]) {
+    out.push("pub const $name: [u32; ${vals.len}] = [\n    ")
+    for i in 0u64..vals.len {
+        if i > 0 {
+            out.push(", ")
+            if i % 16 == 0 { out.push("\n    ") }
+        }
+        out.push("${vals[i]}u32")
+    }
+    out.push("\n]\n\n")
+}
+
+pub fn run_bake_fonts(out_path: str) -> str needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero, std.Malformed, image.Error } {
+    let readout = bake_font_sheet(READOUT_FONT_PATH, 16, 16, READOUT_W, READOUT_H, READOUT_SS, READOUT_PT, READOUT_BASE_Y, true)?
+    let serif = bake_font_sheet(SERIF_FONT_PATH, 65, 13, SERIF_W, SERIF_H, SERIF_SS, SERIF_PT, SERIF_BASE_Y, false)?
+
+    let out = "namespace droplets\n\n"
+    out.push("pub const READOUT_SDF_W: u64 = ${readout.cell_w}\n")
+    out.push("pub const READOUT_SDF_H: u64 = ${readout.cell_h}\n")
+    out.push("pub const READOUT_GLYPH_COUNT: u64 = ${readout.count}\n")
+    out.push("pub const SERIF_SDF_W: u64 = ${serif.cell_w}\n")
+    out.push("pub const SERIF_SDF_H: u64 = ${serif.cell_h}\n")
+    out.push("pub const SERIF_GLYPH_COUNT: u64 = ${serif.count}\n\n")
+    push_u32_array(mut out, "READOUT_ADVANCES", readout.advances.view_of())
+    push_u32_array(mut out, "SERIF_ADVANCES", serif.advances.view_of())
+    out.push("pub const READOUT_SDF_B64: str = \"${readout.data}\"\n\n")
+    out.push("pub const SERIF_SDF_B64: str = \"${serif.data}\"\n")
+
+    std.sys.Fs.write(out_path, std.bytes.of_str(out))?
+    "Baked ${readout.count} readout SDF glyphs (${readout.data.len()} B) and ${serif.count} serif SDF glyphs (${serif.data.len()} B) -> $out_path"
+}

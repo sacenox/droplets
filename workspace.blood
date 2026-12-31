@@ -1,0 +1,8 @@
+Workspace {
+    members: [
+        "game"
+        "tools"
+        "native"
+        "native/vendor/gota/*"
+    ]
+}

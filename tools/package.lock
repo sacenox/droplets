@@ -23,11 +23,37 @@ Lock {
       name: "gota.glb_tools"
       url: "https://github.com/sacenox/gota.git"
       version: "0.1.0"
-      ref: "refs/tags/v0.7.0"
-      commit: "e314ffaaeefe04ba8147bf51bdb9176639be45d1"
-      hash: "blake3:02d9ced02ace22f3d71782251b352eee04c09b5aea88f81d8b3d7c57ddb64631"
+      ref: "refs/tags/v0.8.2"
+      commit: "556bc23e296ecd2bff6a7209e2b56319d70a5152"
+      hash: "blake3:d28e1b047d72a651604a7b262e739bd381576ad6f01007bc9c805efa6db7c43f"
       path: "tools/glb_tools"
+      deps: ["gota.gltf", "gota.math", "gota.physics"]
       caps: [.Env, .Fs, .Process, .Stdio]
+    }
+    LockedDep {
+      name: "gota.gltf"
+      url: "https://github.com/sacenox/gota.git"
+      version: "0.1.0"
+      commit: "556bc23e296ecd2bff6a7209e2b56319d70a5152"
+      hash: "blake3:7b5a59ec495d711d07ce84f3f1d5b83670706c87980b7aaf055e2e27a4f07e49"
+      path: "pkg/gltf"
+    }
+    LockedDep {
+      name: "gota.math"
+      url: "https://github.com/sacenox/gota.git"
+      version: "0.1.0"
+      commit: "556bc23e296ecd2bff6a7209e2b56319d70a5152"
+      hash: "blake3:e2b6824f986c4d67cb634d239797f953b8067b5791ffc3535981e719e7b7cdee"
+      path: "pkg/math"
+    }
+    LockedDep {
+      name: "gota.physics"
+      url: "https://github.com/sacenox/gota.git"
+      version: "0.1.0"
+      commit: "556bc23e296ecd2bff6a7209e2b56319d70a5152"
+      hash: "blake3:25f1c39ece5f57d18528465f0519e5bf16b07a3bdf890659cfe8e6130ddfa90f"
+      path: "pkg/physics"
+      deps: ["gota.math"]
     }
     LockedDep {
       name: "image"

@@ -20,10 +20,24 @@ priv fn fmt_mb(bytes: u64) -> str {
 
 priv fn run_cli(args: [str]) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError, std.sys.Nonzero, std.json.Bad, std.Malformed, std.Overflow, gota.glb_tools.ToolError, CompileError, image.Error } {
     if args.len == 0 {
-        std.sys.Stdio.eprintln("Usage: droplets-tool <pivots|pivots-pack|cabinet-layout|optimize-textures|synth-audio|compile-levels> [args...]")
+        std.sys.Stdio.eprintln("Usage: droplets-tool <pivots|pivots-pack|cabinet-layout|optimize-textures|synth-audio|compile-levels|bake-fonts|sync-shaders> [args...]")
         return 2
     }
     let cmd = args[0]
+    if cmd == "bake-fonts" {
+        let out_path = if args.len > 1 { args[1] } else { "game/text_font.blood" }
+        let report = run_bake_fonts(out_path)?
+        std.sys.Stdio.write_out(std.bytes.of_str("$report\n"))?
+        return 0
+    }
+    if cmd == "sync-shaders" {
+        let glsl_path = if args.len > 1 { args[1] } else { "shaders/scene.glsl" }
+        let js_path = if args.len > 2 { args[2] } else { "web/scene-shaders.js" }
+        let blood_path = if args.len > 3 { args[3] } else { "native/shaders.blood" }
+        let report = run_sync_shaders(glsl_path, js_path, blood_path)?
+        std.sys.Stdio.write_out(std.bytes.of_str("$report\n"))?
+        return 0
+    }
     if cmd == "compile-levels" {
         if args.len < 3 {
             std.sys.Stdio.eprintln("Usage: droplets-tool compile-levels <extracted_root> <out.bin>")

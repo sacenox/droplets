@@ -1,0 +1,578 @@
+namespace droplets_native
+
+@derive(Copy)
+pub struct FallbackTextures {
+    pub white_srgb: u32
+    pub white_linear: u32
+    pub flat_normal: u32
+    pub black_srgb: u32
+}
+
+pub struct MaterialGpu {
+    pub name: str
+    pub base_color: [f32; 4]
+    pub metallic: f32
+    pub roughness: f32
+    pub emissive: [f32; 3]
+    pub base_emissive: [f32; 3]
+    pub is_blend: bool
+    pub double_sided: bool
+    pub normal_scale: f32
+    pub has_base_map: bool
+    pub has_mr_map: bool
+    pub has_normal_map: bool
+    pub base_map: u32
+    pub mr_map: u32
+    pub normal_map: u32
+    pub emissive_map: u32
+}
+
+pub struct PartGpu {
+    pub name: str
+    pub vao: u32
+    pub pos_vbo: u32
+    pub ibo: u32
+    pub count: i32
+    pub indexed: bool
+    pub local_min: [f32; 3]
+    pub local_max: [f32; 3]
+    pub local_center: [f32; 3]
+    pub rest_t: [f32; 3]
+    pub rest_r: [f32; 4]
+    pub rest_s: [f32; 3]
+    pub model: [f32; 16]
+    pub mat_idx: u64
+    pub hidden: bool
+    pub clip_in_tank: bool
+    pub is_cabinet: bool
+    pub fluid_kind: i32
+    pub fluid_radius: f32
+    pub fluid_density: f32
+    pub fluid_vessel: u64
+    pub fluid_overlay: bool
+    pub glass_layer: i32
+    pub is_ampoule: bool
+    pub is_tank_front: bool
+    pub is_single_slab: bool
+}
+
+pub struct GpuResourcePool {
+    pub vaos: Vec<u32>
+    pub bufs: Vec<u32>
+    pub texs: Vec<u32>
+}
+
+pub fn GpuResourcePool.new() -> GpuResourcePool {
+    GpuResourcePool { vaos: [], bufs: [], texs: [] }
+}
+
+pub fn GpuResourcePool.destroy(mut pool: GpuResourcePool, gl: gota.gl.Gl) needs { std.Unsafe, gota.gl.GlSys } {
+    for i in 0u64..pool.vaos.len() { gl.delete_vertex_array(pool.vaos[i]) }
+    for i in 0u64..pool.bufs.len() { gl.delete_buffer(pool.bufs[i]) }
+    for i in 0u64..pool.texs.len() { gl.delete_texture(pool.texs[i]) }
+    pool.vaos.clear()
+    pool.bufs.clear()
+    pool.texs.clear()
+}
+
+priv fn make_solid_tex(gl: gota.gl.Gl, r: u8, g: u8, b: u8, a: u8, srgb: bool) -> u32 needs { std.Unsafe, gota.gl.GlSys } {
+    let tex = gl.create_texture()
+    gl.active_texture(gota.gl.GL_TEXTURE0)
+    gl.bind_texture(gota.gl.GL_TEXTURE_2D, tex)
+    gl.pixel_storei(gota.gl.GL_UNPACK_ALIGNMENT, 1)
+    let px: [u8; 4] = [r, g, b, a]
+    let fmt = if srgb { gota.gl.GL_SRGB8_ALPHA8.to_i32() } else { gota.gl.GL_RGBA8.to_i32() }
+    gl.tex_image_2d(gota.gl.GL_TEXTURE_2D, 0, fmt, 1, 1, 0, gota.gl.GL_RGBA, gota.gl.GL_UNSIGNED_BYTE, .Some(px))
+    gl.tex_parameteri(gota.gl.GL_TEXTURE_2D, gota.gl.GL_TEXTURE_MIN_FILTER, gota.gl.GL_LINEAR)
+    gl.tex_parameteri(gota.gl.GL_TEXTURE_2D, gota.gl.GL_TEXTURE_MAG_FILTER, gota.gl.GL_LINEAR)
+    tex
+}
+
+pub fn create_fallbacks(gl: gota.gl.Gl, mut pool: GpuResourcePool) -> FallbackTextures needs { std.Unsafe, gota.gl.GlSys } {
+    let white_srgb = make_solid_tex(gl, 255u8, 255u8, 255u8, 255u8, true)
+    let white_linear = make_solid_tex(gl, 255u8, 255u8, 255u8, 255u8, false)
+    let flat_normal = make_solid_tex(gl, 128u8, 128u8, 255u8, 255u8, false)
+    let black_srgb = make_solid_tex(gl, 0u8, 0u8, 0u8, 255u8, true)
+    pool.texs.push(white_srgb)
+    pool.texs.push(white_linear)
+    pool.texs.push(flat_normal)
+    pool.texs.push(black_srgb)
+    FallbackTextures { white_srgb, white_linear, flat_normal, black_srgb }
+}
+
+priv fn mip_levels(w: u32, h: u32) -> i32 {
+    let m = std.num.max(w, h)
+    let lv: i32 = 1
+    let cur = m
+    while cur > 1u32 {
+        cur = cur >> 1u32
+        lv += 1
+    }
+    lv
+}
+
+priv fn upload_decoded_image(
+    gl: gota.gl.Gl,
+    bytes: [u8],
+    srgb: bool,
+    clamp: bool,
+    trilinear: bool,
+    mut pool: GpuResourcePool,
+) -> u32 needs { std.Unsafe, gota.gl.GlSys } fails { gota.native_host.HostError } {
+    let img = gota.native_host.decode_image(bytes)?
+    let rgba: Vec<u8> = if img.channels == 1u8 {
+        gota.native_host.expand_r8_to_rgba(img.pixels.view_of())
+    } else {
+        move img.pixels
+    }
+    let tex = gl.create_texture()
+    pool.texs.push(tex)
+    gl.active_texture(gota.gl.GL_TEXTURE0)
+    gl.bind_texture(gota.gl.GL_TEXTURE_2D, tex)
+    gl.pixel_storei(gota.gl.GL_UNPACK_ALIGNMENT, 1)
+    let levels = mip_levels(img.width, img.height)
+    let fmt = if srgb { gota.gl.GL_SRGB8_ALPHA8 } else { gota.gl.GL_RGBA8 }
+    gl.tex_storage_2d(gota.gl.GL_TEXTURE_2D, levels, fmt, img.width.to_i32(), img.height.to_i32())
+    gl.tex_sub_image_2d(gota.gl.GL_TEXTURE_2D, 0, 0, 0, img.width.to_i32(), img.height.to_i32(), gota.gl.GL_RGBA, gota.gl.GL_UNSIGNED_BYTE, rgba.view_of())
+    gl.generate_mipmap(gota.gl.GL_TEXTURE_2D)
+    gl.tex_parameteri(gota.gl.GL_TEXTURE_2D, gota.gl.GL_TEXTURE_MIN_FILTER, if trilinear { gota.gl.GL_LINEAR_MIPMAP_LINEAR } else { gota.gl.GL_LINEAR_MIPMAP_NEAREST })
+    gl.tex_parameteri(gota.gl.GL_TEXTURE_2D, gota.gl.GL_TEXTURE_MAG_FILTER, gota.gl.GL_LINEAR)
+    let wrap = if clamp { gota.gl.GL_CLAMP_TO_EDGE } else { gota.gl.GL_REPEAT }
+    gl.tex_parameteri(gota.gl.GL_TEXTURE_2D, gota.gl.GL_TEXTURE_WRAP_S, wrap)
+    gl.tex_parameteri(gota.gl.GL_TEXTURE_2D, gota.gl.GL_TEXTURE_WRAP_T, wrap)
+    gl.bind_texture(gota.gl.GL_TEXTURE_2D, 0u32)
+    tex
+}
+
+pub fn load_manual_textures(
+    gl: gota.gl.Gl,
+    web_dir: str,
+    mut pool: GpuResourcePool,
+) -> Vec<u32> needs { std.Unsafe, std.sys.Fs, gota.gl.GlSys } fails { std.sys.IoError, gota.native_host.HostError } {
+    let out: Vec<u32> = Vec.with_capacity(8)
+    for i in 1u32..=8u32 {
+        let path = std.path.join(web_dir, "textures/manual/page-$i.jpg")
+        let bytes = std.sys.Fs.read(path)?
+        let tex = upload_decoded_image(gl, bytes.view_of(), true, true, true, mut pool)?
+        out.push(tex)
+    }
+    out
+}
+
+priv fn classify_fluid(name: str) -> (i32, f32, f32, u64, bool) {
+    if name == "SourceVialBlood" { return (0, 0.92, 1.08, 0, false) }
+    if name.starts_with("SpawnerBlood") { return (0, 0.212, 0.88, 1, false) }
+    if name.starts_with("ExitVialFill") { return (0, 0.495, 0.98, 2, false) }
+    if name.starts_with("SpawnerDrop") { return (1, 0.060, 1.0, 1, false) }
+    if name == "SourceVialMeniscus" { return (2, 0.925, 1.08, 0, false) }
+    if name.starts_with("SpawnerMeniscus") { return (2, 0.215, 0.90, 1, false) }
+    if name.starts_with("ExitVialMeniscus") { return (2, 0.498, 0.98, 2, false) }
+    if name.starts_with("SourceVialBubble") { return (3, 0.115, 1.0, 0, true) }
+    if name.starts_with("SpawnerBubble") { return (3, 0.025, 1.0, 1, true) }
+    if name.starts_with("ExitVialBubble") { return (3, 0.054, 1.0, 2, true) }
+    if name.starts_with("SourceVialRipple") { return (4, 0.24, 1.0, 0, true) }
+    if name.starts_with("ExitVialRipple") { return (4, 0.32, 1.0, 2, true) }
+    (-1, 0.0, 1.0, 0, false)
+}
+
+priv fn classify_glass_layer(part_name: str, mat_name: str) -> i32 {
+    if part_name.starts_with("DrawerGlass") { return 0 }
+    if part_name == "TankGlass" { return 1 }
+    if part_name.starts_with("ExitVialGlass") || part_name.starts_with("SpawnerGlass") || part_name == "SourceVialGlass" { return 2 }
+    if part_name == "TankLid" { return 3 }
+    if part_name == "TankGlassFront" { return 4 }
+    if part_name == "LoupeLens" { return 5 }
+    if mat_name == "Game bubble" { return 6 }
+    7
+}
+
+priv fn is_in_tank_clip_part(name: str) -> bool {
+    name.starts_with("Trap")
+        || (name.starts_with("Spawner") && name != "SpawnerManifold" && name != "SpawnerTube")
+        || name.starts_with("ExitVial")
+}
+
+pub fn tag_part_flags(mut p: PartGpu, mat_name: str) {
+    p.clip_in_tank = is_in_tank_clip_part(p.name)
+    p.is_cabinet = p.name.starts_with("Cabinet")
+    let (fk, fr, fd, fv, fo) = classify_fluid(p.name)
+    p.fluid_kind = fk
+    p.fluid_radius = fr
+    p.fluid_density = fd
+    p.fluid_vessel = fv
+    p.fluid_overlay = fo
+    p.glass_layer = classify_glass_layer(p.name, mat_name)
+    p.is_ampoule = p.name.starts_with("Ampoule")
+    p.is_tank_front = p.name == "TankGlassFront"
+    p.is_single_slab = p.name == "TankGlassFront" || p.name == "TankGlass" || (p.name == "TankLid" && mat_name == "Game lid face")
+}
+
+priv fn upload_f32_vbo(gl: gota.gl.Gl, data: [f32], mut pool: GpuResourcePool) -> u32 needs { std.Unsafe, gota.gl.GlSys } {
+    let vbo = gl.create_buffer()
+    pool.bufs.push(vbo)
+    gl.bind_buffer(gota.gl.GL_ARRAY_BUFFER, vbo)
+    gl.buffer_data_f32(gota.gl.GL_ARRAY_BUFFER, data, gota.gl.GL_STATIC_DRAW)
+    vbo
+}
+
+pub fn clone_part(src: PartGpu) -> PartGpu {
+    PartGpu {
+        name: src.name.clone()
+        vao: src.vao
+        pos_vbo: src.pos_vbo
+        ibo: src.ibo
+        count: src.count
+        indexed: src.indexed
+        local_min: src.local_min
+        local_max: src.local_max
+        local_center: src.local_center
+        rest_t: src.rest_t
+        rest_r: src.rest_r
+        rest_s: src.rest_s
+        model: src.model
+        mat_idx: src.mat_idx
+        hidden: src.hidden
+        clip_in_tank: src.clip_in_tank
+        is_cabinet: src.is_cabinet
+        fluid_kind: src.fluid_kind
+        fluid_radius: src.fluid_radius
+        fluid_density: src.fluid_density
+        fluid_vessel: src.fluid_vessel
+        fluid_overlay: src.fluid_overlay
+        glass_layer: src.glass_layer
+        is_ampoule: src.is_ampoule
+        is_tank_front: src.is_tank_front
+        is_single_slab: src.is_single_slab
+    }
+}
+
+pub fn clone_material(m: MaterialGpu) -> MaterialGpu {
+    MaterialGpu {
+        name: m.name.clone()
+        base_color: m.base_color
+        metallic: m.metallic
+        roughness: m.roughness
+        emissive: m.emissive
+        base_emissive: m.base_emissive
+        is_blend: m.is_blend
+        double_sided: m.double_sided
+        normal_scale: m.normal_scale
+        has_base_map: m.has_base_map
+        has_mr_map: m.has_mr_map
+        has_normal_map: m.has_normal_map
+        base_map: m.base_map
+        mr_map: m.mr_map
+        normal_map: m.normal_map
+        emissive_map: m.emissive_map
+    }
+}
+
+pub fn load_glb_file(
+    gl: gota.gl.Gl,
+    path: str,
+    fb: FallbackTextures,
+    mut mats: Vec<MaterialGpu>,
+    mut pool: GpuResourcePool,
+) -> Vec<PartGpu> needs { std.Unsafe, std.sys.Fs, gota.gl.GlSys } fails { std.sys.IoError, gota.gltf.GltfError, gota.native_host.HostError } {
+    let bytes = std.sys.Fs.read(path)?
+    let doc = gota.gltf.parse_glb(bytes.view_of())?
+
+    let srgb_img = Vec.filled<bool>(doc.images.len(), false)
+    for mi in 0u64..doc.materials.len() {
+        let m = doc.materials[mi]
+        if m.base_color_image >= 0 && m.base_color_image.to_u64() < srgb_img.len() {
+            srgb_img[m.base_color_image.to_u64()] = true
+        }
+        if m.emissive_image >= 0 && m.emissive_image.to_u64() < srgb_img.len() {
+            srgb_img[m.emissive_image.to_u64()] = true
+        }
+    }
+
+    let tex_ids = Vec.filled<u32>(doc.images.len(), 0u32)
+    for ii in 0u64..doc.images.len() {
+        if doc.images[ii].bytes.len() > 0u64 {
+            tex_ids[ii] = upload_decoded_image(gl, doc.images[ii].bytes.view_of(), srgb_img[ii], false, false, mut pool)?
+        }
+    }
+
+    let mat_base_idx = mats.len()
+    for mi in 0u64..doc.materials.len() {
+        let m = doc.materials[mi]
+        let has_base = m.base_color_image >= 0 && m.base_color_image.to_u64() < tex_ids.len() && tex_ids[m.base_color_image.to_u64()] != 0u32
+        let has_mr = m.metallic_roughness_image >= 0 && m.metallic_roughness_image.to_u64() < tex_ids.len() && tex_ids[m.metallic_roughness_image.to_u64()] != 0u32
+        let has_norm = m.normal_image >= 0 && m.normal_image.to_u64() < tex_ids.len() && tex_ids[m.normal_image.to_u64()] != 0u32
+        let has_em_tex = m.emissive_image >= 0 && m.emissive_image.to_u64() < tex_ids.len() && tex_ids[m.emissive_image.to_u64()] != 0u32
+        let em: [f32; 3] = [
+            m.emissive_factor[0] * m.emissive_strength,
+            m.emissive_factor[1] * m.emissive_strength,
+            m.emissive_factor[2] * m.emissive_strength,
+        ]
+        let has_em_val = m.emissive_factor[0] > 0.0 || m.emissive_factor[1] > 0.0 || m.emissive_factor[2] > 0.0
+        mats.push(MaterialGpu {
+            name: m.name.clone()
+            base_color: m.base_color_factor
+            metallic: m.metallic_factor
+            roughness: m.roughness_factor
+            emissive: em
+            base_emissive: em
+            is_blend: m.alpha_mode is .Blend
+            double_sided: m.double_sided
+            normal_scale: m.normal_scale
+            has_base_map: has_base
+            has_mr_map: has_mr
+            has_normal_map: has_norm
+            base_map: if has_base { tex_ids[m.base_color_image.to_u64()] } else { fb.white_srgb }
+            mr_map: if has_mr { tex_ids[m.metallic_roughness_image.to_u64()] } else { fb.white_linear }
+            normal_map: if has_norm { tex_ids[m.normal_image.to_u64()] } else { fb.flat_normal }
+            emissive_map: if has_em_tex { tex_ids[m.emissive_image.to_u64()] } else if has_em_val { fb.white_srgb } else { fb.black_srgb }
+        })
+    }
+
+    let default_mat_idx = mats.len()
+    mats.push(MaterialGpu {
+        name: "default"
+        base_color: [0.8, 0.8, 0.8, 1.0]
+        metallic: 0.0
+        roughness: 0.7
+        emissive: [0.0, 0.0, 0.0]
+        base_emissive: [0.0, 0.0, 0.0]
+        is_blend: false
+        double_sided: false
+        normal_scale: 1.0
+        has_base_map: false
+        has_mr_map: false
+        has_normal_map: false
+        base_map: fb.white_srgb
+        mr_map: fb.white_linear
+        normal_map: fb.flat_normal
+        emissive_map: fb.black_srgb
+    })
+
+    let parts: Vec<PartGpu> = []
+    for ni in 0u64..doc.nodes.len() {
+        let node = doc.nodes[ni]
+        if node.mesh < 0 || node.mesh.to_u64() >= doc.meshes.len() { continue }
+        let mesh = doc.meshes[node.mesh.to_u64()]
+        for pi in 0u64..mesh.primitives.len() {
+            let prim = mesh.primitives[pi]
+            if prim.vertex_count == 0u32 { continue }
+
+            let vao = gl.create_vertex_array()
+            pool.vaos.push(vao)
+            gl.bind_vertex_array(vao)
+
+            let pos_vbo = upload_f32_vbo(gl, prim.positions.view_of(), mut pool)
+            gl.enable_vertex_attrib_array(0u32)
+            gl.vertex_attrib_pointer(0u32, 3, gota.gl.GL_FLOAT, false, 0, 0u64)
+
+            if prim.has_normals && prim.normals.len() > 0u64 {
+                let _ = upload_f32_vbo(gl, prim.normals.view_of(), mut pool)
+                gl.enable_vertex_attrib_array(1u32)
+                gl.vertex_attrib_pointer(1u32, 3, gota.gl.GL_FLOAT, false, 0, 0u64)
+            } else {
+                gl.vertex_attrib3f(1u32, 0.0, 1.0, 0.0)
+            }
+
+            if prim.has_tangents && prim.tangents.len() > 0u64 {
+                let _ = upload_f32_vbo(gl, prim.tangents.view_of(), mut pool)
+                gl.enable_vertex_attrib_array(2u32)
+                gl.vertex_attrib_pointer(2u32, 4, gota.gl.GL_FLOAT, false, 0, 0u64)
+            } else {
+                gl.vertex_attrib4f(2u32, 1.0, 0.0, 0.0, 1.0)
+            }
+
+            if prim.has_uvs && prim.uvs.len() > 0u64 {
+                let _ = upload_f32_vbo(gl, prim.uvs.view_of(), mut pool)
+                gl.enable_vertex_attrib_array(3u32)
+                gl.vertex_attrib_pointer(3u32, 2, gota.gl.GL_FLOAT, false, 0, 0u64)
+            } else {
+                gl.vertex_attrib2f(3u32, 0.0, 0.0)
+            }
+
+            let indexed = prim.indices.len() > 0u64
+            let ibo: u32 = 0u32
+            let count: i32 = if indexed {
+                let ib = gl.create_buffer()
+                pool.bufs.push(ib)
+                gl.bind_buffer(gota.gl.GL_ELEMENT_ARRAY_BUFFER, ib)
+                gl.buffer_data_u32(gota.gl.GL_ELEMENT_ARRAY_BUFFER, prim.indices.view_of(), gota.gl.GL_STATIC_DRAW)
+                ibo = ib
+                prim.indices.len().to_i32()
+            } else {
+                prim.vertex_count.to_i32()
+            }
+
+            let lo = prim.min
+            let hi = prim.max
+            if !prim.has_bounds && prim.positions.len() >= 3u64 {
+                lo = [prim.positions[0], prim.positions[1], prim.positions[2]]
+                hi = lo
+                let vc = prim.positions.len() / 3u64
+                for vi in 1u64..vc {
+                    let px = prim.positions[vi * 3u64]
+                    let py = prim.positions[vi * 3u64 + 1u64]
+                    let pz = prim.positions[vi * 3u64 + 2u64]
+                    if px < lo[0] { lo[0] = px }
+                    if py < lo[1] { lo[1] = py }
+                    if pz < lo[2] { lo[2] = pz }
+                    if px > hi[0] { hi[0] = px }
+                    if py > hi[1] { hi[1] = py }
+                    if pz > hi[2] { hi[2] = pz }
+                }
+            }
+            let lc: [f32; 3] = [(lo[0] + hi[0]) * 0.5, (lo[1] + hi[1]) * 0.5, (lo[2] + hi[2]) * 0.5]
+            let midx = if prim.material_index >= 0 && prim.material_index.to_u64() < doc.materials.len() {
+                mat_base_idx + prim.material_index.to_u64()
+            } else {
+                default_mat_idx
+            }
+
+            let part = PartGpu {
+                name: node.name.clone()
+                vao
+                pos_vbo
+                ibo
+                count
+                indexed
+                local_min: lo
+                local_max: hi
+                local_center: lc
+                rest_t: node.translation
+                rest_r: node.rotation
+                rest_s: node.scale
+                model: node.local_matrix
+                mat_idx: midx
+                hidden: false
+                clip_in_tank: false
+                is_cabinet: false
+                fluid_kind: -1
+                fluid_radius: 0.0
+                fluid_density: 1.0
+                fluid_vessel: 0
+                fluid_overlay: false
+                glass_layer: 7
+                is_ampoule: false
+                is_tank_front: false
+                is_single_slab: false
+            }
+            tag_part_flags(mut part, mats[midx].name)
+            parts.push(move part)
+        }
+    }
+    gl.bind_vertex_array(0u32)
+    parts
+}
+
+@derive(Copy)
+pub struct CloneSlotOpts {
+    pub clone_mat: bool
+    pub start_hidden: bool
+}
+
+pub fn clone_part_slots(
+    template: [PartGpu],
+    match_name: str,
+    prefix: str,
+    count: u64,
+    opts: CloneSlotOpts,
+    mut mats: Vec<MaterialGpu>,
+    mut out: Vec<PartGpu>,
+) {
+    for i in 0u64..count {
+        for k in 0u64..template.len {
+            let src = template[k]
+            if src.name != match_name { continue }
+            let midx = if opts.clone_mat {
+                let nm = clone_material(mats[src.mat_idx])
+                let id = mats.len()
+                mats.push(move nm)
+                id
+            } else {
+                src.mat_idx
+            }
+            let p = PartGpu {
+                name: "$prefix$i"
+                vao: src.vao
+                pos_vbo: src.pos_vbo
+                ibo: src.ibo
+                count: src.count
+                indexed: src.indexed
+                local_min: src.local_min
+                local_max: src.local_max
+                local_center: src.local_center
+                rest_t: src.rest_t
+                rest_r: src.rest_r
+                rest_s: src.rest_s
+                model: src.model
+                mat_idx: midx
+                hidden: opts.start_hidden
+                clip_in_tank: false
+                is_cabinet: false
+                fluid_kind: -1
+                fluid_radius: 0.0
+                fluid_density: 1.0
+                fluid_vessel: 0
+                fluid_overlay: false
+                glass_layer: 7
+                is_ampoule: false
+                is_tank_front: false
+                is_single_slab: false
+            }
+            tag_part_flags(mut p, mats[midx].name)
+            out.push(move p)
+        }
+    }
+}
+
+pub fn build_scene_node_names() -> Vec<str> {
+    let names: Vec<str> = [
+        "LoupeMount", "LoupeArmOuter", "LoupeArmStage1", "LoupeArmStage2", "LoupeArmStage3",
+        "LoupeArmStage4", "LoupeArmStage5", "LoupeRing", "LoupeLens", "LoupeArmInner",
+        "CounterMinTens", "CounterMinOnes", "CounterRateTens", "CounterRateOnes",
+        "KnobRateDown", "KnobRateUp",
+        "ButtonPause", "ButtonNuke", "ButtonCabinet", "ButtonFastForward", "ButtonRestart", "ButtonAudio",
+        "Ampoule1", "Ampoule2", "Ampoule3", "Ampoule4", "Ampoule5", "Ampoule6", "Ampoule7", "Ampoule8",
+        "AmpouleInsert1", "AmpouleInsert2", "AmpouleInsert3", "AmpouleInsert4",
+        "AmpouleInsert5", "AmpouleInsert6", "AmpouleInsert7", "AmpouleInsert8",
+        "SlotBulb1", "SlotBulb2", "SlotBulb3", "SlotBulb4", "SlotBulb5", "SlotBulb6", "SlotBulb7", "SlotBulb8",
+        "CabinetLadder",
+        "SourceVialBlood", "SourceVialMeniscus", "SourceVialNeedle",
+    ]
+    for i in 0u64..12u64 { names.push("SourceVialBubble$i") }
+    for i in 0u64..3u64 { names.push("SourceVialRipple$i") }
+    for i in 0u64..4u64 { names.push("SpawnerClamp$i") }
+    for i in 0u64..4u64 { names.push("SpawnerStem$i") }
+    for i in 0u64..4u64 { names.push("SpawnerBody$i") }
+    for i in 0u64..4u64 { names.push("SpawnerGlass$i") }
+    for i in 0u64..4u64 { names.push("SpawnerBlood$i") }
+    for i in 0u64..4u64 { names.push("SpawnerMeniscus$i") }
+    for i in 0u64..4u64 { names.push("SpawnerDrop$i") }
+    for i in 0u64..16u64 { names.push("SpawnerBubble$i") }
+    for i in 0u64..4u64 { names.push("ExitVialGlass$i") }
+    for i in 0u64..4u64 { names.push("ExitVialCollar$i") }
+    for i in 0u64..4u64 { names.push("ExitVialFill$i") }
+    for i in 0u64..4u64 { names.push("ExitVialMeniscus$i") }
+    for i in 0u64..8u64 { names.push("ExitVialRipple$i") }
+    for i in 0u64..20u64 { names.push("ExitVialBubble$i") }
+    for i in 0u64..8u64 { names.push("TrapPins$i") }
+    for i in 0u64..8u64 { names.push("TrapBurnerFrame$i") }
+    for i in 0u64..8u64 { names.push("TrapBurnerCoils$i") }
+    for i in 0u64..6u64 { names.push("TrapPressFrame$i") }
+    for i in 0u64..6u64 { names.push("TrapPressHammer$i") }
+    for i in 0u64..8u64 { names.push("TrapTroughLeft$i") }
+    for i in 0u64..8u64 { names.push("TrapTroughMid$i") }
+    for i in 0u64..8u64 { names.push("TrapTroughRight$i") }
+    for i in 0u64..8u64 { names.push("TrapTroughLiquid$i") }
+    names.push("MinimapScreen")
+    names.push("MinimapScrollLeft")
+    names.push("MinimapScrollRight")
+    names.push("ManualBody")
+    names.push("ManualPageLeft")
+    names.push("ManualPageRight")
+    names.push("ManualFlipLeafFront")
+    names.push("ManualFlipLeafBack")
+    names.push("ManualKeyPrev")
+    names.push("ManualKeyClose")
+    names.push("ManualKeyNext")
+    names
+}

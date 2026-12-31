@@ -1,0 +1,58 @@
+namespace droplets
+
+test "readout rasterizer draws border, gradient, and toned ink pixels" {
+    let buf = Vec.filled<u8>(READOUT_TEX_BYTES, 0u8)
+    let r = ReadoutValue { bytes: [53u8, 58u8, 48u8, 48u8, 0u8, 0u8, 0u8, 0u8], len: 4, tone: TONE_GOOD }
+    let written = write_readout_rgba(r, mut buf.slice_mut(0u64, READOUT_TEX_BYTES))
+    assert written == READOUT_TEX_BYTES.to_u32()
+    assert buf[0] == 58u8 && buf[1] == 48u8 && buf[2] == 36u8 && buf[3] == 255u8
+    let bright: u64 = 0
+    for i in 0u64..(READOUT_TEX_W * READOUT_TEX_H) {
+        if buf[i * 4] > 180u8 { bright += 1 }
+    }
+    assert bright > 800
+    assert bright < 20000
+}
+
+test "readout rasterizer handles OK and NO win/loss text" {
+    let buf = Vec.filled<u8>(READOUT_TEX_BYTES, 0u8)
+    let ok_val = ReadoutValue { bytes: [79u8, 75u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8], len: 2, tone: TONE_GOOD }
+    assert write_readout_rgba(ok_val, mut buf.slice_mut(0u64, READOUT_TEX_BYTES)) == READOUT_TEX_BYTES.to_u32()
+    let lit_ok: u64 = 0
+    for i in 0u64..(READOUT_TEX_W * READOUT_TEX_H) {
+        if buf[i * 4] > 180u8 { lit_ok += 1 }
+    }
+    assert lit_ok > 500
+    let no_val = ReadoutValue { bytes: [78u8, 79u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8], len: 2, tone: TONE_WARN }
+    assert write_readout_rgba(no_val, mut buf.slice_mut(0u64, READOUT_TEX_BYTES)) == READOUT_TEX_BYTES.to_u32()
+    let lit_no: u64 = 0
+    for i in 0u64..(READOUT_TEX_W * READOUT_TEX_H) {
+        if buf[i * 4] > 160u8 { lit_no += 1 }
+    }
+    assert lit_no > 500
+}
+
+test "label atlas rasterizer populates all 120 cabinet drawer cells" {
+    provide { std.sys.Host } {
+        let layout_bytes = std.sys.Fs.read("../web/models/cabinet-layout.json")?
+        let pack_bytes = std.sys.Fs.read("../web/levels.bin")?
+        let cab = EMPTY_CABINET
+        cab.load_layout(layout_bytes)?
+        let pack = LevelPack { bytes: [0u8; 655360], len: 0, level_count: 0, terrain_count: 0, terrain_table_off: 0, loaded: false }
+        assert pack.load(pack_bytes)
+        let atlas = Vec.filled<u8>(LABEL_ATLAS_BYTES, 0u8)
+        let written = write_label_atlas_rgba(cab, pack, mut atlas.slice_mut(0u64, LABEL_ATLAS_BYTES))
+        assert written == LABEL_ATLAS_BYTES.to_u32()
+        for i in 0u64..CABINET_COUNT {
+            let col = i % LABEL_ATLAS_COLS
+            let row = i / LABEL_ATLAS_COLS
+            let ink: u64 = 0
+            for y in (row * LABEL_CELL_H)..((row + 1) * LABEL_CELL_H) {
+                for x in (col * LABEL_CELL_W)..((col + 1) * LABEL_CELL_W) {
+                    if atlas[(y * LABEL_ATLAS_W + x) * 4 + 3] > 64u8 { ink += 1 }
+                }
+            }
+            assert ink > 120
+        }
+    }
+}

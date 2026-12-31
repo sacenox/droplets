@@ -2,18 +2,31 @@
 
 ![Droplets live WebGL2 gameplay diorama](assets/gameplay-diorama.png)
 
-A browser puzzle game inspired by classic Amiga Lemmings. Guide a crowd of blood droplets through a glass-cased plaster diorama using a 3D aged-brass desk console with no 2D web overlays.
+A Lemmings-inspired puzzle game for Web (WebAssembly + WebGL2) and native Linux desktops (Wayland, X11, and headless GLES 3.0). Guide a crowd of blood droplets through a glass-cased plaster diorama using a 3D aged-brass desk console with no 2D UI overlays.
 
 **Play:** [https://droplets.xonecas.io](https://droplets.xonecas.io)
 
-Built in Blood (WebAssembly) using [gota](https://github.com/sacenox/gota) `v0.7.0` Blood packages (`gota.math`, `gota.camera`, `gota.audio`, `gota.rig`, and `gota.glb_tools`) with its own bespoke WebGL2 diorama renderer.
+Built in Blood using [gota](https://github.com/sacenox/gota) `v0.8.2` (`gota.math`, `gota.camera`, `gota.audio`, `gota.rig`, `gota.gltf`, `gota.glb_tools`, `gota.window`, `gota.gl`, `gota.audio_out`, and `gota.native_host`) with single-sourced GLSL ES 3.00 shaders and shared pure-Blood text rasterization across WebGL2 and native Linux.
 
 ## Run locally
 
-Building `web/droplets.wasm` requires the Blood compiler (`blood`). Serving the app locally requires `caddy` and a WebGL2-capable browser.
+Building `web/droplets.wasm` and `build/droplets-native` requires the Blood compiler (`blood`). Serving the web build locally requires `caddy` and a WebGL2-capable browser.
 
 ```sh
 ./scripts/build.sh
+```
+
+Run the native Linux desktop build (Wayland, X11, or headless EGL with PipeWire/PulseAudio or ALSA audio):
+
+```sh
+./build/droplets-native
+```
+
+Useful native flags: `--display auto|wayland|x11|headless`, `--audio auto|null`, `--level 1..120`, `--view gameplay|cabinet|manual`, `--frames N`, `--dump-png <path>`.
+
+Or serve the web build locally:
+
+```sh
 ./scripts/serve.sh
 ```
 
@@ -24,6 +37,7 @@ Run the Blood test suites:
 ```sh
 cd game && blood test
 cd tools && blood test
+cd native && blood test
 ```
 
 ## Controls
@@ -52,12 +66,14 @@ Interact directly with the 3D brass console, minimap panel, desk manual, specime
 
 ## Layout
 
-- `game/` — 60 Hz simulation, destructible terrain mask, cutaway plaster mesh, traps, rig, scene/camera/console/minimap/cabinet/loupe controllers, and WebAssembly exports written in Blood
-- `web/` — Thin WebGL2 browser shell: renderer, shaders, GLB loader, WASM bridge, intro video (`intro.mp4`), synthesized SFX (`audio/`), manual page textures (`textures/manual/`), compiled level pack (`levels.bin`), and exported `.glb` models
-- `tools/` — Blood asset pipeline tools for compiling the 120-level pack, synthesizing SFX, GLB pivot baking, cabinet layout generation, and texture optimization
-- `art/` — Baku (Blood) asset pipelines for `environment`, `lamp`, `console`, `minimap`, `manual`, `props`, `traps`, `cabinet`, `droplet`, and `intro`
-- `docs/concepts/` — Concept art and visual targets for gameplay, console, specimen cabinet, intro sequence, and droplet animations
-- `scripts/` — Build (`build.sh`), static server (`serve.sh`), Baku wrapper targeting the temporary `../Baku` fork (`baku.sh`), Blood tool runner (`tool.sh`), droplet build and renders (`droplet.sh`), screenshots (`shots.sh`), 120-level tier contact sheets (`tier-sheets.sh`), Intel UHD 770 iGPU browser benchmark (`bench.sh`), and art delegation (`art.sh`)
+- `game/`: 60 Hz simulation, destructible terrain mask, cutaway plaster mesh, traps, rig, scene/camera/console/minimap/cabinet/loupe controllers, SDF text rasterization, and WebAssembly exports written in pure `caps: []` Blood
+- `native/`: Native Linux desktop host (`droplets-native`) running the Blood core in-process on `gota.window`, `gota.gl`, `gota.gltf`, `gota.audio_out`, and `gota.native_host`
+- `shaders/`: Canonical GLSL ES 3.00 shader source (`scene.glsl`) synced into both `web/scene-shaders.js` and `native/shaders.blood` via `./scripts/tool.sh sync-shaders`
+- `web/`: Thin WebGL2 browser shell (renderer, shaders, GLB loader, WASM bridge), intro video (`intro.mp4`), synthesized SFX (`audio/`), manual page textures (`textures/manual/`), compiled level pack (`levels.bin`), and exported `.glb` models
+- `tools/`: Blood asset pipeline tools for compiling the 120-level pack, synthesizing SFX, baking SDF font glyphs, syncing shaders, GLB pivot baking, cabinet layout generation, and texture optimization
+- `art/`: Baku (Blood) asset pipelines for `environment`, `lamp`, `console`, `minimap`, `manual`, `props`, `traps`, `cabinet`, `droplet`, and `intro`
+- `docs/concepts/`: Concept art and visual targets for gameplay, console, specimen cabinet, intro sequence, and droplet animations
+- `scripts/`: Build (`build.sh`), static server (`serve.sh`), Baku wrapper targeting the temporary `../Baku` fork (`baku.sh`), Blood tool runner (`tool.sh`), droplet build and renders (`droplet.sh`), screenshots (`shots.sh`), 120-level tier contact sheets (`tier-sheets.sh`), Intel UHD 770 iGPU browser benchmark (`bench.sh`), and art delegation (`art.sh`)
 
 ## License
 

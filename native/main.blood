@@ -1,0 +1,653 @@
+namespace droplets_native
+
+@derive(Show)
+pub struct AppError {
+    pub message: str
+}
+
+priv struct CliConfig {
+    pub display: gota.window.DisplayBackend
+    pub audio: gota.audio_out.AudioBackend
+    pub level: u32
+    pub start_cabinet: bool
+    pub start_manual: bool
+    pub warmup: u32
+    pub frames: u64
+    pub dump_png: str
+    pub asset_dir: str
+    pub completed: str
+    pub width: u32
+    pub height: u32
+    pub vsync: bool
+    pub show_help: bool
+}
+
+priv fn parent_dir(path: str) -> str {
+    let parts = path.split("/")
+    if parts.len() <= 1u64 { return "" }
+    let dirs: Vec<str> = []
+    for i in 0u64..(parts.len() - 1u64) {
+        dirs.push(parts[i].clone())
+    }
+    std.text.join(dirs, "/")
+}
+
+priv fn fmt_f64_1(v: f64) -> str {
+    let scaled = std.f64.round(v * 10.0).to_u64()
+    let whole = scaled / 10u64
+    let frac = scaled % 10u64
+    "$whole.$frac"
+}
+
+priv fn parse_cli(args: [str]) -> CliConfig fails { AppError, std.Malformed, std.Overflow, gota.window.WindowError, gota.audio_out.AudioError } {
+    let display = gota.window.DisplayBackend.Auto
+    let audio = gota.audio_out.AudioBackend.Auto
+    let level: u32 = 0u32
+    let start_cabinet = false
+    let start_manual = false
+    let warmup: u32 = 0u32
+    let frames: u64 = 0u64
+    let dump_png = ""
+    let asset_dir = ""
+    let completed = ""
+    let width: u32 = 1920u32
+    let height: u32 = 1080u32
+    let vsync = true
+    let vsync_set = false
+    let show_help = false
+
+    let i: u64 = 0u64
+    while i < args.len {
+        let a = args[i]
+        if a == "-h" || a == "--help" {
+            show_help = true
+            i += 1u64
+        } else if a == "--display" && i + 1u64 < args.len {
+            display = gota.window.DisplayBackend.parse(args[i + 1u64])?
+            i += 2u64
+        } else if a == "--audio" && i + 1u64 < args.len {
+            audio = gota.audio_out.AudioBackend.parse(args[i + 1u64])?
+            i += 2u64
+        } else if a == "--level" && i + 1u64 < args.len {
+            let lv = std.num.parse_u32(args[i + 1u64])?
+            level = if lv >= 1u32 { lv - 1u32 } else { 0u32 }
+            i += 2u64
+        } else if a == "--view" && i + 1u64 < args.len {
+            let v = std.text.ascii_lower_str(args[i + 1u64].trim())
+            if v == "gameplay" || v == "diorama" {
+                start_cabinet = false
+                start_manual = false
+            } else if v == "cabinet" {
+                start_cabinet = true
+                start_manual = false
+            } else if v == "manual" {
+                start_cabinet = false
+                start_manual = true
+            } else {
+                fail AppError { message: "Unknown --view '$v' (expected gameplay, cabinet, or manual)." }
+            }
+            i += 2u64
+        } else if a == "--warmup" && i + 1u64 < args.len {
+            warmup = std.num.parse_u32(args[i + 1u64])?
+            i += 2u64
+        } else if a == "--frames" && i + 1u64 < args.len {
+            frames = std.num.parse_u64(args[i + 1u64])?
+            i += 2u64
+        } else if a == "--dump-png" && i + 1u64 < args.len {
+            dump_png = args[i + 1u64].clone()
+            i += 2u64
+        } else if a == "--asset-dir" && i + 1u64 < args.len {
+            asset_dir = args[i + 1u64].clone()
+            i += 2u64
+        } else if a == "--completed" && i + 1u64 < args.len {
+            completed = args[i + 1u64].clone()
+            i += 2u64
+        } else if a == "--width" && i + 1u64 < args.len {
+            width = std.num.parse_u32(args[i + 1u64])?
+            i += 2u64
+        } else if a == "--height" && i + 1u64 < args.len {
+            height = std.num.parse_u32(args[i + 1u64])?
+            i += 2u64
+        } else if a == "--vsync" {
+            vsync = true
+            vsync_set = true
+            i += 1u64
+        } else if a == "--no-vsync" {
+            vsync = false
+            vsync_set = true
+            i += 1u64
+        } else {
+            fail AppError { message: "Unknown or incomplete argument '$a'. Pass --help for usage." }
+        }
+    }
+
+    if frames > 0u64 && !vsync_set {
+        vsync = false
+    }
+
+    CliConfig {
+        display
+        audio
+        level
+        start_cabinet
+        start_manual
+        warmup
+        frames
+        dump_png: move dump_png
+        asset_dir: move asset_dir
+        completed: move completed
+        width
+        height
+        vsync
+        show_help
+    }
+}
+
+priv fn resolve_web_dir(override_dir: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, AppError } {
+    if override_dir.len() > 0u64 {
+        return override_dir.clone()
+    }
+    if std.sys.Fs.exists("web/levels.bin")? {
+        return "web"
+    }
+    if std.sys.Fs.exists("../web/levels.bin")? {
+        return "../web"
+    }
+    fail AppError { message: "Could not locate web/levels.bin. Run from repo root or pass --asset-dir <path>." }
+}
+
+priv fn progress_file_path() -> Option<str> needs { std.sys.Env } {
+    match std.sys.Env.var("XDG_STATE_HOME") {
+        .Some(v) => {
+            if v.trim().len() > 0u64 {
+                return .Some(std.path.join(v.trim(), "droplets/progress.txt"))
+            }
+        }
+        .None => {}
+    }
+    match std.sys.Env.var("HOME") {
+        .Some(h) => {
+            if h.trim().len() > 0u64 {
+                return .Some(std.path.join(h.trim(), ".local/state/droplets/progress.txt"))
+            }
+        }
+        .None => {}
+    }
+    .None
+}
+
+priv fn load_progress_file() -> str needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let .Some(path) = progress_file_path() else { return "" }
+    try {
+        if std.sys.Fs.exists(path)? {
+            std.sys.Fs.read_text(path)?
+        } else {
+            ""
+        }
+    } catch {
+        std.sys.IoError { kind, .. } => {
+            std.sys.Stdio.eprintln("droplets: reading progress failed: $kind")
+            ""
+        }
+        std.Malformed { .. } => {
+            std.sys.Stdio.eprintln("droplets: ignoring malformed progress file")
+            ""
+        }
+    }
+}
+
+priv fn save_progress_file(spec: [u8]) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let .Some(path) = progress_file_path() else { return }
+    let dir = parent_dir(path)
+    try {
+        if dir.len() > 0u64 {
+            std.sys.Fs.make_dir_all(dir)?
+        }
+        std.sys.Fs.write(path, spec.to_vec())?
+    } catch {
+        std.sys.IoError { kind, .. } => {
+            std.sys.Stdio.eprintln("droplets: saving progress failed: $kind")
+        }
+    }
+}
+
+pub fn map_keysym_to_droplets(keycode: u32) -> u32 {
+    if keycode == gota.window.KEY_LEFT || keycode == 0x0061u32 || keycode == 0x0041u32 { droplets.KEY_LEFT }
+    else if keycode == gota.window.KEY_RIGHT || keycode == 0x0064u32 || keycode == 0x0044u32 { droplets.KEY_RIGHT }
+    else if keycode == gota.window.KEY_UP || keycode == 0x0077u32 || keycode == 0x0057u32 { droplets.KEY_UP }
+    else if keycode == gota.window.KEY_DOWN || keycode == 0x0073u32 || keycode == 0x0053u32 { droplets.KEY_DOWN }
+    else if keycode == 0x0072u32 || keycode == 0x0052u32 { droplets.KEY_RESET }
+    else if keycode == 0x0063u32 || keycode == 0x0043u32 || keycode == gota.window.KEY_TAB { droplets.KEY_CABINET }
+    else if keycode == gota.window.KEY_ESCAPE { droplets.KEY_ESCAPE }
+    else if keycode == gota.window.KEY_RETURN { droplets.KEY_ENTER }
+    else if keycode >= 0x0031u32 && keycode <= 0x0038u32 { droplets.KEY_DIGIT_1 + (keycode - 0x0031u32) }
+    else if keycode == 0x002du32 || keycode == 0x005fu32 { droplets.KEY_RATE_DOWN }
+    else if keycode == 0x003du32 || keycode == 0x002bu32 { droplets.KEY_RATE_UP }
+    else if keycode == 0x005bu32 { droplets.KEY_PREV_LEVEL }
+    else if keycode == 0x005du32 { droplets.KEY_NEXT_LEVEL }
+    else if keycode == 0x0070u32 || keycode == 0x0050u32 || keycode == gota.window.KEY_SPACE { droplets.KEY_PAUSE }
+    else if keycode == 0x006eu32 || keycode == 0x004eu32 { droplets.KEY_NUKE }
+    else if keycode == 0x0066u32 || keycode == 0x0046u32 { droplets.KEY_FAST_FORWARD }
+    else if keycode == 0x006du32 || keycode == 0x004du32 { droplets.KEY_MUTE }
+    else if keycode == gota.window.KEY_BACKSPACE { droplets.KEY_RESTART }
+    else if keycode == 0x006cu32 || keycode == 0x004cu32 { droplets.KEY_LOUPE_LOCK }
+    else if keycode == 0x0071u32 || keycode == 0x0051u32 { droplets.KEY_ZOOM_OUT }
+    else if keycode == 0x0065u32 || keycode == 0x0045u32 { droplets.KEY_ZOOM_IN }
+    else if keycode == 0x0068u32 || keycode == 0x0048u32 { droplets.KEY_MANUAL }
+    else { 0u32 }
+}
+
+priv fn to_ndc(px: f32, py: f32, w: u32, h: u32) -> (f32, f32) {
+    let fw = std.f32.max(1.0, w.to_f32())
+    let fh = std.f32.max(1.0, h.to_f32())
+    ((px / fw) * 2.0 - 1.0, 1.0 - (py / fh) * 2.0)
+}
+
+priv fn apply_cursor_hint(mut win: gota.window.Window, hint: u32) needs { std.Unsafe, gota.window.WindowSys } {
+    if hint == droplets.CURSOR_HIDDEN {
+        win.set_mouse_mode(.Hidden)
+    } else if hint == droplets.CURSOR_GRABBING {
+        win.set_mouse_mode(.Visible)
+        win.set_cursor_shape(.Grabbing)
+    } else if hint == droplets.CURSOR_POINTER {
+        win.set_mouse_mode(.Visible)
+        win.set_cursor_shape(.Pointer)
+    } else {
+        win.set_mouse_mode(.Visible)
+        win.set_cursor_shape(.Default)
+    }
+}
+
+priv fn run_app(cfg: CliConfig) -> u8 needs {
+    std.Unsafe,
+    std.sys.Env,
+    std.sys.Fs,
+    std.sys.Stdio,
+    std.tasks.Tasks,
+    gota.window.Dl,
+    gota.window.WindowSys,
+    gota.gl.GlSys,
+    gota.audio_out.AudioSys,
+} fails {
+    AppError,
+    gota.window.WindowError,
+    gota.gl.GlError,
+    gota.audio_out.AudioError,
+    gota.gltf.GltfError,
+    gota.native_host.HostError,
+    droplets.ModelError,
+    std.json.Bad,
+    std.sys.IoError,
+} {
+    let web_dir = resolve_web_dir(cfg.asset_dir)?
+    let model_bytes = std.sys.Fs.read(std.path.join(web_dir, "models/droplet.glb"))?
+    let layout_bytes = std.sys.Fs.read(std.path.join(web_dir, "models/cabinet-layout.json"))?
+    let levels_bytes = std.sys.Fs.read(std.path.join(web_dir, "levels.bin"))?
+
+    let scene = droplets.empty_scene(model_bytes.view_of())?
+    scene.init(
+        model_bytes.view_of(),
+        layout_bytes.view_of(),
+        levels_bytes.view_of(),
+        cfg.level,
+        cfg.start_cabinet,
+        cfg.start_manual,
+        cfg.warmup,
+    )?
+
+    let saved_spec = load_progress_file()
+    if saved_spec.len() > 0u64 {
+        scene.cabinet.apply_progress_spec(std.bytes.of_str(saved_spec))
+        scene.dirty = true
+    }
+    if cfg.completed.len() > 0u64 {
+        scene.cabinet.apply_progress_spec(std.bytes.of_str(cfg.completed))
+        scene.dirty = true
+    }
+
+    let win = gota.window.Window.open(gota.window.WindowDesc {
+        title: "Droplets"
+        width: cfg.width
+        height: cfg.height
+        resizable: true
+        vsync: cfg.vsync
+        backend: cfg.display
+    })?
+    defer win.close()
+
+    let ctx = gota.gl.GlContext.create(win.native_surface(), win.fb_width(), win.fb_height(), cfg.vsync)?
+    defer ctx.destroy()
+
+    let renderer = DropletsRenderer.create(ctx.gl, web_dir, model_bytes.view_of(), mut scene, win.fb_width(), win.fb_height())?
+    defer renderer.destroy(ctx.gl)
+
+    let offscreen_fbo: u32 = 0u32
+    let offscreen_tex: u32 = 0u32
+    if !ctx.has_surface() {
+        offscreen_fbo = ctx.gl.create_framebuffer()
+        offscreen_tex = ctx.gl.create_texture()
+        ctx.gl.bind_texture(gota.gl.GL_TEXTURE_2D, offscreen_tex)
+        ctx.gl.tex_image_2d(gota.gl.GL_TEXTURE_2D, 0, gota.gl.GL_RGBA8.to_i32(), win.fb_width().to_i32(), win.fb_height().to_i32(), 0, gota.gl.GL_RGBA, gota.gl.GL_UNSIGNED_BYTE, .None)
+        ctx.gl.bind_framebuffer(gota.gl.GL_FRAMEBUFFER, offscreen_fbo)
+        ctx.gl.framebuffer_texture_2d(gota.gl.GL_FRAMEBUFFER, gota.gl.GL_COLOR_ATTACHMENT0, gota.gl.GL_TEXTURE_2D, offscreen_tex, 0)
+        ctx.gl.bind_framebuffer(gota.gl.GL_FRAMEBUFFER, 0u32)
+    }
+
+    let info = ctx.gl.renderer_info()
+    let backend_name = win.backend().name()
+    let audio_req = cfg.audio.name()
+    std.sys.Stdio.write_out("Backend: $backend_name (${win.fb_width()}x${win.fb_height()}, vsync=${cfg.vsync}, audio=$audio_req)\n")?
+    std.sys.Stdio.write_out("GPU Renderer: ${info.renderer}\n")?
+    std.sys.Stdio.write_out("GL Version: ${info.version}\n")?
+
+    let ch = std.sync.Channel.unbounded<gota.audio_out.AudioCmd>()
+    let tx = ch.sink()
+    let audio_rep = gota.audio_out.AudioWorkerReport { backend: .Null, frames_mixed: 0u64 }
+    let audio_cfg = gota.audio_out.AudioConfig {
+        app_name: "droplets"
+        stream_name: "sfx"
+        backend: cfg.audio
+    }
+
+    let audio_buf = Vec.filled<f32>(droplets.MAX_SOUND_EVENTS * droplets.AUDIO_EVENT_FLOATS, 0.0f32)
+    let progress_buf = Vec.filled<u8>(2048u64, 0u8)
+    let events: Vec<gota.window.Event> = []
+    let ptr_x: f32 = 0.0
+    let ptr_y: f32 = 0.0
+    let shift_held = false
+    let last_muted = false
+    let muted_init = false
+    let last_cursor: u32 = 99u32
+    let win_w = win.fb_width()
+    let win_h = win.fb_height()
+    let rendered: u64 = 0u64
+    let start_ns = std.perf.now_ns()
+    let render_end_ns = start_ns
+    let last_ns = start_ns
+    let loop_gl_err: Option<gota.gl.GlError> = .None
+    let loop_io_err: Option<std.sys.IoError> = .None
+    let loop_aud_err: Option<gota.audio_out.AudioError> = .None
+
+    std.sync.Channel.with_receiver(ch) { rx =>
+        scope {
+            let worker = fork { gota.audio_out.run_audio_worker(audio_cfg, rx) }
+            try {
+                let _ = load_sound_clips(web_dir, tx)?
+            } catch {
+                std.sys.IoError { path, kind } => { loop_io_err = .Some(std.sys.IoError { path: move path, kind }) }
+                gota.audio_out.AudioError.LibraryLoadFailed { name, detail } => { loop_aud_err = .Some(.LibraryLoadFailed { name: move name, detail: move detail }) }
+                gota.audio_out.AudioError.SymbolMissing { library, symbol } => { loop_aud_err = .Some(.SymbolMissing { library: move library, symbol: move symbol }) }
+                gota.audio_out.AudioError.DeviceOpenFailed { backend, detail } => { loop_aud_err = .Some(.DeviceOpenFailed { backend: move backend, detail: move detail }) }
+                gota.audio_out.AudioError.UnsupportedBackend { name } => { loop_aud_err = .Some(.UnsupportedBackend { name: move name }) }
+                gota.audio_out.AudioError.MalformedWav { detail } => { loop_aud_err = .Some(.MalformedWav { detail: move detail }) }
+                gota.audio_out.AudioError.InvalidState { detail } => { loop_aud_err = .Some(.InvalidState { detail: move detail }) }
+            }
+
+            while !win.should_close() && loop_io_err is .None && loop_aud_err is .None {
+                let now_ns = std.perf.now_ns()
+                let raw_dt = ((now_ns - last_ns).to_f64() / 1_000_000_000.0).to_f32()
+                last_ns = now_ns
+                let dt: f32 = if cfg.frames > 0u64 { 1.0f32 / 60.0f32 } else { std.f32.clamp(raw_dt, 0.0f32, 0.05f32) }
+
+                events.clear()
+                win.poll_events(mut events)
+                let resized = false
+                for ei in 0u64..events.len() {
+                    match events[ei] {
+                        .CloseRequested => {
+                            win.request_close()
+                        }
+                        .Resize { fb_width, fb_height, .. } => {
+                            if fb_width > 0u32 && fb_height > 0u32 && (fb_width != win_w || fb_height != win_h) {
+                                win_w = fb_width
+                                win_h = fb_height
+                                resized = true
+                                let r1 = try ctx.resize_surface(win_w, win_h)
+                                match move r1 {
+                                    .Err(e) => { loop_gl_err = .Some(move e) }
+                                    .Ok(_) => {}
+                                }
+                                let r2 = try renderer.ensure_targets(ctx.gl, win_w, win_h)
+                                match move r2 {
+                                    .Err(e) => { loop_gl_err = .Some(move e) }
+                                    .Ok(_) => {}
+                                }
+                            }
+                        }
+                        .KeyDown { keycode, mods, .. } => {
+                            if keycode == 0xffe1u32 || keycode == 0xffe2u32 || (mods & gota.window.MOD_SHIFT) != 0u32 {
+                                shift_held = true
+                            }
+                            if (mods & (gota.window.MOD_CTRL | gota.window.MOD_ALT | gota.window.MOD_SUPER)) == 0u32 {
+                                let code = map_keysym_to_droplets(keycode)
+                                if code != 0u32 { scene.key_event(code, true) }
+                            }
+                        }
+                        .KeyUp { keycode, mods, .. } => {
+                            if keycode == 0xffe1u32 || keycode == 0xffe2u32 {
+                                shift_held = (mods & gota.window.MOD_SHIFT) != 0u32
+                            }
+                            let code = map_keysym_to_droplets(keycode)
+                            if code != 0u32 { scene.key_event(code, false) }
+                        }
+                        .MouseMove { x, y } => {
+                            ptr_x = x
+                            ptr_y = y
+                            let (nx, ny) = to_ndc(ptr_x, ptr_y, win_w, win_h)
+                            scene.pointer_move(ptr_x, ptr_y, nx, ny)
+                        }
+                        .MouseDelta { .. } => {}
+                        .MouseButton { button, down } => {
+                            let (nx, ny) = to_ndc(ptr_x, ptr_y, win_w, win_h)
+                            if down {
+                                let orbit = shift_held || button == gota.window.MOUSE_MIDDLE || button == gota.window.MOUSE_RIGHT
+                                scene.pointer_down(ptr_x, ptr_y, nx, ny, orbit)
+                            } else {
+                                scene.pointer_up(nx, ny, button == gota.window.MOUSE_LEFT)
+                            }
+                        }
+                        .MouseWheel { dy, .. } => {
+                            let (nx, ny) = to_ndc(ptr_x, ptr_y, win_w, win_h)
+                            scene.wheel(-dy * 100.0, nx, ny)
+                        }
+                        .Focus { focused } => {
+                            if !focused {
+                                shift_held = false
+                                scene.blur()
+                            }
+                        }
+                    }
+                }
+                if loop_gl_err is .Some(_) { break }
+
+                let aspect = win_w.to_f32() / std.f32.max(1.0, win_h.to_f32())
+                let flags = scene.step(dt, aspect)
+
+                let muted = scene.console.muted
+                if !muted_init || muted != last_muted {
+                    muted_init = true
+                    last_muted = muted
+                    let _ = tx.send(gota.audio_out.AudioCmd.SetMuted { muted })
+                }
+                if (flags & droplets.FLAG_AUDIO) != 0u32 {
+                    let ac = scene.audio.write_out(mut audio_buf.slice_mut(0u64, audio_buf.len()))
+                    dispatch_droplets_audio(audio_buf.view_of(), ac, tx)
+                }
+                if (flags & droplets.FLAG_TERRAIN_RESET) != 0u32 {
+                    renderer.reset_terrain(ctx.gl, mut scene)
+                } else if (flags & droplets.FLAG_TERRAIN_SYNC) != 0u32 {
+                    renderer.sync_terrain(ctx.gl, mut scene)
+                }
+                if (flags & droplets.FLAG_CRUMBS) != 0u32 {
+                    renderer.sync_crumbs(ctx.gl, scene)
+                }
+                if (flags & droplets.FLAG_READOUTS) != 0u32 {
+                    renderer.sync_readouts(ctx.gl, scene)
+                }
+                if (flags & droplets.FLAG_MINIMAP) != 0u32 {
+                    renderer.sync_minimap(ctx.gl, mut scene)
+                }
+                if (flags & droplets.FLAG_MANUAL_PAGES) != 0u32 {
+                    renderer.apply_manual_pages(scene.manual.packed_pages())
+                }
+                renderer.sync_cabinet_instances(ctx.gl, mut scene, flags)
+                if (flags & droplets.FLAG_PROGRESS_SAVE) != 0u32 {
+                    let plen = scene.cabinet.encode_progress(mut progress_buf.slice_mut(0u64, progress_buf.len())).to_u64()
+                    save_progress_file(progress_buf.view_of()[0u64..plen])
+                }
+                if (flags & droplets.FLAG_STATIC_SHADOWS) != 0u32 {
+                    renderer.invalidate_static_shadows()
+                }
+                if (flags & droplets.FLAG_DYNAMIC_SHADOWS) != 0u32 {
+                    renderer.invalidate_dynamic_shadows()
+                }
+
+                let force_draw = cfg.frames > 0u64 || rendered == 0u64
+                if resized || force_draw || (flags & droplets.FLAG_REDRAW) != 0u32 {
+                    let (cursor_hint, uniforms) = renderer.sync_frame_state(scene)
+                    if cursor_hint != last_cursor {
+                        last_cursor = cursor_hint
+                        apply_cursor_hint(mut win, cursor_hint)
+                    }
+                    let target = if ctx.has_surface() { 0u32 } else { offscreen_fbo }
+                    renderer.draw(ctx.gl, uniforms, target)
+                }
+
+                rendered += 1u64
+                let is_final = cfg.frames > 0u64 && rendered >= cfg.frames
+                if is_final {
+                    ctx.gl.finish()
+                    render_end_ns = std.perf.now_ns()
+                }
+
+                if is_final && cfg.dump_png.len() > 0u64 {
+                    let read_fbo = if ctx.has_surface() { 0u32 } else { offscreen_fbo }
+                    ctx.gl.bind_framebuffer(gota.gl.GL_FRAMEBUFFER, read_fbo)
+                    let pixels = ctx.gl.read_pixels_rgba(0, 0, renderer.width, renderer.height)
+                    let png = gota.native_host.encode_rgba_png_flipped(renderer.width, renderer.height, pixels.view_of())
+                    let dir = parent_dir(cfg.dump_png)
+                    let wr: Result<(), std.sys.IoError> = try {
+                        if dir.len() > 0u64 { std.sys.Fs.make_dir_all(dir)? }
+                        std.sys.Fs.write(cfg.dump_png, png)?
+                    }
+                    match move wr {
+                        .Err(e) => { loop_io_err = .Some(move e); break }
+                        .Ok(_) => {}
+                    }
+                }
+
+                let sw = try ctx.swap_buffers()
+                match move sw {
+                    .Err(e) => { loop_gl_err = .Some(move e); break }
+                    .Ok(_) => {}
+                }
+
+                if is_final { break }
+            }
+
+            let _ = tx.send(gota.audio_out.AudioCmd.Stop)
+            std.sync.Sink.close(tx)
+            audio_rep = std.tasks.Task.join_ok(move worker)
+        }
+    }
+    std.sync.Sink.release(move tx)
+    std.sync.Channel.release(move ch)
+
+    if offscreen_fbo != 0u32 {
+        ctx.gl.delete_framebuffer(offscreen_fbo)
+        ctx.gl.delete_texture(offscreen_tex)
+    }
+
+    match move loop_gl_err {
+        .Some(e) => fail e
+        .None => {}
+    }
+    match move loop_io_err {
+        .Some(e) => fail e
+        .None => {}
+    }
+    match move loop_aud_err {
+        .Some(e) => fail e
+        .None => {}
+    }
+
+    let end_ns = if render_end_ns > start_ns { render_end_ns } else { std.perf.now_ns() }
+    let elapsed_ns = end_ns - start_ns
+    let secs = if elapsed_ns > 0u64 { elapsed_ns.to_f64() / 1_000_000_000.0 } else { 0.000001 }
+    let fps = rendered.to_f64() / secs
+    if cfg.dump_png.len() > 0u64 {
+        std.sys.Stdio.write_out("Saved PNG: ${cfg.dump_png} (${renderer.width}x${renderer.height})\n")?
+    }
+    std.sys.Stdio.write_out("Audio worker: ${audio_rep.backend.name()} (${audio_rep.frames_mixed} frames mixed)\n")?
+    std.sys.Stdio.write_out("Rendered $rendered frames in ${fmt_f64_1(secs * 1000.0)} ms (${fmt_f64_1(fps)} FPS)\n")?
+    ctx.gl.check_error("shutdown")?
+    0u8
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.Unsafe, std.tasks.PoolTasks, gota.window.Dl, gota.window.WindowSys, gota.gl.GlSys, gota.audio_out.AudioSys } {
+        let args = std.os.args()
+        let cfg = try { parse_cli(args.view_of())? } catch {
+            AppError { message } => { std.sys.Stdio.eprintln("droplets-native: $message"); return 2u8 }
+            std.Malformed { .. } => { std.sys.Stdio.eprintln("droplets-native: malformed numeric argument"); return 2u8 }
+            std.Overflow {} => { std.sys.Stdio.eprintln("droplets-native: numeric argument overflow"); return 2u8 }
+            gota.window.WindowError.UnsupportedBackend { name } => { std.sys.Stdio.eprintln("droplets-native: unsupported display backend '$name'"); return 2u8 }
+            gota.audio_out.AudioError.UnsupportedBackend { name } => { std.sys.Stdio.eprintln("droplets-native: unsupported audio backend '$name'"); return 2u8 }
+            gota.window.WindowError.LibraryLoadFailed { name, detail } => { std.sys.Stdio.eprintln("droplets-native: $name: $detail"); return 1u8 }
+            gota.window.WindowError.SymbolMissing { library, symbol } => { std.sys.Stdio.eprintln("droplets-native: $library missing $symbol"); return 1u8 }
+            gota.window.WindowError.DisplayConnectFailed { backend, detail } => { std.sys.Stdio.eprintln("droplets-native: $backend: $detail"); return 1u8 }
+            gota.window.WindowError.WindowCreateFailed { backend, detail } => { std.sys.Stdio.eprintln("droplets-native: $backend: $detail"); return 1u8 }
+            gota.window.WindowError.InvalidState { detail } => { std.sys.Stdio.eprintln("droplets-native: $detail"); return 1u8 }
+            gota.audio_out.AudioError.LibraryLoadFailed { name, detail } => { std.sys.Stdio.eprintln("droplets-native: $name: $detail"); return 1u8 }
+            gota.audio_out.AudioError.SymbolMissing { library, symbol } => { std.sys.Stdio.eprintln("droplets-native: $library missing $symbol"); return 1u8 }
+            gota.audio_out.AudioError.DeviceOpenFailed { backend, detail } => { std.sys.Stdio.eprintln("droplets-native: $backend: $detail"); return 1u8 }
+            gota.audio_out.AudioError.MalformedWav { detail } => { std.sys.Stdio.eprintln("droplets-native: WAV $detail"); return 1u8 }
+            gota.audio_out.AudioError.InvalidState { detail } => { std.sys.Stdio.eprintln("droplets-native: $detail"); return 1u8 }
+        }
+
+        if cfg.show_help {
+            return try {
+                std.sys.Stdio.write_out("Usage: droplets-native [--display auto|wayland|x11|headless] [--audio auto|pulse|alsa|null] [--level 1..120] [--view gameplay|cabinet|manual] [--warmup N] [--frames N] [--dump-png <path>] [--width W] [--height H] [--vsync|--no-vsync] [--asset-dir <dir>]\n")?
+                0u8
+            } catch {
+                std.sys.IoError { .. } => 1u8
+            }
+        }
+
+        try {
+            run_app(cfg)?
+        } catch {
+            AppError { message } => { std.sys.Stdio.eprintln("droplets-native: $message"); 1u8 }
+            gota.window.WindowError.LibraryLoadFailed { name, detail } => { std.sys.Stdio.eprintln("droplets-native: $name: $detail"); 1u8 }
+            gota.window.WindowError.SymbolMissing { library, symbol } => { std.sys.Stdio.eprintln("droplets-native: $library missing $symbol"); 1u8 }
+            gota.window.WindowError.DisplayConnectFailed { backend, detail } => { std.sys.Stdio.eprintln("droplets-native: $backend: $detail"); 1u8 }
+            gota.window.WindowError.WindowCreateFailed { backend, detail } => { std.sys.Stdio.eprintln("droplets-native: $backend: $detail"); 1u8 }
+            gota.window.WindowError.UnsupportedBackend { name } => { std.sys.Stdio.eprintln("droplets-native: unsupported display '$name'"); 1u8 }
+            gota.window.WindowError.InvalidState { detail } => { std.sys.Stdio.eprintln("droplets-native: $detail"); 1u8 }
+            gota.gl.GlError.LibraryLoadFailed { name, detail } => { std.sys.Stdio.eprintln("droplets-native: $name: $detail"); 1u8 }
+            gota.gl.GlError.SymbolMissing { library, symbol } => { std.sys.Stdio.eprintln("droplets-native: $library missing $symbol"); 1u8 }
+            gota.gl.GlError.EglFailed { step, code } => { std.sys.Stdio.eprintln("droplets-native: EGL $step ($code)"); 1u8 }
+            gota.gl.GlError.ShaderCompileFailed { stage, log } => { std.sys.Stdio.eprintln("droplets-native: $stage shader:\n$log"); 1u8 }
+            gota.gl.GlError.ProgramLinkFailed { log } => { std.sys.Stdio.eprintln("droplets-native: link:\n$log"); 1u8 }
+            gota.gl.GlError.FramebufferIncomplete { status } => { std.sys.Stdio.eprintln("droplets-native: FBO incomplete ($status)"); 1u8 }
+            gota.gl.GlError.GlRuntimeError { label, code } => { std.sys.Stdio.eprintln("droplets-native: GL $label ($code)"); 1u8 }
+            gota.gl.GlError.InvalidState { detail } => { std.sys.Stdio.eprintln("droplets-native: $detail"); 1u8 }
+            gota.audio_out.AudioError.LibraryLoadFailed { name, detail } => { std.sys.Stdio.eprintln("droplets-native: $name: $detail"); 1u8 }
+            gota.audio_out.AudioError.SymbolMissing { library, symbol } => { std.sys.Stdio.eprintln("droplets-native: $library missing $symbol"); 1u8 }
+            gota.audio_out.AudioError.DeviceOpenFailed { backend, detail } => { std.sys.Stdio.eprintln("droplets-native: $backend: $detail"); 1u8 }
+            gota.audio_out.AudioError.UnsupportedBackend { name } => { std.sys.Stdio.eprintln("droplets-native: unsupported audio '$name'"); 1u8 }
+            gota.audio_out.AudioError.MalformedWav { detail } => { std.sys.Stdio.eprintln("droplets-native: WAV $detail"); 1u8 }
+            gota.audio_out.AudioError.InvalidState { detail } => { std.sys.Stdio.eprintln("droplets-native: $detail"); 1u8 }
+            gota.gltf.GltfError.MalformedGlb { detail } => { std.sys.Stdio.eprintln("droplets-native: GLB $detail"); 1u8 }
+            gota.gltf.GltfError.MalformedJson { detail } => { std.sys.Stdio.eprintln("droplets-native: glTF JSON $detail"); 1u8 }
+            gota.gltf.GltfError.UnsupportedFeature { detail } => { std.sys.Stdio.eprintln("droplets-native: glTF unsupported $detail"); 1u8 }
+            gota.native_host.HostError.MalformedPng { detail } => { std.sys.Stdio.eprintln("droplets-native: PNG $detail"); 1u8 }
+            gota.native_host.HostError.MalformedJpeg { detail } => { std.sys.Stdio.eprintln("droplets-native: JPEG $detail"); 1u8 }
+            gota.native_host.HostError.InvalidTextureSlot { tex_id } => { std.sys.Stdio.eprintln("droplets-native: bad texture slot $tex_id"); 1u8 }
+            gota.native_host.HostError.Gl { detail } => { std.sys.Stdio.eprintln("droplets-native: $detail"); 1u8 }
+            droplets.ModelError { message } => { std.sys.Stdio.eprintln("droplets-native: $message"); 1u8 }
+            std.json.Bad { .. } => { std.sys.Stdio.eprintln("droplets-native: invalid JSON"); 1u8 }
+            std.sys.IoError { path, kind } => { std.sys.Stdio.eprintln("droplets-native: IO error '$path': $kind"); 1u8 }
+        }
+    }
+}

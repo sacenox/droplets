@@ -87,3 +87,14 @@ test "synth_cue generates clean non-silent click-free audio for every cue" {
         assert qa.peak_dbfs > -48.0
     }
 }
+
+test "single-source shaders stay in exact sync across web and native" {
+    provide { std.sys.Host } {
+        let raw = std.sys.Fs.read_text("../shaders/scene.glsl")?
+        let (want_js, want_bl) = generate_shaders(raw)?
+        let got_js = std.sys.Fs.read_text("../web/scene-shaders.js")?
+        let got_bl = std.sys.Fs.read_text("../native/shaders.blood")?
+        assert got_js == want_js
+        assert got_bl == want_bl
+    }
+}

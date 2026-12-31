@@ -1,0 +1,2047 @@
+namespace droplets_native
+
+priv const MAX_GLOWS: u64 = 6
+priv const INST_FLOATS: u64 = 8
+priv const TERRAIN_FLOATS: u64 = 8
+priv const MODEL_VERTICES: u64 = 8192
+priv const MODEL_INDICES: u64 = 32768
+priv const STAGE_VERTICES: u64 = 8192
+priv const STAGE_INDICES: u64 = 16384
+priv const CHUNK_MAX_VERTS: u64 = 4096
+priv const CHUNK_MAX_INDICES: u64 = 16384
+priv const BACK_MAX_VERTS: u64 = 6144
+priv const BACK_MAX_INDICES: u64 = 32768
+priv const CRUMB_MAX_VERTS: u64 = 180 * 24
+priv const CRUMB_MAX_INDICES: u64 = 180 * 36
+
+@derive(Copy)
+priv struct StaticMeshGpu {
+    pub vao: u32
+    pub count: i32
+}
+
+@derive(Copy)
+priv struct DynamicMeshSlot {
+    pub vao: u32
+    pub vbo: u32
+    pub ibo: u32
+    pub count: i32
+    pub vbo_cap: u64
+    pub ibo_cap: u64
+}
+
+@derive(Copy)
+priv struct InstBatch {
+    pub vao: u32
+    pub vbo: u32
+    pub count: i32
+    pub indexed: bool
+    pub mat_idx: u64
+    pub inst_count: i32
+}
+
+@derive(Copy)
+priv struct TransparentDraw {
+    pub part_idx: u64
+    pub layer: i32
+    pub depth: f32
+    pub is_ampoule: bool
+    pub is_tank_front: bool
+    pub is_single_slab: bool
+}
+
+pub struct DropletsRenderer {
+    pub width: u32
+    pub height: u32
+    priv progs: ScenePrograms
+    priv pool: GpuResourcePool
+    priv mats: Vec<MaterialGpu>
+    priv parts: Vec<PartGpu>
+
+    priv node_part_indices: Vec<Vec<u64>>
+    priv slot_bulb_mats: [Vec<u64>; 8]
+    priv burner_coil_mats: [Vec<u64>; 8]
+    priv sconce_mats: Vec<u64>
+    priv readout_texs: [u32; 3]
+    priv minimap_tex: u32
+    priv label_atlas_tex: u32
+    priv manual_texs: Vec<u32>
+    priv manual_page_mats: [Vec<u64>; 4]
+    priv last_manual_packed: u32
+
+    priv opaque_indices: Vec<u64>
+    priv fluid_opaque_indices: Vec<u64>
+    priv fluid_overlay_indices: Vec<u64>
+    priv static_shadow_indices: Vec<u64>
+    priv dynamic_shadow_indices: Vec<u64>
+    priv transparent_indices: Vec<u64>
+    priv loupe_lens_indices: Vec<u64>
+
+    priv opaque_batches: Vec<InstBatch>
+    priv open_shadow_batch: InstBatch
+    priv glass_batch: InstBatch
+    priv room_vao: u32
+    priv room_vert_count: i32
+
+    priv droplet_mesh: StaticMeshGpu
+    priv bubble_mesh: StaticMeshGpu
+    priv burst_mesh: StaticMeshGpu
+    priv pose_tex: u32
+    priv pose_buf: Vec<f32>
+    priv active_pose_rows: i32
+    priv has_bursts: bool
+    priv has_bubbles: bool
+    priv poses_dirty: bool
+    priv glows: [f32; 24]
+    priv glow_count: i32
+
+    priv terrain_slot: DynamicMeshSlot
+    priv crumb_slot: DynamicMeshSlot
+    priv back_verts: Vec<f32>
+    priv back_idxs: Vec<u32>
+    priv chunk_verts: Vec<Vec<f32>>
+    priv chunk_idxs: Vec<Vec<u32>>
+    priv merged_verts: Vec<f32>
+    priv merged_idxs: Vec<u32>
+    priv scratch_verts: Vec<f32>
+    priv scratch_idxs: Vec<u32>
+    priv scratch_inst: Vec<f32>
+    priv scratch_readout: Vec<u8>
+    priv scratch_minimap: Vec<u8>
+    priv scratch_models: Vec<f32>
+    priv scratch_hidden: Vec<u8>
+    priv scratch_bulb_em: Vec<f32>
+    priv scratch_uniforms: Vec<f32>
+    priv terrain_dirty: bool
+
+    priv empty_vao: u32
+    priv noise_3d_tex: u32
+    priv static_shadow_rb: u32
+    priv static_shadow_fbo: u32
+    priv shadow_tex: u32
+    priv shadow_fbo: u32
+    priv shadow_sampler: u32
+    priv static_shadow_dirty: bool
+    priv shadow_dirty: bool
+
+    priv target_w: u32
+    priv target_h: u32
+    priv scene_fbo: u32
+    priv scene_tex: u32
+    priv scene_depth_rb: u32
+    priv lens_tex: u32
+    priv last_sconce: f32
+}
+
+@overflow(wrap)
+priv fn hash_noise_byte(x: u32, y: u32, z: u32, c: u32) -> u8 {
+    let h = x * 374761393u32 + y * 668265263u32 + z * 1274126177u32 + c * 1597334677u32 + 0x9e3779b9u32
+    h = (h ^ (h >> 15u32)) * 2246822519u32
+    h = (h ^ (h >> 13u32)) * 3266489917u32
+    h = h ^ (h >> 16u32)
+    (h & 255u32).to_u8()
+}
+
+priv fn create_noise_3d_texture(gl: gota.gl.Gl) -> u32 needs { std.Unsafe, gota.gl.GlSys } {
+    let size: u32 = 32u32
+    let data = Vec.with_capacity<u8>((size * size * size * 4u32).to_u64())
+    for z in 0u32..size {
+        for y in 0u32..size {
+            for x in 0u32..size {
+                for c in 0u32..4u32 {
+                    data.push(hash_noise_byte(x, y, z, c))
+                }
+            }
+        }
+    }
+    let tex = gl.create_texture()
+    gl.active_texture(gota.gl.GL_TEXTURE8)
+    gl.bind_texture(gota.gl.GL_TEXTURE_3D, tex)
+    gl.pixel_storei(gota.gl.GL_UNPACK_ALIGNMENT, 1)
+    gl.tex_storage_3d(gota.gl.GL_TEXTURE_3D, 1, gota.gl.GL_RGBA8, 32, 32, 32)
+    gl.tex_sub_image_3d_rgba8(gota.gl.GL_TEXTURE_3D, 0, 0, 0, 0, 32, 32, 32, data.view_of())
+    gl.tex_parameteri(gota.gl.GL_TEXTURE_3D, gota.gl.GL_TEXTURE_MIN_FILTER, gota.gl.GL_LINEAR)
+    gl.tex_parameteri(gota.gl.GL_TEXTURE_3D, gota.gl.GL_TEXTURE_MAG_FILTER, gota.gl.GL_LINEAR)
+    gl.tex_parameteri(gota.gl.GL_TEXTURE_3D, gota.gl.GL_TEXTURE_WRAP_S, gota.gl.GL_REPEAT)
+    gl.tex_parameteri(gota.gl.GL_TEXTURE_3D, gota.gl.GL_TEXTURE_WRAP_T, gota.gl.GL_REPEAT)
+    gl.tex_parameteri(gota.gl.GL_TEXTURE_3D, gota.gl.GL_TEXTURE_WRAP_R, gota.gl.GL_REPEAT)
+    gl.active_texture(gota.gl.GL_TEXTURE0)
+    tex
+}
+
+priv fn upload_static_mesh(
+    gl: gota.gl.Gl,
+    verts: [f32],
+    idxs: [u32],
+    stride_floats: u64,
+    sizes: [i32],
+    mut pool: GpuResourcePool,
+) -> StaticMeshGpu needs { std.Unsafe, gota.gl.GlSys } {
+    let vao = gl.create_vertex_array()
+    let vbo = gl.create_buffer()
+    let ibo = gl.create_buffer()
+    pool.vaos.push(vao)
+    pool.bufs.push(vbo)
+    pool.bufs.push(ibo)
+    gl.bind_vertex_array(vao)
+    gl.bind_buffer(gota.gl.GL_ARRAY_BUFFER, vbo)
+    gl.buffer_data_f32(gota.gl.GL_ARRAY_BUFFER, verts, gota.gl.GL_STATIC_DRAW)
+    gl.bind_buffer(gota.gl.GL_ELEMENT_ARRAY_BUFFER, ibo)
+    gl.buffer_data_u32(gota.gl.GL_ELEMENT_ARRAY_BUFFER, idxs, gota.gl.GL_STATIC_DRAW)
+    let off: u64 = 0u64
+    let stride = (stride_floats * 4u64).to_i32()
+    for loc in 0u64..sizes.len {
+        let sz = sizes[loc]
+        gl.enable_vertex_attrib_array(loc.to_u32())
+        gl.vertex_attrib_pointer(loc.to_u32(), sz, gota.gl.GL_FLOAT, false, stride, off * 4u64)
+        off += sz.to_u64()
+    }
+    gl.bind_vertex_array(0u32)
+    StaticMeshGpu { vao, count: idxs.len.to_i32() }
+}
+
+priv fn create_terrain_slot(gl: gota.gl.Gl, mut pool: GpuResourcePool) -> DynamicMeshSlot needs { std.Unsafe, gota.gl.GlSys } {
+    let vao = gl.create_vertex_array()
+    let vbo = gl.create_buffer()
+    let ibo = gl.create_buffer()
+    pool.vaos.push(vao)
+    pool.bufs.push(vbo)
+    pool.bufs.push(ibo)
+    gl.bind_vertex_array(vao)
+    gl.bind_buffer(gota.gl.GL_ARRAY_BUFFER, vbo)
+    gl.enable_vertex_attrib_array(0u32)
+    gl.vertex_attrib_pointer(0u32, 3, gota.gl.GL_FLOAT, false, 32, 0u64)
+    gl.enable_vertex_attrib_array(1u32)
+    gl.vertex_attrib_pointer(1u32, 3, gota.gl.GL_FLOAT, false, 32, 12u64)
+    gl.enable_vertex_attrib_array(2u32)
+    gl.vertex_attrib_pointer(2u32, 2, gota.gl.GL_FLOAT, false, 32, 24u64)
+    gl.bind_buffer(gota.gl.GL_ELEMENT_ARRAY_BUFFER, ibo)
+    gl.bind_vertex_array(0u32)
+    DynamicMeshSlot { vao, vbo, ibo, count: 0, vbo_cap: 0u64, ibo_cap: 0u64 }
+}
+
+priv fn attach_inst_batch(gl: gota.gl.Gl, part: PartGpu, max_count: u64, mut pool: GpuResourcePool) -> InstBatch needs { std.Unsafe, gota.gl.GlSys } {
+    let vbo = gl.create_buffer()
+    pool.bufs.push(vbo)
+    gl.bind_vertex_array(part.vao)
+    gl.bind_buffer(gota.gl.GL_ARRAY_BUFFER, vbo)
+    gl.buffer_data_empty(gota.gl.GL_ARRAY_BUFFER, (max_count * INST_FLOATS * 4u64).to_i64(), gota.gl.GL_DYNAMIC_DRAW)
+    gl.enable_vertex_attrib_array(4u32)
+    gl.vertex_attrib_pointer(4u32, 4, gota.gl.GL_FLOAT, false, 32, 0u64)
+    gl.vertex_attrib_divisor(4u32, 1u32)
+    gl.enable_vertex_attrib_array(5u32)
+    gl.vertex_attrib_pointer(5u32, 4, gota.gl.GL_FLOAT, false, 32, 16u64)
+    gl.vertex_attrib_divisor(5u32, 1u32)
+    gl.bind_vertex_array(0u32)
+    InstBatch { vao: part.vao, vbo, count: part.count, indexed: part.indexed, mat_idx: part.mat_idx, inst_count: 0 }
+}
+
+priv fn create_pos_inst_batch(gl: gota.gl.Gl, part: PartGpu, max_count: u64, mut pool: GpuResourcePool) -> InstBatch needs { std.Unsafe, gota.gl.GlSys } {
+    let vao = gl.create_vertex_array()
+    let vbo = gl.create_buffer()
+    pool.vaos.push(vao)
+    pool.bufs.push(vbo)
+    gl.bind_vertex_array(vao)
+    gl.bind_buffer(gota.gl.GL_ARRAY_BUFFER, part.pos_vbo)
+    gl.enable_vertex_attrib_array(0u32)
+    gl.vertex_attrib_pointer(0u32, 3, gota.gl.GL_FLOAT, false, 0, 0u64)
+    if part.indexed {
+        gl.bind_buffer(gota.gl.GL_ELEMENT_ARRAY_BUFFER, part.ibo)
+    }
+    gl.bind_buffer(gota.gl.GL_ARRAY_BUFFER, vbo)
+    gl.buffer_data_empty(gota.gl.GL_ARRAY_BUFFER, (max_count * INST_FLOATS * 4u64).to_i64(), gota.gl.GL_DYNAMIC_DRAW)
+    gl.enable_vertex_attrib_array(4u32)
+    gl.vertex_attrib_pointer(4u32, 4, gota.gl.GL_FLOAT, false, 32, 0u64)
+    gl.vertex_attrib_divisor(4u32, 1u32)
+    gl.bind_vertex_array(0u32)
+    InstBatch { vao, vbo, count: part.count, indexed: part.indexed, mat_idx: part.mat_idx, inst_count: 0 }
+}
+
+priv fn create_srgb_dynamic_tex(gl: gota.gl.Gl, w: i32, h: i32, mut pool: GpuResourcePool) -> u32 needs { std.Unsafe, gota.gl.GlSys } {
+    let tex = gl.create_texture()
+    pool.texs.push(tex)
+    gl.bind_texture(gota.gl.GL_TEXTURE_2D, tex)
+    gl.tex_storage_2d(gota.gl.GL_TEXTURE_2D, 1, gota.gl.GL_SRGB8_ALPHA8, w, h)
+    gl.tex_parameteri(gota.gl.GL_TEXTURE_2D, gota.gl.GL_TEXTURE_MIN_FILTER, gota.gl.GL_LINEAR)
+    gl.tex_parameteri(gota.gl.GL_TEXTURE_2D, gota.gl.GL_TEXTURE_MAG_FILTER, gota.gl.GL_LINEAR)
+    gl.tex_parameteri(gota.gl.GL_TEXTURE_2D, gota.gl.GL_TEXTURE_WRAP_S, gota.gl.GL_CLAMP_TO_EDGE)
+    gl.tex_parameteri(gota.gl.GL_TEXTURE_2D, gota.gl.GL_TEXTURE_WRAP_T, gota.gl.GL_CLAMP_TO_EDGE)
+    gl.bind_texture(gota.gl.GL_TEXTURE_2D, 0u32)
+    tex
+}
+
+priv fn create_label_atlas_tex(gl: gota.gl.Gl, scene: droplets.Scene, mut pool: GpuResourcePool) -> u32 needs { std.Unsafe, gota.gl.GlSys } {
+    let rgba = Vec.filled<u8>(droplets.LABEL_ATLAS_BYTES, 0u8)
+    let _ = droplets.write_label_atlas_rgba(scene.cabinet, scene.game.pack, mut rgba.slice_mut(0u64, droplets.LABEL_ATLAS_BYTES))
+    let w = droplets.LABEL_ATLAS_W.to_i32()
+    let h = droplets.LABEL_ATLAS_H.to_i32()
+    let tex = gl.create_texture()
+    pool.texs.push(tex)
+    gl.bind_texture(gota.gl.GL_TEXTURE_2D, tex)
+    gl.pixel_storei(gota.gl.GL_UNPACK_ALIGNMENT, 1)
+    let levels: i32 = 11
+    gl.tex_storage_2d(gota.gl.GL_TEXTURE_2D, levels, gota.gl.GL_SRGB8_ALPHA8, w, h)
+    gl.tex_sub_image_2d(gota.gl.GL_TEXTURE_2D, 0, 0, 0, w, h, gota.gl.GL_RGBA, gota.gl.GL_UNSIGNED_BYTE, rgba.view_of())
+    gl.generate_mipmap(gota.gl.GL_TEXTURE_2D)
+    gl.tex_parameteri(gota.gl.GL_TEXTURE_2D, gota.gl.GL_TEXTURE_MIN_FILTER, gota.gl.GL_LINEAR_MIPMAP_LINEAR)
+    gl.tex_parameteri(gota.gl.GL_TEXTURE_2D, gota.gl.GL_TEXTURE_MAG_FILTER, gota.gl.GL_LINEAR)
+    gl.tex_parameteri(gota.gl.GL_TEXTURE_2D, gota.gl.GL_TEXTURE_WRAP_S, gota.gl.GL_CLAMP_TO_EDGE)
+    gl.tex_parameteri(gota.gl.GL_TEXTURE_2D, gota.gl.GL_TEXTURE_WRAP_T, gota.gl.GL_CLAMP_TO_EDGE)
+    gl.bind_texture(gota.gl.GL_TEXTURE_2D, 0u32)
+    tex
+}
+
+priv fn isolate_part_materials(part_idxs: [u64], mut parts: Vec<PartGpu>, mut mats: Vec<MaterialGpu>) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for k in 0u64..part_idxs.len {
+        let pid = part_idxs[k]
+        let nm = clone_material(mats[parts[pid].mat_idx])
+        let mid = mats.len()
+        mats.push(move nm)
+        parts[pid].mat_idx = mid
+        out.push(mid)
+    }
+    out
+}
+
+priv fn find_parts_named(parts: [PartGpu], name: str) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for i in 0u64..parts.len {
+        if parts[i].name == name { out.push(i) }
+    }
+    out
+}
+
+priv fn is_non_shadow_caster(name: str) -> bool {
+    name == "LampBulb"
+        || name == "CabinetSconceBulb"
+        || name.starts_with("SlotBulb")
+        || name.starts_with("DrawerBulb")
+        || name.starts_with("TrapBurnerCoils")
+        || name.starts_with("TrapTroughLiquid")
+        || name == "SourceVialNeedle"
+        || name == "SourceVialMeniscus"
+        || name.starts_with("SpawnerMeniscus")
+        || name.starts_with("SpawnerDrop")
+        || name.starts_with("ExitVialMeniscus")
+}
+
+priv fn is_dynamic_shadow_caster(name: str) -> bool {
+    name.starts_with("Loupe")
+        || name == "CabinetLadder"
+        || name.starts_with("TrapPressHammer")
+        || name.starts_with("ExitVialFill")
+        || name.starts_with("ManualFlipLeaf")
+}
+
+priv fn find_drawer_part(parts: [PartGpu], name: str) -> u64 fails { gota.gl.GlError } {
+    for i in 0u64..parts.len {
+        if parts[i].name == name { return i }
+    }
+    fail gota.gl.GlError.InvalidState { detail: "Cabinet drawer GLB misses $name" }
+}
+
+pub fn DropletsRenderer.create(
+    gl: gota.gl.Gl,
+    web_dir: str,
+    model_bytes: [u8],
+    mut scene: droplets.Scene,
+    width: u32,
+    height: u32,
+) -> DropletsRenderer needs { std.Unsafe, std.sys.Fs, gota.gl.GlSys } fails { std.sys.IoError, gota.gl.GlError, gota.gltf.GltfError, gota.native_host.HostError, droplets.ModelError, std.json.Bad } {
+    let progs = ScenePrograms.compile(gl)?
+    let pool = GpuResourcePool.new()
+    let fb = create_fallbacks(gl, mut pool)
+    let mats: Vec<MaterialGpu> = []
+    let parts: Vec<PartGpu> = []
+
+    let scene_assets: [str; 8] = [
+        "models/environment-table.glb",
+        "models/environment-tank.glb",
+        "models/lamp.glb",
+        "models/console.glb",
+        "models/props-loupe.glb",
+        "models/props-manifold.glb",
+        "models/minimap.glb",
+        "models/manual.glb",
+    ]
+    for i in 0u64..8u64 {
+        let loaded = load_glb_file(gl, std.path.join(web_dir, scene_assets[i]), fb, mut mats, mut pool)?
+        for p in move loaded { parts.push(move p) }
+    }
+
+    let source_parts = load_glb_file(gl, std.path.join(web_dir, "models/props-source.glb"), fb, mut mats, mut pool)?
+    let spawner_parts = load_glb_file(gl, std.path.join(web_dir, "models/props-spawner.glb"), fb, mut mats, mut pool)?
+    let vial_parts = load_glb_file(gl, std.path.join(web_dir, "models/props-vial.glb"), fb, mut mats, mut pool)?
+    let cabinet_parts = load_glb_file(gl, std.path.join(web_dir, "models/cabinet.glb"), fb, mut mats, mut pool)?
+    let drawer_parts = load_glb_file(gl, std.path.join(web_dir, "models/cabinet-drawer.glb"), fb, mut mats, mut pool)?
+    let trap_pins = load_glb_file(gl, std.path.join(web_dir, "models/traps-pins.glb"), fb, mut mats, mut pool)?
+    let trap_burner = load_glb_file(gl, std.path.join(web_dir, "models/traps-burner.glb"), fb, mut mats, mut pool)?
+    let trap_press = load_glb_file(gl, std.path.join(web_dir, "models/traps-press.glb"), fb, mut mats, mut pool)?
+    let trap_trough = load_glb_file(gl, std.path.join(web_dir, "models/traps-trough.glb"), fb, mut mats, mut pool)?
+    let manual_texs = load_manual_textures(gl, web_dir, mut pool)?
+
+    for k in 0u64..source_parts.len() {
+        let src = source_parts[k]
+        if src.name != "SourceVialBubble" && src.name != "SourceVialRipple" {
+            parts.push(clone_part(src))
+        }
+    }
+    let opt_vis = CloneSlotOpts { clone_mat: false, start_hidden: false }
+    let opt_hid = CloneSlotOpts { clone_mat: false, start_hidden: true }
+    let opt_hid_mat = CloneSlotOpts { clone_mat: true, start_hidden: true }
+    clone_part_slots(source_parts.view_of(), "SourceVialBubble", "SourceVialBubble", 12, opt_vis, mut mats, mut parts)
+    clone_part_slots(source_parts.view_of(), "SourceVialRipple", "SourceVialRipple", 3, opt_hid, mut mats, mut parts)
+    clone_part_slots(spawner_parts.view_of(), "SpawnerClamp", "SpawnerClamp", 4, opt_hid, mut mats, mut parts)
+    clone_part_slots(spawner_parts.view_of(), "SpawnerStem", "SpawnerStem", 4, opt_hid, mut mats, mut parts)
+    clone_part_slots(spawner_parts.view_of(), "SpawnerBody", "SpawnerBody", 4, opt_hid, mut mats, mut parts)
+    clone_part_slots(spawner_parts.view_of(), "SpawnerGlass", "SpawnerGlass", 4, opt_hid, mut mats, mut parts)
+    clone_part_slots(spawner_parts.view_of(), "SpawnerBlood", "SpawnerBlood", 4, opt_hid, mut mats, mut parts)
+    clone_part_slots(spawner_parts.view_of(), "SpawnerMeniscus", "SpawnerMeniscus", 4, opt_hid, mut mats, mut parts)
+    clone_part_slots(spawner_parts.view_of(), "SpawnerDrop", "SpawnerDrop", 4, opt_hid, mut mats, mut parts)
+    clone_part_slots(spawner_parts.view_of(), "SpawnerBubble", "SpawnerBubble", 16, opt_hid, mut mats, mut parts)
+    clone_part_slots(vial_parts.view_of(), "ExitVialGlass", "ExitVialGlass", 4, opt_hid, mut mats, mut parts)
+    clone_part_slots(vial_parts.view_of(), "ExitVialCollar", "ExitVialCollar", 4, opt_hid, mut mats, mut parts)
+    clone_part_slots(vial_parts.view_of(), "ExitVialFill", "ExitVialFill", 4, opt_hid, mut mats, mut parts)
+    clone_part_slots(vial_parts.view_of(), "ExitVialMeniscus", "ExitVialMeniscus", 4, opt_hid, mut mats, mut parts)
+    clone_part_slots(vial_parts.view_of(), "ExitVialRipple", "ExitVialRipple", 8, opt_hid, mut mats, mut parts)
+    clone_part_slots(vial_parts.view_of(), "ExitVialBubble", "ExitVialBubble", 20, opt_hid, mut mats, mut parts)
+
+    for p in move cabinet_parts {
+        let cp = move p
+        cp.rest_t[2] = cp.rest_t[2] + droplets.CABINET_SHIFT_Z
+        cp.model = gota.gltf.compose_trs(cp.rest_t, cp.rest_r, cp.rest_s)
+        parts.push(move cp)
+    }
+
+    clone_part_slots(trap_pins.view_of(), "TrapPins", "TrapPins", 8, opt_hid, mut mats, mut parts)
+    clone_part_slots(trap_burner.view_of(), "TrapBurnerFrame", "TrapBurnerFrame", 8, opt_hid, mut mats, mut parts)
+    clone_part_slots(trap_burner.view_of(), "TrapBurnerCoils", "TrapBurnerCoils", 8, opt_hid_mat, mut mats, mut parts)
+    clone_part_slots(trap_press.view_of(), "TrapPressFrame", "TrapPressFrame", 6, opt_hid, mut mats, mut parts)
+    clone_part_slots(trap_press.view_of(), "TrapPressHammer", "TrapPressHammer", 6, opt_hid, mut mats, mut parts)
+    clone_part_slots(trap_trough.view_of(), "TrapTroughLeft", "TrapTroughLeft", 8, opt_hid, mut mats, mut parts)
+    clone_part_slots(trap_trough.view_of(), "TrapTroughMid", "TrapTroughMid", 8, opt_hid, mut mats, mut parts)
+    clone_part_slots(trap_trough.view_of(), "TrapTroughRight", "TrapTroughRight", 8, opt_hid, mut mats, mut parts)
+    clone_part_slots(trap_trough.view_of(), "TrapTroughLiquid", "TrapTroughLiquid", 8, opt_hid, mut mats, mut parts)
+
+    let node_names = build_scene_node_names()
+    let node_part_indices: Vec<Vec<u64>> = Vec.with_capacity(node_names.len())
+    for id in 0u64..node_names.len() {
+        let list = find_parts_named(parts.view_of(), node_names[id])
+        if list.len() > 0u64 {
+            let p0 = parts[list[0]]
+            let lo = p0.local_min
+            let hi = p0.local_max
+            for k in 1u64..list.len() {
+                let pk = parts[list[k]]
+                for a in 0u64..3u64 {
+                    if pk.local_min[a] < lo[a] { lo[a] = pk.local_min[a] }
+                    if pk.local_max[a] > hi[a] { hi[a] = pk.local_max[a] }
+                }
+            }
+            scene.register_node(
+                id.to_u32(),
+                p0.rest_t[0], p0.rest_t[1], p0.rest_t[2],
+                p0.rest_r[0], p0.rest_r[1], p0.rest_r[2], p0.rest_r[3],
+                p0.rest_s[0], p0.rest_s[1], p0.rest_s[2],
+                lo[0], lo[1], lo[2], hi[0], hi[1], hi[2],
+            )
+        }
+        node_part_indices.push(move list)
+    }
+
+    let slot_bulb_mats: [Vec<u64>; 8] = [[], [], [], [], [], [], [], []]
+    for i in 0u64..8u64 {
+        let list = find_parts_named(parts.view_of(), "SlotBulb${i + 1}")
+        if list.len() > 0u64 {
+            scene.register_slot_bulb_x((i + 1).to_u32(), parts[list[0]].rest_t[0])
+        }
+        slot_bulb_mats[i] = isolate_part_materials(list.view_of(), mut parts, mut mats)
+    }
+    let burner_coil_mats: [Vec<u64>; 8] = [[], [], [], [], [], [], [], []]
+    for i in 0u64..8u64 {
+        let list = find_parts_named(parts.view_of(), "TrapBurnerCoils$i")
+        let mids: Vec<u64> = []
+        for k in 0u64..list.len() { mids.push(parts[list[k]].mat_idx) }
+        burner_coil_mats[i] = move mids
+    }
+    let sconce_parts = find_parts_named(parts.view_of(), "CabinetSconceBulb")
+    let sconce_mats = isolate_part_materials(sconce_parts.view_of(), mut parts, mut mats)
+
+    let readout_names: [str; 3] = ["ReadoutOut", "ReadoutIn", "ReadoutTime"]
+    let readout_texs: [u32; 3] = [0u32; 3]
+    for i in 0u64..3u64 {
+        let rparts = find_parts_named(parts.view_of(), readout_names[i])
+        let rmats = isolate_part_materials(rparts.view_of(), mut parts, mut mats)
+        let rtex = create_srgb_dynamic_tex(gl, droplets.READOUT_TEX_W.to_i32(), droplets.READOUT_TEX_H.to_i32(), mut pool)
+        for k in 0u64..rmats.len() {
+            mats[rmats[k]].base_map = rtex
+            mats[rmats[k]].has_base_map = true
+        }
+        readout_texs[i] = rtex
+    }
+
+    let minimap_parts = find_parts_named(parts.view_of(), "MinimapScreen")
+    let minimap_mats = isolate_part_materials(minimap_parts.view_of(), mut parts, mut mats)
+    let minimap_tex = create_srgb_dynamic_tex(gl, droplets.MINIMAP_W.to_i32(), droplets.MINIMAP_H.to_i32(), mut pool)
+    for k in 0u64..minimap_mats.len() {
+        let mid = minimap_mats[k]
+        mats[mid].base_map = minimap_tex
+        mats[mid].emissive_map = minimap_tex
+        mats[mid].emissive = [0.56, 0.52, 0.45]
+        mats[mid].has_base_map = true
+    }
+
+    let manual_names: [str; 4] = ["ManualPageLeft", "ManualPageRight", "ManualFlipLeafFront", "ManualFlipLeafBack"]
+    let manual_page_mats: [Vec<u64>; 4] = [[], [], [], []]
+    for s in 0u64..4u64 {
+        let mp = find_parts_named(parts.view_of(), manual_names[s])
+        let mm = isolate_part_materials(mp.view_of(), mut parts, mut mats)
+        for k in 0u64..mm.len() {
+            mats[mm[k]].base_color = [0.76, 0.74, 0.70, 1.0]
+            mats[mm[k]].roughness = 0.92
+            mats[mm[k]].has_base_map = true
+        }
+        manual_page_mats[s] = move mm
+    }
+
+    let label_atlas_tex = create_label_atlas_tex(gl, scene, mut pool)
+
+    let body_idx = find_drawer_part(drawer_parts.view_of(), "DrawerBody")?
+    let glass_idx = find_drawer_part(drawer_parts.view_of(), "DrawerGlass")?
+    let vial_idx = find_drawer_part(drawer_parts.view_of(), "DrawerVialFill")?
+    let bulb_idx = find_drawer_part(drawer_parts.view_of(), "DrawerBulb")?
+
+    let bulb_mat = drawer_parts[bulb_idx].mat_idx
+    let vial_mat = drawer_parts[vial_idx].mat_idx
+    mats[bulb_mat].emissive = [0.004, 0.0027, 0.0010]
+    mats[vial_mat].base_color = [0.24, 0.004, 0.008, 1.0]
+    mats[vial_mat].emissive = [0.16, 0.003, 0.006]
+    mats[vial_mat].emissive_map = mats[bulb_mat].emissive_map
+
+    let cab_cnt = droplets.CABINET_COUNT
+    let body_batch = attach_inst_batch(gl, drawer_parts[body_idx], cab_cnt, mut pool)
+    let open_shadow_batch = create_pos_inst_batch(gl, drawer_parts[body_idx], cab_cnt, mut pool)
+    let glass_batch = attach_inst_batch(gl, drawer_parts[glass_idx], cab_cnt, mut pool)
+    let vial_batch = attach_inst_batch(gl, drawer_parts[vial_idx], cab_cnt, mut pool)
+    let bulb_batch = attach_inst_batch(gl, drawer_parts[bulb_idx], cab_cnt, mut pool)
+    let opaque_batches: Vec<InstBatch> = [body_batch]
+    for pv in 1u32..=12u32 {
+        let pid = find_drawer_part(drawer_parts.view_of(), "DrawerPlaster$pv")?
+        opaque_batches.push(attach_inst_batch(gl, drawer_parts[pid], cab_cnt, mut pool))
+    }
+    opaque_batches.push(vial_batch)
+    opaque_batches.push(bulb_batch)
+
+    let room_floats = Vec.filled<f32>(droplets.STUDIO_ROOM_VERTS * droplets.STUDIO_ROOM_VERT_FLOATS, 0.0f32)
+    let room_vert_count = scene.cabinet.write_studio_room(mut room_floats.slice_mut(0u64, room_floats.len())).to_i32()
+    let room_vao = gl.create_vertex_array()
+    let room_vbo = gl.create_buffer()
+    pool.vaos.push(room_vao)
+    pool.bufs.push(room_vbo)
+    gl.bind_vertex_array(room_vao)
+    gl.bind_buffer(gota.gl.GL_ARRAY_BUFFER, room_vbo)
+    gl.buffer_data_f32(gota.gl.GL_ARRAY_BUFFER, room_floats.view_of(), gota.gl.GL_STATIC_DRAW)
+    gl.enable_vertex_attrib_array(0u32)
+    gl.vertex_attrib_pointer(0u32, 3, gota.gl.GL_FLOAT, false, 28, 0u64)
+    gl.enable_vertex_attrib_array(1u32)
+    gl.vertex_attrib_pointer(1u32, 3, gota.gl.GL_FLOAT, false, 28, 12u64)
+    gl.enable_vertex_attrib_array(2u32)
+    gl.vertex_attrib_pointer(2u32, 1, gota.gl.GL_FLOAT, false, 28, 24u64)
+    gl.bind_vertex_array(0u32)
+
+    let m_verts = Vec.filled<f32>(MODEL_VERTICES * droplets.MODEL_FLOATS, 0.0f32)
+    let m_idxs = Vec.filled<u32>(MODEL_INDICES, 0u32)
+    let m_sz = droplets.write_model(model_bytes, mut m_verts.slice_mut(0u64, m_verts.len()), mut m_idxs.slice_mut(0u64, m_idxs.len()))?
+    let model_sizes: [i32; 7] = [3, 3, 3, 3, 4, 4, 1]
+    let droplet_mesh = upload_static_mesh(
+        gl,
+        m_verts.view_of()[0u64..(m_sz.vertices * droplets.MODEL_FLOATS)],
+        m_idxs.view_of()[0u64..m_sz.indices],
+        droplets.MODEL_FLOATS,
+        model_sizes,
+        mut pool,
+    )
+
+    let b_verts = Vec.filled<f32>(STAGE_VERTICES * droplets.STAGE_FLOATS, 0.0f32)
+    let b_idxs = Vec.filled<u32>(STAGE_INDICES, 0u32)
+    let b_sz = droplets.write_bubble(mut b_verts.slice_mut(0u64, b_verts.len()), mut b_idxs.slice_mut(0u64, b_idxs.len()))
+    let bubble_sizes: [i32; 2] = [3, 3]
+    let bubble_mesh = upload_static_mesh(
+        gl,
+        b_verts.view_of()[0u64..(b_sz.vertices * droplets.STAGE_FLOATS)],
+        b_idxs.view_of()[0u64..b_sz.indices],
+        droplets.STAGE_FLOATS,
+        bubble_sizes,
+        mut pool,
+    )
+
+    let x_verts = Vec.filled<f32>(STAGE_VERTICES * droplets.BURST_FLOATS, 0.0f32)
+    let x_idxs = Vec.filled<u32>(STAGE_INDICES, 0u32)
+    let x_sz = droplets.write_burst(mut x_verts.slice_mut(0u64, x_verts.len()), mut x_idxs.slice_mut(0u64, x_idxs.len()))
+    let burst_sizes: [i32; 4] = [3, 3, 3, 1]
+    let burst_mesh = upload_static_mesh(
+        gl,
+        x_verts.view_of()[0u64..(x_sz.vertices * droplets.BURST_FLOATS)],
+        x_idxs.view_of()[0u64..x_sz.indices],
+        droplets.BURST_FLOATS,
+        burst_sizes,
+        mut pool,
+    )
+
+    let pose_buf = Vec.filled<f32>(droplets.MOST_DROPLETS * droplets.ROW_FLOATS, 0.0f32)
+    let pose_tex = gl.create_texture()
+    pool.texs.push(pose_tex)
+    gl.bind_texture(gota.gl.GL_TEXTURE_2D, pose_tex)
+    gl.tex_image_2d_rgba32f(gota.gl.GL_TEXTURE_2D, 0, (droplets.ROW_FLOATS / 4u64).to_i32(), droplets.MOST_DROPLETS.to_i32(), .Some(pose_buf.view_of()))
+    gl.tex_parameteri(gota.gl.GL_TEXTURE_2D, gota.gl.GL_TEXTURE_MIN_FILTER, gota.gl.GL_NEAREST)
+    gl.tex_parameteri(gota.gl.GL_TEXTURE_2D, gota.gl.GL_TEXTURE_MAG_FILTER, gota.gl.GL_NEAREST)
+    gl.tex_parameteri(gota.gl.GL_TEXTURE_2D, gota.gl.GL_TEXTURE_WRAP_S, gota.gl.GL_CLAMP_TO_EDGE)
+    gl.tex_parameteri(gota.gl.GL_TEXTURE_2D, gota.gl.GL_TEXTURE_WRAP_T, gota.gl.GL_CLAMP_TO_EDGE)
+    gl.bind_texture(gota.gl.GL_TEXTURE_2D, 0u32)
+
+    let opaque_indices: Vec<u64> = []
+    let fluid_opaque_indices: Vec<u64> = []
+    let fluid_overlay_indices: Vec<u64> = []
+    let transparent_indices: Vec<u64> = []
+    let loupe_lens_indices: Vec<u64> = []
+    for i in 0u64..parts.len() {
+        let p = parts[i]
+        if p.name == "LoupeLens" {
+            loupe_lens_indices.push(i)
+        } else if mats[p.mat_idx].is_blend {
+            transparent_indices.push(i)
+        } else if p.fluid_kind >= 0 {
+            if p.fluid_overlay { fluid_overlay_indices.push(i) }
+            else { fluid_opaque_indices.push(i) }
+        } else {
+            opaque_indices.push(i)
+        }
+    }
+
+    for i in 1u64..opaque_indices.len() {
+        let key = opaque_indices[i]
+        let key_ds = if mats[parts[key].mat_idx].double_sided { 1u64 } else { 0u64 }
+        let key_m = parts[key].mat_idx
+        let j = i
+        while j > 0u64 {
+            let prev = opaque_indices[j - 1u64]
+            let prev_ds = if mats[parts[prev].mat_idx].double_sided { 1u64 } else { 0u64 }
+            let prev_m = parts[prev].mat_idx
+            if prev_ds < key_ds || (prev_ds == key_ds && prev_m <= key_m) { break }
+            opaque_indices[j] = prev
+            j -= 1u64
+        }
+        opaque_indices[j] = key
+    }
+
+    let static_shadow_indices: Vec<u64> = []
+    let dynamic_shadow_indices: Vec<u64> = []
+    for i in 0u64..opaque_indices.len() {
+        let pid = opaque_indices[i]
+        if !is_non_shadow_caster(parts[pid].name) {
+            if is_dynamic_shadow_caster(parts[pid].name) { dynamic_shadow_indices.push(pid) }
+            else { static_shadow_indices.push(pid) }
+        }
+    }
+    for i in 0u64..fluid_opaque_indices.len() {
+        let pid = fluid_opaque_indices[i]
+        if !is_non_shadow_caster(parts[pid].name) {
+            if is_dynamic_shadow_caster(parts[pid].name) { dynamic_shadow_indices.push(pid) }
+            else { static_shadow_indices.push(pid) }
+        }
+    }
+
+    let terrain_slot = create_terrain_slot(gl, mut pool)
+    let crumb_slot = create_terrain_slot(gl, mut pool)
+    let chunk_verts: Vec<Vec<f32>> = Vec.with_capacity(droplets.MAX_CHUNK_COUNT)
+    let chunk_idxs: Vec<Vec<u32>> = Vec.with_capacity(droplets.MAX_CHUNK_COUNT)
+    for _ in 0u64..droplets.MAX_CHUNK_COUNT {
+        chunk_verts.push([])
+        chunk_idxs.push([])
+    }
+
+    let empty_vao = gl.create_vertex_array()
+    pool.vaos.push(empty_vao)
+    let noise_3d_tex = create_noise_3d_texture(gl)
+
+    let static_shadow_rb = gl.create_renderbuffer()
+    gl.bind_renderbuffer(gota.gl.GL_RENDERBUFFER, static_shadow_rb)
+    gl.renderbuffer_storage(gota.gl.GL_RENDERBUFFER, gota.gl.GL_DEPTH_COMPONENT24, SHADOW_SIZE, SHADOW_SIZE)
+    let static_shadow_fbo = gl.create_framebuffer()
+    gl.bind_framebuffer(gota.gl.GL_FRAMEBUFFER, static_shadow_fbo)
+    gl.framebuffer_renderbuffer(gota.gl.GL_FRAMEBUFFER, gota.gl.GL_DEPTH_ATTACHMENT, gota.gl.GL_RENDERBUFFER, static_shadow_rb)
+    let none_buf: [u32; 1] = [gota.gl.GL_NONE]
+    gl.draw_buffers(none_buf)
+    gl.read_buffer(gota.gl.GL_NONE)
+    let st0 = gl.check_framebuffer_status(gota.gl.GL_FRAMEBUFFER)
+    if st0 != gota.gl.GL_FRAMEBUFFER_COMPLETE {
+        fail gota.gl.GlError.FramebufferIncomplete { status: st0 }
+    }
+
+    let shadow_tex = gl.create_texture()
+    gl.bind_texture(gota.gl.GL_TEXTURE_2D, shadow_tex)
+    gl.tex_storage_2d(gota.gl.GL_TEXTURE_2D, 1, gota.gl.GL_DEPTH_COMPONENT24, SHADOW_SIZE, SHADOW_SIZE)
+    gl.tex_parameteri(gota.gl.GL_TEXTURE_2D, gota.gl.GL_TEXTURE_MIN_FILTER, gota.gl.GL_LINEAR)
+    gl.tex_parameteri(gota.gl.GL_TEXTURE_2D, gota.gl.GL_TEXTURE_MAG_FILTER, gota.gl.GL_LINEAR)
+    gl.tex_parameteri(gota.gl.GL_TEXTURE_2D, gota.gl.GL_TEXTURE_WRAP_S, gota.gl.GL_CLAMP_TO_EDGE)
+    gl.tex_parameteri(gota.gl.GL_TEXTURE_2D, gota.gl.GL_TEXTURE_WRAP_T, gota.gl.GL_CLAMP_TO_EDGE)
+
+    let shadow_sampler = gl.gen_sampler()
+    gl.sampler_parameter_i(shadow_sampler, gota.gl.GL_TEXTURE_COMPARE_MODE, gota.gl.GL_COMPARE_REF_TO_TEXTURE)
+    gl.sampler_parameter_i(shadow_sampler, gota.gl.GL_TEXTURE_COMPARE_FUNC, gota.gl.GL_LEQUAL.to_i32())
+    gl.sampler_parameter_i(shadow_sampler, gota.gl.GL_TEXTURE_MIN_FILTER, gota.gl.GL_LINEAR)
+    gl.sampler_parameter_i(shadow_sampler, gota.gl.GL_TEXTURE_MAG_FILTER, gota.gl.GL_LINEAR)
+    gl.sampler_parameter_i(shadow_sampler, gota.gl.GL_TEXTURE_WRAP_S, gota.gl.GL_CLAMP_TO_EDGE)
+    gl.sampler_parameter_i(shadow_sampler, gota.gl.GL_TEXTURE_WRAP_T, gota.gl.GL_CLAMP_TO_EDGE)
+
+    let shadow_fbo = gl.create_framebuffer()
+    gl.bind_framebuffer(gota.gl.GL_FRAMEBUFFER, shadow_fbo)
+    gl.framebuffer_texture_2d(gota.gl.GL_FRAMEBUFFER, gota.gl.GL_DEPTH_ATTACHMENT, gota.gl.GL_TEXTURE_2D, shadow_tex, 0)
+    gl.draw_buffers(none_buf)
+    gl.read_buffer(gota.gl.GL_NONE)
+    let st1 = gl.check_framebuffer_status(gota.gl.GL_FRAMEBUFFER)
+    if st1 != gota.gl.GL_FRAMEBUFFER_COMPLETE {
+        fail gota.gl.GlError.FramebufferIncomplete { status: st1 }
+    }
+    gl.bind_framebuffer(gota.gl.GL_FRAMEBUFFER, 0u32)
+
+    let r = DropletsRenderer {
+        width: std.num.max(1u32, width)
+        height: std.num.max(1u32, height)
+        progs
+        pool
+        mats
+        parts
+        node_part_indices
+        slot_bulb_mats
+        burner_coil_mats
+        sconce_mats
+        readout_texs
+        minimap_tex
+        label_atlas_tex
+        manual_texs
+        manual_page_mats
+        last_manual_packed: 0xFFFFFFFFu32
+        opaque_indices
+        fluid_opaque_indices
+        fluid_overlay_indices
+        static_shadow_indices
+        dynamic_shadow_indices
+        transparent_indices
+        loupe_lens_indices
+        opaque_batches
+        open_shadow_batch
+        glass_batch
+        room_vao
+        room_vert_count
+        droplet_mesh
+        bubble_mesh
+        burst_mesh
+        pose_tex
+        pose_buf
+        active_pose_rows: 0
+        has_bursts: false
+        has_bubbles: false
+        poses_dirty: false
+        glows: [0.0f32; 24]
+        glow_count: 0
+        terrain_slot
+        crumb_slot
+        back_verts: []
+        back_idxs: []
+        chunk_verts
+        chunk_idxs
+        merged_verts: []
+        merged_idxs: []
+        scratch_verts: Vec.filled<f32>(BACK_MAX_VERTS * TERRAIN_FLOATS, 0.0f32)
+        scratch_idxs: Vec.filled<u32>(BACK_MAX_INDICES, 0u32)
+        scratch_inst: Vec.filled<f32>(cab_cnt * INST_FLOATS, 0.0f32)
+        scratch_readout: Vec.filled<u8>(droplets.READOUT_TEX_BYTES, 0u8)
+        scratch_minimap: Vec.filled<u8>(droplets.MINIMAP_BYTES, 0u8)
+        scratch_models: Vec.filled<f32>(droplets.SCENE_NODE_COUNT * 16u64, 0.0f32)
+        scratch_hidden: Vec.filled<u8>(droplets.SCENE_NODE_COUNT, 0u8)
+        scratch_bulb_em: Vec.filled<f32>(16u64, 0.0f32)
+        scratch_uniforms: Vec.filled<f32>(92u64, 0.0f32)
+        terrain_dirty: false
+        empty_vao
+        noise_3d_tex
+        static_shadow_rb
+        static_shadow_fbo
+        shadow_tex
+        shadow_fbo
+        shadow_sampler
+        static_shadow_dirty: true
+        shadow_dirty: true
+        target_w: 0u32
+        target_h: 0u32
+        scene_fbo: 0u32
+        scene_tex: 0u32
+        scene_depth_rb: 0u32
+        lens_tex: 0u32
+        last_sconce: -1.0f32
+    }
+    r.apply_manual_pages(scene.manual.packed_pages())
+    r.ensure_targets(gl, r.width, r.height)?
+    r
+}
+
+pub fn DropletsRenderer.ensure_targets(mut r: DropletsRenderer, gl: gota.gl.Gl, w: u32, h: u32) needs { std.Unsafe, gota.gl.GlSys } fails { gota.gl.GlError } {
+    let cw = std.num.max(1u32, w)
+    let ch = std.num.max(1u32, h)
+    r.width = cw
+    r.height = ch
+    if cw == r.target_w && ch == r.target_h && r.scene_fbo != 0u32 { return }
+    if r.scene_fbo != 0u32 { gl.delete_framebuffer(r.scene_fbo) }
+    if r.scene_tex != 0u32 { gl.delete_texture(r.scene_tex) }
+    if r.scene_depth_rb != 0u32 { gl.delete_renderbuffer(r.scene_depth_rb) }
+    if r.lens_tex != 0u32 { gl.delete_texture(r.lens_tex) }
+
+    let stex = gl.create_texture()
+    gl.bind_texture(gota.gl.GL_TEXTURE_2D, stex)
+    gl.tex_storage_2d(gota.gl.GL_TEXTURE_2D, 1, gota.gl.GL_RGBA8, cw.to_i32(), ch.to_i32())
+    gl.tex_parameteri(gota.gl.GL_TEXTURE_2D, gota.gl.GL_TEXTURE_MIN_FILTER, gota.gl.GL_LINEAR)
+    gl.tex_parameteri(gota.gl.GL_TEXTURE_2D, gota.gl.GL_TEXTURE_MAG_FILTER, gota.gl.GL_LINEAR)
+    gl.tex_parameteri(gota.gl.GL_TEXTURE_2D, gota.gl.GL_TEXTURE_WRAP_S, gota.gl.GL_CLAMP_TO_EDGE)
+    gl.tex_parameteri(gota.gl.GL_TEXTURE_2D, gota.gl.GL_TEXTURE_WRAP_T, gota.gl.GL_CLAMP_TO_EDGE)
+
+    let drb = gl.create_renderbuffer()
+    gl.bind_renderbuffer(gota.gl.GL_RENDERBUFFER, drb)
+    gl.renderbuffer_storage(gota.gl.GL_RENDERBUFFER, gota.gl.GL_DEPTH_COMPONENT24, cw.to_i32(), ch.to_i32())
+
+    let fbo = gl.create_framebuffer()
+    gl.bind_framebuffer(gota.gl.GL_FRAMEBUFFER, fbo)
+    gl.framebuffer_texture_2d(gota.gl.GL_FRAMEBUFFER, gota.gl.GL_COLOR_ATTACHMENT0, gota.gl.GL_TEXTURE_2D, stex, 0)
+    gl.framebuffer_renderbuffer(gota.gl.GL_FRAMEBUFFER, gota.gl.GL_DEPTH_ATTACHMENT, gota.gl.GL_RENDERBUFFER, drb)
+    let st = gl.check_framebuffer_status(gota.gl.GL_FRAMEBUFFER)
+    if st != gota.gl.GL_FRAMEBUFFER_COMPLETE {
+        fail gota.gl.GlError.FramebufferIncomplete { status: st }
+    }
+
+    let ltex = gl.create_texture()
+    gl.bind_texture(gota.gl.GL_TEXTURE_2D, ltex)
+    gl.tex_storage_2d(gota.gl.GL_TEXTURE_2D, 1, gota.gl.GL_RGBA8, cw.to_i32(), ch.to_i32())
+    gl.tex_parameteri(gota.gl.GL_TEXTURE_2D, gota.gl.GL_TEXTURE_MIN_FILTER, gota.gl.GL_LINEAR)
+    gl.tex_parameteri(gota.gl.GL_TEXTURE_2D, gota.gl.GL_TEXTURE_MAG_FILTER, gota.gl.GL_LINEAR)
+    gl.tex_parameteri(gota.gl.GL_TEXTURE_2D, gota.gl.GL_TEXTURE_WRAP_S, gota.gl.GL_CLAMP_TO_EDGE)
+    gl.tex_parameteri(gota.gl.GL_TEXTURE_2D, gota.gl.GL_TEXTURE_WRAP_T, gota.gl.GL_CLAMP_TO_EDGE)
+
+    gl.bind_texture(gota.gl.GL_TEXTURE_2D, 0u32)
+    gl.bind_framebuffer(gota.gl.GL_FRAMEBUFFER, 0u32)
+    r.scene_fbo = fbo
+    r.scene_tex = stex
+    r.scene_depth_rb = drb
+    r.lens_tex = ltex
+    r.target_w = cw
+    r.target_h = ch
+}
+
+pub fn DropletsRenderer.invalidate_static_shadows(mut r: DropletsRenderer) {
+    r.static_shadow_dirty = true
+    r.shadow_dirty = true
+}
+
+pub fn DropletsRenderer.invalidate_dynamic_shadows(mut r: DropletsRenderer) {
+    r.shadow_dirty = true
+}
+
+pub fn DropletsRenderer.apply_manual_pages(mut r: DropletsRenderer, packed: u32) {
+    if packed == r.last_manual_packed { return }
+    r.last_manual_packed = packed
+    for s in 0u64..4u64 {
+        let idx = ((packed >> (s * 8u64).to_u32()) & 0xFFu32).to_u64()
+        if idx >= r.manual_texs.len() { continue }
+        let tex = r.manual_texs[idx]
+        for k in 0u64..r.manual_page_mats[s].len() {
+            r.mats[r.manual_page_mats[s][k]].base_map = tex
+        }
+    }
+}
+
+pub fn DropletsRenderer.sync_readouts(mut r: DropletsRenderer, gl: gota.gl.Gl, scene: droplets.Scene) needs { std.Unsafe, gota.gl.GlSys } {
+    for i in 0u64..3u64 {
+        let rv = if i == 0u64 { scene.console.readout_out } else if i == 1u64 { scene.console.readout_in } else { scene.console.readout_time }
+        let len = droplets.write_readout_rgba(rv, mut r.scratch_readout.slice_mut(0u64, droplets.READOUT_TEX_BYTES))
+        if len == droplets.READOUT_TEX_BYTES.to_u32() {
+            gl.bind_texture(gota.gl.GL_TEXTURE_2D, r.readout_texs[i])
+            gl.pixel_storei(gota.gl.GL_UNPACK_ALIGNMENT, 1)
+            gl.tex_sub_image_2d(gota.gl.GL_TEXTURE_2D, 0, 0, 0, droplets.READOUT_TEX_W.to_i32(), droplets.READOUT_TEX_H.to_i32(), gota.gl.GL_RGBA, gota.gl.GL_UNSIGNED_BYTE, r.scratch_readout.view_of())
+        }
+    }
+    gl.bind_texture(gota.gl.GL_TEXTURE_2D, 0u32)
+}
+
+pub fn DropletsRenderer.sync_minimap(mut r: DropletsRenderer, gl: gota.gl.Gl, mut scene: droplets.Scene) needs { std.Unsafe, gota.gl.GlSys } {
+    let len = scene.minimap.write_rgba(scene.game, scene.tank_scroll_x, mut r.scratch_minimap.slice_mut(0u64, droplets.MINIMAP_BYTES))
+    if len == droplets.MINIMAP_BYTES.to_u32() {
+        gl.bind_texture(gota.gl.GL_TEXTURE_2D, r.minimap_tex)
+        gl.pixel_storei(gota.gl.GL_UNPACK_ALIGNMENT, 1)
+        gl.tex_sub_image_2d(gota.gl.GL_TEXTURE_2D, 0, 0, 0, droplets.MINIMAP_W.to_i32(), droplets.MINIMAP_H.to_i32(), gota.gl.GL_RGBA, gota.gl.GL_UNSIGNED_BYTE, r.scratch_minimap.view_of())
+        gl.bind_texture(gota.gl.GL_TEXTURE_2D, 0u32)
+    }
+}
+
+priv fn upload_inst_batch_vbo(gl: gota.gl.Gl, mut batch: InstBatch, data: [f32], count: u32) needs { std.Unsafe, gota.gl.GlSys } {
+    batch.inst_count = count.to_i32()
+    if count == 0u32 { return }
+    gl.bind_buffer(gota.gl.GL_ARRAY_BUFFER, batch.vbo)
+    gl.buffer_sub_data_f32(gota.gl.GL_ARRAY_BUFFER, 0i64, data[0u64..(count.to_u64() * INST_FLOATS)])
+}
+
+pub fn DropletsRenderer.sync_cabinet_instances(mut r: DropletsRenderer, gl: gota.gl.Gl, mut scene: droplets.Scene, flags: u32) needs { std.Unsafe, gota.gl.GlSys } {
+    let cap = r.scratch_inst.len()
+    if (flags & droplets.FLAG_CABINET_BODY) != 0u32 {
+        let c0 = scene.cabinet.write_body_instances(mut r.scratch_inst.slice_mut(0u64, cap))
+        let b0 = r.opaque_batches[0]
+        upload_inst_batch_vbo(gl, mut b0, r.scratch_inst.view_of(), c0)
+        r.opaque_batches[0] = b0
+
+        let c1 = scene.cabinet.write_open_shadow_instances(mut r.scratch_inst.slice_mut(0u64, cap))
+        upload_inst_batch_vbo(gl, mut r.open_shadow_batch, r.scratch_inst.view_of(), c1)
+    }
+    if (flags & droplets.FLAG_CABINET_GLASS) != 0u32 {
+        let cg = scene.cabinet.write_glass_instances(mut r.scratch_inst.slice_mut(0u64, cap))
+        upload_inst_batch_vbo(gl, mut r.glass_batch, r.scratch_inst.view_of(), cg)
+    }
+    if (flags & droplets.FLAG_CABINET_BULB) != 0u32 {
+        let cb = scene.cabinet.write_bulb_instances(mut r.scratch_inst.slice_mut(0u64, cap))
+        let last_idx = r.opaque_batches.len() - 1u64
+        let bb = r.opaque_batches[last_idx]
+        upload_inst_batch_vbo(gl, mut bb, r.scratch_inst.view_of(), cb)
+        r.opaque_batches[last_idx] = bb
+    }
+    if (flags & droplets.FLAG_CABINET_VIAL) != 0u32 {
+        let cv = scene.cabinet.write_vial_instances(mut r.scratch_inst.slice_mut(0u64, cap))
+        let vial_idx = r.opaque_batches.len() - 2u64
+        let vb = r.opaque_batches[vial_idx]
+        upload_inst_batch_vbo(gl, mut vb, r.scratch_inst.view_of(), cv)
+        r.opaque_batches[vial_idx] = vb
+    }
+    if (flags & droplets.FLAG_CABINET_PLASTER) != 0u32 {
+        for v in 0u64..12u64 {
+            let cp = scene.cabinet.write_plaster_instances((v + 1u64).to_u32(), mut r.scratch_inst.slice_mut(0u64, cap))
+            let pb = r.opaque_batches[1u64 + v]
+            upload_inst_batch_vbo(gl, mut pb, r.scratch_inst.view_of(), cp)
+            r.opaque_batches[1u64 + v] = pb
+        }
+    }
+}
+
+priv fn upload_merged_terrain(mut r: DropletsRenderer, gl: gota.gl.Gl) needs { std.Unsafe, gota.gl.GlSys } {
+    r.terrain_dirty = false
+    let total_floats = r.back_verts.len()
+    let total_indices = r.back_idxs.len()
+    for ch in 0u64..r.chunk_idxs.len() {
+        if r.chunk_idxs[ch].len() > 0u64 {
+            total_floats += r.chunk_verts[ch].len()
+            total_indices += r.chunk_idxs[ch].len()
+        }
+    }
+    r.terrain_slot.count = total_indices.to_i32()
+    if total_indices == 0u64 { return }
+
+    r.merged_verts.clear()
+    r.merged_idxs.clear()
+    let base_vert: u32 = 0u32
+    for ch in 0u64..r.chunk_idxs.len() {
+        let ic = r.chunk_idxs[ch].len()
+        if ic == 0u64 { continue }
+        let vc = r.chunk_verts[ch].len()
+        for k in 0u64..vc { r.merged_verts.push(r.chunk_verts[ch][k]) }
+        for k in 0u64..ic { r.merged_idxs.push(r.chunk_idxs[ch][k] + base_vert) }
+        base_vert += (vc / TERRAIN_FLOATS).to_u32()
+    }
+    if r.back_idxs.len() > 0u64 {
+        for k in 0u64..r.back_verts.len() { r.merged_verts.push(r.back_verts[k]) }
+        for k in 0u64..r.back_idxs.len() { r.merged_idxs.push(r.back_idxs[k] + base_vert) }
+    }
+
+    gl.bind_vertex_array(r.terrain_slot.vao)
+    gl.bind_buffer(gota.gl.GL_ARRAY_BUFFER, r.terrain_slot.vbo)
+    if total_floats > r.terrain_slot.vbo_cap {
+        r.terrain_slot.vbo_cap = std.num.max(total_floats, (r.terrain_slot.vbo_cap * 3u64) / 2u64)
+        gl.buffer_data_empty(gota.gl.GL_ARRAY_BUFFER, (r.terrain_slot.vbo_cap * 4u64).to_i64(), gota.gl.GL_DYNAMIC_DRAW)
+    }
+    gl.buffer_sub_data_f32(gota.gl.GL_ARRAY_BUFFER, 0i64, r.merged_verts.view_of())
+
+    gl.bind_buffer(gota.gl.GL_ELEMENT_ARRAY_BUFFER, r.terrain_slot.ibo)
+    if total_indices > r.terrain_slot.ibo_cap {
+        r.terrain_slot.ibo_cap = std.num.max(total_indices, (r.terrain_slot.ibo_cap * 3u64) / 2u64)
+        gl.buffer_data_empty(gota.gl.GL_ELEMENT_ARRAY_BUFFER, (r.terrain_slot.ibo_cap * 4u64).to_i64(), gota.gl.GL_DYNAMIC_DRAW)
+    }
+    gl.buffer_sub_data_u32(gota.gl.GL_ELEMENT_ARRAY_BUFFER, 0i64, r.merged_idxs.view_of())
+    gl.bind_vertex_array(0u32)
+}
+
+pub fn DropletsRenderer.reset_terrain(mut r: DropletsRenderer, gl: gota.gl.Gl, mut scene: droplets.Scene) needs { std.Unsafe, gota.gl.GlSys } {
+    for ch in 0u64..r.chunk_verts.len() {
+        r.chunk_verts[ch].clear()
+        r.chunk_idxs[ch].clear()
+    }
+    r.crumb_slot.count = 0
+    let counts: [u32; 2] = [0u32, 0u32]
+    let _ = droplets.build_terrain_backwall(
+        scene.game.terrain,
+        mut r.scratch_verts.slice_mut(0u64, BACK_MAX_VERTS * TERRAIN_FLOATS),
+        mut r.scratch_idxs.slice_mut(0u64, BACK_MAX_INDICES),
+        mut counts,
+    )
+    r.back_verts.clear()
+    r.back_idxs.clear()
+    if counts[0] > 0u32 && counts[1] > 0u32 {
+        let vf = counts[0].to_u64() * TERRAIN_FLOATS
+        let ic = counts[1].to_u64()
+        for k in 0u64..vf { r.back_verts.push(r.scratch_verts[k]) }
+        for k in 0u64..ic { r.back_idxs.push(r.scratch_idxs[k]) }
+    }
+    r.terrain_dirty = true
+    r.sync_terrain(gl, mut scene)
+}
+
+pub fn DropletsRenderer.sync_terrain(mut r: DropletsRenderer, gl: gota.gl.Gl, mut scene: droplets.Scene) needs { std.Unsafe, gota.gl.GlSys } {
+    let active = scene.game.terrain.active_chunk_count()
+    let rebuilt: u32 = 0u32
+    let counts: [u32; 2] = [0u32, 0u32]
+    for ch in 0u64..active {
+        if scene.game.terrain.dirty[ch] == 0u8 { continue }
+        counts[0] = 0u32
+        counts[1] = 0u32
+        let _ = droplets.build_terrain_chunk(
+            mut scene.game.terrain,
+            ch.to_u32(),
+            mut r.scratch_verts.slice_mut(0u64, CHUNK_MAX_VERTS * TERRAIN_FLOATS),
+            mut r.scratch_idxs.slice_mut(0u64, CHUNK_MAX_INDICES),
+            mut counts,
+        )
+        r.chunk_verts[ch].clear()
+        r.chunk_idxs[ch].clear()
+        if counts[0] > 0u32 && counts[1] > 0u32 {
+            let vf = counts[0].to_u64() * TERRAIN_FLOATS
+            let ic = counts[1].to_u64()
+            for k in 0u64..vf { r.chunk_verts[ch].push(r.scratch_verts[k]) }
+            for k in 0u64..ic { r.chunk_idxs[ch].push(r.scratch_idxs[k]) }
+        }
+        rebuilt += 1u32
+    }
+    if rebuilt > 0u32 || r.terrain_dirty {
+        upload_merged_terrain(mut r, gl)
+    }
+}
+
+pub fn DropletsRenderer.sync_crumbs(mut r: DropletsRenderer, gl: gota.gl.Gl, scene: droplets.Scene) needs { std.Unsafe, gota.gl.GlSys } {
+    let counts: [u32; 2] = [0u32, 0u32]
+    let _ = scene.crumbs.write_mesh(
+        mut r.scratch_verts.slice_mut(0u64, CRUMB_MAX_VERTS * TERRAIN_FLOATS),
+        mut r.scratch_idxs.slice_mut(0u64, CRUMB_MAX_INDICES),
+        mut counts,
+    )
+    r.crumb_slot.count = counts[1].to_i32()
+    if counts[0] == 0u32 || counts[1] == 0u32 { return }
+    let vf = counts[0].to_u64() * TERRAIN_FLOATS
+    let ic = counts[1].to_u64()
+    gl.bind_vertex_array(r.crumb_slot.vao)
+    gl.bind_buffer(gota.gl.GL_ARRAY_BUFFER, r.crumb_slot.vbo)
+    gl.buffer_data_f32(gota.gl.GL_ARRAY_BUFFER, r.scratch_verts.view_of()[0u64..vf], gota.gl.GL_DYNAMIC_DRAW)
+    gl.bind_buffer(gota.gl.GL_ELEMENT_ARRAY_BUFFER, r.crumb_slot.ibo)
+    gl.buffer_data_u32(gota.gl.GL_ELEMENT_ARRAY_BUFFER, r.scratch_idxs.view_of()[0u64..ic], gota.gl.GL_DYNAMIC_DRAW)
+    gl.bind_vertex_array(0u32)
+}
+
+pub fn DropletsRenderer.sync_frame_state(mut r: DropletsRenderer, scene: droplets.Scene) -> (u32, [f32; 92]) {
+    let rows = droplets.write_poses(
+        scene.game,
+        scene.unspent / (1.0f32 / 60.0f32),
+        scene.tank_scroll_x,
+        mut r.pose_buf.slice_mut(0u64, r.pose_buf.len()),
+    )
+    r.active_pose_rows = rows.to_i32()
+    r.glows = [0.0f32; 24]
+    r.glow_count = 0
+    r.has_bursts = false
+    r.has_bubbles = false
+    if rows > 0u32 {
+        let slot: u64 = 0u64
+        for i in 0u64..rows.to_u64() {
+            let row = i * droplets.ROW_FLOATS
+            let shell = r.pose_buf[row + 1u64]
+            let bstate = r.pose_buf[row + 5u64]
+            if (shell < 0.0 && -shell < 0.92) || (shell >= 2.0 && shell < 2.99) {
+                r.has_bursts = true
+            } else if (shell > 0.0 && shell <= 1.5) || (shell == 0.0 && bstate > 0.001) {
+                r.has_bubbles = true
+            }
+            if slot >= MAX_GLOWS { continue }
+            let swell = r.pose_buf[row + 3u64]
+            let strength: f32 = if swell > 0.02 {
+                swell
+            } else if swell < -1.02 {
+                -swell - 1.0
+            } else if shell < 0.0 && -shell < 0.35 {
+                (1.0 + shell / 0.35) * 1.45
+            } else {
+                0.0
+            }
+            if strength <= 0.0 { continue }
+            r.glows[slot * 4u64] = r.pose_buf[row + 11u64]
+            r.glows[slot * 4u64 + 1u64] = r.pose_buf[row + 15u64] + 0.22
+            r.glows[slot * 4u64 + 2u64] = r.pose_buf[row + 19u64]
+            r.glows[slot * 4u64 + 3u64] = strength
+            slot += 1u64
+        }
+        r.glow_count = slot.to_i32()
+        r.poses_dirty = true
+    } else {
+        r.poses_dirty = false
+    }
+
+    let mlen = r.scratch_models.len()
+    let hlen = r.scratch_hidden.len()
+    let blen = r.scratch_bulb_em.len()
+    scene.write_node_models(
+        mut r.scratch_models.slice_mut(0u64, mlen),
+        mut r.scratch_hidden.slice_mut(0u64, hlen),
+        mut r.scratch_bulb_em.slice_mut(0u64, blen),
+    )
+    for id in 0u64..r.node_part_indices.len() {
+        let is_hid = r.scratch_hidden[id] != 0u8
+        let m_off = id * 16u64
+        for k in 0u64..r.node_part_indices[id].len() {
+            let pid = r.node_part_indices[id][k]
+            for j in 0u64..16u64 {
+                r.parts[pid].model[j] = r.scratch_models[m_off + j]
+            }
+            r.parts[pid].hidden = is_hid
+        }
+    }
+    for i in 0u64..8u64 {
+        let st = r.scratch_bulb_em[i]
+        for k in 0u64..r.slot_bulb_mats[i].len() {
+            let mid = r.slot_bulb_mats[i][k]
+            r.mats[mid].emissive = [st, st * 0.72, st * 0.34]
+        }
+    }
+    for i in 0u64..8u64 {
+        let gain = r.scratch_bulb_em[8u64 + i]
+        for k in 0u64..r.burner_coil_mats[i].len() {
+            let mid = r.burner_coil_mats[i][k]
+            let b = r.mats[mid].base_emissive
+            r.mats[mid].emissive = [b[0] * gain, b[1] * gain, b[2] * gain]
+        }
+    }
+
+    let ulen = r.scratch_uniforms.len()
+    let _ = scene.write_frame_uniforms(mut r.scratch_uniforms.slice_mut(0u64, ulen))
+    let u = [0.0f32; 92]
+    for i in 0u64..92u64 { u[i] = r.scratch_uniforms[i] }
+
+    let sconce = u[71]
+    if std.f32.abs(sconce - r.last_sconce) > 0.01 {
+        r.last_sconce = sconce
+        for k in 0u64..r.sconce_mats.len() {
+            let mid = r.sconce_mats[k]
+            r.mats[mid].emissive = [sconce, sconce * 0.72, sconce * 0.34]
+        }
+    }
+    let cursor_hint = std.f32.round(u[87]).to_u32()
+    (cursor_hint, u)
+}
+
+priv fn extract_frustum_planes(m: [f32], mut out: [f32; 24]) {
+    out[0] = m[3] + m[0]; out[1] = m[7] + m[4]; out[2] = m[11] + m[8]; out[3] = m[15] + m[12]
+    out[4] = m[3] - m[0]; out[5] = m[7] - m[4]; out[6] = m[11] - m[8]; out[7] = m[15] - m[12]
+    out[8] = m[3] + m[1]; out[9] = m[7] + m[5]; out[10] = m[11] + m[9]; out[11] = m[15] + m[13]
+    out[12] = m[3] - m[1]; out[13] = m[7] - m[5]; out[14] = m[11] - m[9]; out[15] = m[15] - m[13]
+    out[16] = m[3] + m[2]; out[17] = m[7] + m[6]; out[18] = m[11] + m[10]; out[19] = m[15] + m[14]
+    out[20] = m[3] - m[2]; out[21] = m[7] - m[6]; out[22] = m[11] - m[10]; out[23] = m[15] - m[14]
+}
+
+priv fn world_box_in_frustum(planes: [f32; 24], min_x: f32, min_y: f32, min_z: f32, max_x: f32, max_y: f32, max_z: f32) -> bool {
+    let cx = (min_x + max_x) * 0.5
+    let cy = (min_y + max_y) * 0.5
+    let cz = (min_z + max_z) * 0.5
+    let ex = (max_x - min_x) * 0.5
+    let ey = (max_y - min_y) * 0.5
+    let ez = (max_z - min_z) * 0.5
+    for p in 0u64..6u64 {
+        let i = p * 4u64
+        let a = planes[i]
+        let b = planes[i + 1u64]
+        let c = planes[i + 2u64]
+        let d = planes[i + 3u64]
+        if a * cx + b * cy + c * cz + d + std.f32.abs(a) * ex + std.f32.abs(b) * ey + std.f32.abs(c) * ez < 0.0 {
+            return false
+        }
+    }
+    true
+}
+
+priv fn box_in_frustum(planes: [f32; 24], m: [f32; 16], lo: [f32; 3], hi: [f32; 3]) -> bool {
+    let lcx = (lo[0] + hi[0]) * 0.5
+    let lcy = (lo[1] + hi[1]) * 0.5
+    let lcz = (lo[2] + hi[2]) * 0.5
+    let lex = (hi[0] - lo[0]) * 0.5
+    let ley = (hi[1] - lo[1]) * 0.5
+    let lez = (hi[2] - lo[2]) * 0.5
+    let cx = m[0] * lcx + m[4] * lcy + m[8] * lcz + m[12]
+    let cy = m[1] * lcx + m[5] * lcy + m[9] * lcz + m[13]
+    let cz = m[2] * lcx + m[6] * lcy + m[10] * lcz + m[14]
+    let ex = std.f32.abs(m[0]) * lex + std.f32.abs(m[4]) * ley + std.f32.abs(m[8]) * lez
+    let ey = std.f32.abs(m[1]) * lex + std.f32.abs(m[5]) * ley + std.f32.abs(m[9]) * lez
+    let ez = std.f32.abs(m[2]) * lex + std.f32.abs(m[6]) * ley + std.f32.abs(m[10]) * lez
+    for p in 0u64..6u64 {
+        let i = p * 4u64
+        let a = planes[i]
+        let b = planes[i + 1u64]
+        let c = planes[i + 2u64]
+        let d = planes[i + 3u64]
+        if a * cx + b * cy + c * cz + d + std.f32.abs(a) * ex + std.f32.abs(b) * ey + std.f32.abs(c) * ez < 0.0 {
+            return false
+        }
+    }
+    true
+}
+
+priv fn project_uv(vp: [f32], m: [f32; 16], lc: [f32; 3]) -> (f32, f32) {
+    let px = m[0] * lc[0] + m[4] * lc[1] + m[8] * lc[2] + m[12]
+    let py = m[1] * lc[0] + m[5] * lc[1] + m[9] * lc[2] + m[13]
+    let pz = m[2] * lc[0] + m[6] * lc[1] + m[10] * lc[2] + m[14]
+    let x = vp[0] * px + vp[4] * py + vp[8] * pz + vp[12]
+    let y = vp[1] * px + vp[5] * py + vp[9] * pz + vp[13]
+    let w = vp[3] * px + vp[7] * py + vp[11] * pz + vp[15]
+    let inv = if std.f32.abs(w) > 1.0e-6 { 1.0 / w } else { 1.0 }
+    ((x * inv) * 0.5 + 0.5, (y * inv) * 0.5 + 0.5)
+}
+
+priv fn project_lens_bounds(vp: [f32], parts: [PartGpu], idxs: [u64], w: i32, h: i32) -> [i32; 4] {
+    let min_x: f32 = 1.0e9
+    let min_y: f32 = 1.0e9
+    let max_x: f32 = -1.0e9
+    let max_y: f32 = -1.0e9
+    let any_front = false
+    let any_behind = false
+    let fw = w.to_f32()
+    let fh = h.to_f32()
+    for pi in 0u64..idxs.len {
+        let part = parts[idxs[pi]]
+        let m = part.model
+        let lo = part.local_min
+        let hi = part.local_max
+        for ix in 0u32..2u32 {
+            let lx = if ix != 0u32 { hi[0] } else { lo[0] }
+            for iy in 0u32..2u32 {
+                let ly = if iy != 0u32 { hi[1] } else { lo[1] }
+                for iz in 0u32..2u32 {
+                    let lz = if iz != 0u32 { hi[2] } else { lo[2] }
+                    let px = m[0] * lx + m[4] * ly + m[8] * lz + m[12]
+                    let py = m[1] * lx + m[5] * ly + m[9] * lz + m[13]
+                    let pz = m[2] * lx + m[6] * ly + m[10] * lz + m[14]
+                    let cw = vp[3] * px + vp[7] * py + vp[11] * pz + vp[15]
+                    if cw <= 0.001 {
+                        any_behind = true
+                        continue
+                    }
+                    any_front = true
+                    let inv = 1.0 / cw
+                    let cx = ((vp[0] * px + vp[4] * py + vp[8] * pz + vp[12]) * inv * 0.5 + 0.5) * fw
+                    let cy = ((vp[1] * px + vp[5] * py + vp[9] * pz + vp[13]) * inv * 0.5 + 0.5) * fh
+                    if cx < min_x { min_x = cx }
+                    if cx > max_x { max_x = cx }
+                    if cy < min_y { min_y = cy }
+                    if cy > max_y { max_y = cy }
+                }
+            }
+        }
+    }
+    if !any_front { return [0, 0, 0, 0] }
+    if any_behind { return [0, 0, w, h] }
+    if max_x <= 0.0 || max_y <= 0.0 || min_x >= fw || min_y >= fh { return [0, 0, 0, 0] }
+    let pad: i32 = 4
+    let x0 = std.num.max(0, std.f32.floor(min_x).to_i32() - pad)
+    let y0 = std.num.max(0, std.f32.floor(min_y).to_i32() - pad)
+    let x1 = std.num.min(w, std.f32.ceil(max_x).to_i32() + pad)
+    let y1 = std.num.min(h, std.f32.ceil(max_y).to_i32() + pad)
+    [x0, y0, x1, y1]
+}
+
+priv fn draw_part(gl: gota.gl.Gl, part: PartGpu) needs { std.Unsafe, gota.gl.GlSys } {
+    gl.bind_vertex_array(part.vao)
+    if part.indexed {
+        gl.draw_elements(gota.gl.GL_TRIANGLES, part.count, gota.gl.GL_UNSIGNED_INT, 0u64)
+    } else {
+        gl.draw_arrays(gota.gl.GL_TRIANGLES, 0, part.count)
+    }
+}
+
+priv fn draw_batch_inst(gl: gota.gl.Gl, b: InstBatch) needs { std.Unsafe, gota.gl.GlSys } {
+    if b.inst_count <= 0 { return }
+    gl.bind_vertex_array(b.vao)
+    if b.indexed {
+        gl.draw_elements_instanced(gota.gl.GL_TRIANGLES, b.count, gota.gl.GL_UNSIGNED_INT, 0u64, b.inst_count)
+    } else {
+        gl.draw_arrays_instanced(gota.gl.GL_TRIANGLES, 0, b.count, b.inst_count)
+    }
+}
+
+priv fn bind_pbr_material(gl: gota.gl.Gl, p: PbrProg, m: MaterialGpu) needs { std.Unsafe, gota.gl.GlSys } {
+    gl.active_texture(gota.gl.GL_TEXTURE0)
+    gl.bind_texture(gota.gl.GL_TEXTURE_2D, m.base_map)
+    gl.active_texture(gota.gl.GL_TEXTURE1)
+    gl.bind_texture(gota.gl.GL_TEXTURE_2D, m.mr_map)
+    gl.active_texture(gota.gl.GL_TEXTURE2)
+    gl.bind_texture(gota.gl.GL_TEXTURE_2D, m.normal_map)
+    gl.active_texture(gota.gl.GL_TEXTURE3)
+    gl.bind_texture(gota.gl.GL_TEXTURE_2D, m.emissive_map)
+    gl.uniform4f(p.base_color_factor, m.base_color[0], m.base_color[1], m.base_color[2], m.base_color[3])
+    gl.uniform1f(p.metallic_factor, m.metallic)
+    gl.uniform1f(p.roughness_factor, m.roughness)
+    gl.uniform3f(p.emissive_factor, m.emissive[0], m.emissive[1], m.emissive[2])
+    gl.uniform1f(p.normal_scale, m.normal_scale)
+    gl.uniform1f(p.has_mr_map, if m.has_mr_map { 1.0 } else { 0.0 })
+    gl.uniform1f(p.has_normal_map, if m.has_normal_map { 1.0 } else { 0.0 })
+}
+
+priv fn draw_terrain_pass(r: DropletsRenderer, gl: gota.gl.Gl, shadow_pass: bool) needs { std.Unsafe, gota.gl.GlSys } {
+    if r.terrain_slot.count > 0 {
+        gl.bind_vertex_array(r.terrain_slot.vao)
+        gl.draw_elements(gota.gl.GL_TRIANGLES, r.terrain_slot.count, gota.gl.GL_UNSIGNED_INT, 0u64)
+    }
+    if !shadow_pass && r.crumb_slot.count > 0 {
+        gl.bind_vertex_array(r.crumb_slot.vao)
+        gl.draw_elements(gota.gl.GL_TRIANGLES, r.crumb_slot.count, gota.gl.GL_UNSIGNED_INT, 0u64)
+    }
+}
+
+priv fn render_shadow_map(
+    mut r: DropletsRenderer,
+    gl: gota.gl.Gl,
+    lamp_view: [f32],
+    tank_scroll_x: f32,
+    clip_min: f32,
+    clip_max: f32,
+) needs { std.Unsafe, gota.gl.GlSys } {
+    let lamp_planes = [0.0f32; 24]
+    extract_frustum_planes(lamp_view, mut lamp_planes)
+    let tank_min_x = std.f32.min(-9.2, clip_min - 0.5)
+    let tank_max_x = std.f32.max(9.2, clip_max + 0.5)
+    let tank_in_shadow = world_box_in_frustum(lamp_planes, tank_min_x, -4.0, -3.8, tank_max_x, 4.0, 3.8)
+
+    gl.bind_sampler(4u32, 0u32)
+    gl.active_texture(gota.gl.GL_TEXTURE4)
+    gl.bind_texture(gota.gl.GL_TEXTURE_2D, 0u32)
+    gl.viewport(0, 0, SHADOW_SIZE, SHADOW_SIZE)
+    gl.enable(gota.gl.GL_DEPTH_TEST)
+    gl.depth_mask(true)
+    gl.depth_func(gota.gl.GL_LESS)
+    gl.disable(gota.gl.GL_BLEND)
+    gl.disable(gota.gl.GL_CULL_FACE)
+
+    let ps = r.progs.pbr_shadow
+    if r.static_shadow_dirty {
+        gl.bind_framebuffer(gota.gl.GL_FRAMEBUFFER, r.static_shadow_fbo)
+        gl.clear(gota.gl.GL_DEPTH_BUFFER_BIT)
+        let bound = false
+        for i in 0u64..r.static_shadow_indices.len() {
+            let p = r.parts[r.static_shadow_indices[i]]
+            if p.hidden || !box_in_frustum(lamp_planes, p.model, p.local_min, p.local_max) { continue }
+            if !bound {
+                gl.use_program(ps.prog)
+                gl.uniform_matrix4fv(ps.u0, 1, false, lamp_view)
+                bound = true
+            }
+            if p.clip_in_tank { gl.uniform2f(ps.u2, clip_min, clip_max) }
+            else { gl.uniform2f(ps.u2, -1000.0, 1000.0) }
+            gl.uniform_matrix4fv(ps.u1, 1, false, p.model)
+            draw_part(gl, p)
+        }
+        if tank_in_shadow {
+            let tp = r.progs.plaster_shadow
+            gl.use_program(tp.prog)
+            gl.uniform_matrix4fv(tp.u0, 1, false, lamp_view)
+            gl.uniform1f(tp.u1, tank_scroll_x)
+            gl.uniform2f(tp.u2, clip_min, clip_max)
+            draw_terrain_pass(r, gl, true)
+        }
+        r.static_shadow_dirty = false
+    }
+
+    gl.bind_framebuffer(gota.gl.GL_READ_FRAMEBUFFER, r.static_shadow_fbo)
+    gl.bind_framebuffer(gota.gl.GL_DRAW_FRAMEBUFFER, r.shadow_fbo)
+    gl.blit_framebuffer(0, 0, SHADOW_SIZE, SHADOW_SIZE, 0, 0, SHADOW_SIZE, SHADOW_SIZE, gota.gl.GL_DEPTH_BUFFER_BIT, gota.gl.GL_NEAREST.to_u32())
+    gl.bind_framebuffer(gota.gl.GL_FRAMEBUFFER, r.shadow_fbo)
+
+    let dyn_bound = false
+    for i in 0u64..r.dynamic_shadow_indices.len() {
+        let p = r.parts[r.dynamic_shadow_indices[i]]
+        if p.hidden || !box_in_frustum(lamp_planes, p.model, p.local_min, p.local_max) { continue }
+        if !dyn_bound {
+            gl.use_program(ps.prog)
+            gl.uniform_matrix4fv(ps.u0, 1, false, lamp_view)
+            dyn_bound = true
+        }
+        if p.clip_in_tank { gl.uniform2f(ps.u2, clip_min, clip_max) }
+        else { gl.uniform2f(ps.u2, -1000.0, 1000.0) }
+        gl.uniform_matrix4fv(ps.u1, 1, false, p.model)
+        draw_part(gl, p)
+    }
+
+    if r.open_shadow_batch.inst_count > 0 && world_box_in_frustum(lamp_planes, -21.5, -11.0, -56.0, 21.5, 14.5, -49.0) {
+        gl.use_program(r.progs.pbr_inst_shadow.prog)
+        gl.uniform_matrix4fv(r.progs.pbr_inst_shadow.u0, 1, false, lamp_view)
+        draw_batch_inst(gl, r.open_shadow_batch)
+    }
+
+    if r.active_pose_rows > 0 && tank_in_shadow {
+        let dp = r.progs.droplet_shadow
+        gl.use_program(dp.prog)
+        gl.uniform_matrix4fv(dp.u0, 1, false, lamp_view)
+        gl.uniform2f(dp.u1, clip_min, clip_max)
+        gl.bind_vertex_array(r.droplet_mesh.vao)
+        gl.draw_elements_instanced(gota.gl.GL_TRIANGLES, r.droplet_mesh.count, gota.gl.GL_UNSIGNED_INT, 0u64, r.active_pose_rows)
+    }
+    gl.bind_framebuffer(gota.gl.GL_FRAMEBUFFER, 0u32)
+    r.shadow_dirty = false
+}
+
+priv fn draw_glass_list(
+    r: DropletsRenderer,
+    gl: gota.gl.Gl,
+    items: [TransparentDraw],
+    view_proj: [f32],
+    u: [f32; 92],
+    clip_min: f32,
+    clip_max: f32,
+) needs { std.Unsafe, gota.gl.GlSys } {
+    if items.len == 0u64 { return }
+    gl.enable(gota.gl.GL_BLEND)
+    gl.blend_func(gota.gl.GL_SRC_ALPHA, gota.gl.GL_ONE_MINUS_SRC_ALPHA)
+    gl.depth_mask(false)
+    gl.disable(gota.gl.GL_CULL_FACE)
+    gl.cull_face(gota.gl.GL_BACK)
+    gl.active_texture(gota.gl.GL_TEXTURE0)
+
+    let active_clipped: i32 = -1
+    let init_plain = false
+    let init_clip = false
+    let last_mat: i64 = -1
+    let last_map: u32 = 0xFFFFFFFFu32
+    let cull_back = false
+    let last_dl: i32 = -1
+
+    for i in 0u64..items.len {
+        let item = items[i]
+        let part = r.parts[item.part_idx]
+        let want_clip = if part.clip_in_tank { 1 } else { 0 }
+        let gp = if part.clip_in_tank { r.progs.glass_clip } else { r.progs.glass }
+        if want_clip != active_clipped {
+            gl.use_program(gp.prog)
+            active_clipped = want_clip
+            last_mat = -1
+            last_dl = -1
+            if part.clip_in_tank {
+                if !init_clip {
+                    gl.uniform_matrix4fv(gp.view, 1, false, view_proj)
+                    gl.uniform3f(gp.camera, u[32], u[33], u[34])
+                    gl.uniform3f(gp.slot_light_pos, u[40], u[41], u[42])
+                    gl.uniform3f(gp.slot_light_color, u[43], u[44], u[45])
+                    gl.uniform4f(gp.hover_light_pos, u[80], u[81], u[82], u[83])
+                    gl.uniform3f(gp.hover_light_color, u[84], u[85], u[86])
+                    gl.uniform2f(gp.clip_x, clip_min, clip_max)
+                    init_clip = true
+                }
+            } else if !init_plain {
+                gl.uniform_matrix4fv(gp.view, 1, false, view_proj)
+                gl.uniform3f(gp.camera, u[32], u[33], u[34])
+                gl.uniform3f(gp.slot_light_pos, u[40], u[41], u[42])
+                gl.uniform3f(gp.slot_light_color, u[43], u[44], u[45])
+                gl.uniform4f(gp.hover_light_pos, u[80], u[81], u[82], u[83])
+                gl.uniform3f(gp.hover_light_color, u[84], u[85], u[86])
+                init_plain = true
+            }
+        }
+        let want_cull = item.is_single_slab
+        if want_cull != cull_back {
+            if want_cull { gl.enable(gota.gl.GL_CULL_FACE) } else { gl.disable(gota.gl.GL_CULL_FACE) }
+            cull_back = want_cull
+        }
+        let dl_flag = if want_cull { 1 } else { 0 }
+        if dl_flag != last_dl {
+            gl.uniform1f(gp.double_layer, if want_cull { 1.0 } else { 0.0 })
+            last_dl = dl_flag
+        }
+        let mid = part.mat_idx.to_i64()
+        if mid != last_mat {
+            let m = r.mats[part.mat_idx]
+            if m.base_map != last_map {
+                gl.bind_texture(gota.gl.GL_TEXTURE_2D, m.base_map)
+                last_map = m.base_map
+            }
+            gl.uniform4f(gp.base_color_factor, m.base_color[0], m.base_color[1], m.base_color[2], m.base_color[3])
+            gl.uniform1f(gp.roughness_factor, m.roughness)
+            gl.uniform1f(gp.has_base_map, if m.has_base_map { 1.0 } else { 0.0 })
+            last_mat = mid
+        }
+        gl.uniform_matrix4fv(gp.model, 1, false, part.model)
+        draw_part(gl, part)
+    }
+    if cull_back { gl.disable(gota.gl.GL_CULL_FACE) }
+}
+
+priv fn draw_bubbles_pass(r: DropletsRenderer, gl: gota.gl.Gl, view_proj: [f32], u: [f32; 92], tank_visible: bool, clip_min: f32, clip_max: f32) needs { std.Unsafe, gota.gl.GlSys } {
+    if r.active_pose_rows <= 0 || !tank_visible || !r.has_bubbles { return }
+    gl.enable(gota.gl.GL_BLEND)
+    gl.blend_func(gota.gl.GL_ONE, gota.gl.GL_ONE_MINUS_SRC_ALPHA)
+    gl.depth_mask(false)
+    gl.enable(gota.gl.GL_CULL_FACE)
+    let bub = r.progs.bubble
+    gl.use_program(bub.prog)
+    gl.uniform_matrix4fv(bub.u0, 1, false, view_proj)
+    gl.uniform3f(bub.u1, u[32], u[33], u[34])
+    gl.uniform2f(bub.u2, clip_min, clip_max)
+    gl.bind_vertex_array(r.bubble_mesh.vao)
+    gl.cull_face(gota.gl.GL_FRONT)
+    gl.draw_elements_instanced(gota.gl.GL_TRIANGLES, r.bubble_mesh.count, gota.gl.GL_UNSIGNED_INT, 0u64, r.active_pose_rows)
+    gl.cull_face(gota.gl.GL_BACK)
+    gl.draw_elements_instanced(gota.gl.GL_TRIANGLES, r.bubble_mesh.count, gota.gl.GL_UNSIGNED_INT, 0u64, r.active_pose_rows)
+    gl.disable(gota.gl.GL_CULL_FACE)
+}
+
+priv fn draw_cabinet_glass(r: DropletsRenderer, gl: gota.gl.Gl, view_proj: [f32], u: [f32; 92]) needs { std.Unsafe, gota.gl.GlSys } {
+    if r.glass_batch.inst_count <= 0 { return }
+    let gp = r.progs.glass_inst
+    let m = r.mats[r.glass_batch.mat_idx]
+    gl.enable(gota.gl.GL_BLEND)
+    gl.blend_func(gota.gl.GL_SRC_ALPHA, gota.gl.GL_ONE_MINUS_SRC_ALPHA)
+    gl.depth_mask(false)
+    gl.enable(gota.gl.GL_CULL_FACE)
+    gl.cull_face(gota.gl.GL_BACK)
+    gl.use_program(gp.prog)
+    gl.uniform_matrix4fv(gp.view, 1, false, view_proj)
+    gl.uniform3f(gp.camera, u[32], u[33], u[34])
+    gl.uniform3f(gp.slot_light_pos, u[40], u[41], u[42])
+    gl.uniform3f(gp.slot_light_color, u[43], u[44], u[45])
+    gl.active_texture(gota.gl.GL_TEXTURE0)
+    gl.bind_texture(gota.gl.GL_TEXTURE_2D, m.base_map)
+    gl.uniform4f(gp.base_color_factor, m.base_color[0], m.base_color[1], m.base_color[2], m.base_color[3])
+    gl.uniform1f(gp.roughness_factor, m.roughness)
+    draw_batch_inst(gl, r.glass_batch)
+}
+
+priv fn compare_glass_before(a: TransparentDraw, b: TransparentDraw) -> bool {
+    if std.f32.abs(b.depth - a.depth) > 0.12 {
+        b.depth < a.depth
+    } else {
+        a.layer < b.layer
+    }
+}
+
+pub fn DropletsRenderer.draw(
+    mut r: DropletsRenderer,
+    gl: gota.gl.Gl,
+    u: [f32; 92],
+    target_fbo: u32,
+) needs { std.Unsafe, gota.gl.GlSys } {
+    let w = r.width.to_i32()
+    let h = r.height.to_i32()
+    let view_proj = u[0u64..16u64]
+    let lamp_view = u[16u64..32u64]
+    let cam_x = u[32]
+    let cam_y = u[33]
+    let cam_z = u[34]
+    let fwd_x = u[35]
+    let fwd_y = u[36]
+    let fwd_z = u[37]
+    let cabinet_focus = u[38]
+    let lens_target = u[39]
+    let drawer_light_count = std.f32.round(u[46]).to_i32()
+    let drawer_light_pos = u[47u64..59u64]
+    let drawer_light_col = u[59u64..71u64]
+    let fluid_clock = u[76]
+    let fluid_energy: [f32; 3] = [u[77], u[78], u[79]]
+    let tank_scroll_x = u[88]
+    let clip_min = u[90]
+    let clip_max = u[91]
+
+    gl.active_texture(gota.gl.GL_TEXTURE8)
+    gl.bind_texture(gota.gl.GL_TEXTURE_3D, r.noise_3d_tex)
+    gl.active_texture(gota.gl.GL_TEXTURE5)
+    gl.bind_texture(gota.gl.GL_TEXTURE_2D, r.pose_tex)
+    if r.active_pose_rows > 0 && r.poses_dirty {
+        r.poses_dirty = false
+        let rows = r.active_pose_rows
+        gl.tex_sub_image_2d_rgba32f(
+            gota.gl.GL_TEXTURE_2D,
+            0,
+            0,
+            0,
+            (droplets.ROW_FLOATS / 4u64).to_i32(),
+            rows,
+            r.pose_buf.view_of()[0u64..(rows.to_u64() * droplets.ROW_FLOATS)],
+        )
+    }
+
+    if r.shadow_dirty {
+        render_shadow_map(mut r, gl, lamp_view, tank_scroll_x, clip_min, clip_max)
+    }
+
+    let view_planes = [0.0f32; 24]
+    extract_frustum_planes(view_proj, mut view_planes)
+    let tank_min_x = std.f32.min(-9.2, clip_min - 0.5)
+    let tank_max_x = std.f32.max(9.2, clip_max + 0.5)
+    let tank_visible = world_box_in_frustum(view_planes, tank_min_x, -4.0, -3.8, tank_max_x, 4.0, 3.8)
+    let cabinet_visible = world_box_in_frustum(view_planes, -21.5, -11.0, -56.0, 21.5, 14.5, -49.0)
+
+    let vis_opaque: Vec<u64> = []
+    let vis_opaque_cab: Vec<u64> = []
+    let vis_opaque_clipped: Vec<u64> = []
+    for i in 0u64..r.opaque_indices.len() {
+        let pid = r.opaque_indices[i]
+        let p = r.parts[pid]
+        if p.hidden || !box_in_frustum(view_planes, p.model, p.local_min, p.local_max) { continue }
+        if p.is_cabinet { vis_opaque_cab.push(pid) }
+        else { vis_opaque.push(pid) }
+        if p.clip_in_tank { vis_opaque_clipped.push(pid) }
+    }
+
+    gl.bind_framebuffer(gota.gl.GL_FRAMEBUFFER, r.scene_fbo)
+    gl.viewport(0, 0, w, h)
+    gl.clear_color(0.02, 0.035, 0.05, 1.0)
+    gl.clear(gota.gl.GL_COLOR_BUFFER_BIT | gota.gl.GL_DEPTH_BUFFER_BIT)
+
+    gl.color_mask(gota.gl.ColorMask { r: false, g: false, b: false, a: false })
+    gl.enable(gota.gl.GL_DEPTH_TEST)
+    gl.depth_mask(true)
+    gl.depth_func(gota.gl.GL_LESS)
+    gl.disable(gota.gl.GL_BLEND)
+    gl.enable(gota.gl.GL_CULL_FACE)
+    gl.cull_face(gota.gl.GL_BACK)
+
+    let cull_enabled = true
+    let depth_p = r.progs.pbr_depth
+    let depth_bound = false
+    for i in 0u64..vis_opaque.len() {
+        let p = r.parts[vis_opaque[i]]
+        if p.clip_in_tank { continue }
+        if !depth_bound {
+            gl.use_program(depth_p.prog)
+            gl.uniform_matrix4fv(depth_p.u0, 1, false, view_proj)
+            depth_bound = true
+        }
+        let want_cull = !r.mats[p.mat_idx].double_sided
+        if want_cull != cull_enabled {
+            if want_cull { gl.enable(gota.gl.GL_CULL_FACE) } else { gl.disable(gota.gl.GL_CULL_FACE) }
+            cull_enabled = want_cull
+        }
+        gl.uniform_matrix4fv(depth_p.u1, 1, false, p.model)
+        draw_part(gl, p)
+    }
+    for i in 0u64..vis_opaque_cab.len() {
+        let p = r.parts[vis_opaque_cab[i]]
+        if !depth_bound {
+            gl.use_program(depth_p.prog)
+            gl.uniform_matrix4fv(depth_p.u0, 1, false, view_proj)
+            depth_bound = true
+        }
+        let want_cull = !r.mats[p.mat_idx].double_sided
+        if want_cull != cull_enabled {
+            if want_cull { gl.enable(gota.gl.GL_CULL_FACE) } else { gl.disable(gota.gl.GL_CULL_FACE) }
+            cull_enabled = want_cull
+        }
+        gl.uniform_matrix4fv(depth_p.u1, 1, false, p.model)
+        draw_part(gl, p)
+    }
+    if vis_opaque_clipped.len() > 0u64 {
+        let cp = r.progs.pbr_shadow
+        gl.use_program(cp.prog)
+        gl.uniform_matrix4fv(cp.u0, 1, false, view_proj)
+        gl.uniform2f(cp.u2, clip_min, clip_max)
+        for i in 0u64..vis_opaque_clipped.len() {
+            let p = r.parts[vis_opaque_clipped[i]]
+            let want_cull = !r.mats[p.mat_idx].double_sided
+            if want_cull != cull_enabled {
+                if want_cull { gl.enable(gota.gl.GL_CULL_FACE) } else { gl.disable(gota.gl.GL_CULL_FACE) }
+                cull_enabled = want_cull
+            }
+            gl.uniform_matrix4fv(cp.u1, 1, false, p.model)
+            draw_part(gl, p)
+        }
+    }
+    if !cull_enabled {
+        gl.enable(gota.gl.GL_CULL_FACE)
+        cull_enabled = true
+    }
+
+    if cabinet_visible {
+        gl.use_program(r.progs.pbr_inst_shadow.prog)
+        gl.uniform_matrix4fv(r.progs.pbr_inst_shadow.u0, 1, false, view_proj)
+        let batch_n = if cabinet_focus > 0.02 { r.opaque_batches.len() } else { r.opaque_batches.len() - 1u64 }
+        for i in 0u64..batch_n {
+            draw_batch_inst(gl, r.opaque_batches[i])
+        }
+    }
+    if tank_visible {
+        let tpd = r.progs.plaster_shadow
+        gl.use_program(tpd.prog)
+        gl.uniform_matrix4fv(tpd.u0, 1, false, view_proj)
+        gl.uniform1f(tpd.u1, tank_scroll_x)
+        gl.uniform2f(tpd.u2, clip_min, clip_max)
+        draw_terrain_pass(r, gl, false)
+    }
+
+    gl.color_mask(gota.gl.ColorMask { r: true, g: true, b: true, a: true })
+    gl.depth_mask(false)
+    gl.depth_func(gota.gl.GL_EQUAL)
+    gl.active_texture(gota.gl.GL_TEXTURE4)
+    gl.bind_texture(gota.gl.GL_TEXTURE_2D, r.shadow_tex)
+    gl.bind_sampler(4u32, r.shadow_sampler)
+
+    if vis_opaque.len() > 0u64 {
+        let pp = r.progs.pbr
+        gl.use_program(pp.prog)
+        gl.uniform_matrix4fv(pp.view, 1, false, view_proj)
+        gl.uniform_matrix4fv(pp.lamp_view, 1, false, lamp_view)
+        gl.uniform3f(pp.camera, cam_x, cam_y, cam_z)
+        gl.uniform3f(pp.slot_light_pos, u[40], u[41], u[42])
+        gl.uniform3f(pp.slot_light_color, u[43], u[44], u[45])
+        gl.uniform4f(pp.hover_light_pos, u[80], u[81], u[82], u[83])
+        gl.uniform3f(pp.hover_light_color, u[84], u[85], u[86])
+        gl.uniform1f(pp.cabinet_focus, cabinet_focus)
+
+        let last_mat: i64 = -1
+        for i in 0u64..vis_opaque.len() {
+            let p = r.parts[vis_opaque[i]]
+            let m = r.mats[p.mat_idx]
+            let want_cull = !m.double_sided
+            if want_cull != cull_enabled {
+                if want_cull { gl.enable(gota.gl.GL_CULL_FACE) } else { gl.disable(gota.gl.GL_CULL_FACE) }
+                cull_enabled = want_cull
+            }
+            if p.mat_idx.to_i64() != last_mat {
+                bind_pbr_material(gl, pp, m)
+                last_mat = p.mat_idx.to_i64()
+            }
+            gl.uniform_matrix4fv(pp.model, 1, false, p.model)
+            draw_part(gl, p)
+        }
+        if !cull_enabled {
+            gl.enable(gota.gl.GL_CULL_FACE)
+            cull_enabled = true
+        }
+    }
+
+    if vis_opaque_cab.len() > 0u64 {
+        let cp = r.progs.pbr_cab
+        gl.use_program(cp.prog)
+        gl.uniform_matrix4fv(cp.view, 1, false, view_proj)
+        gl.uniform_matrix4fv(cp.lamp_view, 1, false, lamp_view)
+        gl.uniform3f(cp.camera, cam_x, cam_y, cam_z)
+        gl.uniform4f(cp.hover_light_pos, u[80], u[81], u[82], u[83])
+        gl.uniform3f(cp.hover_light_color, u[84], u[85], u[86])
+        gl.uniform1f(cp.cabinet_focus, cabinet_focus)
+        gl.uniform1i(cp.drawer_light_count, drawer_light_count)
+        if drawer_light_count > 0 {
+            gl.uniform3fv(cp.drawer_light_pos, 4, drawer_light_pos)
+            gl.uniform3fv(cp.drawer_light_color, 4, drawer_light_col)
+        }
+
+        let last_mat: i64 = -1
+        for i in 0u64..vis_opaque_cab.len() {
+            let p = r.parts[vis_opaque_cab[i]]
+            let m = r.mats[p.mat_idx]
+            let want_cull = !m.double_sided
+            if want_cull != cull_enabled {
+                if want_cull { gl.enable(gota.gl.GL_CULL_FACE) } else { gl.disable(gota.gl.GL_CULL_FACE) }
+                cull_enabled = want_cull
+            }
+            if p.mat_idx.to_i64() != last_mat {
+                bind_pbr_material(gl, cp, m)
+                last_mat = p.mat_idx.to_i64()
+            }
+            gl.uniform_matrix4fv(cp.model, 1, false, p.model)
+            draw_part(gl, p)
+        }
+        if !cull_enabled {
+            gl.enable(gota.gl.GL_CULL_FACE)
+            cull_enabled = true
+        }
+    }
+
+    if cabinet_visible {
+        let ip = r.progs.pbr_inst
+        gl.use_program(ip.prog)
+        gl.uniform_matrix4fv(ip.view, 1, false, view_proj)
+        gl.uniform_matrix4fv(ip.lamp_view, 1, false, lamp_view)
+        gl.uniform3f(ip.camera, cam_x, cam_y, cam_z)
+        gl.uniform4f(ip.hover_light_pos, u[80], u[81], u[82], u[83])
+        gl.uniform3f(ip.hover_light_color, u[84], u[85], u[86])
+        gl.uniform1f(ip.cabinet_focus, cabinet_focus)
+        gl.uniform1i(ip.drawer_light_count, drawer_light_count)
+        if drawer_light_count > 0 {
+            gl.uniform3fv(ip.drawer_light_pos, 4, drawer_light_pos)
+            gl.uniform3fv(ip.drawer_light_color, 4, drawer_light_col)
+        }
+        gl.uniform4f(ip.label_rect, u[72], u[73], u[74], u[75])
+        gl.active_texture(gota.gl.GL_TEXTURE6)
+        gl.bind_texture(gota.gl.GL_TEXTURE_2D, r.label_atlas_tex)
+        let last_mat: i64 = -1
+        let batch_n = if cabinet_focus > 0.02 { r.opaque_batches.len() } else { r.opaque_batches.len() - 1u64 }
+        for i in 0u64..batch_n {
+            let b = r.opaque_batches[i]
+            if b.inst_count <= 0 { continue }
+            if b.mat_idx.to_i64() != last_mat {
+                bind_pbr_material(gl, ip, r.mats[b.mat_idx])
+                last_mat = b.mat_idx.to_i64()
+            }
+            draw_batch_inst(gl, b)
+        }
+    }
+
+    if tank_visible {
+        let tp = r.progs.plaster
+        gl.use_program(tp.prog)
+        gl.uniform_matrix4fv(tp.view, 1, false, view_proj)
+        gl.uniform_matrix4fv(tp.lamp_view, 1, false, lamp_view)
+        gl.uniform3f(tp.camera, cam_x, cam_y, cam_z)
+        gl.uniform3f(tp.slot_light_pos, u[40], u[41], u[42])
+        gl.uniform3f(tp.slot_light_color, u[43], u[44], u[45])
+        gl.uniform1f(tp.cabinet_focus, cabinet_focus)
+        gl.uniform1f(tp.tank_scroll_x, tank_scroll_x)
+        gl.uniform1i(tp.glow_count, r.glow_count)
+        if r.glow_count > 0 {
+            gl.uniform4fv(tp.glows, MAX_GLOWS.to_i32(), r.glows)
+        }
+        draw_terrain_pass(r, gl, false)
+    }
+
+    gl.depth_mask(true)
+    gl.depth_func(gota.gl.GL_LESS)
+
+    let sr = r.progs.studio_room
+    gl.use_program(sr.prog)
+    gl.uniform_matrix4fv(sr.u0, 1, false, view_proj)
+    gl.uniform_matrix4fv(sr.u1, 1, false, lamp_view)
+    gl.uniform3f(sr.u2, cam_x, cam_y, cam_z)
+    gl.uniform1f(sr.u3, cabinet_focus)
+    gl.bind_vertex_array(r.room_vao)
+    gl.draw_arrays(gota.gl.GL_TRIANGLES, 0, r.room_vert_count)
+
+    if r.active_pose_rows > 0 && tank_visible {
+        let dp = r.progs.droplet
+        gl.use_program(dp.prog)
+        gl.uniform_matrix4fv(dp.u0, 1, false, view_proj)
+        gl.uniform_matrix4fv(dp.u1, 1, false, lamp_view)
+        gl.uniform3f(dp.u2, cam_x, cam_y, cam_z)
+        gl.uniform2f(dp.u3, clip_min, clip_max)
+        gl.bind_vertex_array(r.droplet_mesh.vao)
+        gl.draw_elements_instanced(gota.gl.GL_TRIANGLES, r.droplet_mesh.count, gota.gl.GL_UNSIGNED_INT, 0u64, r.active_pose_rows)
+
+        if r.has_bursts {
+            let bp = r.progs.burst
+            gl.use_program(bp.prog)
+            gl.uniform_matrix4fv(bp.u0, 1, false, view_proj)
+            gl.uniform3f(bp.u1, cam_x, cam_y, cam_z)
+            gl.uniform2f(bp.u2, clip_min, clip_max)
+            gl.bind_vertex_array(r.burst_mesh.vao)
+            gl.draw_elements_instanced(gota.gl.GL_TRIANGLES, r.burst_mesh.count, gota.gl.GL_UNSIGNED_INT, 0u64, r.active_pose_rows)
+        }
+    }
+
+    let fp = r.progs.blood_fluid
+    if r.fluid_opaque_indices.len() > 0u64 {
+        let fluid_bound = false
+        for i in 0u64..r.fluid_opaque_indices.len() {
+            let p = r.parts[r.fluid_opaque_indices[i]]
+            if p.hidden || !box_in_frustum(view_planes, p.model, p.local_min, p.local_max) { continue }
+            if !fluid_bound {
+                gl.enable(gota.gl.GL_CULL_FACE)
+                gl.cull_face(gota.gl.GL_BACK)
+                gl.use_program(fp.prog)
+                gl.uniform_matrix4fv(fp.view, 1, false, view_proj)
+                gl.uniform_matrix4fv(fp.lamp_view, 1, false, lamp_view)
+                gl.uniform3f(fp.camera, cam_x, cam_y, cam_z)
+                gl.uniform1f(fp.fluid_clock, fluid_clock)
+                fluid_bound = true
+            }
+            if p.clip_in_tank { gl.uniform2f(fp.clip_x, clip_min, clip_max) }
+            else { gl.uniform2f(fp.clip_x, -1000.0, 1000.0) }
+            gl.uniform_matrix4fv(fp.model, 1, false, p.model)
+            gl.uniform4f(fp.fluid_params, p.fluid_kind.to_f32(), p.fluid_radius, p.fluid_density, fluid_energy[p.fluid_vessel])
+            draw_part(gl, p)
+        }
+    }
+
+    gl.depth_func(gota.gl.GL_LEQUAL)
+    gl.depth_mask(false)
+    gl.disable(gota.gl.GL_CULL_FACE)
+    gl.use_program(r.progs.backdrop)
+    gl.bind_vertex_array(r.empty_vao)
+    gl.draw_arrays(gota.gl.GL_TRIANGLES, 0, 3)
+    gl.depth_func(gota.gl.GL_LESS)
+
+    if r.fluid_overlay_indices.len() > 0u64 {
+        let ov_bound = false
+        for i in 0u64..r.fluid_overlay_indices.len() {
+            let p = r.parts[r.fluid_overlay_indices[i]]
+            if p.hidden || !box_in_frustum(view_planes, p.model, p.local_min, p.local_max) { continue }
+            if !ov_bound {
+                gl.enable(gota.gl.GL_BLEND)
+                gl.blend_func(gota.gl.GL_SRC_ALPHA, gota.gl.GL_ONE_MINUS_SRC_ALPHA)
+                gl.depth_mask(false)
+                gl.enable(gota.gl.GL_CULL_FACE)
+                gl.cull_face(gota.gl.GL_BACK)
+                gl.use_program(fp.prog)
+                gl.uniform_matrix4fv(fp.view, 1, false, view_proj)
+                gl.uniform_matrix4fv(fp.lamp_view, 1, false, lamp_view)
+                gl.uniform3f(fp.camera, cam_x, cam_y, cam_z)
+                gl.uniform1f(fp.fluid_clock, fluid_clock)
+                ov_bound = true
+            }
+            if p.clip_in_tank { gl.uniform2f(fp.clip_x, clip_min, clip_max) }
+            else { gl.uniform2f(fp.clip_x, -1000.0, 1000.0) }
+            gl.uniform_matrix4fv(fp.model, 1, false, p.model)
+            gl.uniform4f(fp.fluid_params, p.fluid_kind.to_f32(), p.fluid_radius, p.fluid_density, fluid_energy[p.fluid_vessel])
+            draw_part(gl, p)
+        }
+        if ov_bound { gl.disable(gota.gl.GL_CULL_FACE) }
+    }
+
+    let sorted: Vec<TransparentDraw> = []
+    for i in 0u64..r.transparent_indices.len() {
+        let pid = r.transparent_indices[i]
+        let p = r.parts[pid]
+        if p.hidden || !box_in_frustum(view_planes, p.model, p.local_min, p.local_max) { continue }
+        let m = p.model
+        let lc = p.local_center
+        let cx = m[0] * lc[0] + m[4] * lc[1] + m[8] * lc[2] + m[12]
+        let cy = m[1] * lc[0] + m[5] * lc[1] + m[9] * lc[2] + m[13]
+        let cz = m[2] * lc[0] + m[6] * lc[1] + m[10] * lc[2] + m[14]
+        let depth = (cx - cam_x) * fwd_x + (cy - cam_y) * fwd_y + (cz - cam_z) * fwd_z
+        sorted.push(TransparentDraw {
+            part_idx: pid
+            layer: p.glass_layer
+            depth
+            is_ampoule: p.is_ampoule
+            is_tank_front: p.is_tank_front
+            is_single_slab: p.is_single_slab
+        })
+    }
+    for i in 1u64..sorted.len() {
+        let key = sorted[i]
+        let j = i
+        while j > 0u64 && compare_glass_before(key, sorted[j - 1u64]) {
+            sorted[j] = sorted[j - 1u64]
+            j -= 1u64
+        }
+        sorted[j] = key
+    }
+
+    let vis_lenses: Vec<u64> = []
+    for i in 0u64..r.loupe_lens_indices.len() {
+        let lid = r.loupe_lens_indices[i]
+        let lp = r.parts[lid]
+        if !lp.hidden && box_in_frustum(view_planes, lp.model, lp.local_min, lp.local_max) {
+            vis_lenses.push(lid)
+        }
+    }
+
+    let tank_interior: Vec<TransparentDraw> = []
+    let tank_front: Vec<TransparentDraw> = []
+    let after_lens: Vec<TransparentDraw> = []
+
+    if vis_lenses.len() > 0u64 {
+        let front_hemi = fwd_z < 0.0
+        for i in 0u64..sorted.len() {
+            let item = sorted[i]
+            if item.is_ampoule == front_hemi { after_lens.push(item) }
+            else if item.is_tank_front { tank_front.push(item) }
+            else { tank_interior.push(item) }
+        }
+        if cabinet_visible && cabinet_focus > 0.02 { draw_cabinet_glass(r, gl, view_proj, u) }
+        draw_glass_list(r, gl, tank_interior.view_of(), view_proj, u, clip_min, clip_max)
+        draw_bubbles_pass(r, gl, view_proj, u, tank_visible, clip_min, clip_max)
+        draw_glass_list(r, gl, tank_front.view_of(), view_proj, u, clip_min, clip_max)
+
+        let bounds = project_lens_bounds(view_proj, r.parts.view_of(), vis_lenses.view_of(), w, h)
+        let x0 = bounds[0]
+        let y0 = bounds[1]
+        let bw = bounds[2] - x0
+        let bh = bounds[3] - y0
+        if bw > 0 && bh > 0 {
+            gl.bind_framebuffer(gota.gl.GL_READ_FRAMEBUFFER, r.scene_fbo)
+            gl.active_texture(gota.gl.GL_TEXTURE0)
+            gl.bind_texture(gota.gl.GL_TEXTURE_2D, r.lens_tex)
+            gl.copy_tex_sub_image_2d(gota.gl.GL_TEXTURE_2D, 0, x0, y0, x0, y0, bw, bh)
+
+            gl.disable(gota.gl.GL_BLEND)
+            gl.depth_mask(true)
+            gl.enable(gota.gl.GL_CULL_FACE)
+            let ll = r.progs.loupe_lens
+            gl.use_program(ll.prog)
+            gl.uniform_matrix4fv(ll.view, 1, false, view_proj)
+            gl.uniform3f(ll.camera, cam_x, cam_y, cam_z)
+            gl.uniform3f(ll.slot_light_pos, u[40], u[41], u[42])
+            gl.uniform3f(ll.slot_light_color, u[43], u[44], u[45])
+            gl.uniform2f(ll.resolution, w.to_f32(), h.to_f32())
+            gl.uniform1f(ll.lens_target, lens_target)
+            for i in 0u64..vis_lenses.len() {
+                let p = r.parts[vis_lenses[i]]
+                let (lu, lv) = project_uv(view_proj, p.model, p.local_center)
+                gl.active_texture(gota.gl.GL_TEXTURE1)
+                gl.bind_texture(gota.gl.GL_TEXTURE_2D, r.mats[p.mat_idx].base_map)
+                gl.uniform_matrix4fv(ll.model, 1, false, p.model)
+                gl.uniform2f(ll.lens_center_uv, lu, lv)
+                gl.uniform1f(ll.roughness_factor, r.mats[p.mat_idx].roughness)
+                draw_part(gl, p)
+            }
+        }
+        draw_glass_list(r, gl, after_lens.view_of(), view_proj, u, clip_min, clip_max)
+    } else {
+        for i in 0u64..sorted.len() {
+            let item = sorted[i]
+            if item.is_tank_front { tank_front.push(item) }
+            else { tank_interior.push(item) }
+        }
+        if cabinet_visible && cabinet_focus > 0.02 { draw_cabinet_glass(r, gl, view_proj, u) }
+        draw_glass_list(r, gl, tank_interior.view_of(), view_proj, u, clip_min, clip_max)
+        draw_bubbles_pass(r, gl, view_proj, u, tank_visible, clip_min, clip_max)
+        draw_glass_list(r, gl, tank_front.view_of(), view_proj, u, clip_min, clip_max)
+    }
+
+    let depth_att: [u32; 1] = [gota.gl.GL_DEPTH_ATTACHMENT]
+    let color_att: [u32; 1] = [gota.gl.GL_COLOR_ATTACHMENT0]
+    gl.invalidate_framebuffer(gota.gl.GL_FRAMEBUFFER, depth_att)
+    gl.bind_framebuffer(gota.gl.GL_FRAMEBUFFER, target_fbo)
+    gl.viewport(0, 0, w, h)
+    gl.disable(gota.gl.GL_DEPTH_TEST)
+    gl.disable(gota.gl.GL_BLEND)
+    gl.disable(gota.gl.GL_CULL_FACE)
+    gl.depth_mask(false)
+    gl.active_texture(gota.gl.GL_TEXTURE0)
+    gl.bind_texture(gota.gl.GL_TEXTURE_2D, r.scene_tex)
+    gl.use_program(r.progs.fxaa.prog)
+    gl.uniform2f(r.progs.fxaa.u0, 1.0 / w.to_f32(), 1.0 / h.to_f32())
+    gl.bind_vertex_array(r.empty_vao)
+    gl.draw_arrays(gota.gl.GL_TRIANGLES, 0, 3)
+    gl.bind_texture(gota.gl.GL_TEXTURE_2D, 0u32)
+    gl.bind_framebuffer(gota.gl.GL_READ_FRAMEBUFFER, r.scene_fbo)
+    gl.invalidate_framebuffer(gota.gl.GL_READ_FRAMEBUFFER, color_att)
+    gl.bind_framebuffer(gota.gl.GL_FRAMEBUFFER, target_fbo)
+
+    gl.bind_sampler(4u32, 0u32)
+    gl.depth_mask(true)
+    gl.bind_vertex_array(0u32)
+}
+
+pub fn DropletsRenderer.destroy(mut r: DropletsRenderer, gl: gota.gl.Gl) needs { std.Unsafe, gota.gl.GlSys } {
+    r.progs.destroy(gl)
+    r.pool.destroy(gl)
+    gl.delete_texture(r.noise_3d_tex)
+    gl.delete_renderbuffer(r.static_shadow_rb)
+    gl.delete_framebuffer(r.static_shadow_fbo)
+    gl.delete_texture(r.shadow_tex)
+    gl.delete_framebuffer(r.shadow_fbo)
+    gl.delete_sampler(r.shadow_sampler)
+    if r.scene_fbo != 0u32 { gl.delete_framebuffer(r.scene_fbo) }
+    if r.scene_tex != 0u32 { gl.delete_texture(r.scene_tex) }
+    if r.scene_depth_rb != 0u32 { gl.delete_renderbuffer(r.scene_depth_rb) }
+    if r.lens_tex != 0u32 { gl.delete_texture(r.lens_tex) }
+}

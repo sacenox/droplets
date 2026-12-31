@@ -1,0 +1,299 @@
+namespace droplets
+
+pub const READOUT_TEX_W: u64 = 256
+pub const READOUT_TEX_H: u64 = 128
+pub const READOUT_TEX_BYTES: u64 = READOUT_TEX_W * READOUT_TEX_H * 4
+
+pub const LABEL_ATLAS_COLS: u64 = 12
+pub const LABEL_ATLAS_ROWS: u64 = 10
+pub const LABEL_CELL_W: u64 = 160
+pub const LABEL_CELL_H: u64 = 64
+pub const LABEL_ATLAS_W: u64 = LABEL_ATLAS_COLS * LABEL_CELL_W
+pub const LABEL_ATLAS_H: u64 = LABEL_ATLAS_ROWS * LABEL_CELL_H
+pub const LABEL_ATLAS_BYTES: u64 = LABEL_ATLAS_W * LABEL_ATLAS_H * 4
+
+priv fn decode_b64_6(b: u8) -> f32 {
+    let v: u32 = if b >= 65u8 && b <= 90u8 {
+        (b - 65u8).to_u32()
+    } else if b >= 97u8 && b <= 122u8 {
+        (b - 97u8 + 26u8).to_u32()
+    } else if b >= 48u8 && b <= 57u8 {
+        (b - 48u8 + 52u8).to_u32()
+    } else if b == 43u8 {
+        62u32
+    } else {
+        63u32
+    }
+    v.to_f32() / 63.0
+}
+
+priv fn sample_sdf(data: str, glyph: u64, gw: u64, gh: u64, u: f32, v: f32) -> f32 {
+    let fx = u * gw.to_f32() - 0.5
+    let fy = v * gh.to_f32() - 0.5
+    let x0 = std.num.clamp(std.f32.floor(fx).to_i32(), 0i32, (gw - 1).to_i32()).to_u64()
+    let y0 = std.num.clamp(std.f32.floor(fy).to_i32(), 0i32, (gh - 1).to_i32()).to_u64()
+    let x1 = std.num.min(x0 + 1, gw - 1)
+    let y1 = std.num.min(y0 + 1, gh - 1)
+    let tx = std.f32.clamp(fx - x0.to_f32(), 0.0, 1.0)
+    let ty = std.f32.clamp(fy - y0.to_f32(), 0.0, 1.0)
+    let base = glyph * gw * gh
+    let s00 = decode_b64_6(data.byte(base + y0 * gw + x0))
+    let s10 = decode_b64_6(data.byte(base + y0 * gw + x1))
+    let s01 = decode_b64_6(data.byte(base + y1 * gw + x0))
+    let s11 = decode_b64_6(data.byte(base + y1 * gw + x1))
+    let top = s00 + (s10 - s00) * tx
+    let bot = s01 + (s11 - s01) * tx
+    top + (bot - top) * ty
+}
+
+priv fn smooth_cov(sdf: f32, half_w: f32) -> f32 {
+    let t = std.f32.clamp((sdf - (0.5 - half_w)) / (2.0 * half_w), 0.0, 1.0)
+    t * t * (3.0 - 2.0 * t)
+}
+
+priv fn readout_glyph_index(b: u8) -> u64 {
+    if b >= 48u8 && b <= 57u8 { return (b - 48u8).to_u64() }
+    if b == 58u8 { return 10u64 }
+    if b == 75u8 || b == 107u8 { return 11u64 }
+    if b == 78u8 || b == 110u8 { return 12u64 }
+    if b == 79u8 || b == 111u8 { return 13u64 }
+    if b == 45u8 { return 14u64 }
+    15u64
+}
+
+priv fn decode_serif_glyphs(text: [u8], len: u64, mut out: [u64; 64]) -> u64 {
+    let count: u64 = 0
+    let i: u64 = 0
+    while i < len && count < 64 {
+        let b = text[i]
+        if b == 0xC2u8 && i + 1 < len && text[i + 1] == 0xB7u8 {
+            out[count] = 64u64
+            count += 1
+            i += 2
+            continue
+        }
+        let c = if b >= 97u8 && b <= 122u8 { b - 32u8 } else { b }
+        if c >= 32u8 && c <= 95u8 {
+            out[count] = (c - 32u8).to_u64()
+        } else {
+            out[count] = 0u64
+        }
+        count += 1
+        i += 1
+    }
+    count
+}
+
+priv fn blend_pixel_opaque(mut out: [u8], off: u64, r: u8, g: u8, b: u8, cov: f32) {
+    if cov <= 0.002 { return }
+    if cov >= 0.998 {
+        out[off] = r
+        out[off + 1] = g
+        out[off + 2] = b
+        out[off + 3] = 255u8
+        return
+    }
+    let inv = 1.0 - cov
+    out[off] = std.num.clamp(std.f32.round(out[off].to_f32() * inv + r.to_f32() * cov).to_i32(), 0, 255).to_u8()
+    out[off + 1] = std.num.clamp(std.f32.round(out[off + 1].to_f32() * inv + g.to_f32() * cov).to_i32(), 0, 255).to_u8()
+    out[off + 2] = std.num.clamp(std.f32.round(out[off + 2].to_f32() * inv + b.to_f32() * cov).to_i32(), 0, 255).to_u8()
+    out[off + 3] = 255u8
+}
+
+priv fn blend_pixel_ink_alpha(mut out: [u8], off: u64, r: u8, g: u8, b: u8, alpha_f: f32) {
+    let a = std.num.clamp(std.f32.round(alpha_f * 245.0).to_i32(), 0, 255).to_u8()
+    if a == 0u8 { return }
+    if a > out[off + 3] {
+        out[off] = r
+        out[off + 1] = g
+        out[off + 2] = b
+        out[off + 3] = a
+    }
+}
+
+pub fn write_readout_rgba(r: ReadoutValue, mut out: [u8]) -> u32 {
+    if out.len < READOUT_TEX_BYTES { return 0 }
+    for y in 0u64..READOUT_TEX_H {
+        let t = y.to_f32() / (READOUT_TEX_H - 1).to_f32()
+        let bg_r = (28.0 + (11.0 - 28.0) * t + 0.5).to_u8()
+        let bg_g = (24.0 + (9.0 - 24.0) * t + 0.5).to_u8()
+        let bg_b = (20.0 + (8.0 - 20.0) * t + 0.5).to_u8()
+        let is_border_y = y < 4 || y >= READOUT_TEX_H - 4
+        let is_split = y == 63 || y == 64
+        for x in 0u64..READOUT_TEX_W {
+            let off = (y * READOUT_TEX_W + x) * 4
+            if is_border_y || x < 4 || x >= READOUT_TEX_W - 4 {
+                out[off] = 58u8
+                out[off + 1] = 48u8
+                out[off + 2] = 36u8
+                out[off + 3] = 255u8
+            } else if is_split {
+                out[off] = ((bg_r.to_u32() * 72) / 100).to_u8()
+                out[off + 1] = ((bg_g.to_u32() * 72) / 100).to_u8()
+                out[off + 2] = ((bg_b.to_u32() * 72) / 100).to_u8()
+                out[off + 3] = 255u8
+            } else {
+                out[off] = bg_r
+                out[off + 1] = bg_g
+                out[off + 2] = bg_b
+                out[off + 3] = 255u8
+            }
+        }
+    }
+
+    let len = std.num.min(r.len.to_u64(), 8u64)
+    if len == 0 { return READOUT_TEX_BYTES.to_u32() }
+
+    let (fg_r, fg_g, fg_b): (u8, u8, u8) = if r.tone == TONE_GOOD {
+        (245u8, 226u8, 158u8)
+    } else if r.tone == TONE_WARN {
+        (229u8, 136u8, 100u8)
+    } else {
+        (217u8, 201u8, 163u8)
+    }
+
+    let pt: f32 = if len > 3 { 78.0 } else if len == 3 { 84.0 } else { 94.0 }
+    let cell_h = pt * (128.0 / 92.0)
+    let cell_w = cell_h * (READOUT_SDF_W.to_f32() / READOUT_SDF_H.to_f32())
+    let glyphs = [15u64; 8]
+    let total_w: f32 = 0.0
+    for i in 0u64..len {
+        let g = readout_glyph_index(r.bytes[i])
+        glyphs[i] = g
+        total_w += (READOUT_ADVANCES[g].to_f32() / 1000.0) * cell_w
+    }
+
+    let max_w: f32 = 236.0
+    let x_scale: f32 = if total_w > max_w { max_w / total_w } else { 1.0 }
+    let draw_w = cell_w * x_scale
+    let pen_x = READOUT_TEX_W.to_f32() * 0.5 - (total_w * x_scale) * 0.5
+    let top_y = READOUT_TEX_H.to_f32() * 0.53 - cell_h * 0.505
+    let aa_half = std.f32.clamp(0.60 * (READOUT_SDF_H.to_f32() / cell_h) / 6.0, 0.014, 0.14)
+
+    for i in 0u64..len {
+        let g = glyphs[i]
+        let adv = (READOUT_ADVANCES[g].to_f32() / 1000.0) * draw_w
+        if g != 15u64 {
+            let cx = pen_x + adv * 0.5
+            let gx0 = cx - draw_w * 0.5
+            let x_start = std.num.max(4i32, std.f32.floor(gx0).to_i32())
+            let x_end = std.num.min((READOUT_TEX_W - 4).to_i32(), std.f32.ceil(gx0 + draw_w).to_i32())
+            let y_start = std.num.max(4i32, std.f32.floor(top_y).to_i32())
+            let y_end = std.num.min((READOUT_TEX_H - 4).to_i32(), std.f32.ceil(top_y + cell_h).to_i32())
+            for py in y_start..y_end {
+                let v = (py.to_f32() + 0.5 - top_y) / cell_h
+                if v < 0.0 || v > 1.0 { continue }
+                for px in x_start..x_end {
+                    let u = (px.to_f32() + 0.5 - gx0) / draw_w
+                    if u < 0.0 || u > 1.0 { continue }
+                    let sdf = sample_sdf(READOUT_SDF_B64, g, READOUT_SDF_W, READOUT_SDF_H, u, v)
+                    let cov = smooth_cov(sdf, aa_half)
+                    if cov > 0.002 {
+                        let off = (py.to_u64() * READOUT_TEX_W + px.to_u64()) * 4
+                        blend_pixel_opaque(mut out, off, fg_r, fg_g, fg_b, cov)
+                    }
+                }
+            }
+        }
+        pen_x += adv
+    }
+    READOUT_TEX_BYTES.to_u32()
+}
+
+priv fn draw_serif_line(
+    mut out: [u8],
+    glyphs: [u64; 64],
+    count: u64,
+    cx: f32,
+    cy: f32,
+    pt: f32,
+    max_w: f32,
+    clip_x0: i32,
+    clip_y0: i32,
+    clip_x1: i32,
+    clip_y1: i32,
+) {
+    if count == 0 { return }
+    let cell_h = pt * (96.0 / 58.0)
+    let cell_w = cell_h * (SERIF_SDF_W.to_f32() / SERIF_SDF_H.to_f32())
+    let total_w: f32 = 0.0
+    for i in 0u64..count {
+        total_w += (SERIF_ADVANCES[glyphs[i]].to_f32() / 1000.0) * cell_w
+    }
+    if total_w <= 0.001 { return }
+    let x_scale: f32 = if max_w > 0.0 && total_w > max_w { max_w / total_w } else { 1.0 }
+    let draw_w = cell_w * x_scale
+    let pen_x = cx - (total_w * x_scale) * 0.5
+    let top_y = cy - cell_h * 0.535
+    let aa_half = std.f32.clamp(0.75 * (SERIF_SDF_H.to_f32() / cell_h) / 6.0, 0.025, 0.18)
+
+    for i in 0u64..count {
+        let g = glyphs[i]
+        let adv = (SERIF_ADVANCES[g].to_f32() / 1000.0) * draw_w
+        if g != 0u64 {
+            let gcx = pen_x + adv * 0.5
+            let gx0 = gcx - draw_w * 0.5
+            let x_start = std.num.max(clip_x0, std.f32.floor(gx0).to_i32())
+            let x_end = std.num.min(clip_x1, std.f32.ceil(gx0 + draw_w).to_i32())
+            let y_start = std.num.max(clip_y0, std.f32.floor(top_y).to_i32())
+            let y_end = std.num.min(clip_y1, std.f32.ceil(top_y + cell_h).to_i32())
+            for py in y_start..y_end {
+                let v = (py.to_f32() + 0.5 - top_y) / cell_h
+                if v < 0.0 || v > 1.0 { continue }
+                for px in x_start..x_end {
+                    let u = (px.to_f32() + 0.5 - gx0) / draw_w
+                    if u < 0.0 || u > 1.0 { continue }
+                    let sdf = sample_sdf(SERIF_SDF_B64, g, SERIF_SDF_W, SERIF_SDF_H, u, v)
+                    let cov = smooth_cov(sdf, aa_half)
+                    if cov > 0.004 {
+                        let off = (py.to_u64() * LABEL_ATLAS_W + px.to_u64()) * 4
+                        blend_pixel_ink_alpha(mut out, off, 18u8, 10u8, 5u8, cov)
+                    }
+                }
+            }
+        }
+        pen_x += adv
+    }
+}
+
+pub fn write_label_atlas_rgba(cab: CabinetState, pack: LevelPack, mut out: [u8]) -> u32 {
+    if out.len < LABEL_ATLAS_BYTES { return 0 }
+    for i in 0u64..LABEL_ATLAS_BYTES { out[i] = 0u8 }
+
+    let text_buf = [0u8; 64]
+    let line_glyphs = [0u64; 64]
+    let line2_buf = [0u8; 64]
+    for i in 0u64..CABINET_COUNT {
+        let col = i % LABEL_ATLAS_COLS
+        let row = i / LABEL_ATLAS_COLS
+        let x0 = (col * LABEL_CELL_W).to_i32()
+        let y0 = (row * LABEL_CELL_H).to_i32()
+        let x1 = x0 + LABEL_CELL_W.to_i32()
+        let y1 = y0 + LABEL_CELL_H.to_i32()
+        let cx = x0.to_f32() + LABEL_CELL_W.to_f32() * 0.5
+
+        let tlen = drawer_label_text(cab, pack, i.to_u32(), mut text_buf).to_u64()
+        let split = tlen
+        for k in 0u64..tlen {
+            if text_buf[k] == 10u8 {
+                split = k
+                break
+            }
+        }
+
+        if split < tlen {
+            let n1 = decode_serif_glyphs(text_buf, split, mut line_glyphs)
+            draw_serif_line(mut out, line_glyphs, n1, cx, y0.to_f32() + 18.0, 17.0, 0.0, x0, y0, x1, y1)
+
+            let len2 = std.num.min(tlen - split - 1, 64u64)
+            for k in 0u64..len2 { line2_buf[k] = text_buf[split + 1 + k] }
+            let n2 = decode_serif_glyphs(line2_buf, len2, mut line_glyphs)
+            let pt2: f32 = if len2 > 14 { 15.0 } else if len2 > 11 { 18.0 } else { 22.0 }
+            draw_serif_line(mut out, line_glyphs, n2, cx, y0.to_f32() + 44.0, pt2, (LABEL_CELL_W - 14).to_f32(), x0, y0, x1, y1)
+        } else {
+            let n1 = decode_serif_glyphs(text_buf, tlen, mut line_glyphs)
+            draw_serif_line(mut out, line_glyphs, n1, cx, y0.to_f32() + 34.0, 30.0, 0.0, x0, y0, x1, y1)
+        }
+    }
+    LABEL_ATLAS_BYTES.to_u32()
+}

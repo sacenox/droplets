@@ -1,0 +1,371 @@
+namespace droplets_native
+
+@derive(Copy)
+pub struct SimpleProg {
+    pub prog: u32
+    pub u0: i32
+    pub u1: i32
+    pub u2: i32
+    pub u3: i32
+}
+
+pub struct PbrProg {
+    pub prog: u32
+    pub view: i32
+    pub lamp_view: i32
+    pub camera: i32
+    pub slot_light_pos: i32
+    pub slot_light_color: i32
+    pub hover_light_pos: i32
+    pub hover_light_color: i32
+    pub cabinet_focus: i32
+    pub drawer_light_count: i32
+    pub drawer_light_pos: i32
+    pub drawer_light_color: i32
+    pub label_rect: i32
+    pub model: i32
+    pub base_color_factor: i32
+    pub metallic_factor: i32
+    pub roughness_factor: i32
+    pub emissive_factor: i32
+    pub normal_scale: i32
+    pub has_mr_map: i32
+    pub has_normal_map: i32
+}
+
+@derive(Copy)
+pub struct PlasterProg {
+    pub prog: u32
+    pub view: i32
+    pub lamp_view: i32
+    pub camera: i32
+    pub slot_light_pos: i32
+    pub slot_light_color: i32
+    pub cabinet_focus: i32
+    pub tank_scroll_x: i32
+    pub glow_count: i32
+    pub glows: i32
+}
+
+@derive(Copy)
+pub struct FluidProg {
+    pub prog: u32
+    pub view: i32
+    pub lamp_view: i32
+    pub camera: i32
+    pub model: i32
+    pub fluid_params: i32
+    pub fluid_clock: i32
+    pub clip_x: i32
+}
+
+@derive(Copy)
+pub struct GlassProg {
+    pub prog: u32
+    pub view: i32
+    pub camera: i32
+    pub slot_light_pos: i32
+    pub slot_light_color: i32
+    pub hover_light_pos: i32
+    pub hover_light_color: i32
+    pub model: i32
+    pub base_color_factor: i32
+    pub roughness_factor: i32
+    pub has_base_map: i32
+    pub double_layer: i32
+    pub clip_x: i32
+}
+
+@derive(Copy)
+pub struct LoupeProg {
+    pub prog: u32
+    pub view: i32
+    pub camera: i32
+    pub slot_light_pos: i32
+    pub slot_light_color: i32
+    pub resolution: i32
+    pub model: i32
+    pub lens_center_uv: i32
+    pub lens_target: i32
+    pub roughness_factor: i32
+}
+
+pub struct ScenePrograms {
+    pub backdrop: u32
+    pub studio_room: SimpleProg
+    pub pbr_depth: SimpleProg
+    pub pbr_shadow: SimpleProg
+    pub pbr_inst_shadow: SimpleProg
+    pub pbr: PbrProg
+    pub pbr_cab: PbrProg
+    pub pbr_inst: PbrProg
+    pub plaster_shadow: SimpleProg
+    pub plaster: PlasterProg
+    pub droplet_shadow: SimpleProg
+    pub droplet: SimpleProg
+    pub burst: SimpleProg
+    pub bubble: SimpleProg
+    pub blood_fluid: FluidProg
+    pub glass: GlassProg
+    pub glass_clip: GlassProg
+    pub glass_inst: GlassProg
+    pub loupe_lens: LoupeProg
+    pub fxaa: SimpleProg
+}
+
+priv fn bind_sampler_uniform(gl: gota.gl.Gl, prog: u32, name: str, unit: i32) needs { std.Unsafe, gota.gl.GlSys } {
+    let loc = gl.get_uniform_location(prog, name)
+    if loc >= 0 { gl.uniform1i(loc, unit) }
+}
+
+priv fn build_pbr_prog(gl: gota.gl.Gl, vs: str, fs: str, with_label_atlas: bool) -> PbrProg needs { std.Unsafe, gota.gl.GlSys } fails { gota.gl.GlError } {
+    let prog = gl.link_program(vs, fs)?
+    gl.use_program(prog)
+    bind_sampler_uniform(gl, prog, "baseMap", 0)
+    bind_sampler_uniform(gl, prog, "mrMap", 1)
+    bind_sampler_uniform(gl, prog, "normalMap", 2)
+    bind_sampler_uniform(gl, prog, "emissiveMap", 3)
+    bind_sampler_uniform(gl, prog, "shadows", 4)
+    if with_label_atlas {
+        bind_sampler_uniform(gl, prog, "labelAtlas", 6)
+    }
+    PbrProg {
+        prog
+        view: gl.get_uniform_location(prog, "view")
+        lamp_view: gl.get_uniform_location(prog, "lampView")
+        camera: gl.get_uniform_location(prog, "camera")
+        slot_light_pos: gl.get_uniform_location(prog, "slotLightPos")
+        slot_light_color: gl.get_uniform_location(prog, "slotLightColor")
+        hover_light_pos: gl.get_uniform_location(prog, "hoverLightPos")
+        hover_light_color: gl.get_uniform_location(prog, "hoverLightColor")
+        cabinet_focus: gl.get_uniform_location(prog, "cabinetFocus")
+        drawer_light_count: gl.get_uniform_location(prog, "drawerLightCount")
+        drawer_light_pos: gl.get_uniform_location(prog, "drawerLightPos[0]")
+        drawer_light_color: gl.get_uniform_location(prog, "drawerLightColor[0]")
+        label_rect: gl.get_uniform_location(prog, "labelRect")
+        model: gl.get_uniform_location(prog, "model")
+        base_color_factor: gl.get_uniform_location(prog, "baseColorFactor")
+        metallic_factor: gl.get_uniform_location(prog, "metallicFactor")
+        roughness_factor: gl.get_uniform_location(prog, "roughnessFactor")
+        emissive_factor: gl.get_uniform_location(prog, "emissiveFactor")
+        normal_scale: gl.get_uniform_location(prog, "normalScale")
+        has_mr_map: gl.get_uniform_location(prog, "hasMrMap")
+        has_normal_map: gl.get_uniform_location(prog, "hasNormalMap")
+    }
+}
+
+priv fn build_glass_prog(gl: gota.gl.Gl, vs: str, fs: str) -> GlassProg needs { std.Unsafe, gota.gl.GlSys } fails { gota.gl.GlError } {
+    let prog = gl.link_program(vs, fs)?
+    gl.use_program(prog)
+    bind_sampler_uniform(gl, prog, "baseMap", 0)
+    GlassProg {
+        prog
+        view: gl.get_uniform_location(prog, "view")
+        camera: gl.get_uniform_location(prog, "camera")
+        slot_light_pos: gl.get_uniform_location(prog, "slotLightPos")
+        slot_light_color: gl.get_uniform_location(prog, "slotLightColor")
+        hover_light_pos: gl.get_uniform_location(prog, "hoverLightPos")
+        hover_light_color: gl.get_uniform_location(prog, "hoverLightColor")
+        model: gl.get_uniform_location(prog, "model")
+        base_color_factor: gl.get_uniform_location(prog, "baseColorFactor")
+        roughness_factor: gl.get_uniform_location(prog, "roughnessFactor")
+        has_base_map: gl.get_uniform_location(prog, "hasBaseMap")
+        double_layer: gl.get_uniform_location(prog, "doubleLayer")
+        clip_x: gl.get_uniform_location(prog, "clipX")
+    }
+}
+
+pub fn ScenePrograms.compile(gl: gota.gl.Gl) -> ScenePrograms needs { std.Unsafe, gota.gl.GlSys } fails { gota.gl.GlError } {
+    let backdrop = gl.link_program(vs_backdrop(), fs_backdrop())?
+
+    let sr_p = gl.link_program(vs_studio_room(), fs_studio_room())?
+    gl.use_program(sr_p)
+    bind_sampler_uniform(gl, sr_p, "shadows", 4)
+    bind_sampler_uniform(gl, sr_p, "noise3D", 8)
+    let studio_room = SimpleProg {
+        prog: sr_p
+        u0: gl.get_uniform_location(sr_p, "view")
+        u1: gl.get_uniform_location(sr_p, "lampView")
+        u2: gl.get_uniform_location(sr_p, "camera")
+        u3: gl.get_uniform_location(sr_p, "cabinetFocus")
+    }
+
+    let pd_p = gl.link_program(vs_pbr_depth(), fs_pbr_depth())?
+    let pbr_depth = SimpleProg {
+        prog: pd_p
+        u0: gl.get_uniform_location(pd_p, "view")
+        u1: gl.get_uniform_location(pd_p, "model")
+        u2: -1
+        u3: -1
+    }
+
+    let ps_p = gl.link_program(vs_pbr_shadow(), fs_pbr_shadow())?
+    let pbr_shadow = SimpleProg {
+        prog: ps_p
+        u0: gl.get_uniform_location(ps_p, "lampView")
+        u1: gl.get_uniform_location(ps_p, "model")
+        u2: gl.get_uniform_location(ps_p, "clipX")
+        u3: -1
+    }
+
+    let pis_p = gl.link_program(vs_pbr_inst_shadow(), fs_pbr_inst_shadow())?
+    let pbr_inst_shadow = SimpleProg {
+        prog: pis_p
+        u0: gl.get_uniform_location(pis_p, "lampView")
+        u1: -1
+        u2: -1
+        u3: -1
+    }
+
+    let pbr = build_pbr_prog(gl, vs_pbr(), fs_pbr(), false)?
+    let pbr_cab = build_pbr_prog(gl, vs_pbr_cab(), fs_pbr_cab(), false)?
+    let pbr_inst = build_pbr_prog(gl, vs_pbr_inst(), fs_pbr_inst(), true)?
+
+    let pls_p = gl.link_program(vs_plaster_shadow(), fs_plaster_shadow())?
+    let plaster_shadow = SimpleProg {
+        prog: pls_p
+        u0: gl.get_uniform_location(pls_p, "lampView")
+        u1: gl.get_uniform_location(pls_p, "tankScrollX")
+        u2: gl.get_uniform_location(pls_p, "tankClipX")
+        u3: -1
+    }
+
+    let pl_p = gl.link_program(vs_plaster(), fs_plaster())?
+    gl.use_program(pl_p)
+    bind_sampler_uniform(gl, pl_p, "shadows", 4)
+    bind_sampler_uniform(gl, pl_p, "noise3D", 8)
+    let plaster = PlasterProg {
+        prog: pl_p
+        view: gl.get_uniform_location(pl_p, "view")
+        lamp_view: gl.get_uniform_location(pl_p, "lampView")
+        camera: gl.get_uniform_location(pl_p, "camera")
+        slot_light_pos: gl.get_uniform_location(pl_p, "slotLightPos")
+        slot_light_color: gl.get_uniform_location(pl_p, "slotLightColor")
+        cabinet_focus: gl.get_uniform_location(pl_p, "cabinetFocus")
+        tank_scroll_x: gl.get_uniform_location(pl_p, "tankScrollX")
+        glow_count: gl.get_uniform_location(pl_p, "glowCount")
+        glows: gl.get_uniform_location(pl_p, "glows[0]")
+    }
+
+    let ds_p = gl.link_program(vs_droplet_shadow(), fs_droplet_shadow())?
+    gl.use_program(ds_p)
+    bind_sampler_uniform(gl, ds_p, "poses", 5)
+    let droplet_shadow = SimpleProg {
+        prog: ds_p
+        u0: gl.get_uniform_location(ds_p, "lampView")
+        u1: gl.get_uniform_location(ds_p, "tankClipX")
+        u2: -1
+        u3: -1
+    }
+
+    let dr_p = gl.link_program(vs_droplet(), fs_droplet())?
+    gl.use_program(dr_p)
+    bind_sampler_uniform(gl, dr_p, "shadows", 4)
+    bind_sampler_uniform(gl, dr_p, "poses", 5)
+    let droplet = SimpleProg {
+        prog: dr_p
+        u0: gl.get_uniform_location(dr_p, "view")
+        u1: gl.get_uniform_location(dr_p, "lampView")
+        u2: gl.get_uniform_location(dr_p, "camera")
+        u3: gl.get_uniform_location(dr_p, "tankClipX")
+    }
+
+    let bu_p = gl.link_program(vs_burst(), fs_burst())?
+    gl.use_program(bu_p)
+    bind_sampler_uniform(gl, bu_p, "poses", 5)
+    let burst = SimpleProg {
+        prog: bu_p
+        u0: gl.get_uniform_location(bu_p, "view")
+        u1: gl.get_uniform_location(bu_p, "camera")
+        u2: gl.get_uniform_location(bu_p, "tankClipX")
+        u3: -1
+    }
+
+    let bb_p = gl.link_program(vs_bubble(), fs_bubble())?
+    gl.use_program(bb_p)
+    bind_sampler_uniform(gl, bb_p, "poses", 5)
+    let bubble = SimpleProg {
+        prog: bb_p
+        u0: gl.get_uniform_location(bb_p, "view")
+        u1: gl.get_uniform_location(bb_p, "camera")
+        u2: gl.get_uniform_location(bb_p, "tankClipX")
+        u3: -1
+    }
+
+    let fl_p = gl.link_program(vs_blood_fluid(), fs_blood_fluid())?
+    gl.use_program(fl_p)
+    bind_sampler_uniform(gl, fl_p, "shadows", 4)
+    let blood_fluid = FluidProg {
+        prog: fl_p
+        view: gl.get_uniform_location(fl_p, "view")
+        lamp_view: gl.get_uniform_location(fl_p, "lampView")
+        camera: gl.get_uniform_location(fl_p, "camera")
+        model: gl.get_uniform_location(fl_p, "model")
+        fluid_params: gl.get_uniform_location(fl_p, "fluidParams")
+        fluid_clock: gl.get_uniform_location(fl_p, "fluidClock")
+        clip_x: gl.get_uniform_location(fl_p, "clipX")
+    }
+
+    let glass = build_glass_prog(gl, vs_glass(), fs_glass())?
+    let glass_clip = build_glass_prog(gl, vs_glass_clip(), fs_glass_clip())?
+    let glass_inst = build_glass_prog(gl, vs_glass_inst(), fs_glass_inst())?
+
+    let ll_p = gl.link_program(vs_loupe_lens(), fs_loupe_lens())?
+    gl.use_program(ll_p)
+    bind_sampler_uniform(gl, ll_p, "sceneMap", 0)
+    bind_sampler_uniform(gl, ll_p, "baseMap", 1)
+    let loupe_lens = LoupeProg {
+        prog: ll_p
+        view: gl.get_uniform_location(ll_p, "view")
+        camera: gl.get_uniform_location(ll_p, "camera")
+        slot_light_pos: gl.get_uniform_location(ll_p, "slotLightPos")
+        slot_light_color: gl.get_uniform_location(ll_p, "slotLightColor")
+        resolution: gl.get_uniform_location(ll_p, "resolution")
+        model: gl.get_uniform_location(ll_p, "model")
+        lens_center_uv: gl.get_uniform_location(ll_p, "lensCenterUv")
+        lens_target: gl.get_uniform_location(ll_p, "lensTarget")
+        roughness_factor: gl.get_uniform_location(ll_p, "roughnessFactor")
+    }
+
+    let fx_p = gl.link_program(vs_fxaa(), fs_fxaa())?
+    gl.use_program(fx_p)
+    bind_sampler_uniform(gl, fx_p, "sceneMap", 0)
+    let fxaa = SimpleProg {
+        prog: fx_p
+        u0: gl.get_uniform_location(fx_p, "invRes")
+        u1: -1
+        u2: -1
+        u3: -1
+    }
+
+    gl.use_program(0u32)
+    ScenePrograms {
+        backdrop, studio_room, pbr_depth, pbr_shadow, pbr_inst_shadow,
+        pbr, pbr_cab, pbr_inst, plaster_shadow, plaster,
+        droplet_shadow, droplet, burst, bubble, blood_fluid,
+        glass, glass_clip, glass_inst, loupe_lens, fxaa,
+    }
+}
+
+pub fn ScenePrograms.destroy(p: ScenePrograms, gl: gota.gl.Gl) needs { std.Unsafe, gota.gl.GlSys } {
+    gl.delete_program(p.backdrop)
+    gl.delete_program(p.studio_room.prog)
+    gl.delete_program(p.pbr_depth.prog)
+    gl.delete_program(p.pbr_shadow.prog)
+    gl.delete_program(p.pbr_inst_shadow.prog)
+    gl.delete_program(p.pbr.prog)
+    gl.delete_program(p.pbr_cab.prog)
+    gl.delete_program(p.pbr_inst.prog)
+    gl.delete_program(p.plaster_shadow.prog)
+    gl.delete_program(p.plaster.prog)
+    gl.delete_program(p.droplet_shadow.prog)
+    gl.delete_program(p.droplet.prog)
+    gl.delete_program(p.burst.prog)
+    gl.delete_program(p.bubble.prog)
+    gl.delete_program(p.blood_fluid.prog)
+    gl.delete_program(p.glass.prog)
+    gl.delete_program(p.glass_clip.prog)
+    gl.delete_program(p.glass_inst.prog)
+    gl.delete_program(p.loupe_lens.prog)
+    gl.delete_program(p.fxaa.prog)
+}

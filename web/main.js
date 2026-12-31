@@ -187,11 +187,7 @@ function createMinimapDisplay(gl, partsList, width, height) {
 }
 
 function createReadoutDisplay(gl, partsList) {
-  if (!partsList || partsList.length === 0) return { set() {} };
-  const canvas2d = document.createElement('canvas');
-  canvas2d.width = READOUT_W;
-  canvas2d.height = READOUT_H;
-  const ctx = canvas2d.getContext('2d');
+  if (!partsList || partsList.length === 0) return { upload() {} };
   const tex = gl.createTexture();
   gl.bindTexture(gl.TEXTURE_2D, tex);
   gl.texStorage2D(gl.TEXTURE_2D, 1, gl.SRGB8_ALPHA8, READOUT_W, READOUT_H);
@@ -201,70 +197,27 @@ function createReadoutDisplay(gl, partsList) {
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
   gl.bindTexture(gl.TEXTURE_2D, null);
   for (const part of partsList) part.material.baseMap = tex;
-  let lastText = null;
-  let lastTone = null;
   return {
-    set(text, tone) {
-      if (text === lastText && tone === lastTone) return;
-      lastText = text;
-      lastTone = tone;
-      const grad = ctx.createLinearGradient(0, 0, 0, READOUT_H);
-      grad.addColorStop(0, '#1c1814');
-      grad.addColorStop(1, '#0b0908');
-      ctx.fillStyle = grad;
-      ctx.fillRect(0, 0, READOUT_W, READOUT_H);
-      ctx.strokeStyle = '#3a3024';
-      ctx.lineWidth = 4;
-      ctx.strokeRect(2, 2, READOUT_W - 4, READOUT_H - 4);
-      ctx.fillStyle = 'rgba(0, 0, 0, 0.28)';
-      ctx.fillRect(4, READOUT_H * 0.5 - 1, READOUT_W - 8, 2);
-      ctx.fillStyle = tone === 1 ? '#f5e29e' : tone === 2 ? '#e58864' : '#d9c9a3';
-      ctx.font = `700 ${text.length > 3 ? 78 : text.length === 3 ? 84 : 94}px "DejaVu Sans Condensed", "Liberation Sans", sans-serif`;
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(text, READOUT_W * 0.5, READOUT_H * 0.53);
+    upload(rgba) {
+      if (!rgba) return;
       gl.bindTexture(gl.TEXTURE_2D, tex);
       gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
-      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, canvas2d);
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, READOUT_W, READOUT_H, gl.RGBA, gl.UNSIGNED_BYTE, rgba);
       gl.bindTexture(gl.TEXTURE_2D, null);
     },
   };
 }
 
 function createLabelAtlas(gl, engine) {
-  const canvas2d = document.createElement('canvas');
-  canvas2d.width = ATLAS_COLS * CELL_W;
-  canvas2d.height = ATLAS_ROWS * CELL_H;
-  const ctx = canvas2d.getContext('2d');
-  ctx.clearRect(0, 0, canvas2d.width, canvas2d.height);
-  ctx.fillStyle = 'rgba(18, 10, 5, 0.96)';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-
-  for (let i = 0; i < engine.cabinetCount; i++) {
-    const col = i % ATLAS_COLS;
-    const row = Math.floor(i / ATLAS_COLS);
-    const x0 = col * CELL_W;
-    const y0 = row * CELL_H;
-    const cx = x0 + CELL_W * 0.5;
-    const parts = engine.drawerLabel(i).split('\n');
-    if (parts.length > 1) {
-      ctx.font = '700 17px Georgia, "Times New Roman", serif';
-      ctx.fillText(parts[0], cx, y0 + 18);
-      ctx.font = `700 ${parts[1].length > 14 ? 15 : parts[1].length > 11 ? 18 : 22}px Georgia, "Times New Roman", serif`;
-      ctx.fillText(parts[1], cx, y0 + 44, CELL_W - 14);
-    } else {
-      ctx.font = '700 30px Georgia, "Times New Roman", serif';
-      ctx.fillText(parts[0], cx, y0 + 34);
-    }
-  }
-
+  const w = ATLAS_COLS * CELL_W;
+  const h = ATLAS_ROWS * CELL_H;
+  const rgba = engine.buildLabelAtlasRgba();
   const tex = gl.createTexture();
   gl.bindTexture(gl.TEXTURE_2D, tex);
   gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
-  const levels = 1 + Math.floor(Math.log2(Math.max(canvas2d.width, canvas2d.height)));
-  gl.texStorage2D(gl.TEXTURE_2D, levels, gl.SRGB8_ALPHA8, canvas2d.width, canvas2d.height);
-  gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, canvas2d);
+  const levels = 1 + Math.floor(Math.log2(Math.max(w, h)));
+  gl.texStorage2D(gl.TEXTURE_2D, levels, gl.SRGB8_ALPHA8, w, h);
+  if (rgba) gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, rgba);
   gl.generateMipmap(gl.TEXTURE_2D);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
@@ -651,8 +604,7 @@ async function run() {
     if (flags & FLAG_CRUMBS) engine.syncCrumbs();
     if (flags & FLAG_READOUTS) {
       for (let i = 0; i < 3; i++) {
-        const r = engine.readout(i);
-        readouts[i].set(r.text, r.tone);
+        readouts[i].upload(engine.readReadoutRgba(i));
       }
     }
     if (flags & FLAG_MINIMAP) {

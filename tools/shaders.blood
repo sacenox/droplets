@@ -1,0 +1,288 @@
+namespace tools
+
+pub const SHADER_SHADOW_SIZE: u64 = 1024
+
+priv struct ShaderSection {
+    pub kind: str
+    pub name: str
+    pub body: str
+}
+
+priv struct ShaderProgram {
+    pub name: str
+    pub vertex: str
+    pub fragment: str
+}
+
+priv struct ParsedShaders {
+    pub snippets: Vec<ShaderSection>
+    pub programs: Vec<ShaderProgram>
+}
+
+priv fn parse_shader_file(src: str) -> ParsedShaders fails { gota.glb_tools.ToolError } {
+    let lines = src.split("\n")
+    let snippets: Vec<ShaderSection> = []
+    let prog_names: Vec<str> = []
+    let prog_vs: Map<str, str> = Map.new()
+    let prog_fs: Map<str, str> = Map.new()
+
+    let cur_kind = ""
+    let cur_name = ""
+    let cur_body = ""
+    let has_cur = false
+
+    for i in 0u64..lines.len() {
+        let line = lines[i]
+        if line.starts_with("@@@ ") {
+            if has_cur {
+                if cur_kind == "snippet" {
+                    snippets.push(ShaderSection { kind: "snippet", name: cur_name.clone(), body: cur_body.clone() })
+                } else if cur_kind == "vertex" {
+                    if !prog_vs.contains(cur_name) && !prog_fs.contains(cur_name) {
+                        prog_names.push(cur_name.clone())
+                    }
+                    prog_vs.insert(cur_name.clone(), cur_body.clone())
+                } else if cur_kind == "fragment" {
+                    if !prog_vs.contains(cur_name) && !prog_fs.contains(cur_name) {
+                        prog_names.push(cur_name.clone())
+                    }
+                    prog_fs.insert(cur_name.clone(), cur_body.clone())
+                }
+            }
+            let rest = line[4u64..line.len()].trim()
+            let parts = rest.split(" ")
+            if parts.len() < 2 {
+                fail gota.glb_tools.ToolError { message: "Invalid shader section header: $line" }
+            }
+            let hdr_kind = parts[0]
+            let hdr_name = parts[1]
+            if hdr_kind == "snippet" {
+                cur_kind = "snippet"
+                cur_name = hdr_name.clone()
+            } else if hdr_kind == "program" {
+                let dot = hdr_name.split(".")
+                if dot.len() != 2 || (dot[1] != "vertex" && dot[1] != "fragment") {
+                    fail gota.glb_tools.ToolError { message: "Invalid program section name: $hdr_name" }
+                }
+                cur_kind = dot[1].clone()
+                cur_name = dot[0].clone()
+            } else {
+                fail gota.glb_tools.ToolError { message: "Unknown shader section kind: $hdr_kind" }
+            }
+            cur_body = ""
+            has_cur = true
+        } else if has_cur {
+            if cur_body.len() > 0 { cur_body.push("\n") }
+            cur_body.push(line)
+        }
+    }
+    if has_cur {
+        if cur_kind == "snippet" {
+            snippets.push(ShaderSection { kind: "snippet", name: cur_name.clone(), body: cur_body.clone() })
+        } else if cur_kind == "vertex" {
+            if !prog_vs.contains(cur_name) && !prog_fs.contains(cur_name) {
+                prog_names.push(cur_name.clone())
+            }
+            prog_vs.insert(cur_name.clone(), cur_body.clone())
+        } else if cur_kind == "fragment" {
+            if !prog_vs.contains(cur_name) && !prog_fs.contains(cur_name) {
+                prog_names.push(cur_name.clone())
+            }
+            prog_fs.insert(cur_name.clone(), cur_body.clone())
+        }
+    }
+
+    let programs: Vec<ShaderProgram> = []
+    for i in 0u64..prog_names.len() {
+        let name = prog_names[i]
+        let .Some(vs) = prog_vs.lookup(name) else {
+            fail gota.glb_tools.ToolError { message: "Shader program $name misses vertex stage." }
+        }
+        let .Some(fs) = prog_fs.lookup(name) else {
+            fail gota.glb_tools.ToolError { message: "Shader program $name misses fragment stage." }
+        }
+        programs.push(ShaderProgram { name: name.clone(), vertex: vs.clone(), fragment: fs.clone() })
+    }
+    ParsedShaders { snippets, programs }
+}
+
+priv fn escape_js_template(s: str) -> str fails { std.Malformed } {
+    let out = std.bytes.Bytes.with_capacity(s.len() + 32)
+    let b = std.bytes.of_str(s)
+    for i in 0u64..b.len() {
+        let c = b[i]
+        if c == 92u8 {
+            out.push_str("\\\\")
+        } else if c == 96u8 {
+            out.push_str("\\`")
+        } else if c == 36u8 {
+            out.push_str("\\$$")
+        } else {
+            out.push_byte(c)
+        }
+    }
+    std.text.from_utf8_slice(out.view_of())?
+}
+
+priv fn escape_blood_str(s: str) -> str fails { std.Malformed } {
+    let out = std.bytes.Bytes.with_capacity(s.len() + 64)
+    let b = std.bytes.of_str(s)
+    for i in 0u64..b.len() {
+        let c = b[i]
+        if c == 92u8 {
+            out.push_str("\\\\")
+        } else if c == 34u8 {
+            out.push_str("\\\"")
+        } else if c == 36u8 {
+            out.push_str("$$")
+        } else if c == 10u8 {
+            out.push_str("\\n")
+        } else if c == 13u8 {
+            out.push_str("\\r")
+        } else {
+            out.push_byte(c)
+        }
+    }
+    std.text.from_utf8_slice(out.view_of())?
+}
+
+priv fn emit_js_expr(body: str, snip_names: Map<str, bool>) -> str fails { std.Malformed, gota.glb_tools.ToolError } {
+    let lines = body.split("\n")
+    let out = "`"
+    for i in 0u64..lines.len() {
+        if i > 0 { out.push("\n") }
+        let line = lines[i]
+        if line.starts_with("@include ") {
+            let name = line[9u64..line.len()].trim()
+            if !snip_names.contains(name) {
+                fail gota.glb_tools.ToolError { message: "Unknown shader snippet include: $name" }
+            }
+            out.push("$${")
+            out.push(name)
+            out.push("}")
+        } else {
+            out.push(escape_js_template(line)?)
+        }
+    }
+    out.push("`")
+    out
+}
+
+priv fn emit_blood_builder(fn_name: str, body: str, snip_names: Map<str, bool>) -> str fails { std.Malformed, gota.glb_tools.ToolError } {
+    let lines = body.split("\n")
+    let out = "pub fn $fn_name() -> str {\n    let s = \"\"\n"
+    let chunk = ""
+    let has_chunk = false
+    for i in 0u64..lines.len() {
+        let line = lines[i]
+        if line.starts_with("@include ") {
+            if i > 0 {
+                chunk.push("\n")
+                has_chunk = true
+            }
+            if has_chunk {
+                out.push("    s.push(\"${escape_blood_str(chunk)?}\")\n")
+                chunk = ""
+                has_chunk = false
+            }
+            let name = line[9u64..line.len()].trim()
+            if !snip_names.contains(name) {
+                fail gota.glb_tools.ToolError { message: "Unknown shader snippet include: $name" }
+            }
+            out.push("    s.push(SNIP_$name)\n")
+        } else {
+            if i > 0 {
+                chunk.push("\n")
+            }
+            chunk.push(line)
+            has_chunk = true
+        }
+    }
+    if has_chunk {
+        out.push("    s.push(\"${escape_blood_str(chunk)?}\")\n")
+    }
+    out.push("    s\n}\n\n")
+    out
+}
+
+priv fn camel_to_snake(s: str) -> str fails { std.Malformed } {
+    let out = std.bytes.Bytes.with_capacity(s.len() + 8)
+    let b = std.bytes.of_str(s)
+    for i in 0u64..b.len() {
+        let c = b[i]
+        if c >= 65u8 && c <= 90u8 {
+            if i > 0 { out.push_byte(95u8) }
+            out.push_byte(c + 32u8)
+        } else {
+            out.push_byte(c)
+        }
+    }
+    std.text.from_utf8_slice(out.view_of())?
+}
+
+pub fn generate_shaders(glsl_src: str) -> (str, str) fails { std.Malformed, gota.glb_tools.ToolError } {
+    let parsed = parse_shader_file(glsl_src)?
+    let snip_names: Map<str, bool> = Map.new()
+    for i in 0u64..parsed.snippets.len() {
+        snip_names.insert(parsed.snippets[i].name.clone(), true)
+    }
+
+    let js = "export const SHADOW_SIZE = $SHADER_SHADOW_SIZE;\n\n"
+    for i in 0u64..parsed.snippets.len() {
+        let sn = parsed.snippets[i]
+        js.push("const ${sn.name} = ${emit_js_expr(sn.body, snip_names)?};\n\n")
+    }
+    for i in 0u64..parsed.programs.len() {
+        let pr = parsed.programs[i]
+        js.push("export const ${pr.name} = {\n")
+        js.push("  vertex: ${emit_js_expr(pr.vertex, snip_names)?},\n")
+        js.push("  fragment: ${emit_js_expr(pr.fragment, snip_names)?},\n")
+        js.push("};\n\n")
+    }
+
+    let bl = "namespace droplets_native\n\n"
+    bl.push("pub const SHADOW_SIZE: i32 = $SHADER_SHADOW_SIZE\n")
+    bl.push("pub const SHADER_PROGRAM_COUNT: u64 = ${parsed.programs.len()}\n\n")
+    for i in 0u64..parsed.snippets.len() {
+        let sn = parsed.snippets[i]
+        let lines = sn.body.split("\n")
+        let expanded = ""
+        for k in 0u64..lines.len() {
+            if k > 0 { expanded.push("\n") }
+            let line = lines[k]
+            if line.starts_with("@include ") {
+                let inc = line[9u64..line.len()].trim()
+                let found = for j in 0u64..i {
+                    if parsed.snippets[j].name == inc {
+                        expanded.push(parsed.snippets[j].body)
+                        break true
+                    }
+                } else {
+                    false
+                }
+                if !found {
+                    fail gota.glb_tools.ToolError { message: "Snippet ${sn.name} references unknown prior snippet $inc" }
+                }
+            } else {
+                expanded.push(line)
+            }
+        }
+        bl.push("priv const SNIP_${sn.name}: str = \"${escape_blood_str(expanded)?}\"\n\n")
+    }
+    for i in 0u64..parsed.programs.len() {
+        let pr = parsed.programs[i]
+        let snake = camel_to_snake(pr.name)?
+        bl.push(emit_blood_builder("vs_$snake", pr.vertex, snip_names)?)
+        bl.push(emit_blood_builder("fs_$snake", pr.fragment, snip_names)?)
+    }
+
+    (js, bl)
+}
+
+pub fn run_sync_shaders(glsl_path: str, js_path: str, blood_path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, gota.glb_tools.ToolError } {
+    let raw = std.sys.Fs.read_text(glsl_path)?
+    let (js, bl) = generate_shaders(raw)?
+    std.sys.Fs.write(js_path, std.bytes.of_str(js))?
+    std.sys.Fs.write(blood_path, std.bytes.of_str(bl))?
+    "Synced shaders -> $js_path (${js.len()} B) and $blood_path (${bl.len()} B)"
+}

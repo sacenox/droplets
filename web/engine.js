@@ -23,6 +23,12 @@ const UNIFORM_FLOATS = 92;
 const STR_BUF_BYTES = 2048;
 const MAX_AUDIO_EVENTS = 32;
 const AUDIO_EVENT_FLOATS = 4;
+const READOUT_W = 256;
+const READOUT_H = 128;
+const READOUT_BYTES = READOUT_W * READOUT_H * 4;
+const LABEL_ATLAS_W = 1920;
+const LABEL_ATLAS_H = 640;
+const LABEL_ATLAS_BYTES = LABEL_ATLAS_W * LABEL_ATLAS_H * 4;
 
 export const FLAG_REDRAW = 1;
 export const FLAG_STATIC_SHADOWS = 2;
@@ -253,6 +259,7 @@ export async function loadEngine(gl, drawerParts, { initialLevel = 0, startCabin
   const debugPtr = reserve(25 * 4);
   const audioEventsPtr = reserve(MAX_AUDIO_EVENTS * AUDIO_EVENT_FLOATS * 4);
   const minimapPtr = reserve(minimapBytes);
+  const readoutRgbaPtr = reserve(READOUT_BYTES);
 
   const poseTexture = gl.createTexture();
   gl.bindTexture(gl.TEXTURE_2D, poseTexture);
@@ -728,6 +735,17 @@ export async function loadEngine(gl, drawerParts, { initialLevel = 0, startCabin
       const len = packed & 0xff;
       const tone = packed >>> 8;
       return { text: decoder.decode(bytesAt(strPtr, len)), tone };
+    },
+    readReadoutRgba(which) {
+      const len = blood.droplets_readout_rgba(scenePtr, which, readoutRgbaPtr, READOUT_BYTES);
+      return len === READOUT_BYTES ? bytesAt(readoutRgbaPtr, READOUT_BYTES) : null;
+    },
+    buildLabelAtlasRgba() {
+      const atlasPtr = reserve(LABEL_ATLAS_BYTES);
+      const len = blood.droplets_label_atlas_rgba(scenePtr, atlasPtr, LABEL_ATLAS_BYTES);
+      const copy = len === LABEL_ATLAS_BYTES ? bytesAt(atlasPtr, LABEL_ATLAS_BYTES).slice() : null;
+      blood.blood_free(atlasPtr, LABEL_ATLAS_BYTES);
+      return copy;
     },
     drawerLabel(index) {
       const len = blood.droplets_cabinet_label(scenePtr, index, strPtr, 64);

@@ -132,6 +132,23 @@ pub fn scene_readout(s: Scene, which: u32, mut out: [u8]) -> u32 {
     (r.tone << 8) | n.to_u32()
 }
 
+@export("droplets_readout_rgba")
+pub fn scene_readout_rgba(s: Scene, which: u32, mut out: [u8]) -> u32 {
+    let r = if which == 0 {
+        s.console.readout_out
+    } else if which == 1 {
+        s.console.readout_in
+    } else {
+        s.console.readout_time
+    }
+    write_readout_rgba(r, mut out)
+}
+
+@export("droplets_label_atlas_rgba")
+pub fn cabinet_label_atlas_rgba(s: Scene, mut out: [u8]) -> u32 {
+    write_label_atlas_rgba(s.cabinet, s.game.pack, mut out)
+}
+
 @export("droplets_scene_pointer_down")
 pub fn scene_pointer_down(mut s: Scene, px: f32, py: f32, nx: f32, ny: f32, orbit: u32) {
     s.pointer_down(px, py, nx, ny, orbit != 0)

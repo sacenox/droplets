@@ -1,0 +1,17 @@
+Package {
+    name: "droplets_native"
+    src: "."
+    entry: "droplets_native.main"
+    caps: [.Env, .Fs, .Stdio, .Scheduler]
+    test_caps: [.Env, .Fs, .Stdio, .Scheduler]
+    ffi: Ffi {}
+    deps: [
+        Dep { name: "droplets", caps: [], allow_ffi: true }
+        Dep { name: "gota.math", source: .Git { url: "https://github.com/sacenox/gota.git", tag: "v0.8.2", path: "pkg/math" }, caps: [] }
+        Dep { name: "gota.window", caps: [.Env], allow_ffi: true }
+        Dep { name: "gota.gl", caps: [.Env], allow_ffi: true }
+        Dep { name: "gota.gltf", source: .Git { url: "https://github.com/sacenox/gota.git", tag: "v0.8.2", path: "pkg/gltf" }, caps: [] }
+        Dep { name: "gota.audio_out", caps: [.Scheduler], allow_ffi: true }
+        Dep { name: "gota.native_host", caps: [.Env, .Fs, .Scheduler], allow_ffi: true }
+    ]
+}

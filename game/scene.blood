@@ -202,6 +202,53 @@ pub struct Scene {
     pub frame_count: u32
 }
 
+pub fn empty_scene(model: [u8]) -> Scene fails { ModelError, std.json.Bad } {
+    Scene {
+        game: Game {
+            rig: Rig.read(model)?
+            pack: LevelPack { bytes: [0u8; 655360], len: 0, level_count: 0, terrain_count: 0, terrain_table_off: 0, loaded: false }
+            terrain: Terrain {
+                cells: [0u8; 256000], dirty: [0u8; 1000], events: [NO_EVENT; 32]
+                niches: [NO_NICHE; 4], niche_count: 0, event_count: 0
+                width: 400, level: 0, tick: 0, solid_initial: 0, solid_now: 0
+            }
+            audio: EMPTY_SOUND_QUEUE
+            droplets: [NOBODY; 100]
+            traps: [NO_TRAP_STATE; 32]
+            trap_count: 0, level: 0, tick: 0
+            spawners: [[0, 0]; 4], spawner_count: 1, spawn_cursor: 0
+            exits: [[0, 0]; 4], exit_count: 1, start_scroll_cells: 0
+            total_to_spawn: 0, save_target: 0, spawned: 0, saved: 0, lost: 0
+            spawn_timer: 0, release_rate: 50, min_rate: 50, time_remaining: 0
+            skills: [0u32; 8], spawning: false, nuked: false, outcome: Outcome.Playing
+        }
+        audio: EMPTY_SOUND_QUEUE
+        crumbs: CrumbSystem { items: [EMPTY_CRUMB; 180], count: 0, rng: 1 }
+        camera: EMPTY_CAMERA
+        cabinet: EMPTY_CABINET
+        console: EMPTY_CONSOLE
+        minimap: EMPTY_MINIMAP
+        manual: EMPTY_MANUAL
+        loupe: EMPTY_LOUPE
+        source_vial: EMPTY_SOURCE_VIAL
+        spawner_fluid: EMPTY_SPAWNER_FLUID
+        exit_vial: EMPTY_EXIT_VIAL
+        node_t: [gota.math.ZERO; 232], node_r: [gota.math.NO_TURN; 232], node_s: [UNIT_SCALE; 232]
+        node_min: [gota.math.ZERO; 232], node_max: [gota.math.ZERO; 232], node_reg: [0u8; 232]
+        node_model: [gota.math.IDENTITY_MAT4; 232], node_hidden: [0u8; 232]
+        hover_light_pos: gota.math.ZERO, hover_light_col: gota.math.ZERO, hover_light_spread: 2.0, cursor_hint: 0
+        burner_emissive: [0.0f32; 8], last_press_dy: [0.0f32; 6], traps_layout_dirty: false
+        camera_out: CameraOutput { view_proj: gota.math.IDENTITY_MAT4, lamp_view: gota.math.IDENTITY_MAT4, position: gota.math.ZERO, forward: gota.math.ZERO, cabinet_focus: 0.0 }
+        unspent: 0.0, aspect: HERO_ASPECT, tank_scroll_x: 0.0, tank_scroll_target: 0.0, last_scroll_x: 0.0
+        edge_scroll_dir: 0, edge_scroll_weight: 0.0, edge_scroll_timer: 0.0
+        dirty: false, dynamic_shadow_needed: false, terrain_sync_needed: false, terrain_reset_needed: false
+        last_vial_fill: 0.0
+        move_left: false, move_right: false, move_up: false, move_down: false, zoom_in: false, zoom_out: false
+        rate_hold_dir: 0, rate_hold_timer: 0.0, dragging: false, drag_moved: false, drag_orbit: false, drag_in_tank: false, drag_time: 0.0
+        drag_start_x: 0.0, drag_start_y: 0.0, drag_start_nx: 0.0, drag_start_ny: 0.0, drag_x: 0.0, drag_y: 0.0, frame_count: 0
+    }
+}
+
 pub fn Scene.max_scroll_x(s: Scene) -> f32 {
     if s.game.terrain.width <= VISIBLE_W.to_u32() { return 0.0 }
     ((s.game.terrain.width - VISIBLE_W.to_u32()).to_f32() * CELL_MILLI.to_f32()) / 1000.0

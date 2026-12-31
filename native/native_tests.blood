@@ -1,0 +1,103 @@
+namespace droplets_native
+
+test "keysym mapping covers all core droplets shortcuts" {
+    assert map_keysym_to_droplets(gota.window.KEY_LEFT) == droplets.KEY_LEFT
+    assert map_keysym_to_droplets(0x0061u32) == droplets.KEY_LEFT
+    assert map_keysym_to_droplets(gota.window.KEY_RIGHT) == droplets.KEY_RIGHT
+    assert map_keysym_to_droplets(gota.window.KEY_TAB) == droplets.KEY_CABINET
+    assert map_keysym_to_droplets(0x0068u32) == droplets.KEY_MANUAL
+    assert map_keysym_to_droplets(0x0031u32) == droplets.KEY_DIGIT_1
+    assert map_keysym_to_droplets(0x0038u32) == droplets.KEY_DIGIT_8
+    assert map_keysym_to_droplets(gota.window.KEY_SPACE) == droplets.KEY_PAUSE
+    assert map_keysym_to_droplets(0x006eu32) == droplets.KEY_NUKE
+    assert map_keysym_to_droplets(0x006cu32) == droplets.KEY_LOUPE_LOCK
+    assert map_keysym_to_droplets(0x0000u32) == 0u32
+}
+
+test "scene node catalog matches droplets SCENE_NODE_COUNT" {
+    let names = build_scene_node_names()
+    assert names.len() == droplets.SCENE_NODE_COUNT
+    assert names[0] == "LoupeMount"
+    assert names[droplets.NODE_LOUPE_LENS] == "LoupeLens"
+    assert names[droplets.NODE_MINIMAP_SCREEN] == "MinimapScreen"
+    assert names[droplets.NODE_MANUAL_KEY_NEXT] == "ManualKeyNext"
+}
+
+test "all 20 shader builders emit GLSL ES 3.00 and link on headless GLES3" {
+    assert SHADER_PROGRAM_COUNT == 20u64
+    assert vs_backdrop().starts_with("#version 300 es")
+    assert fs_loupe_lens().contains("lensCenterUv")
+    assert fs_plaster().contains("noise3D")
+    provide { std.sys.Host, std.Unsafe, gota.window.Dl, gota.window.WindowSys, gota.gl.GlSys } {
+        let win = gota.window.Window.open_headless(gota.window.WindowDesc {
+            title: "test"
+            width: 320u32
+            height: 180u32
+            resizable: false
+            vsync: false
+            backend: .Headless
+        })
+        defer win.close()
+        let ctx = gota.gl.GlContext.create(win.native_surface(), 320u32, 180u32, false)?
+        defer ctx.destroy()
+        let progs = ScenePrograms.compile(ctx.gl)?
+        progs.destroy(ctx.gl)
+        ctx.gl.check_error("shader-link")?
+    }
+}
+
+test "headless native renderer renders a non-black gameplay frame with zero GL errors" {
+    provide { std.sys.Host, std.Unsafe, gota.window.Dl, gota.window.WindowSys, gota.gl.GlSys } {
+        let web_dir = if std.sys.Fs.exists("../web/levels.bin")? { "../web" } else { "web" }
+        let model_bytes = std.sys.Fs.read(std.path.join(web_dir, "models/droplet.glb"))?
+        let layout_bytes = std.sys.Fs.read(std.path.join(web_dir, "models/cabinet-layout.json"))?
+        let levels_bytes = std.sys.Fs.read(std.path.join(web_dir, "levels.bin"))?
+        let scene = droplets.empty_scene(model_bytes.view_of())?
+        scene.init(model_bytes.view_of(), layout_bytes.view_of(), levels_bytes.view_of(), 0u32, false, false, 60u32)?
+
+        let win = gota.window.Window.open_headless(gota.window.WindowDesc {
+            title: "test-render"
+            width: 320u32
+            height: 180u32
+            resizable: false
+            vsync: false
+            backend: .Headless
+        })
+        defer win.close()
+        let ctx = gota.gl.GlContext.create(win.native_surface(), 320u32, 180u32, false)?
+        defer ctx.destroy()
+
+        let renderer = DropletsRenderer.create(ctx.gl, web_dir, model_bytes.view_of(), mut scene, 320u32, 180u32)?
+        defer renderer.destroy(ctx.gl)
+
+        let fbo = ctx.gl.create_framebuffer()
+        let tex = ctx.gl.create_texture()
+        ctx.gl.bind_texture(gota.gl.GL_TEXTURE_2D, tex)
+        ctx.gl.tex_image_2d(gota.gl.GL_TEXTURE_2D, 0, gota.gl.GL_RGBA8.to_i32(), 320, 180, 0, gota.gl.GL_RGBA, gota.gl.GL_UNSIGNED_BYTE, .None)
+        ctx.gl.bind_framebuffer(gota.gl.GL_FRAMEBUFFER, fbo)
+        ctx.gl.framebuffer_texture_2d(gota.gl.GL_FRAMEBUFFER, gota.gl.GL_COLOR_ATTACHMENT0, gota.gl.GL_TEXTURE_2D, tex, 0)
+
+        let flags = scene.step(1.0f32 / 60.0f32, 320.0f32 / 180.0f32)
+        if (flags & droplets.FLAG_TERRAIN_RESET) != 0u32 { renderer.reset_terrain(ctx.gl, mut scene) }
+        else if (flags & droplets.FLAG_TERRAIN_SYNC) != 0u32 { renderer.sync_terrain(ctx.gl, mut scene) }
+        if (flags & droplets.FLAG_READOUTS) != 0u32 { renderer.sync_readouts(ctx.gl, scene) }
+        if (flags & droplets.FLAG_MINIMAP) != 0u32 { renderer.sync_minimap(ctx.gl, mut scene) }
+        renderer.sync_cabinet_instances(ctx.gl, mut scene, flags)
+        let (_, u) = renderer.sync_frame_state(scene)
+        renderer.draw(ctx.gl, u, fbo)
+        ctx.gl.finish()
+
+        ctx.gl.bind_framebuffer(gota.gl.GL_FRAMEBUFFER, fbo)
+        let px = ctx.gl.read_pixels_rgba(0, 0, 320u32, 180u32)
+        let lit: u64 = 0u64
+        for i in 0u64..(320u64 * 180u64) {
+            if px[i * 4u64] > 40u8 || px[i * 4u64 + 1u64] > 40u8 || px[i * 4u64 + 2u64] > 40u8 {
+                lit += 1u64
+            }
+        }
+        assert lit > 5000u64
+        ctx.gl.delete_framebuffer(fbo)
+        ctx.gl.delete_texture(tex)
+        ctx.gl.check_error("render-frame")?
+    }
+}
