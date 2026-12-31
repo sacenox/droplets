@@ -6,7 +6,7 @@ priv const TIP_JOINT: u64 = 4
 priv const LEFT_FOOT: u64 = 5
 priv const RIGHT_FOOT: u64 = 6
 
-priv fn pose1(rig: Rig, clip: Clip, phase: f32, place: Vec3) -> Pose {
+priv fn pose1(rig: Rig, clip: Clip, phase: f32, place: gota.math.Vec3) -> Pose {
     rig.pose_scaled(clip, phase, place, 1.0)
 }
 
@@ -15,15 +15,15 @@ priv fn walk_slide(rig: Rig, heading: Heading) -> f32 {
         Heading.Right => rig.walk_right
         Heading.Left => rig.walk_left
     }
-    let first = ZERO
+    let first = gota.math.ZERO
     let worst: f32 = 0.0
     for step in 0..STEPS_PER_CYCLE / 2 {
         let x = (heading.sign() * step * WALK_MILLI_PER_STEP).to_f32() / 1000.0
         let phase = step.to_f32() / STEPS_PER_CYCLE.to_f32()
-        let foot = rig.pose_scaled(clip, phase, vec3(x, 0.0, PLAY_Z), DROPLET_SCALE).joints[LEFT_FOOT]
-        let sole = foot.direction(vec3(0.105, 0.0, 0.0)).plus(foot.origin)
+        let foot = rig.pose_scaled(clip, phase, gota.math.vec3(x, 0.0, PLAY_Z), DROPLET_SCALE).joints[LEFT_FOOT]
+        let sole = foot.direction(gota.math.vec3(0.105, 0.0, 0.0)).add(foot.origin)
         if step == 0 { first = sole }
-        let moved = sole.minus(first)
+        let moved = sole.sub(first)
         worst = std.f32.max(worst, std.f32.sqrt(moved.dot(moved)))
     }
     worst
@@ -34,16 +34,16 @@ priv fn climb_slide(rig: Rig, heading: Heading, joint: u64, side: f32, start_ste
         Heading.Right => rig.climb_right
         Heading.Left => rig.climb_left
     }
-    let first = ZERO
+    let first = gota.math.ZERO
     let worst: f32 = 0.0
     for i in 0..CLIMB_STEPS_PER_CYCLE / 2 {
         let step = (start_step + i) % CLIMB_STEPS_PER_CYCLE
         let y = (i * CLIMB_MILLI_PER_STEP).to_f32() / 1000.0
         let phase = step.to_f32() / CLIMB_STEPS_PER_CYCLE.to_f32()
-        let foot = rig.pose_scaled(clip, phase, vec3(0.0, y, PLAY_Z), DROPLET_SCALE).joints[joint]
-        let sole = foot.direction(vec3(side * 0.111, 0.0, 0.040)).plus(foot.origin)
+        let foot = rig.pose_scaled(clip, phase, gota.math.vec3(0.0, y, PLAY_Z), DROPLET_SCALE).joints[joint]
+        let sole = foot.direction(gota.math.vec3(side * 0.111, 0.0, 0.040)).add(foot.origin)
         if i == 0 { first = sole }
-        let moved = sole.minus(first)
+        let moved = sole.sub(first)
         worst = std.f32.max(worst, std.f32.sqrt(moved.dot(moved)))
     }
     worst
@@ -52,11 +52,11 @@ priv fn climb_slide(rig: Rig, heading: Heading, joint: u64, side: f32, start_ste
 priv fn float_reach(rig: Rig, clip: Clip) -> f32 {
     let worst: f32 = 0.0
     for step in 0..STEPS_PER_CYCLE {
-        let pose = rig.pose_scaled(clip, step.to_f32() / STEPS_PER_CYCLE.to_f32(), ZERO, DROPLET_SCALE)
-        let center = pose.joints[ROOT_JOINT].origin.plus(vec3(0.0, 0.58 * DROPLET_SCALE, 0.0))
-        let tip = pose.joints[TIP_JOINT].direction(vec3(0.0, 1.0, 0.0)).plus(pose.joints[TIP_JOINT].origin).minus(center)
-        let left = pose.joints[LEFT_FOOT].direction(vec3(0.105, 0.0, 0.0)).plus(pose.joints[LEFT_FOOT].origin).minus(center)
-        let right = pose.joints[RIGHT_FOOT].direction(vec3(-0.105, 0.0, 0.0)).plus(pose.joints[RIGHT_FOOT].origin).minus(center)
+        let pose = rig.pose_scaled(clip, step.to_f32() / STEPS_PER_CYCLE.to_f32(), gota.math.ZERO, DROPLET_SCALE)
+        let center = pose.joints[ROOT_JOINT].origin.add(gota.math.vec3(0.0, 0.58 * DROPLET_SCALE, 0.0))
+        let tip = pose.joints[TIP_JOINT].direction(gota.math.vec3(0.0, 1.0, 0.0)).add(pose.joints[TIP_JOINT].origin).sub(center)
+        let left = pose.joints[LEFT_FOOT].direction(gota.math.vec3(0.105, 0.0, 0.0)).add(pose.joints[LEFT_FOOT].origin).sub(center)
+        let right = pose.joints[RIGHT_FOOT].direction(gota.math.vec3(-0.105, 0.0, 0.0)).add(pose.joints[RIGHT_FOOT].origin).sub(center)
         worst = std.f32.max(worst, std.f32.sqrt(tip.dot(tip)))
         worst = std.f32.max(worst, std.f32.sqrt(left.dot(left)))
         worst = std.f32.max(worst, std.f32.sqrt(right.dot(right)))
@@ -88,10 +88,10 @@ test "climbers stay on the air side of the wall" {
         let rig = Rig.read(std.sys.Fs.read("../web/models/droplet.glb")?)?
         for step in 0..STEPS_PER_CYCLE {
             let phase = step.to_f32() / STEPS_PER_CYCLE.to_f32()
-            let right_body = pose1(rig, rig.climb_right, phase, ZERO).joints[BODY_JOINT]
-            let left_body = pose1(rig, rig.climb_left, phase, ZERO).joints[BODY_JOINT]
-            assert right_body.direction(vec3(0.0, 0.4, 0.0)).plus(right_body.origin).x < -0.15
-            assert left_body.direction(vec3(0.0, 0.4, 0.0)).plus(left_body.origin).x > 0.15
+            let right_body = pose1(rig, rig.climb_right, phase, gota.math.ZERO).joints[BODY_JOINT]
+            let left_body = pose1(rig, rig.climb_left, phase, gota.math.ZERO).joints[BODY_JOINT]
+            assert right_body.direction(gota.math.vec3(0.0, 0.4, 0.0)).add(right_body.origin).x < -0.15
+            assert left_body.direction(gota.math.vec3(0.0, 0.4, 0.0)).add(left_body.origin).x > 0.15
         }
     }
 }
@@ -107,14 +107,14 @@ test "floaters stay inside their bubbles in both directions" {
 test "bomber swells from rest to full pressure on planted feet" {
     provide { std.sys.Host } {
         let rig = Rig.read(std.sys.Fs.read("../web/models/droplet.glb")?)?
-        let start = pose1(rig, rig.bomb, 0.0, ZERO)
-        let peak = pose1(rig, rig.bomb, 0.75, ZERO)
+        let start = pose1(rig, rig.bomb, 0.0, gota.math.ZERO)
+        let peak = pose1(rig, rig.bomb, 0.75, gota.math.ZERO)
         assert start.swell < 0.05
         assert peak.swell > 0.95
-        assert pose1(rig, rig.walk_right, 0.5, ZERO).swell == 0.0
+        assert pose1(rig, rig.walk_right, 0.5, gota.math.ZERO).swell == 0.0
         let left_start = start.joints[LEFT_FOOT].origin
         let left_peak = peak.joints[LEFT_FOOT].origin
-        let shift = left_peak.minus(left_start)
+        let shift = left_peak.sub(left_start)
         assert std.f32.sqrt(shift.dot(shift)) < 0.005
     }
 }
@@ -122,18 +122,18 @@ test "bomber swells from rest to full pressure on planted feet" {
 test "blocker holds wide planted feet with zero swell and seamless loop" {
     provide { std.sys.Host } {
         let rig = Rig.read(std.sys.Fs.read("../web/models/droplet.glb")?)?
-        let start = pose1(rig, rig.block, 0.0, ZERO)
-        let end = pose1(rig, rig.block, 1.0, ZERO)
+        let start = pose1(rig, rig.block, 0.0, gota.math.ZERO)
+        let end = pose1(rig, rig.block, 1.0, gota.math.ZERO)
         assert start.swell == 0.0
         let first_left = start.joints[LEFT_FOOT].origin
         let first_right = start.joints[RIGHT_FOOT].origin
-        let loop_gap = end.joints[BODY_JOINT].origin.minus(start.joints[BODY_JOINT].origin)
+        let loop_gap = end.joints[BODY_JOINT].origin.sub(start.joints[BODY_JOINT].origin)
         assert std.f32.sqrt(loop_gap.dot(loop_gap)) < 0.001
         for step in 0..STEPS_PER_CYCLE {
-            let p = pose1(rig, rig.block, step.to_f32() / STEPS_PER_CYCLE.to_f32(), ZERO)
+            let p = pose1(rig, rig.block, step.to_f32() / STEPS_PER_CYCLE.to_f32(), gota.math.ZERO)
             assert p.swell == 0.0
-            let dl = p.joints[LEFT_FOOT].origin.minus(first_left)
-            let dr = p.joints[RIGHT_FOOT].origin.minus(first_right)
+            let dl = p.joints[LEFT_FOOT].origin.sub(first_left)
+            let dr = p.joints[RIGHT_FOOT].origin.sub(first_right)
             assert std.f32.sqrt(dl.dot(dl)) < 0.005
             assert std.f32.sqrt(dr.dot(dr)) < 0.005
         }
@@ -141,12 +141,12 @@ test "blocker holds wide planted feet with zero swell and seamless loop" {
 }
 
 priv fn build_seam(rig: Rig, clip: Clip, heading: f32) -> f32 {
-    let start = pose1(rig, clip, 0.0, ZERO)
-    let end = pose1(rig, clip, 1.0, ZERO)
+    let start = pose1(rig, clip, 0.0, gota.math.ZERO)
+    let end = pose1(rig, clip, 1.0, gota.math.ZERO)
     assert start.swell == 0.0
     assert end.swell == 0.0
-    let shift = vec3(heading * 0.20, 0.10, 0.0)
-    let gap = end.joints[BODY_JOINT].origin.minus(start.joints[BODY_JOINT].origin).minus(shift)
+    let shift = gota.math.vec3(heading * 0.20, 0.10, 0.0)
+    let gap = end.joints[BODY_JOINT].origin.sub(start.joints[BODY_JOINT].origin).sub(shift)
     std.f32.sqrt(gap.dot(gap))
 }
 
@@ -159,9 +159,9 @@ test "builders advance one exact stair step in both directions" {
 }
 
 priv fn check_bash_clip(rig: Rig, clip: Clip, heading: f32, lead_foot: u64) {
-    let start = pose1(rig, clip, 0.0, ZERO)
-    let end = pose1(rig, clip, 1.0, ZERO)
-    let seam = end.joints[BODY_JOINT].origin.minus(start.joints[BODY_JOINT].origin)
+    let start = pose1(rig, clip, 0.0, gota.math.ZERO)
+    let end = pose1(rig, clip, 1.0, gota.math.ZERO)
+    let seam = end.joints[BODY_JOINT].origin.sub(start.joints[BODY_JOINT].origin)
     assert std.f32.sqrt(seam.dot(seam)) < 0.002
     let first_lead = start.joints[lead_foot].origin
     let max_reach: f32 = -10.0
@@ -169,14 +169,14 @@ priv fn check_bash_clip(rig: Rig, clip: Clip, heading: f32, lead_foot: u64) {
     let max_lift: f32 = 0.0
     for step in 0..STEPS_PER_CYCLE {
         let phase = step.to_f32() / STEPS_PER_CYCLE.to_f32()
-        let p = pose1(rig, clip, phase, ZERO)
+        let p = pose1(rig, clip, phase, gota.math.ZERO)
         assert p.swell == 0.0
-        let dl = p.joints[lead_foot].origin.minus(first_lead)
+        let dl = p.joints[lead_foot].origin.sub(first_lead)
         if phase <= 0.60 {
             assert std.f32.sqrt(dl.dot(dl)) < 0.01
         }
         max_lift = std.f32.max(max_lift, dl.y)
-        let tip = p.joints[TIP_JOINT].direction(vec3(0.0, 1.0, 0.0)).plus(p.joints[TIP_JOINT].origin)
+        let tip = p.joints[TIP_JOINT].direction(gota.math.vec3(0.0, 1.0, 0.0)).add(p.joints[TIP_JOINT].origin)
         let reach = tip.x * heading
         max_reach = std.f32.max(max_reach, reach)
         min_reach = std.f32.min(min_reach, reach)
@@ -195,24 +195,24 @@ test "bashers loop cleanly on a planted front foot and thrust into the wall" {
 }
 
 priv fn check_mine_clip(rig: Rig, clip: Clip, heading: f32) {
-    let start = pose1(rig, clip, 0.0, ZERO)
-    let end = pose1(rig, clip, 1.0, ZERO)
-    let seam = end.joints[BODY_JOINT].origin.minus(start.joints[BODY_JOINT].origin)
+    let start = pose1(rig, clip, 0.0, gota.math.ZERO)
+    let end = pose1(rig, clip, 1.0, gota.math.ZERO)
+    let seam = end.joints[BODY_JOINT].origin.sub(start.joints[BODY_JOINT].origin)
     assert std.f32.sqrt(seam.dot(seam)) < 0.002
-    let diag = vec3(heading * 0.70710678, -0.70710678, 0.0)
-    let pocket = vec3(heading * 0.18, 0.35, 0.0)
+    let diag = gota.math.vec3(heading * 0.70710678, -0.70710678, 0.0)
+    let pocket = gota.math.vec3(heading * 0.18, 0.35, 0.0)
     let min_left: f32 = 10.0
     let max_left: f32 = -10.0
     let min_right: f32 = 10.0
     let max_right: f32 = -10.0
     for step in 0..STEPS_PER_CYCLE {
-        let p = pose1(rig, clip, step.to_f32() / STEPS_PER_CYCLE.to_f32(), ZERO)
+        let p = pose1(rig, clip, step.to_f32() / STEPS_PER_CYCLE.to_f32(), gota.math.ZERO)
         assert p.swell == 0.0
-        let tip = p.joints[TIP_JOINT].direction(vec3(0.0, 1.0, 0.0)).plus(p.joints[TIP_JOINT].origin)
+        let tip = p.joints[TIP_JOINT].direction(gota.math.vec3(0.0, 1.0, 0.0)).add(p.joints[TIP_JOINT].origin)
         assert tip.x * heading < -0.20
         assert tip.y > 0.70
-        let left = p.joints[LEFT_FOOT].direction(vec3(0.105, 0.0, 0.0)).plus(p.joints[LEFT_FOOT].origin).minus(pocket).dot(diag)
-        let right = p.joints[RIGHT_FOOT].direction(vec3(-0.105, 0.0, 0.0)).plus(p.joints[RIGHT_FOOT].origin).minus(pocket).dot(diag)
+        let left = p.joints[LEFT_FOOT].direction(gota.math.vec3(0.105, 0.0, 0.0)).add(p.joints[LEFT_FOOT].origin).sub(pocket).dot(diag)
+        let right = p.joints[RIGHT_FOOT].direction(gota.math.vec3(-0.105, 0.0, 0.0)).add(p.joints[RIGHT_FOOT].origin).sub(pocket).dot(diag)
         min_left = std.f32.min(min_left, left)
         max_left = std.f32.max(max_left, left)
         min_right = std.f32.min(min_right, right)
@@ -233,9 +233,9 @@ test "miners loop cleanly tilted diagonally and dig with both feet" {
 test "digger loops cleanly inside the circular shaft with both feet stomping" {
     provide { std.sys.Host } {
         let rig = Rig.read(std.sys.Fs.read("../web/models/droplet.glb")?)?
-        let start = pose1(rig, rig.dig, 0.0, ZERO)
-        let end = pose1(rig, rig.dig, 1.0, ZERO)
-        let seam = end.joints[BODY_JOINT].origin.minus(start.joints[BODY_JOINT].origin)
+        let start = pose1(rig, rig.dig, 0.0, gota.math.ZERO)
+        let end = pose1(rig, rig.dig, 1.0, gota.math.ZERO)
+        let seam = end.joints[BODY_JOINT].origin.sub(start.joints[BODY_JOINT].origin)
         assert std.f32.sqrt(seam.dot(seam)) < 0.002
         let min_left: f32 = 10.0
         let max_left: f32 = -10.0
@@ -244,12 +244,12 @@ test "digger loops cleanly inside the circular shaft with both feet stomping" {
         let min_body: f32 = 10.0
         let max_body: f32 = -10.0
         for step in 0..STEPS_PER_CYCLE {
-            let p = pose1(rig, rig.dig, step.to_f32() / STEPS_PER_CYCLE.to_f32(), ZERO)
+            let p = pose1(rig, rig.dig, step.to_f32() / STEPS_PER_CYCLE.to_f32(), gota.math.ZERO)
             assert p.swell == 0.0
-            let left = p.joints[LEFT_FOOT].direction(vec3(0.105, 0.0, 0.0)).plus(p.joints[LEFT_FOOT].origin)
-            let right = p.joints[RIGHT_FOOT].direction(vec3(-0.105, 0.0, 0.0)).plus(p.joints[RIGHT_FOOT].origin)
-            let body = p.joints[BODY_JOINT].direction(vec3(0.0, 0.42, 0.0)).plus(p.joints[BODY_JOINT].origin)
-            let tip = p.joints[TIP_JOINT].direction(vec3(0.0, 1.0, 0.0)).plus(p.joints[TIP_JOINT].origin)
+            let left = p.joints[LEFT_FOOT].direction(gota.math.vec3(0.105, 0.0, 0.0)).add(p.joints[LEFT_FOOT].origin)
+            let right = p.joints[RIGHT_FOOT].direction(gota.math.vec3(-0.105, 0.0, 0.0)).add(p.joints[RIGHT_FOOT].origin)
+            let body = p.joints[BODY_JOINT].direction(gota.math.vec3(0.0, 0.42, 0.0)).add(p.joints[BODY_JOINT].origin)
+            let tip = p.joints[TIP_JOINT].direction(gota.math.vec3(0.0, 1.0, 0.0)).add(p.joints[TIP_JOINT].origin)
             assert std.f32.sqrt(left.x * left.x + left.z * left.z) < 0.36
             assert std.f32.sqrt(right.x * right.x + right.z * right.z) < 0.36
             assert tip.y > 0.85
@@ -269,20 +269,20 @@ test "digger loops cleanly inside the circular shaft with both feet stomping" {
 test "fall loops cleanly stretched tall with flailing feet" {
     provide { std.sys.Host } {
         let rig = Rig.read(std.sys.Fs.read("../web/models/droplet.glb")?)?
-        let start = pose1(rig, rig.fall, 0.0, ZERO)
-        let end = pose1(rig, rig.fall, 1.0, ZERO)
-        let seam = end.joints[BODY_JOINT].origin.minus(start.joints[BODY_JOINT].origin)
+        let start = pose1(rig, rig.fall, 0.0, gota.math.ZERO)
+        let end = pose1(rig, rig.fall, 1.0, gota.math.ZERO)
+        let seam = end.joints[BODY_JOINT].origin.sub(start.joints[BODY_JOINT].origin)
         assert std.f32.sqrt(seam.dot(seam)) < 0.002
         let min_left: f32 = 10.0
         let max_left: f32 = -10.0
         let min_right: f32 = 10.0
         let max_right: f32 = -10.0
         for step in 0..STEPS_PER_CYCLE {
-            let p = pose1(rig, rig.fall, step.to_f32() / STEPS_PER_CYCLE.to_f32(), ZERO)
+            let p = pose1(rig, rig.fall, step.to_f32() / STEPS_PER_CYCLE.to_f32(), gota.math.ZERO)
             assert p.swell == 0.0
             assert p.squash < -0.40
-            let left = p.joints[LEFT_FOOT].direction(vec3(0.105, 0.0, 0.0)).plus(p.joints[LEFT_FOOT].origin)
-            let right = p.joints[RIGHT_FOOT].direction(vec3(-0.105, 0.0, 0.0)).plus(p.joints[RIGHT_FOOT].origin)
+            let left = p.joints[LEFT_FOOT].direction(gota.math.vec3(0.105, 0.0, 0.0)).add(p.joints[LEFT_FOOT].origin)
+            let right = p.joints[RIGHT_FOOT].direction(gota.math.vec3(-0.105, 0.0, 0.0)).add(p.joints[RIGHT_FOOT].origin)
             min_left = std.f32.min(min_left, left.z)
             max_left = std.f32.max(max_left, left.z)
             min_right = std.f32.min(min_right, right.z)
@@ -296,29 +296,29 @@ test "fall loops cleanly stretched tall with flailing feet" {
 test "splat compresses into a wide flat pancake with zero swell" {
     provide { std.sys.Host } {
         let rig = Rig.read(std.sys.Fs.read("../web/models/droplet.glb")?)?
-        let start = pose1(rig, rig.splat, 0.0, ZERO)
-        let flat = pose1(rig, rig.splat, 1.0, ZERO)
+        let start = pose1(rig, rig.splat, 0.0, gota.math.ZERO)
+        let flat = pose1(rig, rig.splat, 1.0, gota.math.ZERO)
         assert start.swell == 0.0
         assert flat.swell == 0.0
         assert start.squash < -0.45
         assert flat.squash > 2.5
-        let start_left = start.joints[LEFT_FOOT].direction(vec3(0.105, 0.0, 0.0)).plus(start.joints[LEFT_FOOT].origin)
-        let flat_left = flat.joints[LEFT_FOOT].direction(vec3(0.105, 0.0, 0.0)).plus(flat.joints[LEFT_FOOT].origin)
+        let start_left = start.joints[LEFT_FOOT].direction(gota.math.vec3(0.105, 0.0, 0.0)).add(start.joints[LEFT_FOOT].origin)
+        let flat_left = flat.joints[LEFT_FOOT].direction(gota.math.vec3(0.105, 0.0, 0.0)).add(flat.joints[LEFT_FOOT].origin)
         assert flat_left.x - start_left.x > 0.15
     }
 }
 
 priv fn check_exit_clip(rig: Rig, clip: Clip, heading: f32) {
-    let start = pose1(rig, clip, 0.0, ZERO)
-    let end = pose1(rig, clip, 1.0, ZERO)
-    let start_body = start.joints[BODY_JOINT].direction(vec3(0.0, 0.42, 0.0)).plus(start.joints[BODY_JOINT].origin)
-    let end_body = end.joints[BODY_JOINT].direction(vec3(0.0, 0.42, 0.0)).plus(end.joints[BODY_JOINT].origin)
+    let start = pose1(rig, clip, 0.0, gota.math.ZERO)
+    let end = pose1(rig, clip, 1.0, gota.math.ZERO)
+    let start_body = start.joints[BODY_JOINT].direction(gota.math.vec3(0.0, 0.42, 0.0)).add(start.joints[BODY_JOINT].origin)
+    let end_body = end.joints[BODY_JOINT].direction(gota.math.vec3(0.0, 0.42, 0.0)).add(end.joints[BODY_JOINT].origin)
     assert std.f32.abs(start_body.x) < 0.12
     assert std.f32.abs(end_body.x) < 0.10
     assert end_body.y > 0.55 && end_body.y < 1.20
     let peak_y: f32 = 0.0
     for step in 0..=STEPS_PER_CYCLE {
-        let p = pose1(rig, clip, step.to_f32() / STEPS_PER_CYCLE.to_f32(), ZERO)
+        let p = pose1(rig, clip, step.to_f32() / STEPS_PER_CYCLE.to_f32(), gota.math.ZERO)
         assert p.swell == 0.0
         let root_y = p.joints[ROOT_JOINT].origin.y
         peak_y = std.f32.max(peak_y, root_y)
@@ -338,11 +338,11 @@ test "exits leap cleanly over the glass vial rim from both sides" {
 test "spawn emerges as a bead, clings to the spout, snaps free, and matches fall" {
     provide { std.sys.Host } {
         let rig = Rig.read(std.sys.Fs.read("../web/models/droplet.glb")?)?
-        let bead = pose1(rig, rig.spawn, 0.0, ZERO)
-        let cling = pose1(rig, rig.spawn, 9.0 / 16.0, ZERO)
-        let recoil = pose1(rig, rig.spawn, 11.0 / 16.0, ZERO)
-        let handoff = pose1(rig, rig.spawn, 1.0, ZERO)
-        let fall = pose1(rig, rig.fall, 0.0, vec3(0.0, -1.86, 0.0))
+        let bead = pose1(rig, rig.spawn, 0.0, gota.math.ZERO)
+        let cling = pose1(rig, rig.spawn, 9.0 / 16.0, gota.math.ZERO)
+        let recoil = pose1(rig, rig.spawn, 11.0 / 16.0, gota.math.ZERO)
+        let handoff = pose1(rig, rig.spawn, 1.0, gota.math.ZERO)
+        let fall = pose1(rig, rig.fall, 0.0, gota.math.vec3(0.0, -1.86, 0.0))
         assert bead.swell == 0.0
         assert cling.swell == 0.0
         assert handoff.swell == 0.0
@@ -359,9 +359,9 @@ test "spawn emerges as a bead, clings to the spout, snaps free, and matches fall
         assert cling.joints[RIGHT_FOOT].origin.y >= -0.92
         assert cling.squash < -0.80
         assert recoil.squash - cling.squash > 0.50
-        let handoff_body = handoff.joints[BODY_JOINT].direction(vec3(0.0, 0.42, 0.0)).plus(handoff.joints[BODY_JOINT].origin)
-        let fall_body = fall.joints[BODY_JOINT].direction(vec3(0.0, 0.42, 0.0)).plus(fall.joints[BODY_JOINT].origin)
-        let gap = handoff_body.minus(fall_body)
+        let handoff_body = handoff.joints[BODY_JOINT].direction(gota.math.vec3(0.0, 0.42, 0.0)).add(handoff.joints[BODY_JOINT].origin)
+        let fall_body = fall.joints[BODY_JOINT].direction(gota.math.vec3(0.0, 0.42, 0.0)).add(fall.joints[BODY_JOINT].origin)
+        let gap = handoff_body.sub(fall_body)
         assert std.f32.sqrt(gap.dot(gap)) < 0.005
     }
 }
@@ -369,8 +369,8 @@ test "spawn emerges as a bead, clings to the spout, snaps free, and matches fall
 priv fn tip_lean(rig: Rig, clip: Clip) -> f32 {
     let total: f32 = 0.0
     for step in 0..STEPS_PER_CYCLE {
-        let tip = pose1(rig, clip, step.to_f32() / STEPS_PER_CYCLE.to_f32(), ZERO).joints[TIP_JOINT]
-        total += tip.direction(vec3(0.0, 1.0, 0.0)).plus(tip.origin).x
+        let tip = pose1(rig, clip, step.to_f32() / STEPS_PER_CYCLE.to_f32(), gota.math.ZERO).joints[TIP_JOINT]
+        total += tip.direction(gota.math.vec3(0.0, 1.0, 0.0)).add(tip.origin).x
     }
     total / STEPS_PER_CYCLE.to_f32()
 }
@@ -386,7 +386,7 @@ test "the tip trails behind the walk" {
 priv fn pose_gap(a: Pose, b: Pose) -> f32 {
     let worst: f32 = std.f32.abs(a.squash - b.squash)
     for j in 0..JOINTS {
-        let d = a.joints[j].origin.minus(b.joints[j].origin)
+        let d = a.joints[j].origin.sub(b.joints[j].origin)
         worst = std.f32.max(worst, std.f32.sqrt(d.dot(d)))
     }
     worst
@@ -395,23 +395,23 @@ priv fn pose_gap(a: Pose, b: Pose) -> f32 {
 test "hoist seams match climb and walk in both directions and blend smoothly" {
     provide { std.sys.Host } {
         let rig = Rig.read(std.sys.Fs.read("../web/models/droplet.glb")?)?
-        let hr0 = pose1(rig, rig.hoist_right, 0.0, ZERO)
-        let cr0 = pose1(rig, rig.climb_right, 0.0, vec3(0.0, -0.40, 0.0))
+        let hr0 = pose1(rig, rig.hoist_right, 0.0, gota.math.ZERO)
+        let cr0 = pose1(rig, rig.climb_right, 0.0, gota.math.vec3(0.0, -0.40, 0.0))
         assert hr0.swell == 0.0
         assert pose_gap(hr0, cr0) < 0.005
 
-        let hl0 = pose1(rig, rig.hoist_left, 0.0, ZERO)
-        let cl0 = pose1(rig, rig.climb_left, 0.0, vec3(0.0, -0.40, 0.0))
+        let hl0 = pose1(rig, rig.hoist_left, 0.0, gota.math.ZERO)
+        let cl0 = pose1(rig, rig.climb_left, 0.0, gota.math.vec3(0.0, -0.40, 0.0))
         assert hl0.swell == 0.0
         assert pose_gap(hl0, cl0) < 0.005
 
-        let hr1 = pose1(rig, rig.hoist_right, 1.0, ZERO)
-        let wr = pose1(rig, rig.walk_right, 0.25, vec3(0.20, 0.0, 0.0))
+        let hr1 = pose1(rig, rig.hoist_right, 1.0, gota.math.ZERO)
+        let wr = pose1(rig, rig.walk_right, 0.25, gota.math.vec3(0.20, 0.0, 0.0))
         assert hr1.swell == 0.0
         assert pose_gap(hr1, wr) < 0.005
 
-        let hl1 = pose1(rig, rig.hoist_left, 1.0, ZERO)
-        let wl = pose1(rig, rig.walk_left, 0.75, vec3(-0.20, 0.0, 0.0))
+        let hl1 = pose1(rig, rig.hoist_left, 1.0, gota.math.ZERO)
+        let wl = pose1(rig, rig.walk_left, 0.75, gota.math.vec3(-0.20, 0.0, 0.0))
         assert hl1.swell == 0.0
         assert pose_gap(hl1, wl) < 0.005
 
@@ -443,26 +443,26 @@ test "hoist seams match climb and walk in both directions and blend smoothly" {
 test "all 20 transition clips meet their destination clips with zero swell" {
     provide { std.sys.Host } {
         let rig = Rig.read(std.sys.Fs.read("../web/models/droplet.glb")?)?
-        assert pose_gap(pose1(rig, rig.turn_rl, 1.0, ZERO), pose1(rig, rig.walk_left, 0.0, ZERO)) < 0.01
-        assert pose_gap(pose1(rig, rig.turn_lr, 1.0, ZERO), pose1(rig, rig.walk_right, 0.0, ZERO)) < 0.01
-        assert pose_gap(pose1(rig, rig.land_right, 1.0, ZERO), pose1(rig, rig.walk_right, 0.0, ZERO)) < 0.01
-        assert pose_gap(pose1(rig, rig.land_left, 1.0, ZERO), pose1(rig, rig.walk_left, 0.0, ZERO)) < 0.01
-        assert pose_gap(pose1(rig, rig.fall_enter_right, 1.0, ZERO), pose1(rig, rig.fall, 0.0, ZERO)) < 0.01
-        assert pose_gap(pose1(rig, rig.fall_enter_left, 1.0, ZERO), pose1(rig, rig.fall, 0.0, ZERO)) < 0.01
-        assert pose_gap(pose1(rig, rig.float_open_right, 1.0, ZERO), pose1(rig, rig.float_right, 0.0, ZERO)) < 0.01
-        assert pose_gap(pose1(rig, rig.float_open_left, 1.0, ZERO), pose1(rig, rig.float_left, 0.0, ZERO)) < 0.01
-        assert pose_gap(pose1(rig, rig.climb_enter_right, 1.0, ZERO), pose1(rig, rig.climb_right, 0.0, ZERO)) < 0.01
-        assert pose_gap(pose1(rig, rig.climb_enter_left, 1.0, ZERO), pose1(rig, rig.climb_left, 0.0, ZERO)) < 0.01
-        assert pose_gap(pose1(rig, rig.climb_fall_right, 1.0, ZERO), pose1(rig, rig.fall, 0.0, ZERO)) < 0.01
-        assert pose_gap(pose1(rig, rig.climb_fall_left, 1.0, ZERO), pose1(rig, rig.fall, 0.0, ZERO)) < 0.01
-        assert pose_gap(pose1(rig, rig.block_enter, 1.0, ZERO), pose1(rig, rig.block, 0.0, ZERO)) < 0.01
-        assert pose_gap(pose1(rig, rig.build_end_right, 1.0, ZERO), pose1(rig, rig.walk_right, 0.0, ZERO)) < 0.01
-        assert pose_gap(pose1(rig, rig.build_end_left, 1.0, ZERO), pose1(rig, rig.walk_left, 0.0, ZERO)) < 0.01
-        assert pose_gap(pose1(rig, rig.dig_enter, 1.0, ZERO), pose1(rig, rig.dig, 0.0, ZERO)) < 0.01
-        assert pose_gap(pose1(rig, rig.bash_enter_right, 1.0, ZERO), pose1(rig, rig.bash_right, 0.0, ZERO)) < 0.01
-        assert pose_gap(pose1(rig, rig.bash_enter_left, 1.0, ZERO), pose1(rig, rig.bash_left, 0.0, ZERO)) < 0.01
-        assert pose_gap(pose1(rig, rig.mine_enter_right, 1.0, ZERO), pose1(rig, rig.mine_right, 0.0, ZERO)) < 0.01
-        assert pose_gap(pose1(rig, rig.mine_enter_left, 1.0, ZERO), pose1(rig, rig.mine_left, 0.0, ZERO)) < 0.01
+        assert pose_gap(pose1(rig, rig.turn_rl, 1.0, gota.math.ZERO), pose1(rig, rig.walk_left, 0.0, gota.math.ZERO)) < 0.01
+        assert pose_gap(pose1(rig, rig.turn_lr, 1.0, gota.math.ZERO), pose1(rig, rig.walk_right, 0.0, gota.math.ZERO)) < 0.01
+        assert pose_gap(pose1(rig, rig.land_right, 1.0, gota.math.ZERO), pose1(rig, rig.walk_right, 0.0, gota.math.ZERO)) < 0.01
+        assert pose_gap(pose1(rig, rig.land_left, 1.0, gota.math.ZERO), pose1(rig, rig.walk_left, 0.0, gota.math.ZERO)) < 0.01
+        assert pose_gap(pose1(rig, rig.fall_enter_right, 1.0, gota.math.ZERO), pose1(rig, rig.fall, 0.0, gota.math.ZERO)) < 0.01
+        assert pose_gap(pose1(rig, rig.fall_enter_left, 1.0, gota.math.ZERO), pose1(rig, rig.fall, 0.0, gota.math.ZERO)) < 0.01
+        assert pose_gap(pose1(rig, rig.float_open_right, 1.0, gota.math.ZERO), pose1(rig, rig.float_right, 0.0, gota.math.ZERO)) < 0.01
+        assert pose_gap(pose1(rig, rig.float_open_left, 1.0, gota.math.ZERO), pose1(rig, rig.float_left, 0.0, gota.math.ZERO)) < 0.01
+        assert pose_gap(pose1(rig, rig.climb_enter_right, 1.0, gota.math.ZERO), pose1(rig, rig.climb_right, 0.0, gota.math.ZERO)) < 0.01
+        assert pose_gap(pose1(rig, rig.climb_enter_left, 1.0, gota.math.ZERO), pose1(rig, rig.climb_left, 0.0, gota.math.ZERO)) < 0.01
+        assert pose_gap(pose1(rig, rig.climb_fall_right, 1.0, gota.math.ZERO), pose1(rig, rig.fall, 0.0, gota.math.ZERO)) < 0.01
+        assert pose_gap(pose1(rig, rig.climb_fall_left, 1.0, gota.math.ZERO), pose1(rig, rig.fall, 0.0, gota.math.ZERO)) < 0.01
+        assert pose_gap(pose1(rig, rig.block_enter, 1.0, gota.math.ZERO), pose1(rig, rig.block, 0.0, gota.math.ZERO)) < 0.01
+        assert pose_gap(pose1(rig, rig.build_end_right, 1.0, gota.math.ZERO), pose1(rig, rig.walk_right, 0.0, gota.math.ZERO)) < 0.01
+        assert pose_gap(pose1(rig, rig.build_end_left, 1.0, gota.math.ZERO), pose1(rig, rig.walk_left, 0.0, gota.math.ZERO)) < 0.01
+        assert pose_gap(pose1(rig, rig.dig_enter, 1.0, gota.math.ZERO), pose1(rig, rig.dig, 0.0, gota.math.ZERO)) < 0.01
+        assert pose_gap(pose1(rig, rig.bash_enter_right, 1.0, gota.math.ZERO), pose1(rig, rig.bash_right, 0.0, gota.math.ZERO)) < 0.01
+        assert pose_gap(pose1(rig, rig.bash_enter_left, 1.0, gota.math.ZERO), pose1(rig, rig.bash_left, 0.0, gota.math.ZERO)) < 0.01
+        assert pose_gap(pose1(rig, rig.mine_enter_right, 1.0, gota.math.ZERO), pose1(rig, rig.mine_right, 0.0, gota.math.ZERO)) < 0.01
+        assert pose_gap(pose1(rig, rig.mine_enter_left, 1.0, gota.math.ZERO), pose1(rig, rig.mine_left, 0.0, gota.math.ZERO)) < 0.01
     }
 }
 

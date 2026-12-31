@@ -18,7 +18,7 @@ priv fn fmt_mb(bytes: u64) -> str {
     s
 }
 
-priv fn run_cli(args: [str]) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError, std.sys.Nonzero, std.json.Bad, std.Malformed, std.Overflow, ToolError, CompileError, image.Error } {
+priv fn run_cli(args: [str]) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError, std.sys.Nonzero, std.json.Bad, std.Malformed, std.Overflow, gota.glb_tools.ToolError, CompileError, image.Error } {
     if args.len == 0 {
         std.sys.Stdio.eprintln("Usage: droplets-tool <pivots|pivots-pack|cabinet-layout|optimize-textures|synth-audio|compile-levels> [args...]")
         return 2
@@ -47,7 +47,7 @@ priv fn run_cli(args: [str]) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Proc
         }
         let insp: Vec<str> = []
         for i in 2u64..args.len { insp.push(args[i].clone()) }
-        run_pivots(args[1], insp, cmd == "pivots-pack")?
+        gota.glb_tools.run_pivots(args[1], insp, cmd == "pivots-pack")?
         return 0
     }
     if cmd == "cabinet-layout" {
@@ -89,7 +89,7 @@ pub fn main() -> u8 {
         try {
             run_cli(args)?
         } catch {
-            ToolError { message } => {
+            gota.glb_tools.ToolError { message } => {
                 std.sys.Stdio.eprintln(message)
                 1u8
             }

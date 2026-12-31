@@ -135,7 +135,7 @@ priv const DRAG_PAN_DELAY: f32 = 0.18
 priv const AMPOULE_PICK_MIN_Y: f32 = 0.22
 priv const AMPOULE_PICK_MAX_Y: f32 = 1.36
 priv const AMPOULE_PICK_CAP_Y: f32 = 1.85
-priv const UNIT_SCALE: Vec3 = Vec3 { x: 1.0, y: 1.0, z: 1.0 }
+priv const UNIT_SCALE: gota.math.Vec3 = gota.math.ONE
 
 @repr(C)
 pub struct Scene {
@@ -151,16 +151,16 @@ pub struct Scene {
     pub source_vial: SourceVialState
     pub spawner_fluid: SpawnerFluidState
     pub exit_vial: ExitVialState
-    pub node_t: [Vec3; 232]
-    pub node_r: [Quat; 232]
-    pub node_s: [Vec3; 232]
-    pub node_min: [Vec3; 232]
-    pub node_max: [Vec3; 232]
+    pub node_t: [gota.math.Vec3; 232]
+    pub node_r: [gota.math.Quat; 232]
+    pub node_s: [gota.math.Vec3; 232]
+    pub node_min: [gota.math.Vec3; 232]
+    pub node_max: [gota.math.Vec3; 232]
     pub node_reg: [u8; 232]
-    pub node_model: [Mat4; 232]
+    pub node_model: [gota.math.Mat4; 232]
     pub node_hidden: [u8; 232]
-    pub hover_light_pos: Vec3
-    pub hover_light_col: Vec3
+    pub hover_light_pos: gota.math.Vec3
+    pub hover_light_col: gota.math.Vec3
     pub hover_light_spread: f32
     pub cursor_hint: u32
     pub burner_emissive: [f32; 8]
@@ -231,18 +231,18 @@ pub fn Scene.init(
     s.source_vial.init(s.console.rate)
     s.spawner_fluid.init()
     s.exit_vial.init(s.game.saved, s.game.total_to_spawn)
-    s.node_t = [ZERO; 232]
-    s.node_r = [NO_TURN; 232]
+    s.node_t = [gota.math.ZERO; 232]
+    s.node_r = [gota.math.NO_TURN; 232]
     s.node_s = [UNIT_SCALE; 232]
-    s.node_min = [ZERO; 232]
-    s.node_max = [ZERO; 232]
+    s.node_min = [gota.math.ZERO; 232]
+    s.node_max = [gota.math.ZERO; 232]
     s.node_reg = [0u8; 232]
-    s.node_model = [IDENTITY_MAT4; 232]
+    s.node_model = [gota.math.IDENTITY_MAT4; 232]
     s.node_hidden = [0u8; 232]
     s.node_hidden[NODE_MANUAL_FLIP_FRONT] = 1u8
     s.node_hidden[NODE_MANUAL_FLIP_BACK] = 1u8
-    s.hover_light_pos = ZERO
-    s.hover_light_col = ZERO
+    s.hover_light_pos = gota.math.ZERO
+    s.hover_light_col = gota.math.ZERO
     s.hover_light_spread = 2.0
     s.cursor_hint = 0
     s.burner_emissive = [0.0f32; 8]
@@ -308,16 +308,16 @@ pub fn Scene.register_node(
 ) {
     let idx = id.to_u64()
     if idx >= SCENE_NODE_COUNT { return }
-    let t = vec3(tx, ty, tz)
-    let r = Quat { x: rx, y: ry, z: rz, w: rw }
-    let sc = vec3(sx, sy, sz)
+    let t = gota.math.vec3(tx, ty, tz)
+    let r = gota.math.Quat { x: rx, y: ry, z: rz, w: rw }
+    let sc = gota.math.vec3(sx, sy, sz)
     s.node_t[idx] = t
     s.node_r[idx] = r
     s.node_s[idx] = sc
-    s.node_min[idx] = vec3(min_x, min_y, min_z)
-    s.node_max[idx] = vec3(max_x, max_y, max_z)
+    s.node_min[idx] = gota.math.vec3(min_x, min_y, min_z)
+    s.node_max[idx] = gota.math.vec3(max_x, max_y, max_z)
     s.node_reg[idx] = 1u8
-    s.node_model[idx] = mat4_compose_trs(t, r, sc)
+    s.node_model[idx] = gota.math.mat4_compose_trs(t, r, sc)
 }
 
 pub fn Scene.register_slot_bulb_x(mut s: Scene, slot: u32, x: f32) {
@@ -326,26 +326,26 @@ pub fn Scene.register_slot_bulb_x(mut s: Scene, slot: u32, x: f32) {
     }
 }
 
-priv fn Scene.set_node(mut s: Scene, idx: u64, offset: Vec3, rot_local: Option<Quat>, scale_local: Option<Vec3>) {
-    let t = s.node_t[idx].plus(offset)
+priv fn Scene.set_node(mut s: Scene, idx: u64, offset: gota.math.Vec3, rot_local: Option<gota.math.Quat>, scale_local: Option<gota.math.Vec3>) {
+    let t = s.node_t[idx].add(offset)
     let q = match rot_local {
-        .Some(rl) => quat_mul(s.node_r[idx], rl)
+        .Some(rl) => gota.math.quat_mul(s.node_r[idx], rl)
         .None => s.node_r[idx]
     }
     let sc = match scale_local {
-        .Some(sl) => vec3(s.node_s[idx].x * sl.x, s.node_s[idx].y * sl.y, s.node_s[idx].z * sl.z)
+        .Some(sl) => gota.math.vec3(s.node_s[idx].x * sl.x, s.node_s[idx].y * sl.y, s.node_s[idx].z * sl.z)
         .None => s.node_s[idx]
     }
-    s.node_model[idx] = mat4_compose_trs(t, q, sc)
+    s.node_model[idx] = gota.math.mat4_compose_trs(t, q, sc)
 }
 
-priv fn Scene.place_node_world(mut s: Scene, idx: u64, pos: Vec3, rot_local: Option<Quat>, scale_local: Vec3) {
+priv fn Scene.place_node_world(mut s: Scene, idx: u64, pos: gota.math.Vec3, rot_local: Option<gota.math.Quat>, scale_local: gota.math.Vec3) {
     let q = match rot_local {
-        .Some(rl) => quat_mul(s.node_r[idx], rl)
+        .Some(rl) => gota.math.quat_mul(s.node_r[idx], rl)
         .None => s.node_r[idx]
     }
-    let sc = vec3(s.node_s[idx].x * scale_local.x, s.node_s[idx].y * scale_local.y, s.node_s[idx].z * scale_local.z)
-    s.node_model[idx] = mat4_compose_trs(pos, q, sc)
+    let sc = gota.math.vec3(s.node_s[idx].x * scale_local.x, s.node_s[idx].y * scale_local.y, s.node_s[idx].z * scale_local.z)
+    s.node_model[idx] = gota.math.mat4_compose_trs(pos, q, sc)
 }
 
 pub fn Scene.reset_game(mut s: Scene, level: u32, drawer_idx: u32) {
@@ -496,7 +496,18 @@ priv fn Scene.advance_after_end(mut s: Scene) {
     }
 }
 
-pub fn Scene.pick_console(s: Scene, ray: Ray) -> i32 {
+priv fn ray_hit_local_plane_z(ray: gota.math.Ray3, model: gota.math.Mat4, max_t: f32) -> Option<gota.math.Vec3> {
+    let .Some(inv) = gota.math.mat4_invert(model) else { return .None }
+    let lp0 = gota.math.mat4_transform_point(inv, ray.origin)
+    let lp1 = gota.math.mat4_transform_point(inv, ray.origin.add(ray.dir.scale(max_t)))
+    let dz = lp1.z - lp0.z
+    if std.f32.abs(dz) < 1.0e-6 { return .None }
+    let t = -lp0.z / dz
+    if t < 0.0 || t > 1.0 { return .None }
+    .Some(lp0.add(lp1.sub(lp0).scale(t)))
+}
+
+pub fn Scene.pick_console(s: Scene, ray: gota.math.Ray3) -> i32 {
     let best: i32 = -1
     let best_t: f32 = 1.0e9
     for idx in NODE_KNOB_RATE_DOWN..(NODE_AMPOULE_BASE + 8) {
@@ -522,13 +533,13 @@ pub fn Scene.pick_console(s: Scene, ray: Ray) -> i32 {
                 0.0
             }
             let max_y = std.f32.min(raw_max_y + hover_pad, AMPOULE_PICK_CAP_Y - base_y)
-            lo = vec3(lo.x, std.f32.max(min_y, -base_y), lo.z)
-            hi = vec3(hi.x, std.f32.max(lo.y + 0.20, max_y), hi.z)
-            mat4_compose_trs(s.node_t[idx].plus(vec3(0.0, base_y, 0.0)), s.node_r[idx], s.node_s[idx])
+            lo = gota.math.vec3(lo.x, std.f32.max(min_y, -base_y), lo.z)
+            hi = gota.math.vec3(hi.x, std.f32.max(lo.y + 0.20, max_y), hi.z)
+            gota.math.mat4_compose_trs(s.node_t[idx].add(gota.math.vec3(0.0, base_y, 0.0)), s.node_r[idx], s.node_s[idx])
         } else {
-            mat4_compose_trs(s.node_t[idx], s.node_r[idx], s.node_s[idx])
+            gota.math.mat4_compose_trs(s.node_t[idx], s.node_r[idx], s.node_s[idx])
         }
-        if ray_hit_local_box(ray, pick_model, lo, hi) is .Some(t) {
+        if gota.math.ray_hit_local_box(ray, pick_model, lo, hi, 300.0) is .Some(t) {
             if t < best_t {
                 best_t = t
                 best = idx.to_i32()
@@ -538,7 +549,7 @@ pub fn Scene.pick_console(s: Scene, ray: Ray) -> i32 {
     best
 }
 
-priv fn Scene.pick_minimap(s: Scene, ray: Ray) -> (i32, f32) {
+priv fn Scene.pick_minimap(s: Scene, ray: gota.math.Ray3) -> (i32, f32) {
     let best: i32 = -1
     let best_t: f32 = 1.0e9
     let best_u: f32 = 0.5
@@ -547,11 +558,11 @@ priv fn Scene.pick_minimap(s: Scene, ray: Ray) -> (i32, f32) {
         let lo = s.node_min[idx]
         let hi = s.node_max[idx]
         if idx == NODE_MINIMAP_SCREEN {
-            lo = vec3(lo.x, lo.y, lo.z - 0.04)
-            hi = vec3(hi.x, hi.y, hi.z + 0.04)
+            lo = gota.math.vec3(lo.x, lo.y, lo.z - 0.04)
+            hi = gota.math.vec3(hi.x, hi.y, hi.z + 0.04)
         }
-        let pick_model = mat4_compose_trs(s.node_t[idx], s.node_r[idx], s.node_s[idx])
-        if ray_hit_local_box_point(ray, pick_model, lo, hi) is .Some((t, pt)) {
+        let pick_model = gota.math.mat4_compose_trs(s.node_t[idx], s.node_r[idx], s.node_s[idx])
+        if gota.math.ray_hit_local_box_point(ray, pick_model, lo, hi, 300.0) is .Some((t, pt)) {
             if t < best_t {
                 best_t = t
                 best = idx.to_i32()
@@ -565,15 +576,15 @@ priv fn Scene.pick_minimap(s: Scene, ray: Ray) -> (i32, f32) {
     (best, best_u)
 }
 
-priv fn Scene.pick_manual(s: Scene, ray: Ray) -> i32 {
+priv fn Scene.pick_manual(s: Scene, ray: gota.math.Ray3) -> i32 {
     let best_key: i32 = -1
     let best_key_t: f32 = 1.0e9
     for idx in NODE_MANUAL_KEY_PREV..=NODE_MANUAL_KEY_NEXT {
         if s.node_reg[idx] == 0 || s.node_hidden[idx] != 0 { continue }
-        let lo = s.node_min[idx].minus(vec3(0.02, 0.02, 0.02))
-        let hi = s.node_max[idx].plus(vec3(0.02, 0.04, 0.02))
-        let pick_model = mat4_compose_trs(s.node_t[idx], s.node_r[idx], s.node_s[idx])
-        if ray_hit_local_box(ray, pick_model, lo, hi) is .Some(t) {
+        let lo = s.node_min[idx].sub(gota.math.vec3(0.02, 0.02, 0.02))
+        let hi = s.node_max[idx].add(gota.math.vec3(0.02, 0.04, 0.02))
+        let pick_model = gota.math.mat4_compose_trs(s.node_t[idx], s.node_r[idx], s.node_s[idx])
+        if gota.math.ray_hit_local_box(ray, pick_model, lo, hi, 300.0) is .Some(t) {
             if t < best_key_t {
                 best_key_t = t
                 best_key = idx.to_i32()
@@ -586,10 +597,10 @@ priv fn Scene.pick_manual(s: Scene, ray: Ray) -> i32 {
     let best_page_t: f32 = 1.0e9
     for idx in NODE_MANUAL_PAGE_LEFT..=NODE_MANUAL_PAGE_RIGHT {
         if s.node_reg[idx] == 0 || s.node_hidden[idx] != 0 { continue }
-        let lo = s.node_min[idx].minus(vec3(0.0, 0.04, 0.0))
-        let hi = s.node_max[idx].plus(vec3(0.0, 0.04, 0.0))
-        let pick_model = mat4_compose_trs(s.node_t[idx], s.node_r[idx], s.node_s[idx])
-        if ray_hit_local_box(ray, pick_model, lo, hi) is .Some(t) {
+        let lo = s.node_min[idx].sub(gota.math.vec3(0.0, 0.04, 0.0))
+        let hi = s.node_max[idx].add(gota.math.vec3(0.0, 0.04, 0.0))
+        let pick_model = gota.math.mat4_compose_trs(s.node_t[idx], s.node_r[idx], s.node_s[idx])
+        if gota.math.ray_hit_local_box(ray, pick_model, lo, hi, 300.0) is .Some(t) {
             if t < best_page_t {
                 best_page_t = t
                 best_page = idx.to_i32()
@@ -599,36 +610,36 @@ priv fn Scene.pick_manual(s: Scene, ray: Ray) -> i32 {
     if best_page >= 0 { return best_page }
 
     if s.node_reg[NODE_MANUAL_BODY] != 0 && s.node_hidden[NODE_MANUAL_BODY] == 0 {
-        let pick_model = mat4_compose_trs(s.node_t[NODE_MANUAL_BODY], s.node_r[NODE_MANUAL_BODY], s.node_s[NODE_MANUAL_BODY])
-        if ray_hit_local_box(ray, pick_model, s.node_min[NODE_MANUAL_BODY], s.node_max[NODE_MANUAL_BODY]).is_some() {
+        let pick_model = gota.math.mat4_compose_trs(s.node_t[NODE_MANUAL_BODY], s.node_r[NODE_MANUAL_BODY], s.node_s[NODE_MANUAL_BODY])
+        if gota.math.ray_hit_local_box(ray, pick_model, s.node_min[NODE_MANUAL_BODY], s.node_max[NODE_MANUAL_BODY], 300.0).is_some() {
             return NODE_MANUAL_BODY.to_i32()
         }
     }
     -1
 }
 
-priv fn Scene.minimap_scrub_u(s: Scene, ray: Ray) -> Option<f32> {
+priv fn Scene.minimap_scrub_u(s: Scene, ray: gota.math.Ray3) -> Option<f32> {
     if s.node_reg[NODE_MINIMAP_SCREEN] == 0 { return .None }
-    let model = mat4_compose_trs(s.node_t[NODE_MINIMAP_SCREEN], s.node_r[NODE_MINIMAP_SCREEN], s.node_s[NODE_MINIMAP_SCREEN])
-    let .Some(pt) = ray_hit_local_plane_z(ray, model) else { return .None }
+    let model = gota.math.mat4_compose_trs(s.node_t[NODE_MINIMAP_SCREEN], s.node_r[NODE_MINIMAP_SCREEN], s.node_s[NODE_MINIMAP_SCREEN])
+    let .Some(pt) = ray_hit_local_plane_z(ray, model, 300.0) else { return .None }
     let lo_x = s.node_min[NODE_MINIMAP_SCREEN].x
     let hi_x = s.node_max[NODE_MINIMAP_SCREEN].x
     let span = std.f32.max(0.01, hi_x - lo_x)
     .Some(std.f32.clamp((pt.x - lo_x) / span, 0.0, 1.0))
 }
 
-priv fn Scene.update_edge_scroll_from_ray(mut s: Scene, ray: Ray) {
+priv fn Scene.update_edge_scroll_from_ray(mut s: Scene, ray: gota.math.Ray3) {
     if s.loupe.locked || s.max_scroll_x() <= 0.01 {
         s.edge_scroll_dir = 0
         s.edge_scroll_weight = 0.0
         s.edge_scroll_timer = 0.0
         return
     }
-    if ray_hit_plane_z(ray, LOUPE_HERO_Z) is .Some(hit) {
-        if hit[1] >= SCROLL_EDGE_Y_MIN && hit[1] <= SCROLL_EDGE_Y_MAX {
-            let ax = std.f32.abs(hit[0])
+    if gota.math.ray_hit_plane_z(ray, LOUPE_HERO_Z) is .Some(hit) {
+        if hit.y >= SCROLL_EDGE_Y_MIN && hit.y <= SCROLL_EDGE_Y_MAX {
+            let ax = std.f32.abs(hit.x)
             if ax >= SCROLL_EDGE_START && ax <= SCROLL_EDGE_OUTER {
-                let dir: i32 = if hit[0] < 0.0 { -1 } else { 1 }
+                let dir: i32 = if hit.x < 0.0 { -1 } else { 1 }
                 let raw = std.f32.clamp((ax - SCROLL_EDGE_START) / (SCROLL_EDGE_FULL - SCROLL_EDGE_START), 0.0, 1.0)
                 if s.edge_scroll_dir != dir {
                     s.edge_scroll_timer = 0.0
@@ -650,11 +661,11 @@ priv fn Scene.emit_rate_stop(mut s: Scene, dir: i32) {
     s.emit_ui(SoundId.ConsoleKnob, pan, pitch, 0.40)
 }
 
-priv fn Scene.try_assign_at_ray(mut s: Scene, ray: Ray) -> bool {
-    if ray_hit_plane_z(ray, PLAY_PLANE_Z) is .Some(hit) {
-        if std.f32.abs(hit[0]) <= TANK_HIT_X && hit[1] >= -3.4 && hit[1] <= TANK_HIT_Y {
-            let level_x = hit[0] + s.tank_scroll_x
-            if s.console.selected > 0 && s.game.assign_skill(s.console.selected, level_x, hit[1]) != 0 {
+priv fn Scene.try_assign_at_ray(mut s: Scene, ray: gota.math.Ray3) -> bool {
+    if gota.math.ray_hit_plane_z(ray, PLAY_PLANE_Z) is .Some(hit) {
+        if std.f32.abs(hit.x) <= TANK_HIT_X && hit.y >= -3.4 && hit.y <= TANK_HIT_Y {
+            let level_x = hit.x + s.tank_scroll_x
+            if s.console.selected > 0 && s.game.assign_skill(s.console.selected, level_x, hit.y) != 0 {
                 if s.console.paused { s.console.paused = false }
                 s.console.spend_pulse = 1.0
                 s.console.reconcile_skill(s.game)
@@ -767,8 +778,8 @@ priv fn Scene.handle_click(mut s: Scene, nx: f32, ny: f32) {
             s.set_manual_view(true)
             return
         }
-        if ray_hit_plane_z(ray, PLAY_PLANE_Z) is .Some(hit) {
-            if std.f32.abs(hit[0]) <= TANK_HIT_X && hit[1] >= -3.4 && hit[1] <= TANK_HIT_Y {
+        if gota.math.ray_hit_plane_z(ray, PLAY_PLANE_Z) is .Some(hit) {
+            if std.f32.abs(hit.x) <= TANK_HIT_X && hit.y >= -3.4 && hit.y <= TANK_HIT_Y {
                 if s.console.last_outcome != Outcome.Playing {
                     s.advance_after_end()
                     return
@@ -790,14 +801,14 @@ priv fn Scene.handle_click(mut s: Scene, nx: f32, ny: f32) {
     }
 }
 
-priv fn ray_hits_tank_front(ray: Ray) -> bool {
-    if ray_hit_plane_z(ray, PLAY_PLANE_Z) is .Some(hit) {
-        if std.f32.abs(hit[0]) <= TANK_HIT_X && hit[1] >= -3.4 && hit[1] <= TANK_HIT_Y {
+priv fn ray_hits_tank_front(ray: gota.math.Ray3) -> bool {
+    if gota.math.ray_hit_plane_z(ray, PLAY_PLANE_Z) is .Some(hit) {
+        if std.f32.abs(hit.x) <= TANK_HIT_X && hit.y >= -3.4 && hit.y <= TANK_HIT_Y {
             return true
         }
     }
-    if ray_hit_plane_z(ray, LOUPE_HERO_Z) is .Some(hit) {
-        if std.f32.abs(hit[0]) <= 9.05 && hit[1] >= -3.75 && hit[1] <= 3.82 {
+    if gota.math.ray_hit_plane_z(ray, LOUPE_HERO_Z) is .Some(hit) {
+        if std.f32.abs(hit.x) <= 9.05 && hit.y >= -3.75 && hit.y <= 3.82 {
             return true
         }
     }
@@ -1216,7 +1227,7 @@ priv fn Scene.apply_manual_nodes(mut s: Scene, status: ManualStepResult) {
             let disp = s.manual.key_hover[k] * MANUAL_KEY_HOVER_LIFT - s.manual.key_press[k] * MANUAL_KEY_PRESS_DEPTH - bump
             s.set_node(
                 NODE_MANUAL_KEY_PREV + k,
-                vec3(disp * MANUAL_KEY_NORMAL_X, disp * MANUAL_KEY_NORMAL_Y, disp * MANUAL_KEY_NORMAL_Z),
+                gota.math.vec3(disp * MANUAL_KEY_NORMAL_X, disp * MANUAL_KEY_NORMAL_Y, disp * MANUAL_KEY_NORMAL_Z),
                 .None,
                 .None,
             )
@@ -1227,9 +1238,9 @@ priv fn Scene.apply_manual_nodes(mut s: Scene, status: ManualStepResult) {
         s.node_hidden[NODE_MANUAL_FLIP_FRONT] = hide
         s.node_hidden[NODE_MANUAL_FLIP_BACK] = hide
         if s.manual.leaf_visible {
-            let rot = quat_axis_angle(0.0, 0.0, 1.0, s.manual.leaf_angle)
-            s.set_node(NODE_MANUAL_FLIP_FRONT, ZERO, .Some(rot), .None)
-            s.set_node(NODE_MANUAL_FLIP_BACK, ZERO, .Some(rot), .None)
+            let rot = gota.math.quat_axis_angle(0.0, 0.0, 1.0, s.manual.leaf_angle)
+            s.set_node(NODE_MANUAL_FLIP_FRONT, gota.math.ZERO, .Some(rot), .None)
+            s.set_node(NODE_MANUAL_FLIP_BACK, gota.math.ZERO, .Some(rot), .None)
         }
     }
 }
@@ -1238,21 +1249,21 @@ priv fn Scene.apply_minimap_nodes(mut s: Scene, status: MinimapStepResult) {
     if !status.keys_changed { return }
     let l_bump = std.f32.sin(s.minimap.reject_left * std.f32.PI) * 0.018
     let l_disp = s.minimap.hover_left * MINIMAP_KEY_HOVER_LIFT - s.minimap.press_left * MINIMAP_KEY_PRESS_DEPTH - l_bump
-    s.set_node(NODE_MINIMAP_SCROLL_LEFT, vec3(0.0, l_disp * MINIMAP_KEY_NORMAL_Y, l_disp * MINIMAP_KEY_NORMAL_Z), .None, .None)
+    s.set_node(NODE_MINIMAP_SCROLL_LEFT, gota.math.vec3(0.0, l_disp * MINIMAP_KEY_NORMAL_Y, l_disp * MINIMAP_KEY_NORMAL_Z), .None, .None)
 
     let r_bump = std.f32.sin(s.minimap.reject_right * std.f32.PI) * 0.018
     let r_disp = s.minimap.hover_right * MINIMAP_KEY_HOVER_LIFT - s.minimap.press_right * MINIMAP_KEY_PRESS_DEPTH - r_bump
-    s.set_node(NODE_MINIMAP_SCROLL_RIGHT, vec3(0.0, r_disp * MINIMAP_KEY_NORMAL_Y, r_disp * MINIMAP_KEY_NORMAL_Z), .None, .None)
+    s.set_node(NODE_MINIMAP_SCROLL_RIGHT, gota.math.vec3(0.0, r_disp * MINIMAP_KEY_NORMAL_Y, r_disp * MINIMAP_KEY_NORMAL_Z), .None, .None)
 }
 
 priv fn Scene.apply_console_nodes(mut s: Scene, status: ConsoleStepResult) {
     if status.counters_changed {
         let min_r = s.console.min_rate
         let rate = s.console.rate
-        s.set_node(NODE_COUNTER_MIN_TENS, ZERO, .Some(quat_axis_angle(1.0, 0.0, 0.0, (min_r / 10).to_f32() * DIGIT_STEP)), .None)
-        s.set_node(NODE_COUNTER_MIN_ONES, ZERO, .Some(quat_axis_angle(1.0, 0.0, 0.0, (min_r % 10).to_f32() * DIGIT_STEP)), .None)
-        s.set_node(NODE_COUNTER_RATE_TENS, ZERO, .Some(quat_axis_angle(1.0, 0.0, 0.0, (rate / 10).to_f32() * DIGIT_STEP)), .None)
-        s.set_node(NODE_COUNTER_RATE_ONES, ZERO, .Some(quat_axis_angle(1.0, 0.0, 0.0, (rate % 10).to_f32() * DIGIT_STEP)), .None)
+        s.set_node(NODE_COUNTER_MIN_TENS, gota.math.ZERO, .Some(gota.math.quat_axis_angle(1.0, 0.0, 0.0, (min_r / 10).to_f32() * DIGIT_STEP)), .None)
+        s.set_node(NODE_COUNTER_MIN_ONES, gota.math.ZERO, .Some(gota.math.quat_axis_angle(1.0, 0.0, 0.0, (min_r % 10).to_f32() * DIGIT_STEP)), .None)
+        s.set_node(NODE_COUNTER_RATE_TENS, gota.math.ZERO, .Some(gota.math.quat_axis_angle(1.0, 0.0, 0.0, (rate / 10).to_f32() * DIGIT_STEP)), .None)
+        s.set_node(NODE_COUNTER_RATE_ONES, gota.math.ZERO, .Some(gota.math.quat_axis_angle(1.0, 0.0, 0.0, (rate % 10).to_f32() * DIGIT_STEP)), .None)
     }
     if status.knobs_changed {
         for k in 0u64..2u64 {
@@ -1262,20 +1273,20 @@ priv fn Scene.apply_console_nodes(mut s: Scene, status: ConsoleStepResult) {
             let bump = dir * std.f32.sin(s.console.knob_reject[k] * std.f32.PI) * 0.10
             let axial = s.console.knob_hover[k] * 0.026 - s.console.knob_press[k] * 0.048
             let off = if std.f32.abs(axial) > 0.0005 {
-                vec3(0.0, axial * KNOB_NORMAL_Y, axial * KNOB_NORMAL_Z)
+                gota.math.vec3(0.0, axial * KNOB_NORMAL_Y, axial * KNOB_NORMAL_Z)
             } else {
-                ZERO
+                gota.math.ZERO
             }
-            s.set_node(NODE_KNOB_RATE_DOWN + k, off, .Some(quat_axis_angle(0.0, 1.0, 0.0, base_angle + lean + bump)), .None)
+            s.set_node(NODE_KNOB_RATE_DOWN + k, off, .Some(gota.math.quat_axis_angle(0.0, 1.0, 0.0, base_angle + lean + bump)), .None)
         }
     }
     if status.buttons_changed {
         for i in 0u64..CONSOLE_BUTTON_COUNT {
             let p = s.console.presses[i]
             let off = if std.f32.abs(p) > 0.001 {
-                vec3(BUTTON_PRESS_X * p, BUTTON_PRESS_Y * p, BUTTON_PRESS_Z * p)
+                gota.math.vec3(BUTTON_PRESS_X * p, BUTTON_PRESS_Y * p, BUTTON_PRESS_Z * p)
             } else {
-                ZERO
+                gota.math.ZERO
             }
             s.set_node(NODE_BUTTON_PAUSE + i, off, .None, .None)
         }
@@ -1295,29 +1306,29 @@ priv fn Scene.apply_console_nodes(mut s: Scene, status: ConsoleStepResult) {
                 0.0
             }
             let lift_y = s.console.lifts[i] * LIFT_HEIGHT - dip + shudder
-            let off = vec3(0.0, lift_y, 0.0)
+            let off = gota.math.vec3(0.0, lift_y, 0.0)
             s.set_node(NODE_AMPOULE_BASE + i, off, .None, .None)
             s.set_node(NODE_AMPOULE_INSERT_BASE + i, off, .None, .None)
             let bulb_y = std.f32.min(0.0, lift_y)
-            s.set_node(NODE_SLOT_BULB_BASE + i, vec3(0.0, bulb_y, 0.0), .None, .None)
+            s.set_node(NODE_SLOT_BULB_BASE + i, gota.math.vec3(0.0, bulb_y, 0.0), .None, .None)
         }
     }
 }
 
 priv fn Scene.update_hover_feedback(mut s: Scene, focus: f32, manual_focus: f32) -> bool {
     let next_pos = s.hover_light_pos
-    let next_col = ZERO
+    let next_col = gota.math.ZERO
     let next_spread: f32 = 2.2
 
     if manual_focus > 0.02 {
-        next_pos = vec3(10.2, -1.2, 4.6)
-        next_col = vec3(0.34, 0.25, 0.15).times(manual_focus)
+        next_pos = gota.math.vec3(10.2, -1.2, 4.6)
+        next_col = gota.math.vec3(0.34, 0.25, 0.15).scale(manual_focus)
         next_spread = 0.08
     } else if focus > 0.35 {
         if s.cabinet.bay_hover_blend > 0.005 && s.cabinet.bay_hover_last >= 1 && s.cabinet.bay_hover_last <= CABINET_BAY_COUNT.to_u32() {
             let b = s.cabinet.bays[(s.cabinet.bay_hover_last - 1).to_u64()]
-            next_pos = vec3(b.center_x, 11.15, s.cabinet.front_z + 1.85)
-            next_col = vec3(2.1, 1.34, 0.56).times(s.cabinet.bay_hover_blend)
+            next_pos = gota.math.vec3(b.center_x, 11.15, s.cabinet.front_z + 1.85)
+            next_col = gota.math.vec3(2.1, 1.34, 0.56).scale(s.cabinet.bay_hover_blend)
             next_spread = 0.18
         }
     } else if focus < 0.25 {
@@ -1327,8 +1338,8 @@ priv fn Scene.update_hover_feedback(mut s: Scene, focus: f32, manual_focus: f32)
             let w = s.console.ampoule_hover[i]
             if w > best_w && s.console.skill_counts[i] > 0 && s.console.selected != slot {
                 best_w = w
-                next_pos = vec3(s.console.slot_bulb_x[i], -4.72, 5.65)
-                next_col = vec3(1.95, 1.12, 0.38).times(w)
+                next_pos = gota.math.vec3(s.console.slot_bulb_x[i], -4.72, 5.65)
+                next_col = gota.math.vec3(1.95, 1.12, 0.38).scale(w)
                 next_spread = 1.45
             }
         }
@@ -1338,8 +1349,8 @@ priv fn Scene.update_hover_feedback(mut s: Scene, focus: f32, manual_focus: f32)
                 if w > best_w {
                     best_w = w
                     let idx = NODE_KNOB_RATE_DOWN + k
-                    next_pos = s.node_t[idx].plus(vec3(0.0, 0.62, 0.16))
-                    next_col = vec3(1.15, 0.76, 0.32).times(w)
+                    next_pos = s.node_t[idx].add(gota.math.vec3(0.0, 0.62, 0.16))
+                    next_col = gota.math.vec3(1.15, 0.76, 0.32).scale(w)
                     next_spread = 2.4
                 }
             }
@@ -1350,11 +1361,11 @@ priv fn Scene.update_hover_feedback(mut s: Scene, focus: f32, manual_focus: f32)
                 if w > best_w {
                     best_w = w
                     let idx = NODE_BUTTON_PAUSE + i
-                    next_pos = s.node_t[idx].plus(vec3(0.0, 0.60, 0.15))
+                    next_pos = s.node_t[idx].add(gota.math.vec3(0.0, 0.60, 0.15))
                     next_col = if i == BUTTON_NUKE {
-                        vec3(1.85, 0.54, 0.24).times(w)
+                        gota.math.vec3(1.85, 0.54, 0.24).scale(w)
                     } else {
-                        vec3(1.25, 0.82, 0.36).times(w)
+                        gota.math.vec3(1.25, 0.82, 0.36).scale(w)
                     }
                     next_spread = 2.4
                 }
@@ -1363,26 +1374,26 @@ priv fn Scene.update_hover_feedback(mut s: Scene, focus: f32, manual_focus: f32)
         if best_w <= 0.005 {
             if s.minimap.hover_left > 0.005 {
                 best_w = s.minimap.hover_left
-                next_pos = s.node_t[NODE_MINIMAP_SCROLL_LEFT].plus(vec3(0.0, 0.20, 0.55))
-                next_col = vec3(1.35, 0.88, 0.40).times(best_w)
+                next_pos = s.node_t[NODE_MINIMAP_SCROLL_LEFT].add(gota.math.vec3(0.0, 0.20, 0.55))
+                next_col = gota.math.vec3(1.35, 0.88, 0.40).scale(best_w)
                 next_spread = 2.6
             } else if s.minimap.hover_right > 0.005 {
                 best_w = s.minimap.hover_right
-                next_pos = s.node_t[NODE_MINIMAP_SCROLL_RIGHT].plus(vec3(0.0, 0.20, 0.55))
-                next_col = vec3(1.35, 0.88, 0.40).times(best_w)
+                next_pos = s.node_t[NODE_MINIMAP_SCROLL_RIGHT].add(gota.math.vec3(0.0, 0.20, 0.55))
+                next_col = gota.math.vec3(1.35, 0.88, 0.40).scale(best_w)
                 next_spread = 2.6
             } else if s.manual.body_hover > 0.005 {
                 best_w = s.manual.body_hover
-                next_pos = vec3(11.3, -2.4, 3.8)
-                next_col = vec3(1.25, 0.92, 0.52).times(best_w)
+                next_pos = gota.math.vec3(11.3, -2.4, 3.8)
+                next_col = gota.math.vec3(1.25, 0.92, 0.52).scale(best_w)
                 next_spread = 0.16
             }
         }
         if s.console.nuke_armed > 0.0 {
             let pulse = 0.55 + 0.45 * std.f32.sin(s.console.nuke_armed * 22.0)
             let w = std.f32.max(pulse, s.console.button_hover[BUTTON_NUKE])
-            next_pos = s.node_t[NODE_BUTTON_NUKE].plus(vec3(0.0, 0.60, 0.15))
-            next_col = vec3(2.35, 0.40, 0.15).times(w)
+            next_pos = s.node_t[NODE_BUTTON_NUKE].add(gota.math.vec3(0.0, 0.60, 0.15))
+            next_col = gota.math.vec3(2.35, 0.40, 0.15).scale(w)
             next_spread = 2.2
         }
     }
@@ -1467,7 +1478,7 @@ priv fn Scene.apply_props_and_loupe(mut s: Scene, dt: f32) -> (bool, bool, bool)
     let ls = s.loupe.step(dt, target_lens)
     if ls.moved {
         let arm = s.loupe.compute_arm()
-        s.set_node(NODE_LOUPE_MOUNT, vec3(0.0, arm.mount_offset_y, 0.0), .None, .None)
+        s.set_node(NODE_LOUPE_MOUNT, gota.math.vec3(0.0, arm.mount_offset_y, 0.0), .None, .None)
         s.set_node(NODE_LOUPE_ARM_OUTER, arm.outer_offset, .Some(arm.arm_rot), .None)
         for i in 0u64..5u64 {
             s.set_node(NODE_LOUPE_STAGE_1 + i, arm.stage_offsets[i], .Some(arm.arm_rot), .None)
@@ -1486,9 +1497,9 @@ priv fn Scene.apply_fluids(mut s: Scene, dt: f32) -> (bool, bool) {
     if s.camera.cabinet_active && s.camera.transition >= 0.99 { return (false, false) }
     let spawning_active = s.game.has_spawning() != 0
     let src = s.source_vial.step(dt, s.console.rate, s.console.paused, spawning_active)
-    s.set_node(NODE_SOURCE_BLOOD, ZERO, .None, .Some(vec3(1.0, src.blood_scale_y, 1.0)))
+    s.set_node(NODE_SOURCE_BLOOD, gota.math.ZERO, .None, .Some(gota.math.vec3(1.0, src.blood_scale_y, 1.0)))
     s.set_node(NODE_SOURCE_MENISCUS, src.meniscus_offset, .Some(src.meniscus_rot), .None)
-    s.set_node(NODE_SOURCE_NEEDLE, ZERO, .Some(src.needle_rot), .None)
+    s.set_node(NODE_SOURCE_NEEDLE, gota.math.ZERO, .Some(src.needle_rot), .None)
     for i in 0u64..SOURCE_BUBBLE_COUNT {
         let id = NODE_SOURCE_BUBBLE_BASE + i
         s.node_hidden[id] = src.bubble_hidden[i]
@@ -1508,7 +1519,7 @@ priv fn Scene.apply_fluids(mut s: Scene, dt: f32) -> (bool, bool) {
     let interval = spawn_interval(s.game.release_rate)
     let spw = s.spawner_fluid.step(dt, s.console.rate, s.console.paused, spawning_active, can_spawn_more, s.game.spawn_timer, interval)
     let sp_count = std.num.min(s.game.spawner_count.to_u64(), MAX_SPAWNERS)
-    let ss = vec3(SPAWNER_SCALE, SPAWNER_SCALE, SPAWNER_SCALE)
+    let ss = gota.math.vec3(SPAWNER_SCALE, SPAWNER_SCALE, SPAWNER_SCALE)
     for si in 0u64..MAX_SPAWNERS {
         let active = si < sp_count
         let vis_x = if active { s.game.spawners[si][0].to_f32() / 1000.0 - s.tank_scroll_x } else { -99.0 }
@@ -1529,27 +1540,27 @@ priv fn Scene.apply_fluids(mut s: Scene, dt: f32) -> (bool, bool) {
             s.node_hidden[NODE_SPAWNER_BUBBLE_BASE + si * SPAWNER_BUBBLE_COUNT + bi] = if visible { spw.bubble_hidden[bi] } else { 1u8 }
         }
         if visible {
-            let clamp_off = vec3(vis_x - SPAWNER_REST_X, 0.0, 0.0)
+            let clamp_off = gota.math.vec3(vis_x - SPAWNER_REST_X, 0.0, 0.0)
             s.set_node(NODE_SPAWNER_CLAMP_BASE + si, clamp_off, .None, .None)
             if stem_len > 0.02 {
-                s.set_node(NODE_SPAWNER_STEM_BASE + si, clamp_off, .None, .Some(vec3(0.62, stem_len, 0.62)))
+                s.set_node(NODE_SPAWNER_STEM_BASE + si, clamp_off, .None, .Some(gota.math.vec3(0.62, stem_len, 0.62)))
             }
-            let hub = vec3(vis_x, vis_y + 0.88 * SPAWNER_SCALE, PLAY_Z)
-            let blood_pos = vec3(vis_x, vis_y + 0.26 * SPAWNER_SCALE, PLAY_Z)
-            let men_pos = vec3(vis_x, vis_y + 0.60 * SPAWNER_SCALE, PLAY_Z).plus(spw.meniscus_offset.times(SPAWNER_SCALE))
-            let drop_pos = vec3(vis_x, vis_y, PLAY_Z)
-            let bub_base = vec3(vis_x, vis_y + 0.41 * SPAWNER_SCALE, PLAY_Z)
+            let hub = gota.math.vec3(vis_x, vis_y + 0.88 * SPAWNER_SCALE, PLAY_Z)
+            let blood_pos = gota.math.vec3(vis_x, vis_y + 0.26 * SPAWNER_SCALE, PLAY_Z)
+            let men_pos = gota.math.vec3(vis_x, vis_y + 0.60 * SPAWNER_SCALE, PLAY_Z).add(spw.meniscus_offset.scale(SPAWNER_SCALE))
+            let drop_pos = gota.math.vec3(vis_x, vis_y, PLAY_Z)
+            let bub_base = gota.math.vec3(vis_x, vis_y + 0.41 * SPAWNER_SCALE, PLAY_Z)
             s.place_node_world(NODE_SPAWNER_BODY_BASE + si, hub, .None, ss)
             s.place_node_world(NODE_SPAWNER_GLASS_BASE + si, hub, .None, ss)
-            s.place_node_world(NODE_SPAWNER_BLOOD_BASE + si, blood_pos, .None, vec3(SPAWNER_SCALE, SPAWNER_SCALE * spw.blood_scale_y, SPAWNER_SCALE))
+            s.place_node_world(NODE_SPAWNER_BLOOD_BASE + si, blood_pos, .None, gota.math.vec3(SPAWNER_SCALE, SPAWNER_SCALE * spw.blood_scale_y, SPAWNER_SCALE))
             s.place_node_world(NODE_SPAWNER_MENISCUS_BASE + si, men_pos, .Some(spw.meniscus_rot), ss)
             if !clinging {
-                s.place_node_world(NODE_SPAWNER_DROP_BASE + si, drop_pos, .None, spw.drop_scale.times(SPAWNER_SCALE))
+                s.place_node_world(NODE_SPAWNER_DROP_BASE + si, drop_pos, .None, spw.drop_scale.scale(SPAWNER_SCALE))
             }
             for bi in 0u64..SPAWNER_BUBBLE_COUNT {
                 if spw.bubble_hidden[bi] == 0u8 {
                     let bid = NODE_SPAWNER_BUBBLE_BASE + si * SPAWNER_BUBBLE_COUNT + bi
-                    s.place_node_world(bid, bub_base.plus(spw.bubble_offset[bi].times(SPAWNER_SCALE)), .None, spw.bubble_scale[bi].times(SPAWNER_SCALE))
+                    s.place_node_world(bid, bub_base.add(spw.bubble_offset[bi].scale(SPAWNER_SCALE)), .None, spw.bubble_scale[bi].scale(SPAWNER_SCALE))
                 }
             }
         }
@@ -1559,7 +1570,7 @@ priv fn Scene.apply_fluids(mut s: Scene, dt: f32) -> (bool, bool) {
     let dyn_shadow = std.f32.abs(exv.fill_scale_y - s.last_vial_fill) > 0.002
     if dyn_shadow { s.last_vial_fill = exv.fill_scale_y }
     let ex_count = std.num.min(s.game.exit_count.to_u64(), MAX_EXITS)
-    let vs = vec3(VIAL_SCALE, VIAL_SCALE, VIAL_SCALE)
+    let vs = gota.math.vec3(VIAL_SCALE, VIAL_SCALE, VIAL_SCALE)
     for ei in 0u64..MAX_EXITS {
         let active = ei < ex_count
         let vis_x = if active { s.game.exits[ei][0].to_f32() / 1000.0 - s.tank_scroll_x } else { -99.0 }
@@ -1577,22 +1588,22 @@ priv fn Scene.apply_fluids(mut s: Scene, dt: f32) -> (bool, bool) {
             s.node_hidden[NODE_EXIT_VIAL_BUBBLE_BASE + ei * EXIT_BUBBLE_COUNT + bi] = if visible { exv.bubble_hidden[bi] } else { 1u8 }
         }
         if visible {
-            let base = vec3(vis_x, vis_y, EXIT_Z)
-            let fill_base = vec3(vis_x, vis_y + 0.10 * VIAL_SCALE, EXIT_Z)
+            let base = gota.math.vec3(vis_x, vis_y, EXIT_Z)
+            let fill_base = gota.math.vec3(vis_x, vis_y + 0.10 * VIAL_SCALE, EXIT_Z)
             s.place_node_world(NODE_EXIT_VIAL_GLASS_BASE + ei, base, .None, vs)
             s.place_node_world(NODE_EXIT_VIAL_COLLAR_BASE + ei, base, .None, vs)
-            s.place_node_world(NODE_EXIT_VIAL_FILL_BASE + ei, fill_base, .None, vec3(VIAL_SCALE, VIAL_SCALE * exv.fill_scale_y, VIAL_SCALE))
-            s.place_node_world(NODE_EXIT_VIAL_MENISCUS_BASE + ei, fill_base.plus(exv.meniscus_offset.times(VIAL_SCALE)), .Some(exv.meniscus_rot), vs)
+            s.place_node_world(NODE_EXIT_VIAL_FILL_BASE + ei, fill_base, .None, gota.math.vec3(VIAL_SCALE, VIAL_SCALE * exv.fill_scale_y, VIAL_SCALE))
+            s.place_node_world(NODE_EXIT_VIAL_MENISCUS_BASE + ei, fill_base.add(exv.meniscus_offset.scale(VIAL_SCALE)), .Some(exv.meniscus_rot), vs)
             for ri in 0u64..EXIT_RIPPLE_COUNT {
                 if exv.ripple_hidden[ri] == 0u8 {
                     let rid = NODE_EXIT_VIAL_RIPPLE_BASE + ei * EXIT_RIPPLE_COUNT + ri
-                    s.place_node_world(rid, fill_base.plus(exv.ripple_offset[ri].times(VIAL_SCALE)), .Some(exv.meniscus_rot), exv.ripple_scale[ri].times(VIAL_SCALE))
+                    s.place_node_world(rid, fill_base.add(exv.ripple_offset[ri].scale(VIAL_SCALE)), .Some(exv.meniscus_rot), exv.ripple_scale[ri].scale(VIAL_SCALE))
                 }
             }
             for bi in 0u64..EXIT_BUBBLE_COUNT {
                 if exv.bubble_hidden[bi] == 0u8 {
                     let bid = NODE_EXIT_VIAL_BUBBLE_BASE + ei * EXIT_BUBBLE_COUNT + bi
-                    s.place_node_world(bid, fill_base.plus(exv.bubble_offset[bi].times(VIAL_SCALE)), .None, exv.bubble_scale[bi].times(VIAL_SCALE))
+                    s.place_node_world(bid, fill_base.add(exv.bubble_offset[bi].scale(VIAL_SCALE)), .None, exv.bubble_scale[bi].scale(VIAL_SCALE))
                 }
             }
         }
@@ -1619,7 +1630,7 @@ priv fn Scene.apply_traps(mut s: Scene) -> (bool, bool, bool) {
     let dynamic_changed = false
     let glow_changed = false
     let n = std.num.min(s.game.trap_count.to_u64(), MAX_TRAPS)
-    let ts = vec3(TRAP_SCALE, TRAP_SCALE, TRAP_SCALE)
+    let ts = gota.math.vec3(TRAP_SCALE, TRAP_SCALE, TRAP_SCALE)
     if s.traps_layout_dirty {
         s.traps_layout_dirty = false
         for i in NODE_TRAP_PINS_BASE..NODE_MINIMAP_SCREEN {
@@ -1642,7 +1653,7 @@ priv fn Scene.apply_traps(mut s: Scene) -> (bool, bool, bool) {
                     let id = NODE_TRAP_PINS_BASE + pi
                     let sx = std.f32.max(TRAP_SCALE, half_w / 1.05)
                     s.node_hidden[id] = 0u8
-                    s.place_node_world(id, vec3(wx, wy, PLAY_Z), .None, vec3(sx, TRAP_SCALE, TRAP_SCALE))
+                    s.place_node_world(id, gota.math.vec3(wx, wy, PLAY_Z), .None, gota.math.vec3(sx, TRAP_SCALE, TRAP_SCALE))
                 }
                 pi += 1
             } else if tr.kind == TrapKind.Burner && bi < TRAP_BURNER_SLOTS {
@@ -1650,11 +1661,11 @@ priv fn Scene.apply_traps(mut s: Scene) -> (bool, bool, bool) {
                     let fid = NODE_TRAP_BURNER_FRAME_BASE + bi
                     let cid = NODE_TRAP_BURNER_COILS_BASE + bi
                     let sx = std.f32.max(TRAP_SCALE, half_w / 1.15)
-                    let sc = vec3(sx, TRAP_SCALE, TRAP_SCALE)
+                    let sc = gota.math.vec3(sx, TRAP_SCALE, TRAP_SCALE)
                     s.node_hidden[fid] = 0u8
                     s.node_hidden[cid] = 0u8
-                    s.place_node_world(fid, vec3(wx, wy, PLAY_Z), .None, sc)
-                    s.place_node_world(cid, vec3(wx, wy, PLAY_Z), .None, sc)
+                    s.place_node_world(fid, gota.math.vec3(wx, wy, PLAY_Z), .None, sc)
+                    s.place_node_world(cid, gota.math.vec3(wx, wy, PLAY_Z), .None, sc)
                     s.burner_emissive[bi] = burner_pulse_strength(s.game.tick, bi)
                 }
                 bi += 1
@@ -1665,8 +1676,8 @@ priv fn Scene.apply_traps(mut s: Scene) -> (bool, bool, bool) {
                     let dy = tr.hammer_offset_y()
                     s.node_hidden[fid] = 0u8
                     s.node_hidden[hid] = 0u8
-                    s.place_node_world(fid, vec3(wx, wy, PLAY_Z), .None, ts)
-                    s.place_node_world(hid, vec3(wx, wy + dy, PLAY_Z), .None, ts)
+                    s.place_node_world(fid, gota.math.vec3(wx, wy, PLAY_Z), .None, ts)
+                    s.place_node_world(hid, gota.math.vec3(wx, wy + dy, PLAY_Z), .None, ts)
                     s.last_press_dy[ri] = dy
                 }
                 ri += 1
@@ -1681,10 +1692,10 @@ priv fn Scene.apply_traps(mut s: Scene) -> (bool, bool, bool) {
                     s.node_hidden[mid] = 0u8
                     s.node_hidden[rid] = 0u8
                     s.node_hidden[qid] = 0u8
-                    s.place_node_world(lid, vec3(wx - span * 0.5, wy, PLAY_Z), .None, UNIT_SCALE)
-                    s.place_node_world(mid, vec3(wx, wy, PLAY_Z), .None, vec3(span, 1.0, 1.0))
-                    s.place_node_world(rid, vec3(wx + span * 0.5, wy, PLAY_Z), .None, UNIT_SCALE)
-                    s.place_node_world(qid, vec3(wx, wy, PLAY_Z), .None, vec3(span, 1.0, 1.0))
+                    s.place_node_world(lid, gota.math.vec3(wx - span * 0.5, wy, PLAY_Z), .None, UNIT_SCALE)
+                    s.place_node_world(mid, gota.math.vec3(wx, wy, PLAY_Z), .None, gota.math.vec3(span, 1.0, 1.0))
+                    s.place_node_world(rid, gota.math.vec3(wx + span * 0.5, wy, PLAY_Z), .None, UNIT_SCALE)
+                    s.place_node_world(qid, gota.math.vec3(wx, wy, PLAY_Z), .None, gota.math.vec3(span, 1.0, 1.0))
                 }
                 wi += 1
             }
@@ -1713,7 +1724,7 @@ priv fn Scene.apply_traps(mut s: Scene) -> (bool, bool, bool) {
                 let wx = tr.x.to_f32() / 1000.0 - s.tank_scroll_x
                 let wy = trap_surface_y(s.game.terrain, tr)
                 if s.node_hidden[NODE_TRAP_PRESS_HAMMER_BASE + ri] == 0u8 {
-                    s.place_node_world(NODE_TRAP_PRESS_HAMMER_BASE + ri, vec3(wx, wy + dy, PLAY_Z), .None, ts)
+                    s.place_node_world(NODE_TRAP_PRESS_HAMMER_BASE + ri, gota.math.vec3(wx, wy + dy, PLAY_Z), .None, ts)
                     dynamic_changed = true
                 }
             }
@@ -1781,8 +1792,8 @@ pub fn Scene.step(mut s: Scene, raw_dt: f32, aspect: f32) -> u32 {
     }
 
     let cam_res = s.camera.step(dt, cam_pan_x, pan_y, zoom_dir)
-    let focus = smootherstep(s.camera.transition)
-    let manual_focus = smootherstep(s.camera.manual_transition)
+    let focus = gota.math.smootherstep(s.camera.transition)
+    let manual_focus = gota.math.smootherstep(s.camera.manual_transition)
     if cam_res.shadow_mode_changed { flags = flags | FLAG_STATIC_SHADOWS }
 
     if s.rate_hold_dir != 0 && !s.camera.cabinet_active && !s.camera.manual_active {
@@ -1847,7 +1858,7 @@ pub fn Scene.step(mut s: Scene, raw_dt: f32, aspect: f32) -> u32 {
 
     if cab_res.ladder_moved {
         let dx = s.cabinet.ladder_x - s.cabinet.ladder_rest_x
-        s.set_node(NODE_CABINET_LADDER, vec3(dx, 0.0, 0.0), .None, .None)
+        s.set_node(NODE_CABINET_LADDER, gota.math.vec3(dx, 0.0, 0.0), .None, .None)
     }
 
     if s.terrain_reset_needed {

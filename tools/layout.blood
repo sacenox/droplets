@@ -17,8 +17,16 @@ priv fn parse_plaster_variant(name: str) -> Option<(u64, u64)> {
     .Some((idx, var))
 }
 
-pub fn extract_label_uv(drawer_glb_path: str) -> [f64; 4] needs { std.sys.Fs } fails { std.sys.IoError, std.json.Bad, ToolError } {
-    let glb = read_glb(drawer_glb_path)?
+priv fn push_f64_tidy4(mut out: std.bytes.Bytes, x: f64) {
+    let r = std.f64.round(x * 10000.0) / 10000.0
+    let clean = if r == 0.0 { 0.0 } else { r }
+    let s = ""
+    std.text.push_f64_trimmed(mut s, clean, 4u8)
+    out.push_str(s)
+}
+
+pub fn extract_label_uv(drawer_glb_path: str) -> [f64; 4] needs { std.sys.Fs } fails { std.sys.IoError, std.json.Bad, gota.glb_tools.ToolError } {
+    let glb = gota.glb_tools.read_glb(drawer_glb_path)?
     let doc = std.json.Cursor.new(glb.json)
     let nodes = doc.field("nodes")?
     let mesh_idx: Option<u64> = .None
@@ -29,7 +37,7 @@ pub fn extract_label_uv(drawer_glb_path: str) -> [f64; 4] needs { std.sys.Fs } f
         }
     }
     let .Some(mi) = mesh_idx else {
-        fail ToolError { message: "DrawerBody mesh missing from $drawer_glb_path." }
+        fail gota.glb_tools.ToolError { message: "DrawerBody mesh missing from $drawer_glb_path." }
     }
     let prim = doc.field("meshes")?.index(mi)?.field("primitives")?.index(0)?
     let attrs = prim.field("attributes")?
@@ -56,15 +64,15 @@ pub fn extract_label_uv(drawer_glb_path: str) -> [f64; 4] needs { std.sys.Fs } f
     let hits: u64 = 0
     for i in 0u64..count {
         let po = pos_off + i * pos_stride
-        let x = read_f32_le(glb.bin, po).to_f64()
-        let y = read_f32_le(glb.bin, po + 4).to_f64()
-        let z = read_f32_le(glb.bin, po + 8).to_f64()
+        let x = gota.glb_tools.read_f32_le(glb.bin, po).to_f64()
+        let y = gota.glb_tools.read_f32_le(glb.bin, po + 4).to_f64()
+        let z = gota.glb_tools.read_f32_le(glb.bin, po + 8).to_f64()
         if std.f64.abs(z - 1.322) < 1.0e-3
             && std.f64.abs(std.f64.abs(x + 0.79) - 0.317) < 1.0e-3
             && std.f64.abs(std.f64.abs(y + 0.655) - 0.132) < 1.0e-3 {
             let uo = uv_off + i * uv_stride
-            let u = read_f32_le(glb.bin, uo).to_f64()
-            let v = read_f32_le(glb.bin, uo + 4).to_f64()
+            let u = gota.glb_tools.read_f32_le(glb.bin, uo).to_f64()
+            let v = gota.glb_tools.read_f32_le(glb.bin, uo + 4).to_f64()
             if u < min_u { min_u = u }
             if v < min_v { min_v = v }
             if u > max_u { max_u = u }
@@ -73,7 +81,7 @@ pub fn extract_label_uv(drawer_glb_path: str) -> [f64; 4] needs { std.sys.Fs } f
         }
     }
     if hits == 0 {
-        fail ToolError { message: "No label plate vertices found in DrawerBody of $drawer_glb_path." }
+        fail gota.glb_tools.ToolError { message: "No label plate vertices found in DrawerBody of $drawer_glb_path." }
     }
     [min_u, min_v, max_u, max_v]
 }
@@ -92,7 +100,7 @@ pub fn run_cabinet_layout(
     inspection_path: str,
     drawer_glb_path: str,
     target_path: str,
-) needs { std.sys.Fs } fails { std.sys.IoError, std.json.Bad, ToolError } {
+) needs { std.sys.Fs } fails { std.sys.IoError, std.json.Bad, gota.glb_tools.ToolError } {
     let label_uv = extract_label_uv(drawer_glb_path)?
     let bytes = std.sys.Fs.read(inspection_path)?
     let doc = std.json.Cursor.new(bytes)
@@ -117,21 +125,21 @@ pub fn run_cabinet_layout(
     for n in 1u64..=120u64 {
         let key = "Body $n"
         let .Some(pos) = places.lookup(key) else {
-            fail ToolError { message: "Missing object $key in $inspection_path." }
+            fail gota.glb_tools.ToolError { message: "Missing object $key in $inspection_path." }
         }
         rest.push(pos)
     }
     let .Some(rail) = places.lookup("CabinetLadder") else {
-        fail ToolError { message: "Missing object CabinetLadder in $inspection_path." }
+        fail gota.glb_tools.ToolError { message: "Missing object CabinetLadder in $inspection_path." }
     }
     let .Some(sconce) = places.lookup("CabinetSconceBulb") else {
-        fail ToolError { message: "Missing object CabinetSconceBulb in $inspection_path." }
+        fail gota.glb_tools.ToolError { message: "Missing object CabinetSconceBulb in $inspection_path." }
     }
     let .Some(fill1) = places.lookup("Fill 1") else {
-        fail ToolError { message: "Missing object Fill 1 in $inspection_path." }
+        fail gota.glb_tools.ToolError { message: "Missing object Fill 1 in $inspection_path." }
     }
     let .Some(bulb1) = places.lookup("Bulb 1") else {
-        fail ToolError { message: "Missing object Bulb 1 in $inspection_path." }
+        fail gota.glb_tools.ToolError { message: "Missing object Bulb 1 in $inspection_path." }
     }
 
     let r0 = rest[0]
@@ -181,7 +189,7 @@ pub fn run_cabinet_layout(
     for n in 0u64..120u64 {
         let p = rest[n]
         let .Some(pv) = variants.lookup(n + 1) else {
-            fail ToolError { message: "Missing Plaster ${n + 1} variant in $inspection_path." }
+            fail gota.glb_tools.ToolError { message: "Missing Plaster ${n + 1} variant in $inspection_path." }
         }
         if n > 0 { out.push_str(",\n") }
         out.push_str("    {\n")

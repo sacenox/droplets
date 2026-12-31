@@ -60,18 +60,18 @@ priv const SPRING_CAB_ZOOM_OMEGA: f32 = 11.0
 @repr(C)
 @derive(Copy)
 pub struct CameraPose {
-    pub eye: Vec3
-    pub target: Vec3
+    pub eye: gota.math.Vec3
+    pub target: gota.math.Vec3
     pub focal: f32
     pub shift_y: f32
 }
 
 @repr(C)
 pub struct CameraOutput {
-    pub view_proj: Mat4
-    pub lamp_view: Mat4
-    pub position: Vec3
-    pub forward: Vec3
+    pub view_proj: gota.math.Mat4
+    pub lamp_view: gota.math.Mat4
+    pub position: gota.math.Vec3
+    pub forward: gota.math.Vec3
     pub cabinet_focus: f32
 }
 
@@ -82,22 +82,22 @@ pub struct CameraState {
     pub transition: f32
     pub manual_transition: f32
     pub shadow_mode: u32
-    pub hero_pan_x: Spring
-    pub hero_pan_y: Spring
-    pub hero_zoom: Spring
-    pub hero_yaw: Spring
-    pub hero_pitch: Spring
-    pub cab_pan_x: Spring
-    pub cab_pan_y: Spring
-    pub cab_zoom: Spring
-    pub cab_yaw: Spring
-    pub cab_pitch: Spring
-    pub manual_pan_x: Spring
-    pub manual_pan_y: Spring
-    pub manual_zoom: Spring
+    pub hero_pan_x: gota.math.Spring
+    pub hero_pan_y: gota.math.Spring
+    pub hero_zoom: gota.math.Spring
+    pub hero_yaw: gota.math.Spring
+    pub hero_pitch: gota.math.Spring
+    pub cab_pan_x: gota.math.Spring
+    pub cab_pan_y: gota.math.Spring
+    pub cab_zoom: gota.math.Spring
+    pub cab_yaw: gota.math.Spring
+    pub cab_pitch: gota.math.Spring
+    pub manual_pan_x: gota.math.Spring
+    pub manual_pan_y: gota.math.Spring
+    pub manual_zoom: gota.math.Spring
     pub focused_bay: u32
-    pub hero_lamp_view: Mat4
-    pub cabinet_lamp_view: Mat4
+    pub hero_lamp_view: gota.math.Mat4
+    pub cabinet_lamp_view: gota.math.Mat4
 }
 
 pub const EMPTY_CAMERA: CameraState = CameraState {
@@ -106,28 +106,31 @@ pub const EMPTY_CAMERA: CameraState = CameraState {
     transition: 0.0
     manual_transition: 0.0
     shadow_mode: 0
-    hero_pan_x: Spring { value: 0.0, target: 0.0, vel: 0.0 }
-    hero_pan_y: Spring { value: 0.0, target: 0.0, vel: 0.0 }
-    hero_zoom: Spring { value: 1.0, target: 1.0, vel: 0.0 }
-    hero_yaw: Spring { value: 0.0, target: 0.0, vel: 0.0 }
-    hero_pitch: Spring { value: 0.0, target: 0.0, vel: 0.0 }
-    cab_pan_x: Spring { value: 0.0, target: 0.0, vel: 0.0 }
-    cab_pan_y: Spring { value: 0.0, target: 0.0, vel: 0.0 }
-    cab_zoom: Spring { value: 1.0, target: 1.0, vel: 0.0 }
-    cab_yaw: Spring { value: 0.0, target: 0.0, vel: 0.0 }
-    cab_pitch: Spring { value: 0.0, target: 0.0, vel: 0.0 }
-    manual_pan_x: Spring { value: 0.0, target: 0.0, vel: 0.0 }
-    manual_pan_y: Spring { value: 0.0, target: 0.0, vel: 0.0 }
-    manual_zoom: Spring { value: 1.0, target: 1.0, vel: 0.0 }
+    hero_pan_x: gota.math.Spring { value: 0.0, target: 0.0, vel: 0.0 }
+    hero_pan_y: gota.math.Spring { value: 0.0, target: 0.0, vel: 0.0 }
+    hero_zoom: gota.math.Spring { value: 1.0, target: 1.0, vel: 0.0 }
+    hero_yaw: gota.math.Spring { value: 0.0, target: 0.0, vel: 0.0 }
+    hero_pitch: gota.math.Spring { value: 0.0, target: 0.0, vel: 0.0 }
+    cab_pan_x: gota.math.Spring { value: 0.0, target: 0.0, vel: 0.0 }
+    cab_pan_y: gota.math.Spring { value: 0.0, target: 0.0, vel: 0.0 }
+    cab_zoom: gota.math.Spring { value: 1.0, target: 1.0, vel: 0.0 }
+    cab_yaw: gota.math.Spring { value: 0.0, target: 0.0, vel: 0.0 }
+    cab_pitch: gota.math.Spring { value: 0.0, target: 0.0, vel: 0.0 }
+    manual_pan_x: gota.math.Spring { value: 0.0, target: 0.0, vel: 0.0 }
+    manual_pan_y: gota.math.Spring { value: 0.0, target: 0.0, vel: 0.0 }
+    manual_zoom: gota.math.Spring { value: 1.0, target: 1.0, vel: 0.0 }
     focused_bay: 0
-    hero_lamp_view: IDENTITY_MAT4
-    cabinet_lamp_view: IDENTITY_MAT4
+    hero_lamp_view: gota.math.IDENTITY_MAT4
+    cabinet_lamp_view: gota.math.IDENTITY_MAT4
 }
 
-priv fn make_lamp_view(center: Vec3, half_w: f32, half_h: f32, eye_dist: f32, near: f32, far: f32, light_dir: Vec3) -> Mat4 {
-    let dir = vec3_norm(light_dir)
-    let eye = center.plus(dir.times(eye_dist))
-    mat4_mul(mat4_ortho(-half_w, half_w, -half_h, half_h, near, far), mat4_look_at(eye, center))
+priv fn make_lamp_view(center: gota.math.Vec3, half_w: f32, half_h: f32, eye_dist: f32, near: f32, far: f32, light_dir: gota.math.Vec3) -> gota.math.Mat4 {
+    let dir = light_dir.normalize()
+    let eye = center.add(dir.scale(eye_dist))
+    gota.math.mat4_mul(
+        gota.math.mat4_ortho(-half_w, half_w, -half_h, half_h, near, far),
+        gota.math.mat4_look_at(eye, center, gota.math.vec3(0.0, 1.0, 0.0)),
+    )
 }
 
 pub fn CameraState.init(mut cam: CameraState, start_cabinet: bool, start_manual: bool) {
@@ -137,22 +140,22 @@ pub fn CameraState.init(mut cam: CameraState, start_cabinet: bool, start_manual:
     cam.transition = if start_cabinet { 1.0 } else { 0.0 }
     cam.manual_transition = if use_manual { 1.0 } else { 0.0 }
     cam.shadow_mode = if start_cabinet { 1 } else { 0 }
-    cam.hero_pan_x = spring_settled(0.0)
-    cam.hero_pan_y = spring_settled(0.0)
-    cam.hero_zoom = spring_settled(1.0)
-    cam.hero_yaw = spring_settled(0.0)
-    cam.hero_pitch = spring_settled(0.0)
-    cam.cab_pan_x = spring_settled(0.0)
-    cam.cab_pan_y = spring_settled(0.0)
-    cam.cab_zoom = spring_settled(1.0)
-    cam.cab_yaw = spring_settled(0.0)
-    cam.cab_pitch = spring_settled(0.0)
-    cam.manual_pan_x = spring_settled(0.0)
-    cam.manual_pan_y = spring_settled(0.0)
-    cam.manual_zoom = spring_settled(1.0)
+    cam.hero_pan_x = gota.math.spring_settled(0.0)
+    cam.hero_pan_y = gota.math.spring_settled(0.0)
+    cam.hero_zoom = gota.math.spring_settled(1.0)
+    cam.hero_yaw = gota.math.spring_settled(0.0)
+    cam.hero_pitch = gota.math.spring_settled(0.0)
+    cam.cab_pan_x = gota.math.spring_settled(0.0)
+    cam.cab_pan_y = gota.math.spring_settled(0.0)
+    cam.cab_zoom = gota.math.spring_settled(1.0)
+    cam.cab_yaw = gota.math.spring_settled(0.0)
+    cam.cab_pitch = gota.math.spring_settled(0.0)
+    cam.manual_pan_x = gota.math.spring_settled(0.0)
+    cam.manual_pan_y = gota.math.spring_settled(0.0)
+    cam.manual_zoom = gota.math.spring_settled(1.0)
     cam.focused_bay = 0
-    cam.hero_lamp_view = make_lamp_view(vec3(0.4, -2.5, 0.2), 21.0, 13.5, 28.0, 4.0, 54.0, vec3(-18.5, 19.5, 18.0))
-    cam.cabinet_lamp_view = make_lamp_view(vec3(0.0, 1.5, CABINET_FRONT_Z - 0.5), 22.8, 12.6, 28.0, 4.0, 48.0, vec3(-0.8, 11.5, 7.5))
+    cam.hero_lamp_view = make_lamp_view(gota.math.vec3(0.4, -2.5, 0.2), 21.0, 13.5, 28.0, 4.0, 54.0, gota.math.vec3(-18.5, 19.5, 18.0))
+    cam.cabinet_lamp_view = make_lamp_view(gota.math.vec3(0.0, 1.5, CABINET_FRONT_Z - 0.5), 22.8, 12.6, 28.0, 4.0, 48.0, gota.math.vec3(-0.8, 11.5, 7.5))
 }
 
 pub fn CameraState.clamp_hero_pan(mut cam: CameraState) {
@@ -294,7 +297,7 @@ pub fn CameraState.drag(mut cam: CameraState, dx: f32, dy: f32, orbit: bool) {
 }
 
 pub fn CameraState.hero_pose(cam: CameraState) -> CameraPose {
-    let pivot = vec3(HERO_PIVOT_X + cam.hero_pan_x.value, HERO_PIVOT_Y + cam.hero_pan_y.value, HERO_PIVOT_Z)
+    let pivot = gota.math.vec3(HERO_PIVOT_X + cam.hero_pan_x.value, HERO_PIVOT_Y + cam.hero_pan_y.value, HERO_PIVOT_Z)
     let dist = HERO_BASE_DIST * cam.hero_zoom.value
     let elev = std.f32.clamp(HERO_BASE_ELEV + cam.hero_pitch.value, HERO_ELEV_MIN, HERO_ELEV_MAX)
     let shift_angle = std.f32.clamp(elev * HERO_SHIFT_RATIO, 0.0, HERO_SHIFT_ANGLE_MAX)
@@ -304,14 +307,14 @@ pub fn CameraState.hero_pose(cam: CameraState) -> CameraPose {
     let se = std.f32.sin(elev)
     let sy = std.f32.sin(yaw)
     let cy = std.f32.cos(yaw)
-    let eye = vec3(
+    let eye = gota.math.vec3(
         pivot.x + dist * ce * sy,
         pivot.y + dist * se,
         pivot.z + dist * ce * cy,
     )
     let cp = std.f32.cos(optical_pitch)
     let sp = std.f32.sin(optical_pitch)
-    let target = vec3(
+    let target = gota.math.vec3(
         eye.x - dist * cp * sy,
         eye.y - dist * sp,
         eye.z - dist * cp * cy,
@@ -322,10 +325,10 @@ pub fn CameraState.hero_pose(cam: CameraState) -> CameraPose {
 }
 
 pub fn CameraState.cabinet_pose(cam: CameraState) -> CameraPose {
-    let target = vec3(cam.cab_pan_x.value, CABINET_CENTER_Y + cam.cab_pan_y.value, CABINET_FRONT_Z)
+    let target = gota.math.vec3(cam.cab_pan_x.value, CABINET_CENTER_Y + cam.cab_pan_y.value, CABINET_FRONT_Z)
     let dist = CABINET_BASE_DIST * cam.cab_zoom.value
     let cp = std.f32.cos(cam.cab_pitch.value)
-    let eye = vec3(
+    let eye = gota.math.vec3(
         target.x + dist * cp * std.f32.sin(cam.cab_yaw.value),
         target.y + dist * std.f32.sin(cam.cab_pitch.value),
         target.z + dist * cp * std.f32.cos(cam.cab_yaw.value),
@@ -336,13 +339,13 @@ pub fn CameraState.cabinet_pose(cam: CameraState) -> CameraPose {
 pub fn CameraState.manual_pose(cam: CameraState) -> CameraPose {
     let px = cam.manual_pan_x.value
     let py = cam.manual_pan_y.value
-    let target = vec3(
+    let target = gota.math.vec3(
         MANUAL_TARGET_X + MANUAL_RIGHT_X * px + MANUAL_UP_X * py,
         MANUAL_TARGET_Y + MANUAL_UP_Y * py,
         MANUAL_TARGET_Z + MANUAL_RIGHT_Z * px + MANUAL_UP_Z * py,
     )
     let z = cam.manual_zoom.value
-    let eye = vec3(
+    let eye = gota.math.vec3(
         target.x + MANUAL_EYE_DX * z,
         target.y + MANUAL_EYE_DY * z,
         target.z + MANUAL_EYE_DZ * z,
@@ -351,58 +354,47 @@ pub fn CameraState.manual_pose(cam: CameraState) -> CameraPose {
 }
 
 pub fn CameraState.compute(cam: CameraState, aspect: f32) -> CameraOutput {
-    let s = smootherstep(cam.transition)
-    let m = smootherstep(cam.manual_transition)
+    let s = gota.math.smootherstep(cam.transition)
+    let m = gota.math.smootherstep(cam.manual_transition)
     let hero = cam.hero_pose()
     let cab = cam.cabinet_pose()
     let arc_y = std.f32.sin(s * std.f32.PI) * CRANE_ARC_Y
-    let eye = vec3(
+    let eye = gota.math.vec3(
         std.f32.lerp(hero.eye.x, cab.eye.x, s),
         std.f32.lerp(hero.eye.y, cab.eye.y, s) + arc_y,
         std.f32.lerp(hero.eye.z, cab.eye.z, s),
     )
-    let target = vec3(
-        std.f32.lerp(hero.target.x, cab.target.x, s),
-        std.f32.lerp(hero.target.y, cab.target.y, s),
-        std.f32.lerp(hero.target.z, cab.target.z, s),
-    )
+    let target = hero.target.lerp(cab.target, s)
     let focal = std.f32.lerp(hero.focal, cab.focal, s)
     let shift_y = std.f32.lerp(hero.shift_y, cab.shift_y, s)
     if m > 0.0 {
         let man = cam.manual_pose()
         let marc = std.f32.sin(m * std.f32.PI) * MANUAL_ARC_Y
-        eye = vec3(
+        eye = gota.math.vec3(
             std.f32.lerp(eye.x, man.eye.x, m),
             std.f32.lerp(eye.y, man.eye.y, m) + marc,
             std.f32.lerp(eye.z, man.eye.z, m),
         )
-        target = vec3(
-            std.f32.lerp(target.x, man.target.x, m),
-            std.f32.lerp(target.y, man.target.y, m),
-            std.f32.lerp(target.z, man.target.z, m),
-        )
+        target = target.lerp(man.target, m)
         focal = std.f32.lerp(focal, man.focal, m)
         shift_y = std.f32.lerp(shift_y, man.shift_y, m)
     }
-    let proj = mat4_perspective(aspect, shift_y, 1.0, 260.0, focal, HERO_SENSOR, HERO_ASPECT)
-    let view = mat4_look_at(eye, target)
+    let proj = gota.math.mat4_perspective_focal(aspect, shift_y, 1.0, 260.0, focal, HERO_SENSOR, HERO_ASPECT)
+    let view = gota.math.mat4_look_at(eye, target, gota.math.vec3(0.0, 1.0, 0.0))
     let lamp_view = if cam.shadow_mode == 1 { cam.cabinet_lamp_view } else { cam.hero_lamp_view }
     CameraOutput {
-        view_proj: mat4_mul(proj, view)
+        view_proj: gota.math.mat4_mul(proj, view)
         lamp_view
         position: eye
-        forward: vec3_norm(target.minus(eye))
+        forward: target.sub(eye).normalize()
         cabinet_focus: s
     }
 }
 
-pub fn CameraState.pointer_ray(cam: CameraState, nx: f32, ny: f32, aspect: f32) -> Option<Ray> {
+pub fn CameraState.pointer_ray(cam: CameraState, nx: f32, ny: f32, aspect: f32) -> Option<gota.math.Ray3> {
     let out = cam.compute(aspect)
-    let .Some(inv) = mat4_invert(out.view_proj) else { return .None }
-    .Some(Ray {
-        p0: mat4_unproject(inv, nx, ny, -1.0)
-        p1: mat4_unproject(inv, nx, ny, 1.0)
-    })
+    let .Some(inv) = gota.math.mat4_invert(out.view_proj) else { return .None }
+    .Some(gota.math.ndc_ray(inv, nx, ny))
 }
 
 pub fn CameraState.wheel(mut cam: CameraState, delta_y: f32, nx: f32, ny: f32, aspect: f32) -> bool {
@@ -422,10 +414,10 @@ pub fn CameraState.wheel(mut cam: CameraState, delta_y: f32, nx: f32, ny: f32, a
         if next == prev { return false }
         if next < prev {
             if cam.pointer_ray(nx, ny, aspect) is .Some(ray) {
-                if ray_hit_plane_z(ray, CABINET_FRONT_Z) is .Some(hit) {
+                if gota.math.ray_hit_plane_z(ray, CABINET_FRONT_Z) is .Some(hit) {
                     let pull = 1.0 - next / prev
-                    cam.cab_pan_x.target = std.f32.lerp(cam.cab_pan_x.target, hit[0], pull * 0.85)
-                    cam.cab_pan_y.target = std.f32.lerp(cam.cab_pan_y.target, hit[1] - CABINET_CENTER_Y, pull * 0.85)
+                    cam.cab_pan_x.target = std.f32.lerp(cam.cab_pan_x.target, hit.x, pull * 0.85)
+                    cam.cab_pan_y.target = std.f32.lerp(cam.cab_pan_y.target, hit.y - CABINET_CENTER_Y, pull * 0.85)
                 }
             }
         }
@@ -439,10 +431,10 @@ pub fn CameraState.wheel(mut cam: CameraState, delta_y: f32, nx: f32, ny: f32, a
     if next == prev { return false }
     if next < prev {
         if cam.pointer_ray(nx, ny, aspect) is .Some(ray) {
-            if ray_hit_plane_z(ray, PLAY_PLANE_Z) is .Some(hit) {
+            if gota.math.ray_hit_plane_z(ray, PLAY_PLANE_Z) is .Some(hit) {
                 let pull = 1.0 - next / prev
-                let target_x = std.f32.clamp(hit[0], -12.0, 10.5)
-                let target_y = std.f32.clamp(hit[1] - HERO_PIVOT_Y, -4.4, 5.2)
+                let target_x = std.f32.clamp(hit.x, -12.0, 10.5)
+                let target_y = std.f32.clamp(hit.y - HERO_PIVOT_Y, -4.4, 5.2)
                 cam.hero_pan_x.target = std.f32.lerp(cam.hero_pan_x.target, target_x, pull * 0.88)
                 cam.hero_pan_y.target = std.f32.lerp(cam.hero_pan_y.target, target_y, pull * 0.88)
             }

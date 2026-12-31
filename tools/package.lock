@@ -4,30 +4,38 @@ Lock {
       name: "audio"
       url: "https://github.com/anomalyco/blood.git"
       version: "0.1.0"
-      ref: "refs/tags/v0.0.24"
-      commit: "41b020de0f8213cccfbd1d538d937ca0eb4b9c1a"
-      hash: "blake3:4f3f7fd646db03107a77a6c377e2aa68e42aea01eae05ee99f66c11599e8baa2"
+      ref: "refs/tags/v0.0.28"
+      commit: "c3b7430d145ebedb7248e0b92a86780d14c8c211"
+      hash: "blake3:1ab8e3a438d4491e9dbdc2dcefb51cd262143647378396bf605e09bb9cb001a1"
       path: "pkg/audio"
-      caps: [.Fs]
     }
     LockedDep {
       name: "audio.sfx"
       url: "https://github.com/anomalyco/blood.git"
       version: "0.1.0"
-      ref: "refs/tags/v0.0.24"
-      commit: "41b020de0f8213cccfbd1d538d937ca0eb4b9c1a"
-      hash: "blake3:7de0c0a94e31b8d3453469f52257dd4e679abb97cdb0a29559399c8d7c395a08"
+      ref: "refs/tags/v0.0.28"
+      commit: "c3b7430d145ebedb7248e0b92a86780d14c8c211"
+      hash: "blake3:3e522ae9e57c20a2ae90d04d50ccb4dfc1412372612e964fbe2d2cb863804657"
       path: "pkg/audio/sfx"
       deps: ["audio"]
-      caps: [.Fs]
+    }
+    LockedDep {
+      name: "gota.glb_tools"
+      url: "https://github.com/sacenox/gota.git"
+      version: "0.1.0"
+      ref: "refs/heads/main"
+      commit: "a1cbc75b30e4864f8ab0b89c531b777c658f9c53"
+      hash: "blake3:7e23e43a7a427690af97b73689f3a48ef014c9329a8859a6a86b5af52f3f3805"
+      path: "tools/glb_tools"
+      caps: [.Env, .Fs, .Process, .Stdio]
     }
     LockedDep {
       name: "image"
       url: "https://github.com/anomalyco/blood.git"
       version: "0.1.0"
-      ref: "refs/tags/v0.0.24"
-      commit: "41b020de0f8213cccfbd1d538d937ca0eb4b9c1a"
-      hash: "blake3:bee8780476b76997296784ad15dbf615c57e1adab89f4223d501029fb91e6af0"
+      ref: "refs/tags/v0.0.28"
+      commit: "c3b7430d145ebedb7248e0b92a86780d14c8c211"
+      hash: "blake3:8aaa27cadfc5679d94e1f2318e46d7585da73fc8a3e0a0219c65487ca7d1b53b"
       path: "pkg/image"
     }
   ]

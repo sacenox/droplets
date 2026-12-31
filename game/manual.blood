@@ -199,7 +199,7 @@ pub fn ManualState.step(mut m: ManualState, dt: f32, manual_active: bool, cabine
             pages_changed = true
             moving = true
         } else {
-            let e = smootherstep(m.flip_t)
+            let e = gota.math.smootherstep(m.flip_t)
             m.leaf_angle = if m.flip_dir > 0 { e * std.f32.PI } else { (1.0 - e) * std.f32.PI }
             leaf_changed = true
             moving = true

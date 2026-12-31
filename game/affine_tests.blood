@@ -4,19 +4,19 @@ priv fn near(a: f32, b: f32) -> bool { std.f32.abs(a - b) < 0.0001 }
 
 test "a quarter turn about up moves right to away" {
     let half: f32 = 0.70710677
-    let turned = Affine.placed(Quat { x: 0.0, y: half, z: 0.0, w: half }, ZERO).direction(vec3(1.0, 0.0, 0.0))
+    let turned = gota.math.Affine.placed(gota.math.Quat { x: 0.0, y: half, z: 0.0, w: half }, gota.math.ZERO).direction(gota.math.vec3(1.0, 0.0, 0.0))
     assert near(turned.x, 0.0)
     assert near(turned.z, -1.0)
 }
 
 test "placing one frame after another adds their origins" {
-    let a = Affine.placed(NO_TURN, vec3(1.0, 2.0, 3.0))
+    let a = gota.math.Affine.placed(gota.math.NO_TURN, gota.math.vec3(1.0, 2.0, 3.0))
     let both = a.after(a)
     assert near(both.origin.y, 4.0)
 }
 
 test "mixing opposite signs of one turn keeps the turn" {
-    let q = Quat { x: 0.0, y: 0.6, z: 0.0, w: 0.8 }
-    let mixed = q.mix(Quat { x: 0.0, y: -0.6, z: 0.0, w: -0.8 }, 0.5)
+    let q = gota.math.Quat { x: 0.0, y: 0.6, z: 0.0, w: 0.8 }
+    let mixed = q.mix(gota.math.Quat { x: 0.0, y: -0.6, z: 0.0, w: -0.8 }, 0.5)
     assert near(mixed.w, 0.8)
 }

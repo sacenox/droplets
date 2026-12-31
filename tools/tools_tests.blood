@@ -1,13 +1,13 @@
 namespace tools
 
 test "fit_pot and mip_bytes match power of two expectations" {
-    assert is_pot(512)
-    assert !is_pot(300)
-    assert mip_bytes(4, 4) == (16 + 4 + 1) * 4
-    let (tw, th) = fit_pot(3000, 1500, 2048, 2048 * 1024)
+    assert gota.glb_tools.is_pot(512)
+    assert !gota.glb_tools.is_pot(300)
+    assert gota.glb_tools.mip_bytes(4, 4) == (16 + 4 + 1) * 4
+    let (tw, th) = gota.glb_tools.fit_pot(3000, 1500, 2048, 2048 * 1024)
     assert tw == 2048
     assert th == 1024
-    let (sw, sh) = fit_pot(1000, 1000, 512, 512 * 512)
+    let (sw, sh) = gota.glb_tools.fit_pot(1000, 1000, 512, 512 * 512)
     assert sw == 512
     assert sh == 512
 }
@@ -31,8 +31,8 @@ test "pivots-pack roundtrips a real GLB cleanly" {
         let dst = "${tmp.path()}/brick.glb"
         let ok = try {
             let _ = std.sys.Fs.copy_file("../web/models/props-brick.glb", dst)?
-            run_pivots(dst, [], true)?
-            let glb = read_glb(dst)?
+            gota.glb_tools.run_pivots(dst, [], true)?
+            let glb = gota.glb_tools.read_glb(dst)?
             let doc = std.json.Cursor.new(glb.json)
             let _ = doc.field("nodes")?
             let _ = doc.field("bufferViews")?
@@ -40,7 +40,7 @@ test "pivots-pack roundtrips a real GLB cleanly" {
         } catch {
             std.sys.IoError { .. } => false
             std.json.Bad { .. } => false
-            ToolError { .. } => false
+            gota.glb_tools.ToolError { .. } => false
         }
         std.r#test.TempDir.close(move tmp)?
         assert ok
@@ -61,7 +61,7 @@ test "optimize_glb runs cleanly without leaking temp files" {
             std.json.Bad { .. } => false
             std.Malformed { .. } => false
             std.Overflow { .. } => false
-            ToolError { .. } => false
+            gota.glb_tools.ToolError { .. } => false
         }
         std.r#test.TempDir.close(move tmp)?
         assert ok
@@ -73,7 +73,7 @@ test "synth_cue generates clean non-silent click-free audio for every cue" {
     assert catalog.len() == SFX_COUNT
     for spec in catalog {
         let buf = try { synth_cue(spec.name)? } catch {
-            ToolError { .. } => {
+            gota.glb_tools.ToolError { .. } => {
                 assert false
                 audio.Buffer.silent(audio.SR, 1)
             }

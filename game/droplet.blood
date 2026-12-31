@@ -1449,14 +1449,14 @@ pub fn Droplet.step_terrain(mut d: Droplet, mut t: Terrain, mut audio: SoundQueu
     res
 }
 
-pub fn Droplet.place(d: Droplet, ahead: f32, scroll_x: f32) -> Vec3 {
+pub fn Droplet.place(d: Droplet, ahead: f32, scroll_x: f32) -> gota.math.Vec3 {
     let p = match d.action {
-        Action.Gone => vec3(0.0, -20.0, PLAY_Z)
+        Action.Gone => gota.math.vec3(0.0, -20.0, PLAY_Z)
         Action.Spawn { x, nozzle_y } => {
             let vis_nozzle = std.f32.min(nozzle_y.to_f32() / 1000.0, SPAWNER_NOZZLE_MAX_Y)
-            vec3(x.to_f32() / 1000.0, vis_nozzle, PLAY_Z)
+            gota.math.vec3(x.to_f32() / 1000.0, vis_nozzle, PLAY_Z)
         }
-        Action.Walk { x, y } => vec3(
+        Action.Walk { x, y } => gota.math.vec3(
             (x.to_f32() + (d.heading.sign() * WALK_MILLI_PER_STEP).to_f32() * ahead) / 1000.0 + d.vis_ox
             y.to_f32() / 1000.0
             PLAY_Z
@@ -1470,9 +1470,9 @@ pub fn Droplet.place(d: Droplet, ahead: f32, scroll_x: f32) -> Vec3 {
             } else {
                 x.to_f32() / 1000.0 + d.vis_ox
             }
-            vec3(wx, (y.to_f32() - FALL_MILLI_PER_STEP.to_f32() * ahead) / 1000.0 + d.vis_oy, PLAY_Z)
+            gota.math.vec3(wx, (y.to_f32() - FALL_MILLI_PER_STEP.to_f32() * ahead) / 1000.0 + d.vis_oy, PLAY_Z)
         }
-        Action.Float { x, y, open } => vec3(
+        Action.Float { x, y, open } => gota.math.vec3(
             x.to_f32() / 1000.0 + d.vis_ox
             (y.to_f32() - float_fall_milli(open).to_f32() * ahead) / 1000.0 + d.vis_oy
             PLAY_Z
@@ -1486,24 +1486,24 @@ pub fn Droplet.place(d: Droplet, ahead: f32, scroll_x: f32) -> Vec3 {
             } else {
                 x.to_f32() / 1000.0
             }
-            vec3(wx, (y.to_f32() + CLIMB_MILLI_PER_STEP.to_f32() * ahead) / 1000.0, PLAY_Z)
+            gota.math.vec3(wx, (y.to_f32() + CLIMB_MILLI_PER_STEP.to_f32() * ahead) / 1000.0, PLAY_Z)
         }
-        Action.Hoist { x, ledge_y, .. } => vec3(
+        Action.Hoist { x, ledge_y, .. } => gota.math.vec3(
             x.to_f32() / 1000.0
             ledge_y.to_f32() / 1000.0
             PLAY_Z
         )
-        Action.Dig { x, y } => vec3(x.to_f32() / 1000.0 + d.vis_ox, y.to_f32() / 1000.0, PLAY_Z)
+        Action.Dig { x, y } => gota.math.vec3(x.to_f32() / 1000.0 + d.vis_ox, y.to_f32() / 1000.0, PLAY_Z)
         Action.Bash { x, y } => {
             let adv = if d.step >= BASH_STEP_START { (d.heading.sign() * BASH_ADVANCE_PER_STEP).to_f32() * ahead } else { 0.0 }
-            vec3((x.to_f32() + adv) / 1000.0 + d.vis_ox, y.to_f32() / 1000.0, PLAY_Z)
+            gota.math.vec3((x.to_f32() + adv) / 1000.0 + d.vis_ox, y.to_f32() / 1000.0, PLAY_Z)
         }
-        Action.Mine { x, y } => vec3(x.to_f32() / 1000.0 + d.vis_ox, y.to_f32() / 1000.0, PLAY_Z)
-        Action.Build { x, y, .. } => vec3(x.to_f32() / 1000.0 + d.vis_ox, y.to_f32() / 1000.0, PLAY_Z)
-        Action.BuildEnd { x, y } => vec3(x.to_f32() / 1000.0 + d.vis_ox, y.to_f32() / 1000.0, PLAY_Z)
-        Action.Block { x, y } => vec3(x.to_f32() / 1000.0 + d.vis_ox, y.to_f32() / 1000.0, PLAY_Z)
-        Action.Bomb { x, y, .. } => vec3(x.to_f32() / 1000.0 + d.vis_ox, y.to_f32() / 1000.0, PLAY_Z)
-        Action.Splat { x, y } => vec3(x.to_f32() / 1000.0 + d.vis_ox, y.to_f32() / 1000.0, PLAY_Z)
+        Action.Mine { x, y } => gota.math.vec3(x.to_f32() / 1000.0 + d.vis_ox, y.to_f32() / 1000.0, PLAY_Z)
+        Action.Build { x, y, .. } => gota.math.vec3(x.to_f32() / 1000.0 + d.vis_ox, y.to_f32() / 1000.0, PLAY_Z)
+        Action.BuildEnd { x, y } => gota.math.vec3(x.to_f32() / 1000.0 + d.vis_ox, y.to_f32() / 1000.0, PLAY_Z)
+        Action.Block { x, y } => gota.math.vec3(x.to_f32() / 1000.0 + d.vis_ox, y.to_f32() / 1000.0, PLAY_Z)
+        Action.Bomb { x, y, .. } => gota.math.vec3(x.to_f32() / 1000.0 + d.vis_ox, y.to_f32() / 1000.0, PLAY_Z)
+        Action.Splat { x, y } => gota.math.vec3(x.to_f32() / 1000.0 + d.vis_ox, y.to_f32() / 1000.0, PLAY_Z)
         Action.Exit { x, y, start_x, start_y } => {
             let frame = d.phase(ahead) * 16.0
             let glide = smooth_range(3.5, 10.5, frame)
@@ -1511,10 +1511,10 @@ pub fn Droplet.place(d: Droplet, ahead: f32, scroll_x: f32) -> Vec3 {
             let wx = (start_x.to_f32() + (x - start_x).to_f32() * glide) / 1000.0
             let wy = (start_y.to_f32() + (y - start_y).to_f32() * rise) / 1000.0
             let wz = PLAY_Z + (EXIT_Z - PLAY_Z) * glide
-            vec3(wx, wy, wz)
+            gota.math.vec3(wx, wy, wz)
         }
     }
-    vec3(p.x - scroll_x, p.y, p.z)
+    gota.math.vec3(p.x - scroll_x, p.y, p.z)
 }
 
 pub fn Droplet.phase(d: Droplet, ahead: f32) -> f32 {
@@ -1551,7 +1551,7 @@ pub fn Droplet.pose(d: Droplet, rig: Rig, ahead: f32, scroll_x: f32) -> Pose {
             Heading.Left => rig.hoist_left
         }
         let hoist_phase = d.phase(ahead)
-        let hoist_place = vec3(x.to_f32() / 1000.0 - scroll_x, ledge_y.to_f32() / 1000.0, PLAY_Z)
+        let hoist_place = gota.math.vec3(x.to_f32() / 1000.0 - scroll_x, ledge_y.to_f32() / 1000.0, PLAY_Z)
         let t_blend = (d.step.to_f32() + ahead) / HOIST_BLEND_STEPS.to_f32()
         if t_blend >= 1.0 {
             return rig.pose_scaled(hoist_clip, hoist_phase, hoist_place, DROPLET_SCALE)
@@ -1561,7 +1561,7 @@ pub fn Droplet.pose(d: Droplet, rig: Rig, ahead: f32, scroll_x: f32) -> Pose {
             Heading.Left => rig.climb_left
         }
         let climb_phase = climb_step.to_f32() / CLIMB_STEPS_PER_CYCLE.to_f32()
-        let climb_place = vec3(x.to_f32() / 1000.0 - scroll_x, y.to_f32() / 1000.0, PLAY_Z)
+        let climb_place = gota.math.vec3(x.to_f32() / 1000.0 - scroll_x, y.to_f32() / 1000.0, PLAY_Z)
         let u = std.f32.clamp(t_blend, 0.0, 1.0)
         let weight = u * u * (3.0 - 2.0 * u)
         return rig.pose_blend_scaled(climb_clip, climb_phase, climb_place, hoist_clip, hoist_phase, hoist_place, weight, DROPLET_SCALE)

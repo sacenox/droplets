@@ -8,11 +8,11 @@ priv const NO_PARENT: u64 = 99
 
 @repr(C)
 @derive(Copy)
-pub struct Joint { pub parent: u64, pub unbind: Affine }
+pub struct Joint { pub parent: u64, pub unbind: gota.math.Affine }
 
 @repr(C)
 @derive(Copy)
-pub struct Key { pub turn: Quat, pub offset: Vec3, pub scale: Vec3 }
+pub struct Key { pub turn: gota.math.Quat, pub offset: gota.math.Vec3, pub scale: gota.math.Vec3 }
 
 @repr(C)
 pub struct Clip { pub keys: [Key; 119], pub squash: [f32; 17], pub swell: [f32; 17] }
@@ -108,13 +108,9 @@ pub struct Rig {
     pub mine_enter_left: Clip
 }
 
-pub struct Pose { pub joints: [Affine; 7], pub squash: f32, pub swell: f32 }
+pub struct Pose { pub joints: [gota.math.Affine; 7], pub squash: f32, pub swell: f32 }
 
-priv const ONE: Vec3 = Vec3 { x: 1.0, y: 1.0, z: 1.0 }
-priv const STILL: Key = Key { turn: NO_TURN, offset: ZERO, scale: ONE }
-priv const IDENTITY: Affine = Affine {
-    x: Vec3 { x: 1.0, y: 0.0, z: 0.0 }, y: Vec3 { x: 0.0, y: 1.0, z: 0.0 }, z: Vec3 { x: 0.0, y: 0.0, z: 1.0 }, origin: ZERO
-}
+priv const STILL: Key = Key { turn: gota.math.NO_TURN, offset: gota.math.ZERO, scale: gota.math.ONE }
 
 @derive(Copy)
 priv struct Moment { pub before: u64, pub after: u64, pub blend: f32 }
@@ -159,9 +155,9 @@ priv fn read_clip(glb: Glb, bytes: [u8], doc: std.json.Cursor, name: str, joint_
                 } else if path == "rotation" && joint < JOINTS {
                     clip.keys[k * JOINTS + joint].turn = values.quat(bytes, m.before).mix(values.quat(bytes, m.after), m.blend)
                 } else if path == "translation" && joint < JOINTS {
-                    clip.keys[k * JOINTS + joint].offset = values.vec3(bytes, m.before).mix(values.vec3(bytes, m.after), m.blend)
+                    clip.keys[k * JOINTS + joint].offset = values.vec3(bytes, m.before).lerp(values.vec3(bytes, m.after), m.blend)
                 } else if path == "scale" && joint < JOINTS {
-                    clip.keys[k * JOINTS + joint].scale = values.vec3(bytes, m.before).mix(values.vec3(bytes, m.after), m.blend)
+                    clip.keys[k * JOINTS + joint].scale = values.vec3(bytes, m.before).lerp(values.vec3(bytes, m.after), m.blend)
                 }
             }
             tracks += 1
@@ -194,13 +190,13 @@ pub fn Rig.read(bytes: [u8]) -> Rig fails { ModelError, std.json.Bad } {
     }
     let joint_of: Vec<u64> = Vec.filled(64, NO_PARENT)
     for j in 0..JOINTS { joint_of[skin.field("joints")?.index(j)?.as_u64()?] = j }
-    let joints: [Joint; 7] = [Joint { parent: NO_PARENT, unbind: IDENTITY }; 7]
+    let joints: [Joint; 7] = [Joint { parent: NO_PARENT, unbind: gota.math.IDENTITY_AFFINE }; 7]
     for j in 0..JOINTS {
-        joints[j].unbind = Affine {
-            x: vec3(unbind.real(bytes, j, 0), unbind.real(bytes, j, 1), unbind.real(bytes, j, 2))
-            y: vec3(unbind.real(bytes, j, 4), unbind.real(bytes, j, 5), unbind.real(bytes, j, 6))
-            z: vec3(unbind.real(bytes, j, 8), unbind.real(bytes, j, 9), unbind.real(bytes, j, 10))
-            origin: vec3(unbind.real(bytes, j, 12), unbind.real(bytes, j, 13), unbind.real(bytes, j, 14))
+        joints[j].unbind = gota.math.Affine {
+            x: gota.math.vec3(unbind.real(bytes, j, 0), unbind.real(bytes, j, 1), unbind.real(bytes, j, 2))
+            y: gota.math.vec3(unbind.real(bytes, j, 4), unbind.real(bytes, j, 5), unbind.real(bytes, j, 6))
+            z: gota.math.vec3(unbind.real(bytes, j, 8), unbind.real(bytes, j, 9), unbind.real(bytes, j, 10))
+            origin: gota.math.vec3(unbind.real(bytes, j, 12), unbind.real(bytes, j, 13), unbind.real(bytes, j, 14))
         }
         let node = doc.field("nodes")?.index(skin.field("joints")?.index(j)?.as_u64()?)?
         if node.opt_field("children")? is .Some(found) {
@@ -314,28 +310,28 @@ priv fn sample_key(clip: Clip, before: u64, blend: f32, j: u64) -> Key {
     let b = clip.keys[(before + 1) * JOINTS + j]
     Key {
         turn: a.turn.mix(b.turn, blend)
-        offset: a.offset.mix(b.offset, blend)
-        scale: a.scale.mix(b.scale, blend)
+        offset: a.offset.lerp(b.offset, blend)
+        scale: a.scale.lerp(b.scale, blend)
     }
 }
 
-pub fn Rig.pose_scaled(rig: Rig, clip: Clip, phase: f32, place: Vec3, scale: f32) -> Pose {
+pub fn Rig.pose_scaled(rig: Rig, clip: Clip, phase: f32, place: gota.math.Vec3, scale: f32) -> Pose {
     let at = phase * (KEYS - 1).to_f32()
     let before = std.num.min(std.f32.floor(at).to_u64(), KEYS - 2)
     let blend = at - before.to_f32()
-    let world: [Affine; 7] = [IDENTITY; 7]
-    let skin: [Affine; 7] = [IDENTITY; 7]
+    let world: [gota.math.Affine; 7] = [gota.math.IDENTITY_AFFINE; 7]
+    let skin: [gota.math.Affine; 7] = [gota.math.IDENTITY_AFFINE; 7]
     for j in 0..JOINTS {
         let k = sample_key(clip, before, blend, j)
-        let placed = Affine.placed(k.turn, k.offset)
-        let own = Affine { x: placed.x.times(k.scale.x), y: placed.y.times(k.scale.y), z: placed.z.times(k.scale.z), origin: placed.origin }
+        let placed = gota.math.Affine.placed(k.turn, k.offset)
+        let own = gota.math.Affine { x: placed.x.scale(k.scale.x), y: placed.y.scale(k.scale.y), z: placed.z.scale(k.scale.z), origin: placed.origin }
         let parent = rig.joints[j].parent
         world[j] = if parent == NO_PARENT {
-            Affine {
-                x: own.x.times(scale)
-                y: own.y.times(scale)
-                z: own.z.times(scale)
-                origin: own.origin.times(scale).plus(place)
+            gota.math.Affine {
+                x: own.x.scale(scale)
+                y: own.y.scale(scale)
+                z: own.z.scale(scale)
+                origin: own.origin.scale(scale).add(place)
             }
         } else {
             world[parent].after(own)
@@ -351,7 +347,7 @@ pub fn Rig.pose_scaled(rig: Rig, clip: Clip, phase: f32, place: Vec3, scale: f32
     }
 }
 
-pub fn Rig.pose_blend_scaled(rig: Rig, from: Clip, from_phase: f32, from_place: Vec3, to: Clip, to_phase: f32, to_place: Vec3, weight: f32, scale: f32) -> Pose {
+pub fn Rig.pose_blend_scaled(rig: Rig, from: Clip, from_phase: f32, from_place: gota.math.Vec3, to: Clip, to_phase: f32, to_place: gota.math.Vec3, weight: f32, scale: f32) -> Pose {
     if weight <= 0.0 { return rig.pose_scaled(from, from_phase, from_place, scale) }
     if weight >= 1.0 { return rig.pose_scaled(to, to_phase, to_place, scale) }
     let at_a = from_phase * (KEYS - 1).to_f32()
@@ -360,22 +356,22 @@ pub fn Rig.pose_blend_scaled(rig: Rig, from: Clip, from_phase: f32, from_place: 
     let at_b = to_phase * (KEYS - 1).to_f32()
     let before_b = std.num.min(std.f32.floor(at_b).to_u64(), KEYS - 2)
     let blend_b = at_b - before_b.to_f32()
-    let world: [Affine; 7] = [IDENTITY; 7]
-    let skin: [Affine; 7] = [IDENTITY; 7]
+    let world: [gota.math.Affine; 7] = [gota.math.IDENTITY_AFFINE; 7]
+    let skin: [gota.math.Affine; 7] = [gota.math.IDENTITY_AFFINE; 7]
     for j in 0..JOINTS {
         let ka = sample_key(from, before_a, blend_a, j)
         let kb = sample_key(to, before_b, blend_b, j)
         let parent = rig.joints[j].parent
-        let off_a = if parent == NO_PARENT { ka.offset.times(scale).plus(from_place) } else { ka.offset }
-        let off_b = if parent == NO_PARENT { kb.offset.times(scale).plus(to_place) } else { kb.offset }
+        let off_a = if parent == NO_PARENT { ka.offset.scale(scale).add(from_place) } else { ka.offset }
+        let off_b = if parent == NO_PARENT { kb.offset.scale(scale).add(to_place) } else { kb.offset }
         let turn = ka.turn.mix(kb.turn, weight)
-        let offset = off_a.mix(off_b, weight)
-        let s = ka.scale.mix(kb.scale, weight)
-        let placed = Affine.placed(turn, offset)
+        let offset = off_a.lerp(off_b, weight)
+        let s = ka.scale.lerp(kb.scale, weight)
+        let placed = gota.math.Affine.placed(turn, offset)
         let own = if parent == NO_PARENT {
-            Affine { x: placed.x.times(s.x * scale), y: placed.y.times(s.y * scale), z: placed.z.times(s.z * scale), origin: placed.origin }
+            gota.math.Affine { x: placed.x.scale(s.x * scale), y: placed.y.scale(s.y * scale), z: placed.z.scale(s.z * scale), origin: placed.origin }
         } else {
-            Affine { x: placed.x.times(s.x), y: placed.y.times(s.y), z: placed.z.times(s.z), origin: placed.origin }
+            gota.math.Affine { x: placed.x.scale(s.x), y: placed.y.scale(s.y), z: placed.z.scale(s.z), origin: placed.origin }
         }
         world[j] = if parent == NO_PARENT { own } else { world[parent].after(own) }
         skin[j] = world[j].after(rig.joints[j].unbind)

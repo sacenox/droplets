@@ -243,7 +243,7 @@ priv fn to_f32_clamped(x: f64) -> f32 {
     std.num.clamp(x, -0.96, 0.96).to_f32()
 }
 
-pub fn synth_cue(name: str) -> audio.Buffer fails { ToolError } {
+pub fn synth_cue(name: str) -> audio.Buffer fails { gota.glb_tools.ToolError } {
     if name == "drip_spawn" {
         let tr = audio.sfx.Track.new(audio.ms_to_ns(135.0), audio.SR)
         tr.rng = 0x101u64
@@ -505,7 +505,7 @@ pub fn synth_cue(name: str) -> audio.Buffer fails { ToolError } {
         tr.strike(audio.ms_to_ns(162.0), audio.sfx.ModalMaterial.Felt, 240.0, 44.0, 0.36, 0.18, 0.38)
         return finalize_oneshot(move tr, -5.5)
     }
-    fail ToolError { message: "Unknown sound cue: $name" }
+    fail gota.glb_tools.ToolError { message: "Unknown sound cue: $name" }
 }
 
 priv fn fold_mono(buf: audio.Buffer) -> Vec<f32> {
@@ -518,7 +518,7 @@ priv fn fold_mono(buf: audio.Buffer) -> Vec<f32> {
     out
 }
 
-pub fn run_synth_audio(out_dir: str) -> u64 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, ToolError } {
+pub fn run_synth_audio(out_dir: str) -> u64 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, gota.glb_tools.ToolError } {
     std.sys.Fs.make_dir_all(out_dir)?
     let catalog = sfx_catalog()
     let total_bytes: u64 = 0
@@ -526,7 +526,7 @@ pub fn run_synth_audio(out_dir: str) -> u64 needs { std.sys.Fs, std.sys.Stdio } 
         let buf = synth_cue(spec.name)?
         let qa = audio.analyze_qa_loop(buf, -18.0, 20.0, -0.5, .None)
         if !buf.all_finite() || qa.clipped_samples > 0 || qa.click_count > 0 {
-            fail ToolError {
+            fail gota.glb_tools.ToolError {
                 message: "Audio QA failed for ${spec.name}: peak=${qa.peak_dbfs}dB clipped=${qa.clipped_samples} clicks=${qa.click_count}"
             }
         }
@@ -538,7 +538,7 @@ pub fn run_synth_audio(out_dir: str) -> u64 needs { std.sys.Fs, std.sys.Stdio } 
                 audio.encode_wav_mono_i16(mono.view_of(), buf.sample_rate)?
             }
         } catch {
-            audio.Error { detail } => fail ToolError { message: "Encoding ${spec.name}.wav failed: $detail" }
+            audio.Error { detail } => fail gota.glb_tools.ToolError { message: "Encoding ${spec.name}.wav failed: $detail" }
         }
         let path = "${out_dir}/${spec.name}.wav"
         total_bytes += encoded.len()

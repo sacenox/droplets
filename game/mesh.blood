@@ -13,7 +13,7 @@ priv const PI: f32 = 3.1415927
 @derive(Copy)
 pub struct MeshSize { pub vertices: u64, pub indices: u64 }
 
-priv fn put(mut out: [f32], at: u64, v: Vec3) {
+priv fn put(mut out: [f32], at: u64, v: gota.math.Vec3) {
     out[at] = v.x
     out[at + 1] = v.y
     out[at + 2] = v.z
@@ -67,7 +67,7 @@ pub fn write_bubble(mut vertices: [f32], mut indices: [u32]) -> MeshSize {
         let cp = std.f32.cos(phi)
         for seg in 0..=BUBBLE_SEGMENTS {
             let theta = 2.0 * PI * seg.to_f32() / BUBBLE_SEGMENTS.to_f32()
-            let p = vec3(sp * std.f32.cos(theta), cp, sp * std.f32.sin(theta))
+            let p = gota.math.vec3(sp * std.f32.cos(theta), cp, sp * std.f32.sin(theta))
             let at = v * STAGE_FLOATS
             put(mut vertices, at, p)
             put(mut vertices, at + 3, p)
@@ -102,7 +102,7 @@ pub fn write_burst(mut vertices: [f32], mut indices: [u32]) -> MeshSize {
         let elev = -0.15 + 1.15 * ((bead * 7 + 3) % 16).to_f32() / 15.0
         let speed = 1.65 + 1.55 * ((bead * 11 + 5) % 16).to_f32() / 15.0
         let horiz = speed * std.f32.cos(elev)
-        let vel = vec3(horiz * std.f32.cos(azimuth), 0.95 + speed * std.f32.sin(elev), horiz * std.f32.sin(azimuth) * 0.45)
+        let vel = gota.math.vec3(horiz * std.f32.cos(azimuth), 0.95 + speed * std.f32.sin(elev), horiz * std.f32.sin(azimuth) * 0.45)
         let radius = 0.044 + 0.048 * ((bead * 5 + 1) % 16).to_f32() / 15.0
         let base = v
         for ring in 0..=BURST_RINGS {
@@ -111,7 +111,7 @@ pub fn write_burst(mut vertices: [f32], mut indices: [u32]) -> MeshSize {
             let cp = std.f32.cos(phi)
             for seg in 0..=BURST_SEGMENTS {
                 let theta = 2.0 * PI * seg.to_f32() / BURST_SEGMENTS.to_f32()
-                let p = vec3(sp * std.f32.cos(theta), cp, sp * std.f32.sin(theta))
+                let p = gota.math.vec3(sp * std.f32.cos(theta), cp, sp * std.f32.sin(theta))
                 let at = v * BURST_FLOATS
                 put(mut vertices, at, p)
                 put(mut vertices, at + 3, p)

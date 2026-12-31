@@ -130,8 +130,8 @@ pub struct ConsoleState {
     pub skill_counts: [u32; 8]
     pub slot_bulb_x: [f32; 8]
     pub slot_bulb_strength: [f32; 8]
-    pub slot_light_pos: Vec3
-    pub slot_light_col: Vec3
+    pub slot_light_pos: gota.math.Vec3
+    pub slot_light_col: gota.math.Vec3
     pub readout_out: ReadoutValue
     pub readout_in: ReadoutValue
     pub readout_time: ReadoutValue
@@ -173,8 +173,8 @@ pub const EMPTY_CONSOLE: ConsoleState = ConsoleState {
     skill_counts: [0u32; 8]
     slot_bulb_x: [-3.5f32; 8]
     slot_bulb_strength: [0.0f32; 8]
-    slot_light_pos: ZERO
-    slot_light_col: ZERO
+    slot_light_pos: gota.math.ZERO
+    slot_light_col: gota.math.ZERO
     readout_out: EMPTY_READOUT
     readout_in: EMPTY_READOUT
     readout_time: EMPTY_READOUT
@@ -215,8 +215,8 @@ pub fn ConsoleState.init(mut c: ConsoleState, game: Game) {
     c.skill_counts = [0u32; 8]
     c.slot_bulb_x = [-3.5f32; 8]
     c.slot_bulb_strength = [0.0f32; 8]
-    c.slot_light_pos = vec3(3.5, -4.75, 5.65)
-    c.slot_light_col = ZERO
+    c.slot_light_pos = gota.math.vec3(3.5, -4.75, 5.65)
+    c.slot_light_col = gota.math.ZERO
     c.readout_out = EMPTY_READOUT
     c.readout_in = EMPTY_READOUT
     c.readout_time = EMPTY_READOUT
@@ -603,8 +603,8 @@ pub fn ConsoleState.step(mut c: ConsoleState, game: Game, dt: f32, cabinet_activ
             }
         }
         let clamped_glow = std.f32.clamp(max_glow, 0.0, 1.08)
-        c.slot_light_pos = vec3(glow_x, -4.72, 5.65)
-        c.slot_light_col = vec3(clamped_glow * 4.5, clamped_glow * 2.5, clamped_glow * 0.85)
+        c.slot_light_pos = gota.math.vec3(glow_x, -4.72, 5.65)
+        c.slot_light_col = gota.math.vec3(clamped_glow * 4.5, clamped_glow * 2.5, clamped_glow * 0.85)
     }
 
     c.initialized = true

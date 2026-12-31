@@ -5,8 +5,9 @@ Package {
     caps: [.Fs, .Env, .Process, .Stdio]
     test_caps: [.Fs, .Env, .Process, .Stdio]
     deps: [
-        Dep { name: "audio", source: .Blood, caps: [.Fs] }
-        Dep { name: "audio.sfx", source: .Blood, caps: [.Fs] }
+        Dep { name: "audio", source: .Blood }
+        Dep { name: "audio.sfx", source: .Blood }
         Dep { name: "image", source: .Blood }
+        Dep { name: "gota.glb_tools", source: .Git { url: "https://github.com/sacenox/gota.git", branch: "main", path: "tools/glb_tools" }, caps: [.Env, .Fs, .Process, .Stdio] }
     ]
 }

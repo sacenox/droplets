@@ -31,12 +31,12 @@ priv fn make_empty_scene(model: [u8]) -> Scene fails { ModelError, std.json.Bad 
         source_vial: EMPTY_SOURCE_VIAL
         spawner_fluid: EMPTY_SPAWNER_FLUID
         exit_vial: EMPTY_EXIT_VIAL
-        node_t: [ZERO; 232], node_r: [NO_TURN; 232], node_s: [vec3(1.0, 1.0, 1.0); 232]
-        node_min: [ZERO; 232], node_max: [ZERO; 232], node_reg: [0u8; 232]
-        node_model: [IDENTITY_MAT4; 232], node_hidden: [0u8; 232]
-        hover_light_pos: ZERO, hover_light_col: ZERO, hover_light_spread: 2.0, cursor_hint: 0
+        node_t: [gota.math.ZERO; 232], node_r: [gota.math.NO_TURN; 232], node_s: [gota.math.ONE; 232]
+        node_min: [gota.math.ZERO; 232], node_max: [gota.math.ZERO; 232], node_reg: [0u8; 232]
+        node_model: [gota.math.IDENTITY_MAT4; 232], node_hidden: [0u8; 232]
+        hover_light_pos: gota.math.ZERO, hover_light_col: gota.math.ZERO, hover_light_spread: 2.0, cursor_hint: 0
         burner_emissive: [0.0f32; 8], last_press_dy: [0.0f32; 6], traps_layout_dirty: false
-        camera_out: CameraOutput { view_proj: IDENTITY_MAT4, lamp_view: IDENTITY_MAT4, position: ZERO, forward: ZERO, cabinet_focus: 0.0 }
+        camera_out: CameraOutput { view_proj: gota.math.IDENTITY_MAT4, lamp_view: gota.math.IDENTITY_MAT4, position: gota.math.ZERO, forward: gota.math.ZERO, cabinet_focus: 0.0 }
         unspent: 0.0, aspect: HERO_ASPECT, tank_scroll_x: 0.0, tank_scroll_target: 0.0, last_scroll_x: 0.0
         edge_scroll_dir: 0, edge_scroll_weight: 0.0, edge_scroll_timer: 0.0
         dirty: false, dynamic_shadow_needed: false, terrain_sync_needed: false, terrain_reset_needed: false
@@ -48,20 +48,20 @@ priv fn make_empty_scene(model: [u8]) -> Scene fails { ModelError, std.json.Bad 
 }
 
 test "mat4 invert roundtrip and ray plane hit" {
-    let view = mat4_look_at(vec3(0.0, 5.2, 76.0), vec3(0.0, 1.9, 0.0))
-    let proj = mat4_perspective(16.0 / 9.0, -0.015, 1.0, 260.0, 80.0, 36.0, 16.0 / 9.0)
-    let vp = mat4_mul(proj, view)
-    let .Some(inv) = mat4_invert(vp) else { assert false; return }
-    let prod = mat4_mul(vp, inv)
+    let view = gota.math.mat4_look_at(gota.math.vec3(0.0, 5.2, 76.0), gota.math.vec3(0.0, 1.9, 0.0), gota.math.vec3(0.0, 1.0, 0.0))
+    let proj = gota.math.mat4_perspective_focal(16.0 / 9.0, -0.015, 1.0, 260.0, 80.0, 36.0, 16.0 / 9.0)
+    let vp = gota.math.mat4_mul(proj, view)
+    let .Some(inv) = gota.math.mat4_invert(vp) else { assert false; return }
+    let prod = gota.math.mat4_mul(vp, inv)
     for i in 0u64..4u64 {
         for j in 0u64..4u64 {
             let expected: f32 = if i == j { 1.0 } else { 0.0 }
             assert std.f32.abs(prod.m[j * 4 + i] - expected) < 0.002
         }
     }
-    let ray = Ray { p0: mat4_unproject(inv, 0.0, 0.0, -1.0), p1: mat4_unproject(inv, 0.0, 0.0, 1.0) }
-    let .Some(hit) = ray_hit_plane_z(ray, PLAY_PLANE_Z) else { assert false; return }
-    assert std.f32.abs(hit[0]) < 0.05
+    let ray = gota.math.ndc_ray(inv, 0.0, 0.0)
+    let .Some(hit) = gota.math.ray_hit_plane_z(ray, PLAY_PLANE_Z) else { assert false; return }
+    assert std.f32.abs(hit.x) < 0.05
 }
 
 test "crumbs drain terrain events and emit valid box geometry" {
@@ -193,7 +193,7 @@ test "minimap rasterizes wide level, handles press-hold buttons and screen scrub
         assert bright > 400
         assert amber > 80
 
-        let q = quat_axis_angle(1.0, 0.0, 0.0, -0.261799)
+        let q = gota.math.quat_axis_angle(1.0, 0.0, 0.0, -0.261799)
         s.register_node(NODE_MINIMAP_SCREEN.to_u32(), 5.25, 4.506, 2.576, q.x, q.y, q.z, q.w, 1.0, 1.0, 1.0, -2.4, -0.43, 0.0, 2.4, 0.43, 0.0)
         s.register_node(NODE_MINIMAP_SCROLL_LEFT.to_u32(), 2.22, 4.505, 2.571, q.x, q.y, q.z, q.w, 1.0, 1.0, 1.0, -0.38, -0.38, -0.05, 0.38, 0.38, 0.2)
         s.register_node(NODE_MINIMAP_SCROLL_RIGHT.to_u32(), 8.28, 4.505, 2.571, q.x, q.y, q.z, q.w, 1.0, 1.0, 1.0, -0.38, -0.38, -0.05, 0.38, 0.38, 0.2)
@@ -220,8 +220,8 @@ test "minimap rasterizes wide level, handles press-hold buttons and screen scrub
     }
 }
 
-priv fn ray_from(eye: Vec3, target: Vec3) -> Ray {
-    Ray { p0: eye, p1: target.plus(target.minus(eye)) }
+priv fn ray_from(eye: gota.math.Vec3, target: gota.math.Vec3) -> gota.math.Ray3 {
+    gota.math.Ray3 { origin: eye, dir: target.sub(eye).normalize() }
 }
 
 test "ampoule hitboxes only trigger in their middle section and clear lower tank surfaces" {
@@ -239,15 +239,15 @@ test "ampoule hitboxes only trigger in their middle section and clear lower tank
         let eye = cam.eye
 
         let sel_x = -4.9
-        assert s.pick_console(ray_from(eye, vec3(sel_x, -5.0 + 0.72 + 0.75, 5.65))) == NODE_AMPOULE_BASE.to_i32()
-        assert s.pick_console(ray_from(eye, vec3(sel_x, -5.0 + 0.72 + 2.40, 5.65))) == -1
-        assert s.pick_console(ray_from(eye, vec3(sel_x, -3.30, PLAY_PLANE_Z))) == -1
+        assert s.pick_console(ray_from(eye, gota.math.vec3(sel_x, -5.0 + 0.72 + 0.75, 5.65))) == NODE_AMPOULE_BASE.to_i32()
+        assert s.pick_console(ray_from(eye, gota.math.vec3(sel_x, -5.0 + 0.72 + 2.40, 5.65))) == -1
+        assert s.pick_console(ray_from(eye, gota.math.vec3(sel_x, -3.30, PLAY_PLANE_Z))) == -1
 
         let seated_x = -4.9 + 1.4 * 3.0
-        assert s.pick_console(ray_from(eye, vec3(seated_x, -5.0 + 0.75, 5.65))) == (NODE_AMPOULE_BASE + 3).to_i32()
-        assert s.pick_console(ray_from(eye, vec3(seated_x, -5.0 + 2.20, 5.65))) == -1
-        assert s.pick_console(ray_from(eye, vec3(seated_x, -5.0 + 0.05, 5.65 + 0.37))) == -1
-        assert s.pick_console(ray_from(eye, vec3(seated_x, -3.30, PLAY_PLANE_Z))) == -1
+        assert s.pick_console(ray_from(eye, gota.math.vec3(seated_x, -5.0 + 0.75, 5.65))) == (NODE_AMPOULE_BASE + 3).to_i32()
+        assert s.pick_console(ray_from(eye, gota.math.vec3(seated_x, -5.0 + 2.20, 5.65))) == -1
+        assert s.pick_console(ray_from(eye, gota.math.vec3(seated_x, -5.0 + 0.05, 5.65 + 0.37))) == -1
+        assert s.pick_console(ray_from(eye, gota.math.vec3(seated_x, -3.30, PLAY_PLANE_Z))) == -1
     }
 }
 

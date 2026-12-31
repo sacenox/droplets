@@ -68,10 +68,10 @@ pub fn Accessor.real(a: Accessor, bytes: [u8], item: u64, part: u64) -> f32 {
     std.f32.from_bits(read_u32(bytes, a.start + item * a.stride + part * 4))
 }
 
-pub fn Accessor.vec3(a: Accessor, bytes: [u8], item: u64) -> Vec3 {
-    vec3(a.real(bytes, item, 0), a.real(bytes, item, 1), a.real(bytes, item, 2))
+pub fn Accessor.vec3(a: Accessor, bytes: [u8], item: u64) -> gota.math.Vec3 {
+    gota.math.vec3(a.real(bytes, item, 0), a.real(bytes, item, 1), a.real(bytes, item, 2))
 }
 
-pub fn Accessor.quat(a: Accessor, bytes: [u8], item: u64) -> Quat {
-    Quat { x: a.real(bytes, item, 0), y: a.real(bytes, item, 1), z: a.real(bytes, item, 2), w: a.real(bytes, item, 3) }
+pub fn Accessor.quat(a: Accessor, bytes: [u8], item: u64) -> gota.math.Quat {
+    gota.math.Quat { x: a.real(bytes, item, 0), y: a.real(bytes, item, 1), z: a.real(bytes, item, 2), w: a.real(bytes, item, 3) }
 }
