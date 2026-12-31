@@ -6,7 +6,7 @@ A Lemmings-inspired puzzle game for Web (WebAssembly + WebGL2) and native Linux 
 
 **Play:** [https://droplets.xonecas.io](https://droplets.xonecas.io)
 
-Built in Blood using [gota](https://github.com/sacenox/gota) `v0.8.2` (`gota.math`, `gota.camera`, `gota.audio`, `gota.rig`, `gota.gltf`, `gota.glb_tools`, `gota.window`, `gota.gl`, `gota.audio_out`, and `gota.native_host`) with single-sourced GLSL ES 3.00 shaders and shared pure-Blood text rasterization across WebGL2 and native Linux.
+Built in Blood using [gota](https://github.com/sacenox/gota) `v0.8.4` (`gota.math`, `gota.camera`, `gota.audio`, `gota.rig`, `gota.gltf`, `gota.glb_tools`, `gota.window`, `gota.gl`, `gota.audio_out`, and `gota.native_host`) with single-sourced GLSL ES 3.00 shaders and shared pure-Blood text rasterization across WebGL2 and native Linux.
 
 ## Run locally
 
