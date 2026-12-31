@@ -1,21 +1,14 @@
 namespace droplets
 
+pub struct ModelError { pub message: str }
+
 pub const JOINTS: u64 = 7
 pub const KEYS: u64 = 17
 pub const CLIP_SECONDS: f32 = 0.6666667
 pub const DROPLET_SCALE: f32 = 0.42
-priv const NO_PARENT: u64 = 99
 
 @repr(C)
-@derive(Copy)
-pub struct Joint { pub parent: u64, pub unbind: gota.math.Affine }
-
-@repr(C)
-@derive(Copy)
-pub struct Key { pub turn: gota.math.Quat, pub offset: gota.math.Vec3, pub scale: gota.math.Vec3 }
-
-@repr(C)
-pub struct Clip { pub keys: [Key; 119], pub squash: [f32; 17], pub swell: [f32; 17] }
+pub struct Clip { pub keys: [gota.rig.TrsKey; 119], pub squash: [f32; 17], pub swell: [f32; 17] }
 
 pub const CLIP_WALK_RIGHT: u8 = 0
 pub const CLIP_WALK_LEFT: u8 = 1
@@ -63,7 +56,7 @@ pub const CLIP_NONE: u8 = 255
 
 @repr(C)
 pub struct Rig {
-    pub joints: [Joint; 7]
+    pub skel: gota.rig.Skeleton
     pub walk_right: Clip
     pub walk_left: Clip
     pub climb_right: Clip
@@ -110,150 +103,82 @@ pub struct Rig {
 
 pub struct Pose { pub joints: [gota.math.Affine; 7], pub squash: f32, pub swell: f32 }
 
-priv const STILL: Key = Key { turn: gota.math.NO_TURN, offset: gota.math.ZERO, scale: gota.math.ONE }
-
-@derive(Copy)
-priv struct Moment { pub before: u64, pub after: u64, pub blend: f32 }
-
-priv fn moment(times: Accessor, bytes: [u8], time: f32) -> Moment {
-    let last = times.count - 1
-    if time <= times.real(bytes, 0, 0) { return Moment { before: 0, after: 0, blend: 0.0 } }
-    for i in 0..last {
-        let end = times.real(bytes, i + 1, 0)
-        if time <= end {
-            let start = times.real(bytes, i, 0)
-            return Moment { before: i, after: i + 1, blend: (time - start) / (end - start) }
-        }
+priv fn read_clip(skel: gota.rig.Skeleton, glb: gota.rig.Glb, doc: std.json.Cursor, bytes: [u8], name: str) -> Clip fails { ModelError, std.json.Bad } {
+    let raw = try {
+        skel.read_clip_from(glb, doc, bytes, name, KEYS, CLIP_SECONDS, "Body", 2)?
+    } catch {
+        gota.rig.RigError { message } => fail ModelError { message: "$message Run scripts/droplet.sh." }
+        _ => ?
     }
-    Moment { before: last, after: last, blend: 0.0 }
-}
-
-priv fn read_clip(glb: Glb, bytes: [u8], doc: std.json.Cursor, name: str, joint_of: [u64], body: u64) -> Clip fails { ModelError, std.json.Bad } {
-    let clip = Clip { keys: [STILL; 119], squash: [0.0; 17], swell: [0.0; 17] }
-    let tracks: u64 = 0
-    let animations = doc.field("animations")?
-    while animations.next_elem()? is .Some(animation) {
-        if animation.field("name")?.as_str()? != name { continue }
-        let channels = animation.field("channels")?
-        while channels.next_elem()? is .Some(channel) {
-            let sampler = animation.field("samplers")?.index(channel.field("sampler")?.as_u64()?)?
-            let times = glb.accessor(doc, sampler.field("input")?.as_u64()?)?
-            let values = glb.accessor(doc, sampler.field("output")?.as_u64()?)?
-            let node = channel.field("target")?.field("node")?.as_u64()?
-            let path = channel.field("target")?.field("path")?.as_str()?
-            let joint = joint_of[node]
-            let morphs = if times.count > 0 { values.count / times.count } else { 1 }
-            for k in 0..KEYS {
-                let m = moment(times, bytes, CLIP_SECONDS * k.to_f32() / (KEYS - 1).to_f32())
-                if path == "weights" && node == body {
-                    let from = values.real(bytes, m.before * morphs, 0)
-                    clip.squash[k] = from + (values.real(bytes, m.after * morphs, 0) - from) * m.blend
-                    if morphs > 1 {
-                        let swell_from = values.real(bytes, m.before * morphs + 1, 0)
-                        clip.swell[k] = swell_from + (values.real(bytes, m.after * morphs + 1, 0) - swell_from) * m.blend
-                    }
-                } else if path == "rotation" && joint < JOINTS {
-                    clip.keys[k * JOINTS + joint].turn = values.quat(bytes, m.before).mix(values.quat(bytes, m.after), m.blend)
-                } else if path == "translation" && joint < JOINTS {
-                    clip.keys[k * JOINTS + joint].offset = values.vec3(bytes, m.before).lerp(values.vec3(bytes, m.after), m.blend)
-                } else if path == "scale" && joint < JOINTS {
-                    clip.keys[k * JOINTS + joint].scale = values.vec3(bytes, m.before).lerp(values.vec3(bytes, m.after), m.blend)
-                }
-            }
-            tracks += 1
-        }
+    let clip = Clip { keys: [gota.rig.STILL_KEY; 119], squash: [0.0; 17], swell: [0.0; 17] }
+    for i in 0u64..(KEYS * JOINTS) {
+        clip.keys[i] = raw.keys[i]
     }
-    if tracks < JOINTS * 2 + 1 {
-        fail ModelError { message: "The droplet model holds $tracks tracks for clip $name, too few to move every joint. Run scripts/droplet.sh." }
+    for k in 0u64..KEYS {
+        clip.squash[k] = raw.morphs[k * 2]
+        clip.swell[k] = raw.morphs[k * 2 + 1]
     }
     clip
 }
 
-priv fn mesh_node(doc: std.json.Cursor, name: str) -> u64 fails { ModelError, std.json.Bad } {
-    let nodes = doc.field("nodes")?
-    let i: u64 = 0
-    while nodes.next_elem()? is .Some(node) {
-        if node.str_or("name", "")? == name { return i }
-        i += 1
-    }
-    fail ModelError { message: "The droplet model has no node named $name. Run scripts/droplet.sh." }
-}
-
 pub fn Rig.read(bytes: [u8]) -> Rig fails { ModelError, std.json.Bad } {
-    let glb = Glb.open(bytes)?
-    let doc = std.json.Cursor.new(bytes[glb.json_start..glb.json_end])
-    let skin = doc.field("skins")?.index(0)?
-    let unbind = glb.accessor(doc, skin.field("inverseBindMatrices")?.as_u64()?)?
-    if unbind.count != JOINTS {
-        let found = unbind.count
+    let (glb, skel) = try {
+        let g = gota.rig.Glb.open(bytes)?
+        let s = gota.rig.Skeleton.read_glb(bytes, 0)?
+        (g, s)
+    } catch {
+        gota.rig.RigError { message } => fail ModelError { message: "$message Run scripts/droplet.sh." }
+        _ => ?
+    }
+    if skel.joint_count != JOINTS {
+        let found = skel.joint_count
         fail ModelError { message: "The droplet model has $found joints; rig.blood expects $JOINTS." }
     }
-    let joint_of: Vec<u64> = Vec.filled(64, NO_PARENT)
-    for j in 0..JOINTS { joint_of[skin.field("joints")?.index(j)?.as_u64()?] = j }
-    let joints: [Joint; 7] = [Joint { parent: NO_PARENT, unbind: gota.math.IDENTITY_AFFINE }; 7]
-    for j in 0..JOINTS {
-        joints[j].unbind = gota.math.Affine {
-            x: gota.math.vec3(unbind.real(bytes, j, 0), unbind.real(bytes, j, 1), unbind.real(bytes, j, 2))
-            y: gota.math.vec3(unbind.real(bytes, j, 4), unbind.real(bytes, j, 5), unbind.real(bytes, j, 6))
-            z: gota.math.vec3(unbind.real(bytes, j, 8), unbind.real(bytes, j, 9), unbind.real(bytes, j, 10))
-            origin: gota.math.vec3(unbind.real(bytes, j, 12), unbind.real(bytes, j, 13), unbind.real(bytes, j, 14))
-        }
-        let node = doc.field("nodes")?.index(skin.field("joints")?.index(j)?.as_u64()?)?
-        if node.opt_field("children")? is .Some(found) {
-            let children = found
-            while children.next_elem()? is .Some(child) {
-                let c = joint_of[child.as_u64()?]
-                if c >= JOINTS { continue }
-                if c < j { fail ModelError { message: "The droplet model lists joint $c before its parent $j." } }
-                joints[c].parent = j
-            }
-        }
-    }
-    let body = mesh_node(doc, "Body")?
+    let doc = std.json.Cursor.new(bytes[glb.json_start..glb.json_end])
     Rig {
-        joints
-        walk_right: read_clip(glb, bytes, doc, "walk.right", joint_of, body)?
-        walk_left: read_clip(glb, bytes, doc, "walk.left", joint_of, body)?
-        climb_right: read_clip(glb, bytes, doc, "climb.right", joint_of, body)?
-        climb_left: read_clip(glb, bytes, doc, "climb.left", joint_of, body)?
-        hoist_right: read_clip(glb, bytes, doc, "hoist.right", joint_of, body)?
-        hoist_left: read_clip(glb, bytes, doc, "hoist.left", joint_of, body)?
-        float_right: read_clip(glb, bytes, doc, "float.right", joint_of, body)?
-        float_left: read_clip(glb, bytes, doc, "float.left", joint_of, body)?
-        bomb: read_clip(glb, bytes, doc, "bomb", joint_of, body)?
-        block: read_clip(glb, bytes, doc, "block", joint_of, body)?
-        build_right: read_clip(glb, bytes, doc, "build.right", joint_of, body)?
-        build_left: read_clip(glb, bytes, doc, "build.left", joint_of, body)?
-        bash_right: read_clip(glb, bytes, doc, "bash.right", joint_of, body)?
-        bash_left: read_clip(glb, bytes, doc, "bash.left", joint_of, body)?
-        mine_right: read_clip(glb, bytes, doc, "mine.right", joint_of, body)?
-        mine_left: read_clip(glb, bytes, doc, "mine.left", joint_of, body)?
-        dig: read_clip(glb, bytes, doc, "dig", joint_of, body)?
-        fall: read_clip(glb, bytes, doc, "fall", joint_of, body)?
-        splat: read_clip(glb, bytes, doc, "splat", joint_of, body)?
-        exit_right: read_clip(glb, bytes, doc, "exit.right", joint_of, body)?
-        exit_left: read_clip(glb, bytes, doc, "exit.left", joint_of, body)?
-        spawn: read_clip(glb, bytes, doc, "spawn", joint_of, body)?
-        turn_rl: read_clip(glb, bytes, doc, "turn.right_to_left", joint_of, body)?
-        turn_lr: read_clip(glb, bytes, doc, "turn.left_to_right", joint_of, body)?
-        land_right: read_clip(glb, bytes, doc, "land.right", joint_of, body)?
-        land_left: read_clip(glb, bytes, doc, "land.left", joint_of, body)?
-        fall_enter_right: read_clip(glb, bytes, doc, "fall.enter.right", joint_of, body)?
-        fall_enter_left: read_clip(glb, bytes, doc, "fall.enter.left", joint_of, body)?
-        float_open_right: read_clip(glb, bytes, doc, "float.open.right", joint_of, body)?
-        float_open_left: read_clip(glb, bytes, doc, "float.open.left", joint_of, body)?
-        climb_enter_right: read_clip(glb, bytes, doc, "climb.enter.right", joint_of, body)?
-        climb_enter_left: read_clip(glb, bytes, doc, "climb.enter.left", joint_of, body)?
-        climb_fall_right: read_clip(glb, bytes, doc, "climb.fall.right", joint_of, body)?
-        climb_fall_left: read_clip(glb, bytes, doc, "climb.fall.left", joint_of, body)?
-        block_enter: read_clip(glb, bytes, doc, "block.enter", joint_of, body)?
-        build_end_right: read_clip(glb, bytes, doc, "build.end.right", joint_of, body)?
-        build_end_left: read_clip(glb, bytes, doc, "build.end.left", joint_of, body)?
-        dig_enter: read_clip(glb, bytes, doc, "dig.enter", joint_of, body)?
-        bash_enter_right: read_clip(glb, bytes, doc, "bash.enter.right", joint_of, body)?
-        bash_enter_left: read_clip(glb, bytes, doc, "bash.enter.left", joint_of, body)?
-        mine_enter_right: read_clip(glb, bytes, doc, "mine.enter.right", joint_of, body)?
-        mine_enter_left: read_clip(glb, bytes, doc, "mine.enter.left", joint_of, body)?
+        skel
+        walk_right: read_clip(skel, glb, doc, bytes, "walk.right")?
+        walk_left: read_clip(skel, glb, doc, bytes, "walk.left")?
+        climb_right: read_clip(skel, glb, doc, bytes, "climb.right")?
+        climb_left: read_clip(skel, glb, doc, bytes, "climb.left")?
+        hoist_right: read_clip(skel, glb, doc, bytes, "hoist.right")?
+        hoist_left: read_clip(skel, glb, doc, bytes, "hoist.left")?
+        float_right: read_clip(skel, glb, doc, bytes, "float.right")?
+        float_left: read_clip(skel, glb, doc, bytes, "float.left")?
+        bomb: read_clip(skel, glb, doc, bytes, "bomb")?
+        block: read_clip(skel, glb, doc, bytes, "block")?
+        build_right: read_clip(skel, glb, doc, bytes, "build.right")?
+        build_left: read_clip(skel, glb, doc, bytes, "build.left")?
+        bash_right: read_clip(skel, glb, doc, bytes, "bash.right")?
+        bash_left: read_clip(skel, glb, doc, bytes, "bash.left")?
+        mine_right: read_clip(skel, glb, doc, bytes, "mine.right")?
+        mine_left: read_clip(skel, glb, doc, bytes, "mine.left")?
+        dig: read_clip(skel, glb, doc, bytes, "dig")?
+        fall: read_clip(skel, glb, doc, bytes, "fall")?
+        splat: read_clip(skel, glb, doc, bytes, "splat")?
+        exit_right: read_clip(skel, glb, doc, bytes, "exit.right")?
+        exit_left: read_clip(skel, glb, doc, bytes, "exit.left")?
+        spawn: read_clip(skel, glb, doc, bytes, "spawn")?
+        turn_rl: read_clip(skel, glb, doc, bytes, "turn.right_to_left")?
+        turn_lr: read_clip(skel, glb, doc, bytes, "turn.left_to_right")?
+        land_right: read_clip(skel, glb, doc, bytes, "land.right")?
+        land_left: read_clip(skel, glb, doc, bytes, "land.left")?
+        fall_enter_right: read_clip(skel, glb, doc, bytes, "fall.enter.right")?
+        fall_enter_left: read_clip(skel, glb, doc, bytes, "fall.enter.left")?
+        float_open_right: read_clip(skel, glb, doc, bytes, "float.open.right")?
+        float_open_left: read_clip(skel, glb, doc, bytes, "float.open.left")?
+        climb_enter_right: read_clip(skel, glb, doc, bytes, "climb.enter.right")?
+        climb_enter_left: read_clip(skel, glb, doc, bytes, "climb.enter.left")?
+        climb_fall_right: read_clip(skel, glb, doc, bytes, "climb.fall.right")?
+        climb_fall_left: read_clip(skel, glb, doc, bytes, "climb.fall.left")?
+        block_enter: read_clip(skel, glb, doc, bytes, "block.enter")?
+        build_end_right: read_clip(skel, glb, doc, bytes, "build.end.right")?
+        build_end_left: read_clip(skel, glb, doc, bytes, "build.end.left")?
+        dig_enter: read_clip(skel, glb, doc, bytes, "dig.enter")?
+        bash_enter_right: read_clip(skel, glb, doc, bytes, "bash.enter.right")?
+        bash_enter_left: read_clip(skel, glb, doc, bytes, "bash.enter.left")?
+        mine_enter_right: read_clip(skel, glb, doc, bytes, "mine.enter.right")?
+        mine_enter_left: read_clip(skel, glb, doc, bytes, "mine.enter.left")?
     }
 }
 
@@ -305,10 +230,10 @@ pub fn Rig.clip_by_id(rig: Rig, id: u8) -> Clip {
     }
 }
 
-priv fn sample_key(clip: Clip, before: u64, blend: f32, j: u64) -> Key {
+priv fn sample_key(clip: Clip, before: u64, blend: f32, j: u64) -> gota.rig.TrsKey {
     let a = clip.keys[before * JOINTS + j]
     let b = clip.keys[(before + 1) * JOINTS + j]
-    Key {
+    gota.rig.TrsKey {
         turn: a.turn.mix(b.turn, blend)
         offset: a.offset.lerp(b.offset, blend)
         scale: a.scale.lerp(b.scale, blend)
@@ -325,8 +250,8 @@ pub fn Rig.pose_scaled(rig: Rig, clip: Clip, phase: f32, place: gota.math.Vec3, 
         let k = sample_key(clip, before, blend, j)
         let placed = gota.math.Affine.placed(k.turn, k.offset)
         let own = gota.math.Affine { x: placed.x.scale(k.scale.x), y: placed.y.scale(k.scale.y), z: placed.z.scale(k.scale.z), origin: placed.origin }
-        let parent = rig.joints[j].parent
-        world[j] = if parent == NO_PARENT {
+        let parent = rig.skel.joints[j].parent
+        world[j] = if parent == gota.rig.NO_PARENT {
             gota.math.Affine {
                 x: own.x.scale(scale)
                 y: own.y.scale(scale)
@@ -336,7 +261,7 @@ pub fn Rig.pose_scaled(rig: Rig, clip: Clip, phase: f32, place: gota.math.Vec3, 
         } else {
             world[parent].after(own)
         }
-        skin[j] = world[j].after(rig.joints[j].unbind)
+        skin[j] = world[j].after(rig.skel.joints[j].unbind)
     }
     let from = clip.squash[before]
     let swell_from = clip.swell[before]
@@ -361,20 +286,20 @@ pub fn Rig.pose_blend_scaled(rig: Rig, from: Clip, from_phase: f32, from_place: 
     for j in 0..JOINTS {
         let ka = sample_key(from, before_a, blend_a, j)
         let kb = sample_key(to, before_b, blend_b, j)
-        let parent = rig.joints[j].parent
-        let off_a = if parent == NO_PARENT { ka.offset.scale(scale).add(from_place) } else { ka.offset }
-        let off_b = if parent == NO_PARENT { kb.offset.scale(scale).add(to_place) } else { kb.offset }
+        let parent = rig.skel.joints[j].parent
+        let off_a = if parent == gota.rig.NO_PARENT { ka.offset.scale(scale).add(from_place) } else { ka.offset }
+        let off_b = if parent == gota.rig.NO_PARENT { kb.offset.scale(scale).add(to_place) } else { kb.offset }
         let turn = ka.turn.mix(kb.turn, weight)
         let offset = off_a.lerp(off_b, weight)
         let s = ka.scale.lerp(kb.scale, weight)
         let placed = gota.math.Affine.placed(turn, offset)
-        let own = if parent == NO_PARENT {
+        let own = if parent == gota.rig.NO_PARENT {
             gota.math.Affine { x: placed.x.scale(s.x * scale), y: placed.y.scale(s.y * scale), z: placed.z.scale(s.z * scale), origin: placed.origin }
         } else {
             gota.math.Affine { x: placed.x.scale(s.x), y: placed.y.scale(s.y), z: placed.z.scale(s.z), origin: placed.origin }
         }
-        world[j] = if parent == NO_PARENT { own } else { world[parent].after(own) }
-        skin[j] = world[j].after(rig.joints[j].unbind)
+        world[j] = if parent == gota.rig.NO_PARENT { own } else { world[parent].after(own) }
+        skin[j] = world[j].after(rig.skel.joints[j].unbind)
     }
     let sq_a = from.squash[before_a] + (from.squash[before_a + 1] - from.squash[before_a]) * blend_a
     let sq_b = to.squash[before_b] + (to.squash[before_b + 1] - to.squash[before_b]) * blend_b

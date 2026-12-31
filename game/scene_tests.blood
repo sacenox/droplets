@@ -318,7 +318,7 @@ test "zero dt renders initial frame without advancing simulation" {
         assert s.game.spawned == 0
         assert s.unspent == 0.0
         assert s.game.time_remaining == initial_time
-        assert s.audio.count == 0
+        assert s.audio.count() == 0
 
         for _ in 0u32..600u32 {
             let _ = s.step(0.0, HERO_ASPECT)
@@ -327,7 +327,7 @@ test "zero dt renders initial frame without advancing simulation" {
         assert s.game.spawned == 0
         assert s.unspent == 0.0
         assert s.game.time_remaining == initial_time
-        assert s.audio.count == 0
+        assert s.audio.count() == 0
 
         for _ in 0u32..20u32 { let _ = s.step(1.0 / 60.0, HERO_ASPECT) }
         assert s.game.tick >= 19

@@ -218,7 +218,7 @@ pub fn Scene.init(
     warmup_ticks: u32,
 ) fails { ModelError, std.json.Bad } {
     s.game.init(model, levels_bin, initial_level)?
-    s.audio.init()
+    s.audio.init_master()
     s.crumbs.init()
     s.camera.init(start_cabinet, start_manual)
     s.cabinet.load_layout(layout_json)?
@@ -496,17 +496,6 @@ priv fn Scene.advance_after_end(mut s: Scene) {
     }
 }
 
-priv fn ray_hit_local_plane_z(ray: gota.math.Ray3, model: gota.math.Mat4, max_t: f32) -> Option<gota.math.Vec3> {
-    let .Some(inv) = gota.math.mat4_invert(model) else { return .None }
-    let lp0 = gota.math.mat4_transform_point(inv, ray.origin)
-    let lp1 = gota.math.mat4_transform_point(inv, ray.origin.add(ray.dir.scale(max_t)))
-    let dz = lp1.z - lp0.z
-    if std.f32.abs(dz) < 1.0e-6 { return .None }
-    let t = -lp0.z / dz
-    if t < 0.0 || t > 1.0 { return .None }
-    .Some(lp0.add(lp1.sub(lp0).scale(t)))
-}
-
 pub fn Scene.pick_console(s: Scene, ray: gota.math.Ray3) -> i32 {
     let best: i32 = -1
     let best_t: f32 = 1.0e9
@@ -621,7 +610,7 @@ priv fn Scene.pick_manual(s: Scene, ray: gota.math.Ray3) -> i32 {
 priv fn Scene.minimap_scrub_u(s: Scene, ray: gota.math.Ray3) -> Option<f32> {
     if s.node_reg[NODE_MINIMAP_SCREEN] == 0 { return .None }
     let model = gota.math.mat4_compose_trs(s.node_t[NODE_MINIMAP_SCREEN], s.node_r[NODE_MINIMAP_SCREEN], s.node_s[NODE_MINIMAP_SCREEN])
-    let .Some(pt) = ray_hit_local_plane_z(ray, model, 300.0) else { return .None }
+    let .Some(pt) = gota.math.ray_hit_local_plane_z(ray, model, 300.0) else { return .None }
     let lo_x = s.node_min[NODE_MINIMAP_SCREEN].x
     let hi_x = s.node_max[NODE_MINIMAP_SCREEN].x
     let span = std.f32.max(0.01, hi_x - lo_x)
@@ -969,7 +958,7 @@ pub fn Scene.pointer_move(mut s: Scene, px: f32, py: f32, nx: f32, ny: f32) {
     s.drag_x = px
     s.drag_y = py
     let max_sx = s.max_scroll_x()
-    if !s.drag_orbit && !s.camera.cabinet_active && !s.camera.manual_active && s.drag_in_tank && max_sx > 0.01 && s.camera.hero_zoom.target >= 0.90 {
+    if !s.drag_orbit && !s.camera.cabinet_active && !s.camera.manual_active && s.drag_in_tank && max_sx > 0.01 && s.camera.hero.zoom.target >= 0.90 {
         s.tank_scroll_target = std.f32.clamp(s.tank_scroll_target - dx * 0.032, 0.0, max_sx)
     } else {
         s.camera.drag(dx, dy, s.drag_orbit)
@@ -1110,7 +1099,7 @@ pub fn Scene.key_event(mut s: Scene, code: u32, down: bool) {
                 s.set_manual_view(false)
             }
         } else if s.camera.cabinet_active {
-            if s.camera.cab_zoom.target < 0.92 || std.f32.abs(s.camera.cab_yaw.target) > 0.02 {
+            if s.camera.cabinet.zoom.target < 0.92 || std.f32.abs(s.camera.cabinet.yaw.target) > 0.02 {
                 s.reset_camera()
             } else {
                 s.set_cabinet_view(false)
@@ -1769,7 +1758,7 @@ pub fn Scene.step(mut s: Scene, raw_dt: f32, aspect: f32) -> u32 {
         if std.f32.abs(min_res.scroll_delta) > 0.0001 {
             s.tank_scroll_target = std.f32.clamp(s.tank_scroll_target + min_res.scroll_delta, 0.0, max_sx)
         }
-        if s.camera.hero_zoom.target >= 0.90 && std.f32.abs(pan_x) > 0.01 {
+        if s.camera.hero.zoom.target >= 0.90 && std.f32.abs(pan_x) > 0.01 {
             s.tank_scroll_target = std.f32.clamp(s.tank_scroll_target + pan_x * SCROLL_KEY_SPEED * dt, 0.0, max_sx)
             cam_pan_x = 0.0
         }
@@ -1918,7 +1907,7 @@ pub fn Scene.step(mut s: Scene, raw_dt: f32, aspect: f32) -> u32 {
         s.dirty = true
     }
 
-    if s.audio.count > 0 {
+    if s.audio.count() > 0 {
         flags = flags | FLAG_AUDIO
     }
 

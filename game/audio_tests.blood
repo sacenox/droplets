@@ -1,16 +1,18 @@
 namespace droplets
 
 priv fn queue_has(q: SoundQueue, id: SoundId) -> bool {
-    for i in 0u64..q.count.to_u64() {
-        if q.events[i].id == id { return true }
+    let want = id.to_u32()
+    for i in 0u64..q.inner.count.to_u64() {
+        if q.inner.events[i].cue_id == want { return true }
     }
     false
 }
 
 priv fn queue_count(q: SoundQueue, id: SoundId) -> u32 {
+    let want = id.to_u32()
     let n: u32 = 0
-    for i in 0u64..q.count.to_u64() {
-        if q.events[i].id == id { n += 1 }
+    for i in 0u64..q.inner.count.to_u64() {
+        if q.inner.events[i].cue_id == want { n += 1 }
     }
     n
 }
@@ -40,19 +42,19 @@ priv fn make_flat_plaster(top_cy: i32) -> Terrain {
 test "sound queue enforces cooldowns, pan bounds, and write_out drain" {
     let q = EMPTY_SOUND_QUEUE
     q.push_world(SoundId.DripSpawn, -9000, 1.0, 0.8)
-    assert q.count == 1
-    assert q.events[0].pan <= -0.80
+    assert q.count() == 1
+    assert q.inner.events[0].pan <= -0.80
     q.push_world(SoundId.DripSpawn, 9000, 1.0, 0.8)
-    assert q.count == 1
+    assert q.count() == 1
     q.advance(0.1)
     q.push_world(SoundId.DripSpawn, 9000, 1.0, 0.8)
-    assert q.count == 2
-    assert q.events[1].pan >= 0.80
+    assert q.count() == 2
+    assert q.inner.events[1].pan >= 0.80
 
     let buf = [0.0f32; 16]
     let n = q.write_out(mut buf)
     assert n == 2
-    assert q.count == 0
+    assert q.count() == 0
     assert buf[0] == SoundId.DripSpawn.to_u32().to_f32()
     assert buf[4] == SoundId.DripSpawn.to_u32().to_f32()
 }
@@ -200,7 +202,7 @@ test "scene audio handles console clicks, mute suppression, cabinet, and nuke" {
             drag_start_x: 0.0, drag_start_y: 0.0, drag_start_nx: 0.0, drag_start_ny: 0.0, drag_x: 0.0, drag_y: 0.0, frame_count: 0
         }
         s.init(model, layout, pack_bytes, 0, false, false, 60)?
-        assert s.audio.count == 0
+        assert s.audio.count() == 0
 
         s.key_event(KEY_RATE_UP, true)
         s.key_event(KEY_RATE_UP, false)
@@ -210,10 +212,10 @@ test "scene audio handles console clicks, mute suppression, cabinet, and nuke" {
         s.audio.clear()
         s.key_event(KEY_MUTE, true)
         assert s.console.muted
-        assert s.audio.count == 0
+        assert s.audio.count() == 0
 
         s.key_event(KEY_PAUSE, true)
-        assert s.audio.count == 0
+        assert s.audio.count() == 0
         s.key_event(KEY_MUTE, true)
         assert !s.console.muted
         assert queue_has(s.audio, SoundId.ConsoleButton)

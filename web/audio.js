@@ -95,9 +95,9 @@ export function createAudioPlayer() {
       const id = Math.round(data[off]);
       const buf = decoded[id];
       if (!buf) continue;
-      const pan = data[off + 1];
+      const gain = data[off + 1];
       const pitch = data[off + 2];
-      const gain = data[off + 3];
+      const pan = data[off + 3];
 
       const src = ctx.createBufferSource();
       src.buffer = buf;

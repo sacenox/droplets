@@ -24,7 +24,7 @@ Lock {
       url: "https://github.com/sacenox/gota.git"
       version: "0.1.0"
       ref: "refs/heads/main"
-      commit: "a1cbc75b30e4864f8ab0b89c531b777c658f9c53"
+      commit: "df80c063b902ebbc2e3d6d7823b394c31429fdc0"
       hash: "blake3:7e23e43a7a427690af97b73689f3a48ef014c9329a8859a6a86b5af52f3f3805"
       path: "tools/glb_tools"
       caps: [.Env, .Fs, .Process, .Stdio]

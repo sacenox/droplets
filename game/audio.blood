@@ -78,155 +78,72 @@ pub fn SoundId.to_u32(id: SoundId) -> u32 {
     }
 }
 
-priv fn sound_min_interval(id: SoundId) -> f32 {
-    match id {
-        SoundId.None => 0.0
-        SoundId.DripSpawn => 0.055
-        SoundId.DropLand => 0.065
-        SoundId.Splat => 0.055
-        SoundId.ExitVial => 0.050
-        SoundId.FloatOpen => 0.070
-        SoundId.ClimbGrip => 0.240
-        SoundId.SkillAssign => 0.025
-        SoundId.DigCarve => 0.110
-        SoundId.BashCarve => 0.110
-        SoundId.MineCarve => 0.110
-        SoundId.SteelClink => 0.090
-        SoundId.BrickLay => 0.080
-        SoundId.BrickWarn => 0.080
-        SoundId.BlockHarden => 0.045
-        SoundId.BombTick => 0.180
-        SoundId.BombSwell => 0.080
-        SoundId.BombBurst => 0.045
-        SoundId.TrapPins => 0.055
-        SoundId.TrapBurner => 0.060
-        SoundId.TrapPressSlam => 0.055
-        SoundId.TrapPressLift => 0.160
-        SoundId.ConsoleAmpoule => 0.025
-        SoundId.ConsoleKnob => 0.032
-        SoundId.ConsoleButton => 0.025
-        SoundId.NukeArm => 0.040
-        SoundId.NukeFire => 0.050
-        SoundId.DrawerSlide => 0.045
-        SoundId.CabinetView => 0.080
-        SoundId.LevelWin => 0.200
-        SoundId.LevelLose => 0.200
-        SoundId.PageFlip => 0.045
-    }
-}
-
-priv fn sound_pitch_jitter(id: SoundId) -> f32 {
-    match id {
-        SoundId.DripSpawn => 0.06
-        SoundId.DropLand => 0.07
-        SoundId.Splat => 0.08
-        SoundId.FloatOpen => 0.05
-        SoundId.ClimbGrip => 0.06
-        SoundId.DigCarve => 0.07
-        SoundId.BashCarve => 0.07
-        SoundId.MineCarve => 0.07
-        SoundId.SteelClink => 0.04
-        SoundId.BrickLay => 0.05
-        SoundId.BlockHarden => 0.04
-        SoundId.BombBurst => 0.06
-        SoundId.TrapPins => 0.05
-        SoundId.TrapBurner => 0.06
-        SoundId.TrapPressSlam => 0.03
-        SoundId.DrawerSlide => 0.03
-        SoundId.PageFlip => 0.04
-        _ => 0.0
-    }
-}
-
 pub fn world_x_to_pan(x_milli: i32) -> f32 {
-    std.f32.clamp((x_milli.to_f32() / 1000.0) / 8.8, -0.82, 0.82)
+    gota.audio.world_x_to_pan(x_milli.to_f32() / 1000.0, 8.8, 0.82)
 }
+
+priv const CUE_INTERVALS: [f32; 32] = [
+    0.0,
+    0.055, 0.065, 0.055, 0.050, 0.070, 0.240, 0.025,
+    0.110, 0.110, 0.110, 0.090, 0.080, 0.080, 0.045,
+    0.180, 0.080, 0.045, 0.055, 0.060, 0.055, 0.160,
+    0.025, 0.032, 0.025, 0.040, 0.050, 0.045, 0.080,
+    0.200, 0.200, 0.045,
+]
+
+priv const CUE_JITTER: [f32; 32] = [
+    0.0,
+    0.06, 0.07, 0.08, 0.0, 0.05, 0.06, 0.0,
+    0.07, 0.07, 0.07, 0.04, 0.05, 0.0, 0.04,
+    0.0, 0.0, 0.06, 0.05, 0.06, 0.03, 0.0,
+    0.0, 0.0, 0.0, 0.0, 0.0, 0.03, 0.0,
+    0.0, 0.0, 0.04,
+]
 
 @repr(C)
 @derive(Copy)
-pub struct SoundEvent {
-    pub id: SoundId
-    pub pan: f32
-    pub pitch: f32
-    pub gain: f32
-}
-
-pub const NO_SOUND_EVENT: SoundEvent = SoundEvent {
-    id: SoundId.None
-    pan: 0.0
-    pitch: 1.0
-    gain: 1.0
-}
-
-@repr(C)
 pub struct SoundQueue {
-    pub events: [SoundEvent; 32]
-    pub count: u32
-    pub clock: f32
-    pub last_played: [f32; 32]
-    pub rng: u32
+    pub inner: gota.audio.SoundQueue
 }
 
 pub const EMPTY_SOUND_QUEUE: SoundQueue = SoundQueue {
-    events: [NO_SOUND_EVENT; 32]
-    count: 0
-    clock: 10.0
-    last_played: [0.0f32; 32]
-    rng: 0x4D59_5DF4u32
+    inner: gota.audio.EMPTY_SOUND_QUEUE
+}
+
+priv fn configure_cues(mut q: SoundQueue, gameplay_jitter: bool) {
+    for i in 1u64..SOUND_KIND_COUNT {
+        let j = if gameplay_jitter || i >= 22u64 { CUE_JITTER[i] } else { 0.0 }
+        q.inner.configure(i.to_u32(), CUE_INTERVALS[i], j, j * 2.5)
+    }
 }
 
 pub fn SoundQueue.init(mut q: SoundQueue) {
-    q.events = [NO_SOUND_EVENT; 32]
-    q.count = 0
-    q.clock = 10.0
-    q.last_played = [0.0f32; 32]
-    q.rng = 0x4D59_5DF4u32
+    q.inner = gota.audio.EMPTY_SOUND_QUEUE
+    configure_cues(mut q, true)
+}
+
+pub fn SoundQueue.init_master(mut q: SoundQueue) {
+    q.inner = gota.audio.EMPTY_SOUND_QUEUE
+    configure_cues(mut q, false)
 }
 
 pub fn SoundQueue.clear(mut q: SoundQueue) {
-    q.count = 0
+    q.inner.clear()
 }
 
 pub fn SoundQueue.advance(mut q: SoundQueue, dt: f32) {
-    q.clock += dt
+    q.inner.advance(dt)
 }
 
-priv fn SoundQueue.next_unit(mut q: SoundQueue) -> f32 {
-    let x = q.rng
-    x = x ^ (x << 13)
-    x = x ^ (x >> 17)
-    x = x ^ (x << 5)
-    if x == 0u32 { x = 0x9E37_79B9u32 }
-    q.rng = x
-    ((x & 0xFFFFu32).to_f32() / 32767.5) - 1.0
+pub fn SoundQueue.count(q: SoundQueue) -> u32 {
+    q.inner.count
 }
 
 pub fn SoundQueue.push(mut q: SoundQueue, id: SoundId, pan: f32, pitch: f32, gain: f32) {
-    if id == SoundId.None || gain <= 0.001 { return }
-    let idx = id.to_u32().to_u64()
-    if idx >= SOUND_KIND_COUNT { return }
-    let min_gap = sound_min_interval(id)
-    if q.clock - q.last_played[idx] < min_gap { return }
-    if q.count.to_u64() >= MAX_SOUND_EVENTS { return }
-    let jitter = sound_pitch_jitter(id)
-    let p = if jitter > 0.0 {
-        pitch * (1.0 + q.next_unit() * jitter)
-    } else {
-        pitch
+    if q.inner.configs[1].min_interval == gota.audio.DEFAULT_CUE_CONFIG.min_interval {
+        configure_cues(mut q, true)
     }
-    let g = if jitter > 0.0 {
-        gain * (1.0 - std.f32.abs(q.next_unit()) * jitter * 2.5)
-    } else {
-        gain
-    }
-    q.last_played[idx] = q.clock
-    q.events[q.count.to_u64()] = SoundEvent {
-        id
-        pan: std.f32.clamp(pan, -1.0, 1.0)
-        pitch: std.f32.clamp(p, 0.5, 2.0)
-        gain: std.f32.clamp(g, 0.0, 1.5)
-    }
-    q.count += 1
+    let _ = q.inner.push(id.to_u32(), gain, pitch, pan)
 }
 
 pub fn SoundQueue.push_world(mut q: SoundQueue, id: SoundId, x_milli: i32, pitch: f32, gain: f32) {
@@ -234,33 +151,16 @@ pub fn SoundQueue.push_world(mut q: SoundQueue, id: SoundId, x_milli: i32, pitch
 }
 
 pub fn SoundQueue.drain_into(mut src: SoundQueue, mut dst: SoundQueue, muted: bool) {
-    let n = std.num.min(src.count.to_u64(), MAX_SOUND_EVENTS)
-    if !muted {
-        for i in 0u64..n {
-            let e = src.events[i]
-            let idx = e.id.to_u32().to_u64()
-            if e.id == SoundId.None || idx >= SOUND_KIND_COUNT { continue }
-            if dst.clock - dst.last_played[idx] < sound_min_interval(e.id) { continue }
-            if dst.count.to_u64() >= MAX_SOUND_EVENTS { break }
-            dst.last_played[idx] = dst.clock
-            dst.events[dst.count.to_u64()] = e
-            dst.count += 1
-        }
+    if muted {
+        src.inner.clear()
+        return
     }
-    src.count = 0
+    if dst.inner.configs[1].min_interval == gota.audio.DEFAULT_CUE_CONFIG.min_interval {
+        configure_cues(mut dst, false)
+    }
+    let _ = src.inner.merge_into(mut dst.inner)
 }
 
 pub fn SoundQueue.write_out(mut q: SoundQueue, mut out: [f32]) -> u32 {
-    let cap = out.len / AUDIO_EVENT_FLOATS
-    let n = std.num.min(q.count.to_u64(), cap)
-    for i in 0u64..n {
-        let e = q.events[i]
-        let off = i * AUDIO_EVENT_FLOATS
-        out[off] = e.id.to_u32().to_f32()
-        out[off + 1] = e.pan
-        out[off + 2] = e.pitch
-        out[off + 3] = e.gain
-    }
-    q.count = 0
-    n.to_u32()
+    q.inner.write_out(mut out)
 }
