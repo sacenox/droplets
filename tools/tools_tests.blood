@@ -12,10 +12,30 @@ test "fit_pot and mip_bytes match power of two expectations" {
     assert sh == 512
 }
 
+priv fn tool_test_path(rel: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    if std.sys.Fs.exists("web/levels.bin")? {
+        rel.clone()
+    } else {
+        std.path.join("..", rel)
+    }
+}
+
+priv fn has_magick() -> bool needs { std.sys.Process } {
+    let cmd = std.sys.command("magick")
+    cmd.args = ["--version"]
+    try {
+        let _ = std.sys.Process.run(cmd)?
+        true
+    } catch {
+        std.sys.IoError { .. } => false
+        std.sys.Nonzero { .. } => false
+    }
+}
+
 test "extract_label_uv matches existing cabinet-layout.json" {
     provide { std.sys.Host } {
-        let uv = extract_label_uv("../web/models/cabinet-drawer.glb")?
-        let layout = std.sys.Fs.read("../web/models/cabinet-layout.json")?
+        let uv = extract_label_uv(tool_test_path("web/models/cabinet-drawer.glb")?)?
+        let layout = std.sys.Fs.read(tool_test_path("web/models/cabinet-layout.json")?)?
         let doc = std.json.Cursor.new(layout)
         let expected = doc.field("drawerLabelUv")?
         for i in 0u64..4u64 {
@@ -28,9 +48,9 @@ test "extract_label_uv matches existing cabinet-layout.json" {
 test "pivots-pack roundtrips a real GLB cleanly" {
     provide { std.sys.Host } {
         let tmp = std.r#test.TempDir.with_prefix("droplets-glb-")?
-        let dst = "${tmp.path()}/brick.glb"
+        let dst = std.path.join(tmp.path(), "brick.glb")
         let ok = try {
-            let _ = std.sys.Fs.copy_file("../web/models/props-brick.glb", dst)?
+            let _ = std.sys.Fs.copy_file(tool_test_path("web/models/props-brick.glb")?, dst)?
             gota.glb_tools.run_pivots(dst, [], true)?
             let glb = gota.glb_tools.read_glb(dst)?
             let doc = std.json.Cursor.new(glb.json)
@@ -50,18 +70,22 @@ test "pivots-pack roundtrips a real GLB cleanly" {
 test "optimize_glb runs cleanly without leaking temp files" {
     provide { std.sys.Host } {
         let tmp = std.r#test.TempDir.with_prefix("droplets-opt-")?
-        let dst = "${tmp.path()}/brick.glb"
-        let ok = try {
-            let _ = std.sys.Fs.copy_file("../web/models/props-brick.glb", dst)?
-            let (d0, d1, v0, v1) = optimize_glb(dst)?
-            d0 > 0 && d1 > 0 && v0 > 0 && v1 > 0
-        } catch {
-            std.sys.IoError { .. } => false
-            std.sys.Nonzero { .. } => false
-            std.json.Bad { .. } => false
-            std.Malformed { .. } => false
-            std.Overflow { .. } => false
-            gota.glb_tools.ToolError { .. } => false
+        let dst = std.path.join(tmp.path(), "brick.glb")
+        let ok = if !has_magick() {
+            true
+        } else {
+            try {
+                let _ = std.sys.Fs.copy_file(tool_test_path("web/models/props-brick.glb")?, dst)?
+                let (d0, d1, v0, v1) = optimize_glb(dst)?
+                d0 > 0 && d1 > 0 && v0 > 0 && v1 > 0
+            } catch {
+                std.sys.IoError { .. } => false
+                std.sys.Nonzero { .. } => false
+                std.json.Bad { .. } => false
+                std.Malformed { .. } => false
+                std.Overflow { .. } => false
+                gota.glb_tools.ToolError { .. } => false
+            }
         }
         std.r#test.TempDir.close(move tmp)?
         assert ok
@@ -90,10 +114,10 @@ test "synth_cue generates clean non-silent click-free audio for every cue" {
 
 test "single-source shaders stay in exact sync across web and native" {
     provide { std.sys.Host } {
-        let raw = std.sys.Fs.read_text("../shaders/scene.glsl")?
+        let raw = std.sys.Fs.read_text(tool_test_path("shaders/scene.glsl")?)?
         let (want_js, want_bl) = generate_shaders(raw)?
-        let got_js = std.sys.Fs.read_text("../web/scene-shaders.js")?
-        let got_bl = std.sys.Fs.read_text("../native/shaders.blood")?
+        let got_js = std.sys.Fs.read_text(tool_test_path("web/scene-shaders.js")?)?
+        let got_bl = std.sys.Fs.read_text(tool_test_path("native/shaders.blood")?)?
         assert got_js == want_js
         assert got_bl == want_bl
     }

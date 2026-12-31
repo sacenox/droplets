@@ -34,8 +34,8 @@ test "readout rasterizer handles OK and NO win/loss text" {
 
 test "label atlas rasterizer populates all 120 cabinet drawer cells" {
     provide { std.sys.Host } {
-        let layout_bytes = std.sys.Fs.read("../web/models/cabinet-layout.json")?
-        let pack_bytes = std.sys.Fs.read("../web/levels.bin")?
+        let layout_bytes = std.sys.Fs.read(test_asset("web/models/cabinet-layout.json")?)?
+        let pack_bytes = std.sys.Fs.read(test_asset("web/levels.bin")?)?
         let cab = EMPTY_CABINET
         cab.load_layout(layout_bytes)?
         let pack = LevelPack { bytes: [0u8; 655360], len: 0, level_count: 0, terrain_count: 0, terrain_table_off: 0, loaded: false }

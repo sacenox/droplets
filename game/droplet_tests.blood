@@ -166,8 +166,8 @@ test "basher and miner respect one-way walls and clank when facing wrong way" {
 
 test "droplet falling directly onto an exit floor enters the exit" {
     provide { std.sys.Host } {
-        let model = std.sys.Fs.read("../web/models/droplet.glb")?
-        let pack_bytes = std.sys.Fs.read("../web/levels.bin")?
+        let model = std.sys.Fs.read(test_asset("web/models/droplet.glb")?)?
+        let pack_bytes = std.sys.Fs.read(test_asset("web/levels.bin")?)?
         let g = Game {
             rig: Rig.read(model)?
             pack: LevelPack { bytes: [0u8; 655360], len: 0, level_count: 0, terrain_count: 0, terrain_table_off: 0, loaded: false }
@@ -217,7 +217,7 @@ test "walker turns at lattice holes instead of stepping inside solid walls" {
 
 test "walker stops at Fun 5 inner pyramid lattice instead of climbing inside holes" {
     provide { std.sys.Host } {
-        let pack_bytes = std.sys.Fs.read("../web/levels.bin")?
+        let pack_bytes = std.sys.Fs.read(test_asset("web/levels.bin")?)?
         let pack = LevelPack { bytes: [0u8; 655360], len: 0, level_count: 0, terrain_count: 0, terrain_table_off: 0, loaded: false }
         assert pack.load(pack_bytes)
         let t = Terrain {

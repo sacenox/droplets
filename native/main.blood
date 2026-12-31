@@ -7,6 +7,7 @@ pub struct AppError {
 
 priv struct CliConfig {
     pub display: gota.window.DisplayBackend
+    pub display_mode: gota.window.DisplayMode
     pub audio: gota.audio_out.AudioBackend
     pub level: u32
     pub start_cabinet: bool
@@ -22,14 +23,18 @@ priv struct CliConfig {
     pub show_help: bool
 }
 
-priv fn parent_dir(path: str) -> str {
-    let parts = path.split("/")
-    if parts.len() <= 1u64 { return "" }
-    let dirs: Vec<str> = []
-    for i in 0u64..(parts.len() - 1u64) {
-        dirs.push(parts[i].clone())
+priv fn is_windows_target() -> bool {
+    match std.os.target() {
+        .Windows => true
+        _ => false
     }
-    std.text.join(dirs, "/")
+}
+
+priv fn parent_dir(path: str) -> str {
+    match (try std.path.parent(path)) {
+        .Ok(p) => p
+        .Err(_) => ""
+    }
 }
 
 priv fn fmt_f64_1(v: f64) -> str {
@@ -41,6 +46,7 @@ priv fn fmt_f64_1(v: f64) -> str {
 
 priv fn parse_cli(args: [str]) -> CliConfig fails { AppError, std.Malformed, std.Overflow, gota.window.WindowError, gota.audio_out.AudioError } {
     let display = gota.window.DisplayBackend.Auto
+    let display_mode = gota.window.DisplayMode.Windowed
     let audio = gota.audio_out.AudioBackend.Auto
     let level: u32 = 0u32
     let start_cabinet = false
@@ -64,6 +70,18 @@ priv fn parse_cli(args: [str]) -> CliConfig fails { AppError, std.Malformed, std
             i += 1u64
         } else if a == "--display" && i + 1u64 < args.len {
             display = gota.window.DisplayBackend.parse(args[i + 1u64])?
+            i += 2u64
+        } else if a == "--windowed" {
+            display_mode = .Windowed
+            i += 1u64
+        } else if a == "--borderless" {
+            display_mode = .Borderless
+            i += 1u64
+        } else if a == "--fullscreen" {
+            display_mode = .Fullscreen
+            i += 1u64
+        } else if a == "--mode" && i + 1u64 < args.len {
+            display_mode = gota.window.DisplayMode.parse(args[i + 1u64])?
             i += 2u64
         } else if a == "--audio" && i + 1u64 < args.len {
             audio = gota.audio_out.AudioBackend.parse(args[i + 1u64])?
@@ -127,6 +145,7 @@ priv fn parse_cli(args: [str]) -> CliConfig fails { AppError, std.Malformed, std
 
     CliConfig {
         display
+        display_mode
         audio
         level
         start_cabinet
@@ -156,28 +175,13 @@ priv fn resolve_web_dir(override_dir: str) -> str needs { std.sys.Fs } fails { s
     fail AppError { message: "Could not locate web/levels.bin. Run from repo root or pass --asset-dir <path>." }
 }
 
-priv fn progress_file_path() -> Option<str> needs { std.sys.Env } {
-    match std.sys.Env.var("XDG_STATE_HOME") {
-        .Some(v) => {
-            if v.trim().len() > 0u64 {
-                return .Some(std.path.join(v.trim(), "droplets/progress.txt"))
-            }
-        }
-        .None => {}
-    }
-    match std.sys.Env.var("HOME") {
-        .Some(h) => {
-            if h.trim().len() > 0u64 {
-                return .Some(std.path.join(h.trim(), ".local/state/droplets/progress.txt"))
-            }
-        }
-        .None => {}
-    }
-    .None
+priv fn progress_read_path() -> str needs { std.sys.Env } {
+    let base = gota.native_host.resolve_state_base_dir(is_windows_target())
+    std.path.join(std.path.join(base, "droplets"), "progress.txt")
 }
 
 priv fn load_progress_file() -> str needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
-    let .Some(path) = progress_file_path() else { return "" }
+    let path = progress_read_path()
     try {
         if std.sys.Fs.exists(path)? {
             std.sys.Fs.read_text(path)?
@@ -197,12 +201,8 @@ priv fn load_progress_file() -> str needs { std.sys.Env, std.sys.Fs, std.sys.Std
 }
 
 priv fn save_progress_file(spec: [u8]) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
-    let .Some(path) = progress_file_path() else { return }
-    let dir = parent_dir(path)
     try {
-        if dir.len() > 0u64 {
-            std.sys.Fs.make_dir_all(dir)?
-        }
+        let path = gota.native_host.xdg_state_path("droplets", "progress.txt")?
         std.sys.Fs.write(path, spec.to_vec())?
     } catch {
         std.sys.IoError { kind, .. } => {
@@ -312,6 +312,7 @@ priv fn run_app(cfg: CliConfig) -> u8 needs {
         resizable: true
         vsync: cfg.vsync
         backend: cfg.display
+        display_mode: cfg.display_mode
     })?
     defer win.close()
 
@@ -607,7 +608,7 @@ pub fn main() -> u8 {
 
         if cfg.show_help {
             return try {
-                std.sys.Stdio.write_out("Usage: droplets-native [--display auto|wayland|x11|headless] [--audio auto|pulse|alsa|null] [--level 1..120] [--view gameplay|cabinet|manual] [--warmup N] [--frames N] [--dump-png <path>] [--width W] [--height H] [--vsync|--no-vsync] [--asset-dir <dir>]\n")?
+                std.sys.Stdio.write_out("Usage: droplets-native [--display auto|wayland|x11|win32|headless] [--windowed|--borderless|--fullscreen|--mode windowed|borderless|fullscreen] [--audio auto|pulse|alsa|wasapi|null] [--level 1..120] [--view gameplay|cabinet|manual] [--warmup N] [--frames N] [--dump-png <path>] [--width W] [--height H] [--vsync|--no-vsync] [--asset-dir <dir>]\n")?
                 0u8
             } catch {
                 std.sys.IoError { .. } => 1u8

@@ -17,10 +17,10 @@ priv fn parse_replay_i32(s: str) -> i32 fails { std.Malformed, std.Overflow } {
     std.num.parse_i64(s.trim())?.to_i32()
 }
 
-priv fn verify_tier_replays(tier_start_1: u32) needs { std.sys.Fs } fails { ModelError, std.json.Bad, std.sys.IoError, std.Malformed, std.Overflow } {
-    let text = std.sys.Fs.read_text("replays.txt")?
+priv fn verify_tier_replays(tier_start_1: u32, count: u32) needs { std.sys.Fs } fails { ModelError, std.json.Bad, std.sys.IoError, std.Malformed, std.Overflow } {
+    let text = std.sys.Fs.read_text(test_asset("game/replays.txt")?)?
     let g = sim_game(tier_start_1 - 1)?
-    let tier_end_1 = tier_start_1 + 29
+    let tier_end_1 = tier_start_1 + count - 1
     let verified: u32 = 0
     let cur_lvl: u32 = 0
     let steps: Vec<ReplayStep> = []
@@ -73,21 +73,37 @@ priv fn verify_tier_replays(tier_start_1: u32) needs { std.sys.Fs } fails { Mode
             }
         }
     }
-    assert verified == 30
+    assert verified == count
 }
 
-test "tier 1 Fun deterministic solution replays" {
-    provide { std.sys.Host } { verify_tier_replays(1)? }
+test "tier 1 Fun deterministic solution replays (1-15)" {
+    provide { std.sys.Host } { verify_tier_replays(1, 15)? }
 }
 
-test "tier 2 Tricky deterministic solution replays" {
-    provide { std.sys.Host } { verify_tier_replays(31)? }
+test "tier 1 Fun deterministic solution replays (16-30)" {
+    provide { std.sys.Host } { verify_tier_replays(16, 15)? }
 }
 
-test "tier 3 Taxing deterministic solution replays" {
-    provide { std.sys.Host } { verify_tier_replays(61)? }
+test "tier 2 Tricky deterministic solution replays (1-15)" {
+    provide { std.sys.Host } { verify_tier_replays(31, 15)? }
 }
 
-test "tier 4 Mayhem deterministic solution replays" {
-    provide { std.sys.Host } { verify_tier_replays(91)? }
+test "tier 2 Tricky deterministic solution replays (16-30)" {
+    provide { std.sys.Host } { verify_tier_replays(46, 15)? }
+}
+
+test "tier 3 Taxing deterministic solution replays (1-15)" {
+    provide { std.sys.Host } { verify_tier_replays(61, 15)? }
+}
+
+test "tier 3 Taxing deterministic solution replays (16-30)" {
+    provide { std.sys.Host } { verify_tier_replays(76, 15)? }
+}
+
+test "tier 4 Mayhem deterministic solution replays (1-15)" {
+    provide { std.sys.Host } { verify_tier_replays(91, 15)? }
+}
+
+test "tier 4 Mayhem deterministic solution replays (16-30)" {
+    provide { std.sys.Host } { verify_tier_replays(106, 15)? }
 }

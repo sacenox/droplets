@@ -158,9 +158,9 @@ test "traps emit pins, burner, press slam, and press lift cues" {
 
 test "scene audio handles console clicks, mute suppression, cabinet, and nuke" {
     provide { std.sys.Host } {
-        let model = std.sys.Fs.read("../web/models/droplet.glb")?
-        let layout = std.sys.Fs.read("../web/models/cabinet-layout.json")?
-        let pack_bytes = std.sys.Fs.read("../web/levels.bin")?
+        let model = std.sys.Fs.read(test_asset("web/models/droplet.glb")?)?
+        let layout = std.sys.Fs.read(test_asset("web/models/cabinet-layout.json")?)?
+        let pack_bytes = std.sys.Fs.read(test_asset("web/levels.bin")?)?
         let s = Scene {
             game: Game {
                 rig: Rig.read(model)?

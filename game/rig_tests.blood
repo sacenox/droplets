@@ -66,7 +66,7 @@ priv fn float_reach(rig: Rig, clip: Clip) -> f32 {
 
 test "planted feet stay put in both walks" {
     provide { std.sys.Host } {
-        let model = std.sys.Fs.read("../web/models/droplet.glb")?
+        let model = std.sys.Fs.read(test_asset("web/models/droplet.glb")?)?
         let rig = Rig.read(model)?
         assert walk_slide(rig, Heading.Right) < 0.005
         assert walk_slide(rig, Heading.Left) < 0.005
@@ -75,7 +75,7 @@ test "planted feet stay put in both walks" {
 
 test "planted feet stay put in both climbs" {
     provide { std.sys.Host } {
-        let rig = Rig.read(std.sys.Fs.read("../web/models/droplet.glb")?)?
+        let rig = Rig.read(std.sys.Fs.read(test_asset("web/models/droplet.glb")?)?)?
         assert climb_slide(rig, Heading.Right, LEFT_FOOT, 1.0, 0) < 0.008
         assert climb_slide(rig, Heading.Right, RIGHT_FOOT, -1.0, CLIMB_STEPS_PER_CYCLE / 2) < 0.008
         assert climb_slide(rig, Heading.Left, RIGHT_FOOT, -1.0, 0) < 0.008
@@ -85,7 +85,7 @@ test "planted feet stay put in both climbs" {
 
 test "climbers stay on the air side of the wall" {
     provide { std.sys.Host } {
-        let rig = Rig.read(std.sys.Fs.read("../web/models/droplet.glb")?)?
+        let rig = Rig.read(std.sys.Fs.read(test_asset("web/models/droplet.glb")?)?)?
         for step in 0..STEPS_PER_CYCLE {
             let phase = step.to_f32() / STEPS_PER_CYCLE.to_f32()
             let right_body = pose1(rig, rig.climb_right, phase, gota.math.ZERO).joints[BODY_JOINT]
@@ -98,7 +98,7 @@ test "climbers stay on the air side of the wall" {
 
 test "floaters stay inside their bubbles in both directions" {
     provide { std.sys.Host } {
-        let rig = Rig.read(std.sys.Fs.read("../web/models/droplet.glb")?)?
+        let rig = Rig.read(std.sys.Fs.read(test_asset("web/models/droplet.glb")?)?)?
         assert float_reach(rig, rig.float_right) < BUBBLE_RADIUS - 0.025
         assert float_reach(rig, rig.float_left) < BUBBLE_RADIUS - 0.025
     }
@@ -106,7 +106,7 @@ test "floaters stay inside their bubbles in both directions" {
 
 test "bomber swells from rest to full pressure on planted feet" {
     provide { std.sys.Host } {
-        let rig = Rig.read(std.sys.Fs.read("../web/models/droplet.glb")?)?
+        let rig = Rig.read(std.sys.Fs.read(test_asset("web/models/droplet.glb")?)?)?
         let start = pose1(rig, rig.bomb, 0.0, gota.math.ZERO)
         let peak = pose1(rig, rig.bomb, 0.75, gota.math.ZERO)
         assert start.swell < 0.05
@@ -121,7 +121,7 @@ test "bomber swells from rest to full pressure on planted feet" {
 
 test "blocker holds wide planted feet with zero swell and seamless loop" {
     provide { std.sys.Host } {
-        let rig = Rig.read(std.sys.Fs.read("../web/models/droplet.glb")?)?
+        let rig = Rig.read(std.sys.Fs.read(test_asset("web/models/droplet.glb")?)?)?
         let start = pose1(rig, rig.block, 0.0, gota.math.ZERO)
         let end = pose1(rig, rig.block, 1.0, gota.math.ZERO)
         assert start.swell == 0.0
@@ -152,7 +152,7 @@ priv fn build_seam(rig: Rig, clip: Clip, heading: f32) -> f32 {
 
 test "builders advance one exact stair step in both directions" {
     provide { std.sys.Host } {
-        let rig = Rig.read(std.sys.Fs.read("../web/models/droplet.glb")?)?
+        let rig = Rig.read(std.sys.Fs.read(test_asset("web/models/droplet.glb")?)?)?
         assert build_seam(rig, rig.build_right, 1.0) < 0.002
         assert build_seam(rig, rig.build_left, -1.0) < 0.002
     }
@@ -188,7 +188,7 @@ priv fn check_bash_clip(rig: Rig, clip: Clip, heading: f32, lead_foot: u64) {
 
 test "bashers loop cleanly on a planted front foot and thrust into the wall" {
     provide { std.sys.Host } {
-        let rig = Rig.read(std.sys.Fs.read("../web/models/droplet.glb")?)?
+        let rig = Rig.read(std.sys.Fs.read(test_asset("web/models/droplet.glb")?)?)?
         check_bash_clip(rig, rig.bash_right, 1.0, LEFT_FOOT)
         check_bash_clip(rig, rig.bash_left, -1.0, RIGHT_FOOT)
     }
@@ -224,7 +224,7 @@ priv fn check_mine_clip(rig: Rig, clip: Clip, heading: f32) {
 
 test "miners loop cleanly tilted diagonally and dig with both feet" {
     provide { std.sys.Host } {
-        let rig = Rig.read(std.sys.Fs.read("../web/models/droplet.glb")?)?
+        let rig = Rig.read(std.sys.Fs.read(test_asset("web/models/droplet.glb")?)?)?
         check_mine_clip(rig, rig.mine_right, 1.0)
         check_mine_clip(rig, rig.mine_left, -1.0)
     }
@@ -232,7 +232,7 @@ test "miners loop cleanly tilted diagonally and dig with both feet" {
 
 test "digger loops cleanly inside the circular shaft with both feet stomping" {
     provide { std.sys.Host } {
-        let rig = Rig.read(std.sys.Fs.read("../web/models/droplet.glb")?)?
+        let rig = Rig.read(std.sys.Fs.read(test_asset("web/models/droplet.glb")?)?)?
         let start = pose1(rig, rig.dig, 0.0, gota.math.ZERO)
         let end = pose1(rig, rig.dig, 1.0, gota.math.ZERO)
         let seam = end.joints[BODY_JOINT].origin.sub(start.joints[BODY_JOINT].origin)
@@ -268,7 +268,7 @@ test "digger loops cleanly inside the circular shaft with both feet stomping" {
 
 test "fall loops cleanly stretched tall with flailing feet" {
     provide { std.sys.Host } {
-        let rig = Rig.read(std.sys.Fs.read("../web/models/droplet.glb")?)?
+        let rig = Rig.read(std.sys.Fs.read(test_asset("web/models/droplet.glb")?)?)?
         let start = pose1(rig, rig.fall, 0.0, gota.math.ZERO)
         let end = pose1(rig, rig.fall, 1.0, gota.math.ZERO)
         let seam = end.joints[BODY_JOINT].origin.sub(start.joints[BODY_JOINT].origin)
@@ -295,7 +295,7 @@ test "fall loops cleanly stretched tall with flailing feet" {
 
 test "splat compresses into a wide flat pancake with zero swell" {
     provide { std.sys.Host } {
-        let rig = Rig.read(std.sys.Fs.read("../web/models/droplet.glb")?)?
+        let rig = Rig.read(std.sys.Fs.read(test_asset("web/models/droplet.glb")?)?)?
         let start = pose1(rig, rig.splat, 0.0, gota.math.ZERO)
         let flat = pose1(rig, rig.splat, 1.0, gota.math.ZERO)
         assert start.swell == 0.0
@@ -329,7 +329,7 @@ priv fn check_exit_clip(rig: Rig, clip: Clip, heading: f32) {
 
 test "exits leap cleanly over the glass vial rim from both sides" {
     provide { std.sys.Host } {
-        let rig = Rig.read(std.sys.Fs.read("../web/models/droplet.glb")?)?
+        let rig = Rig.read(std.sys.Fs.read(test_asset("web/models/droplet.glb")?)?)?
         check_exit_clip(rig, rig.exit_right, 1.0)
         check_exit_clip(rig, rig.exit_left, -1.0)
     }
@@ -337,7 +337,7 @@ test "exits leap cleanly over the glass vial rim from both sides" {
 
 test "spawn emerges as a bead, clings to the spout, snaps free, and matches fall" {
     provide { std.sys.Host } {
-        let rig = Rig.read(std.sys.Fs.read("../web/models/droplet.glb")?)?
+        let rig = Rig.read(std.sys.Fs.read(test_asset("web/models/droplet.glb")?)?)?
         let bead = pose1(rig, rig.spawn, 0.0, gota.math.ZERO)
         let cling = pose1(rig, rig.spawn, 9.0 / 16.0, gota.math.ZERO)
         let recoil = pose1(rig, rig.spawn, 11.0 / 16.0, gota.math.ZERO)
@@ -377,7 +377,7 @@ priv fn tip_lean(rig: Rig, clip: Clip) -> f32 {
 
 test "the tip trails behind the walk" {
     provide { std.sys.Host } {
-        let rig = Rig.read(std.sys.Fs.read("../web/models/droplet.glb")?)?
+        let rig = Rig.read(std.sys.Fs.read(test_asset("web/models/droplet.glb")?)?)?
         assert tip_lean(rig, rig.walk_right) < -0.05
         assert tip_lean(rig, rig.walk_left) > 0.05
     }
@@ -394,7 +394,7 @@ priv fn pose_gap(a: Pose, b: Pose) -> f32 {
 
 test "hoist seams match climb and walk in both directions and blend smoothly" {
     provide { std.sys.Host } {
-        let rig = Rig.read(std.sys.Fs.read("../web/models/droplet.glb")?)?
+        let rig = Rig.read(std.sys.Fs.read(test_asset("web/models/droplet.glb")?)?)?
         let hr0 = pose1(rig, rig.hoist_right, 0.0, gota.math.ZERO)
         let cr0 = pose1(rig, rig.climb_right, 0.0, gota.math.vec3(0.0, -0.40, 0.0))
         assert hr0.swell == 0.0
@@ -442,7 +442,7 @@ test "hoist seams match climb and walk in both directions and blend smoothly" {
 
 test "all 20 transition clips meet their destination clips with zero swell" {
     provide { std.sys.Host } {
-        let rig = Rig.read(std.sys.Fs.read("../web/models/droplet.glb")?)?
+        let rig = Rig.read(std.sys.Fs.read(test_asset("web/models/droplet.glb")?)?)?
         assert pose_gap(pose1(rig, rig.turn_rl, 1.0, gota.math.ZERO), pose1(rig, rig.walk_left, 0.0, gota.math.ZERO)) < 0.01
         assert pose_gap(pose1(rig, rig.turn_lr, 1.0, gota.math.ZERO), pose1(rig, rig.walk_right, 0.0, gota.math.ZERO)) < 0.01
         assert pose_gap(pose1(rig, rig.land_right, 1.0, gota.math.ZERO), pose1(rig, rig.walk_right, 0.0, gota.math.ZERO)) < 0.01
@@ -468,7 +468,7 @@ test "all 20 transition clips meet their destination clips with zero swell" {
 
 test "droplet model exports body, eye, and brass ring part kinds" {
     provide { std.sys.Host } {
-        let model = std.sys.Fs.read("../web/models/droplet.glb")?
+        let model = std.sys.Fs.read(test_asset("web/models/droplet.glb")?)?
         let verts: Vec<f32> = Vec.filled(8192 * MODEL_FLOATS, 0.0)
         let idxs: Vec<u32> = Vec.filled(32768, 0u32)
         let size = write_model(model, mut verts, mut idxs)?

@@ -1,7 +1,7 @@
 namespace droplets
 
 priv fn load_test_pack() -> LevelPack needs { std.sys.Fs } fails { std.sys.IoError } {
-    let bytes = std.sys.Fs.read("../web/levels.bin")?
+    let bytes = std.sys.Fs.read(test_asset("web/levels.bin")?)?
     let p = LevelPack { bytes: [0u8; 655360], len: 0, level_count: 0, terrain_count: 0, terrain_table_off: 0, loaded: false }
     assert p.load(bytes)
     p

@@ -96,8 +96,8 @@ test "crumbs drain terrain events and emit valid box geometry" {
 
 test "cabinet labels all 120 drawers from levels.bin and roundtrips progress" {
     provide { std.sys.Host } {
-        let layout_bytes = std.sys.Fs.read("../web/models/cabinet-layout.json")?
-        let pack_bytes = std.sys.Fs.read("../web/levels.bin")?
+        let layout_bytes = std.sys.Fs.read(test_asset("web/models/cabinet-layout.json")?)?
+        let pack_bytes = std.sys.Fs.read(test_asset("web/levels.bin")?)?
         let pack = LevelPack { bytes: [0u8; 655360], len: 0, level_count: 0, terrain_count: 0, terrain_table_off: 0, loaded: false }
         assert pack.load(pack_bytes)
         let cab = EMPTY_CABINET
@@ -115,9 +115,9 @@ test "cabinet labels all 120 drawers from levels.bin and roundtrips progress" {
 
 test "console supports 100 droplet readouts and rate knob steps" {
     provide { std.sys.Host } {
-        let model = std.sys.Fs.read("../web/models/droplet.glb")?
-        let layout = std.sys.Fs.read("../web/models/cabinet-layout.json")?
-        let pack_bytes = std.sys.Fs.read("../web/levels.bin")?
+        let model = std.sys.Fs.read(test_asset("web/models/droplet.glb")?)?
+        let layout = std.sys.Fs.read(test_asset("web/models/cabinet-layout.json")?)?
+        let pack_bytes = std.sys.Fs.read(test_asset("web/levels.bin")?)?
         let s = make_empty_scene(model)?
         s.init(model, layout, pack_bytes, 0, false, false, 0)?
         for i in 0u64..100u64 {
@@ -134,9 +134,9 @@ test "console supports 100 droplet readouts and rate knob steps" {
 
 test "wide level scrolls plaster specimen aperture within bounds" {
     provide { std.sys.Host } {
-        let model = std.sys.Fs.read("../web/models/droplet.glb")?
-        let layout = std.sys.Fs.read("../web/models/cabinet-layout.json")?
-        let pack_bytes = std.sys.Fs.read("../web/levels.bin")?
+        let model = std.sys.Fs.read(test_asset("web/models/droplet.glb")?)?
+        let layout = std.sys.Fs.read(test_asset("web/models/cabinet-layout.json")?)?
+        let pack_bytes = std.sys.Fs.read(test_asset("web/levels.bin")?)?
         let s = make_empty_scene(model)?
         s.init(model, layout, pack_bytes, 119, false, false, 0)?
         let max_sx = s.max_scroll_x()
@@ -172,9 +172,9 @@ test "spawner fluid and exit vial animate cleanly with miniature dimensions" {
 
 test "minimap rasterizes wide level, handles press-hold buttons and screen scrub, and delays forgiving edge scroll" {
     provide { std.sys.Host } {
-        let model = std.sys.Fs.read("../web/models/droplet.glb")?
-        let layout = std.sys.Fs.read("../web/models/cabinet-layout.json")?
-        let pack_bytes = std.sys.Fs.read("../web/levels.bin")?
+        let model = std.sys.Fs.read(test_asset("web/models/droplet.glb")?)?
+        let layout = std.sys.Fs.read(test_asset("web/models/cabinet-layout.json")?)?
+        let pack_bytes = std.sys.Fs.read(test_asset("web/levels.bin")?)?
         let s = make_empty_scene(model)?
         s.init(model, layout, pack_bytes, 90, false, false, 40)?
         let max_sx = s.max_scroll_x()
@@ -226,9 +226,9 @@ priv fn ray_from(eye: gota.math.Vec3, target: gota.math.Vec3) -> gota.math.Ray3 
 
 test "ampoule hitboxes only trigger in their middle section and clear lower tank surfaces" {
     provide { std.sys.Host } {
-        let model = std.sys.Fs.read("../web/models/droplet.glb")?
-        let layout = std.sys.Fs.read("../web/models/cabinet-layout.json")?
-        let pack_bytes = std.sys.Fs.read("../web/levels.bin")?
+        let model = std.sys.Fs.read(test_asset("web/models/droplet.glb")?)?
+        let layout = std.sys.Fs.read(test_asset("web/models/cabinet-layout.json")?)?
+        let pack_bytes = std.sys.Fs.read(test_asset("web/levels.bin")?)?
         let s = make_empty_scene(model)?
         s.init(model, layout, pack_bytes, 8, false, false, 0)?
         for i in 0u64..8u64 {
@@ -253,9 +253,9 @@ test "ampoule hitboxes only trigger in their middle section and clear lower tank
 
 test "manual focuses camera, flips across all four spreads with turning leaf, and closes cleanly" {
     provide { std.sys.Host } {
-        let model = std.sys.Fs.read("../web/models/droplet.glb")?
-        let layout = std.sys.Fs.read("../web/models/cabinet-layout.json")?
-        let pack_bytes = std.sys.Fs.read("../web/levels.bin")?
+        let model = std.sys.Fs.read(test_asset("web/models/droplet.glb")?)?
+        let layout = std.sys.Fs.read(test_asset("web/models/cabinet-layout.json")?)?
+        let pack_bytes = std.sys.Fs.read(test_asset("web/levels.bin")?)?
         let s = make_empty_scene(model)?
         s.init(model, layout, pack_bytes, 0, false, false, 0)?
         assert !s.camera.manual_active
@@ -304,9 +304,9 @@ test "manual focuses camera, flips across all four spreads with turning leaf, an
 
 test "zero dt renders initial frame without advancing simulation" {
     provide { std.sys.Host } {
-        let model = std.sys.Fs.read("../web/models/droplet.glb")?
-        let layout = std.sys.Fs.read("../web/models/cabinet-layout.json")?
-        let pack_bytes = std.sys.Fs.read("../web/levels.bin")?
+        let model = std.sys.Fs.read(test_asset("web/models/droplet.glb")?)?
+        let layout = std.sys.Fs.read(test_asset("web/models/cabinet-layout.json")?)?
+        let pack_bytes = std.sys.Fs.read(test_asset("web/levels.bin")?)?
         let s = make_empty_scene(model)?
         s.init(model, layout, pack_bytes, 0, false, false, 0)?
         let initial_time = s.game.time_remaining

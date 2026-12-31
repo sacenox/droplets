@@ -1,8 +1,16 @@
 namespace droplets
 
+priv fn test_asset(rel: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    if std.sys.Fs.exists("web/levels.bin")? {
+        rel.clone()
+    } else {
+        std.path.join("..", rel)
+    }
+}
+
 priv fn sim_game(level: u32) -> Game needs { std.sys.Fs } fails { ModelError, std.json.Bad, std.sys.IoError } {
-    let model = std.sys.Fs.read("../web/models/droplet.glb")?
-    let pack_bytes = std.sys.Fs.read("../web/levels.bin")?
+    let model = std.sys.Fs.read(test_asset("web/models/droplet.glb")?)?
+    let pack_bytes = std.sys.Fs.read(test_asset("web/levels.bin")?)?
     let g = Game {
         rig: Rig.read(model)?
         pack: LevelPack { bytes: [0u8; 655360], len: 0, level_count: 0, terrain_count: 0, terrain_table_off: 0, loaded: false }
@@ -52,7 +60,7 @@ priv fn sim_game(level: u32) -> Game needs { std.sys.Fs } fails { ModelError, st
 
 test "all 120 Original Lemmings levels satisfy structural invariants" {
     provide { std.sys.Host } {
-        let pack_bytes = std.sys.Fs.read("../web/levels.bin")?
+        let pack_bytes = std.sys.Fs.read(test_asset("web/levels.bin")?)?
         let pack = LevelPack { bytes: [0u8; 655360], len: 0, level_count: 0, terrain_count: 0, terrain_table_off: 0, loaded: false }
         assert pack.load(pack_bytes)
         assert pack.level_count == 120
@@ -112,9 +120,9 @@ test "all 120 Original Lemmings levels satisfy structural invariants" {
     }
 }
 
-priv fn check_tier_unattended(tier_start: u32) needs { std.sys.Fs } fails { ModelError, std.json.Bad, std.sys.IoError } {
+priv fn check_tier_unattended(tier_start: u32, count: u32) needs { std.sys.Fs } fails { ModelError, std.json.Bad, std.sys.IoError } {
     let g = sim_game(tier_start)?
-    for offset in 0u32..30u32 {
+    for offset in 0u32..count {
         let lvl = tier_start + offset
         g.reset(lvl)
         while g.outcome == Outcome.Playing {
@@ -125,20 +133,36 @@ priv fn check_tier_unattended(tier_start: u32) needs { std.sys.Fs } fails { Mode
     }
 }
 
-test "tier 1 Fun unattended checks" {
-    provide { std.sys.Host } { check_tier_unattended(0)? }
+test "tier 1 Fun unattended checks (1-15)" {
+    provide { std.sys.Host } { check_tier_unattended(0, 15)? }
 }
 
-test "tier 2 Tricky unattended checks" {
-    provide { std.sys.Host } { check_tier_unattended(30)? }
+test "tier 1 Fun unattended checks (16-30)" {
+    provide { std.sys.Host } { check_tier_unattended(15, 15)? }
 }
 
-test "tier 3 Taxing unattended checks" {
-    provide { std.sys.Host } { check_tier_unattended(60)? }
+test "tier 2 Tricky unattended checks (1-15)" {
+    provide { std.sys.Host } { check_tier_unattended(30, 15)? }
 }
 
-test "tier 4 Mayhem unattended checks" {
-    provide { std.sys.Host } { check_tier_unattended(90)? }
+test "tier 2 Tricky unattended checks (16-30)" {
+    provide { std.sys.Host } { check_tier_unattended(45, 15)? }
+}
+
+test "tier 3 Taxing unattended checks (1-15)" {
+    provide { std.sys.Host } { check_tier_unattended(60, 15)? }
+}
+
+test "tier 3 Taxing unattended checks (16-30)" {
+    provide { std.sys.Host } { check_tier_unattended(75, 15)? }
+}
+
+test "tier 4 Mayhem unattended checks (1-15)" {
+    provide { std.sys.Host } { check_tier_unattended(90, 15)? }
+}
+
+test "tier 4 Mayhem unattended checks (16-30)" {
+    provide { std.sys.Host } { check_tier_unattended(105, 15)? }
 }
 
 test "press trap kills single victim and lets crowd walk through during cooldown while trough kills all" {
@@ -169,65 +193,65 @@ test "Fun 1 Just dig fails unattended and solves with one digger" {
         for _ in 0..2400 { let _ = g.advance() }
         assert g.saved == 0
 
-        let s = sim_game(0)?
+        g.reset(0)
         let assigned = false
         for _ in 0..7000 {
-            let _ = s.advance()
+            let _ = g.advance()
             if !assigned {
                 for i in 0u64..MOST_DROPLETS {
-                    if s.droplets[i].action is Action.Walk { x, y } {
-                        if s.assign_skill(8, x.to_f32() / 1000.0, (y + 210).to_f32() / 1000.0) == 1 {
+                    if g.droplets[i].action is Action.Walk { x, y } {
+                        if g.assign_skill(8, x.to_f32() / 1000.0, (y + 210).to_f32() / 1000.0) == 1 {
                             assigned = true
                             break
                         }
                     }
                 }
             }
-            if s.outcome != Outcome.Playing { break }
+            if g.outcome != Outcome.Playing { break }
         }
         assert assigned
-        assert s.saved >= s.save_target
-        assert s.outcome == Outcome.Won
+        assert g.saved >= g.save_target
+        assert g.outcome == Outcome.Won
     }
 }
 
 test "Fun 2 Only floaters splats unattended and solves with floaters" {
     provide { std.sys.Host } {
-        let u = sim_game(1)?
+        let g = sim_game(1)?
         for _ in 0..3600 {
-            let _ = u.advance()
-            if u.outcome != Outcome.Playing { break }
+            let _ = g.advance()
+            if g.outcome != Outcome.Playing { break }
         }
-        assert u.saved == 0
-        assert u.lost == u.total_to_spawn
+        assert g.saved == 0
+        assert g.lost == g.total_to_spawn
 
-        let s = sim_game(1)?
+        g.reset(1)
         for _ in 0..4500 {
-            let _ = s.advance()
+            let _ = g.advance()
             for i in 0u64..MOST_DROPLETS {
-                let d = s.droplets[i]
+                let d = g.droplets[i]
                 if !d.floater && d.action is Action.Walk { x, y } {
-                    let _ = s.assign_skill(2, x.to_f32() / 1000.0, (y + 210).to_f32() / 1000.0)
+                    let _ = g.assign_skill(2, x.to_f32() / 1000.0, (y + 210).to_f32() / 1000.0)
                 }
             }
-            if s.outcome != Outcome.Playing { break }
+            if g.outcome != Outcome.Playing { break }
         }
-        assert s.saved >= s.save_target
-        assert s.outcome == Outcome.Won
+        assert g.saved >= g.save_target
+        assert g.outcome == Outcome.Won
     }
 }
 
 test "Fun 17 four spawners and Taxing 26 three spawners spawn across all hatches" {
     provide { std.sys.Host } {
-        let g4 = sim_game(16)?
-        assert g4.spawner_count == 4
-        for _ in 0..400 { let _ = g4.advance() }
-        assert g4.spawned >= 4
+        let g = sim_game(16)?
+        assert g.spawner_count == 4
+        for _ in 0..400 { let _ = g.advance() }
+        assert g.spawned >= 4
 
-        let g3 = sim_game(85)?
-        assert g3.spawner_count == 3
-        for _ in 0..400 { let _ = g3.advance() }
-        assert g3.spawned >= 4
+        g.reset(85)
+        assert g.spawner_count == 3
+        for _ in 0..400 { let _ = g.advance() }
+        assert g.spawned >= 4
     }
 }
 
