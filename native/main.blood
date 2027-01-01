@@ -280,33 +280,21 @@ pub fn HeldKeySet.clear(mut h: HeldKeySet) {
 }
 
 @derive(Copy)
-pub struct PointerTracker {
+pub struct PointerState {
     pub x: f32,
     pub y: f32,
     pub has_position: bool,
 }
 
-pub const EMPTY_POINTER: PointerTracker = PointerTracker {
+pub const EMPTY_POINTER: PointerState = PointerState {
     x: 0.0f32,
     y: 0.0f32,
     has_position: false,
 }
 
-pub fn PointerTracker.consume(mut p: PointerTracker, ev: gota.window.Event) -> bool {
+pub fn PointerState.apply(mut p: PointerState, ev: gota.window.Event) -> bool {
     match ev {
         .MouseMove { x, y } => {
-            p.x = x
-            p.y = y
-            p.has_position = true
-            true
-        }
-        .MouseButton { x, y, .. } => {
-            p.x = x
-            p.y = y
-            p.has_position = true
-            true
-        }
-        .MouseWheel { x, y, .. } => {
             p.x = x
             p.y = y
             p.has_position = true
@@ -468,7 +456,7 @@ priv fn run_app(cfg: CliConfig) -> u8 needs {
                 let resized = false
                 for ei in 0u64..events.len() {
                     let ev = events[ei]
-                    let _ = ptr.consume(ev)
+                    let _ = ptr.apply(ev)
                     match ev {
                         .CloseRequested => {
                             win.request_close()
@@ -496,7 +484,8 @@ priv fn run_app(cfg: CliConfig) -> u8 needs {
                             }
                             let code = map_keysym_to_droplets(keycode)
                             if code != 0u32 {
-                                let first_down = held_keys.press(scancode)
+                                let key_id = if scancode != 0u32 { scancode } else { 0x8000_0000u32 | keycode }
+                                let first_down = held_keys.press(key_id)
                                 if first_down && (mods & (gota.window.MOD_CTRL | gota.window.MOD_ALT | gota.window.MOD_SUPER)) == 0u32 {
                                     scene.key_event(code, true)
                                 }
@@ -506,7 +495,8 @@ priv fn run_app(cfg: CliConfig) -> u8 needs {
                             if keycode == 0xffe1u32 || keycode == 0xffe2u32 {
                                 shift_held = (mods & gota.window.MOD_SHIFT) != 0u32
                             }
-                            held_keys.release(scancode)
+                            let key_id = if scancode != 0u32 { scancode } else { 0x8000_0000u32 | keycode }
+                            held_keys.release(key_id)
                             let code = map_keysym_to_droplets(keycode)
                             if code != 0u32 { scene.key_event(code, false) }
                         }
@@ -515,7 +505,7 @@ priv fn run_app(cfg: CliConfig) -> u8 needs {
                             scene.pointer_move(ptr.x, ptr.y, nx, ny)
                         }
                         .MouseDelta { .. } => {}
-                        .MouseButton { button, down, .. } => {
+                        .MouseButton { button, down } => {
                             let (nx, ny) = to_ndc(ptr.x, ptr.y, win_w, win_h)
                             if down {
                                 let orbit = shift_held || button == gota.window.MOUSE_MIDDLE || button == gota.window.MOUSE_RIGHT

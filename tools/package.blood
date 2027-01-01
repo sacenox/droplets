@@ -8,6 +8,6 @@ Package {
         Dep { name: "audio", source: .Blood }
         Dep { name: "audio.sfx", source: .Blood }
         Dep { name: "image", source: .Blood }
-        Dep { name: "gota.glb_tools", source: .Git { url: "https://github.com/sacenox/gota.git", tag: "v0.9.2", path: "tools/glb_tools" }, caps: [.Env, .Fs, .Process, .Stdio] }
+        Dep { name: "gota.glb_tools", source: .Git { url: "https://github.com/sacenox/gota.git", rev: "4e469a6b8601d4c273fca5580e77024f38bd3281", path: "tools/glb_tools" }, caps: [.Env, .Fs, .Process, .Stdio] }
     ]
 }

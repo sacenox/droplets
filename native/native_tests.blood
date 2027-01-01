@@ -30,34 +30,46 @@ test "held key set suppresses auto-repeat until keyup" {
     assert held.press(0x2cu32)
 }
 
-test "pointer tracker uses coordinates from first button and wheel events" {
+test "gota pointer tracker emits MouseMove before first button and wheel events" {
+    let tracker = gota.window.PointerTracker.new()
+    let events: Vec<gota.window.Event> = []
+    tracker.sync_before_input(960.0f32, 540.0f32, false, mut events)
+    events.push(gota.window.Event.MouseButton { button: gota.window.MOUSE_LEFT, down: true })
+    tracker.sync_before_input(320.0f32, 180.0f32, false, mut events)
+    events.push(gota.window.Event.MouseWheel { dx: 0.0f32, dy: 1.0f32 })
+    tracker.sync_before_input(320.0f32, 180.0f32, false, mut events)
+    events.push(gota.window.Event.MouseButton { button: gota.window.MOUSE_LEFT, down: false })
+
+    assert events.len() == 5u64
     let ptr = EMPTY_POINTER
-    let (x0, y0) = to_ndc(ptr.x, ptr.y, 1280u32, 720u32)
-    assert x0 == -1.0 && y0 == 1.0
-    let down = gota.window.Event.MouseButton {
-        button: gota.window.MOUSE_LEFT
-        down: true
-        x: 960.0f32
-        y: 540.0f32
+    let btn_nx: f32 = 0.0f32
+    let btn_ny: f32 = 0.0f32
+    let wheel_nx: f32 = 0.0f32
+    let wheel_ny: f32 = 0.0f32
+    for i in 0u64..events.len() {
+        let ev = events[i]
+        let _ = ptr.apply(ev)
+        match ev {
+            .MouseButton { down: true, .. } => {
+                assert ptr.has_position
+                let (nx, ny) = to_ndc(ptr.x, ptr.y, 1280u32, 720u32)
+                btn_nx = nx
+                btn_ny = ny
+            }
+            .MouseWheel { .. } => {
+                let (nx, ny) = to_ndc(ptr.x, ptr.y, 1280u32, 720u32)
+                wheel_nx = nx
+                wheel_ny = ny
+            }
+            _ => {}
+        }
     }
-    assert ptr.consume(down)
-    assert ptr.has_position
-    assert ptr.x == 960.0 && ptr.y == 540.0
-    let (nx, ny) = to_ndc(ptr.x, ptr.y, 1280u32, 720u32)
-    assert std.f32.abs(nx - 0.5) < 0.001
-    assert std.f32.abs(ny + 0.5) < 0.001
-    let wheel = gota.window.Event.MouseWheel {
-        dx: 0.0f32
-        dy: 1.0f32
-        x: 320.0f32
-        y: 180.0f32
-    }
-    assert ptr.consume(wheel)
-    let (wx, wy) = to_ndc(ptr.x, ptr.y, 1280u32, 720u32)
-    assert std.f32.abs(wx + 0.5) < 0.001
-    assert std.f32.abs(wy - 0.5) < 0.001
-    assert !ptr.consume(gota.window.Event.Focus { focused: true })
-    assert ptr.x == 320.0 && ptr.y == 180.0
+    assert std.f32.abs(btn_nx - 0.5f32) < 0.001f32
+    assert std.f32.abs(btn_ny + 0.5f32) < 0.001f32
+    assert std.f32.abs(wheel_nx + 0.5f32) < 0.001f32
+    assert std.f32.abs(wheel_ny - 0.5f32) < 0.001f32
+    assert !ptr.apply(gota.window.Event.Focus { focused: true })
+    assert ptr.x == 320.0f32 && ptr.y == 180.0f32
 }
 
 test "cli parsing supports display modes and cross-os backends" {
