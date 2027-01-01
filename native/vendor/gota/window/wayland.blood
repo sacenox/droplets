@@ -120,6 +120,8 @@ priv struct WaylandInbox {
     pub seat_caps_dirty: bool
     pub pointer_enter_serial: u32
     pub pointer_entered: bool
+    pub pointer_x: f32
+    pub pointer_y: f32
     pub keymap_fd: i32
     pub keymap_size: u32
     pub keymap_format: u32
@@ -377,30 +379,32 @@ pub fn wl_dispatch_cb(box_id: u64, target: u64, opcode: u32, _msg: u64, args: u6
             if opcode == 0u32 {
                 inbox.pointer_enter_serial = wl_arg_u32(args, 0u64)
                 inbox.pointer_entered = true
+                let px = wl_arg_fixed(args, 2u64) * sc
+                let py = wl_arg_fixed(args, 3u64) * sc
+                inbox.pointer_x = px
+                inbox.pointer_y = py
                 if !inbox.captured {
-                    inbox.events.push(Event.MouseMove {
-                        x: wl_arg_fixed(args, 2u64) * sc
-                        y: wl_arg_fixed(args, 3u64) * sc
-                    })
+                    inbox.events.push(Event.MouseMove { x: px, y: py })
                 }
             } else if opcode == 2u32 {
+                let px = wl_arg_fixed(args, 1u64) * sc
+                let py = wl_arg_fixed(args, 2u64) * sc
+                inbox.pointer_x = px
+                inbox.pointer_y = py
                 if !inbox.captured {
-                    inbox.events.push(Event.MouseMove {
-                        x: wl_arg_fixed(args, 1u64) * sc
-                        y: wl_arg_fixed(args, 2u64) * sc
-                    })
+                    inbox.events.push(Event.MouseMove { x: px, y: py })
                 }
             } else if opcode == 3u32 {
                 let button = map_evdev_button(wl_arg_u32(args, 2u64))
                 let down = wl_arg_u32(args, 3u64) == 1u32
-                inbox.events.push(Event.MouseButton { button, down })
+                inbox.events.push(Event.MouseButton { button, down, x: inbox.pointer_x, y: inbox.pointer_y })
             } else if opcode == 4u32 {
                 let axis = wl_arg_u32(args, 1u64)
                 let val = wl_arg_fixed(args, 2u64) / 10.0f32
                 if axis == 0u32 {
-                    inbox.events.push(Event.MouseWheel { dx: 0.0f32, dy: -val })
+                    inbox.events.push(Event.MouseWheel { dx: 0.0f32, dy: -val, x: inbox.pointer_x, y: inbox.pointer_y })
                 } else {
-                    inbox.events.push(Event.MouseWheel { dx: val, dy: 0.0f32 })
+                    inbox.events.push(Event.MouseWheel { dx: val, dy: 0.0f32, x: inbox.pointer_x, y: inbox.pointer_y })
                 }
             }
         } else if target == inbox.keyboard {
@@ -989,6 +993,8 @@ pub fn WaylandState.open(desc: WindowDesc) -> WaylandState needs { std.Unsafe, D
         seat_caps_dirty: false
         pointer_enter_serial: 0u32
         pointer_entered: false
+        pointer_x: 0.0f32
+        pointer_y: 0.0f32
         keymap_fd: -1
         keymap_size: 0u32
         keymap_format: 0u32

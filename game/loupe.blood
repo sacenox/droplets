@@ -123,6 +123,19 @@ pub struct LoupeStepResult {
     pub lens_changed: bool
 }
 
+pub fn LoupeState.locked_play_point(l: LoupeState, cam: CameraState, aspect: f32) -> Option<[f32; 2]> {
+    let out = cam.compute(aspect)
+    let lens = gota.math.vec3(l.pos_x, l.pos_y, LOUPE_HERO_Z)
+    let dir = lens.sub(out.position).normalize_or(gota.math.vec3(0.0, 0.0, -1.0))
+    let ray = gota.math.Ray3 { origin: out.position, dir }
+    if gota.math.ray_hit_plane_z(ray, PLAY_PLANE_Z) is .Some(hit) {
+        if std.f32.abs(hit.x) <= TANK_HIT_X && hit.y >= -3.4 && hit.y <= TANK_HIT_Y {
+            return .Some([hit.x, hit.y])
+        }
+    }
+    .None
+}
+
 pub fn LoupeState.step(mut l: LoupeState, dt: f32, target_lens: f32) -> LoupeStepResult {
     let prev_x = l.pos_x
     let prev_y = l.pos_y

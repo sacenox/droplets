@@ -243,6 +243,79 @@ priv fn to_ndc(px: f32, py: f32, w: u32, h: u32) -> (f32, f32) {
     ((px / fw) * 2.0 - 1.0, 1.0 - (py / fh) * 2.0)
 }
 
+pub struct HeldKeySet {
+    pub scancodes: [u32; 64],
+    pub count: u64,
+}
+
+pub const EMPTY_HELD_KEYS: HeldKeySet = HeldKeySet {
+    scancodes: [0u32; 64],
+    count: 0u64,
+}
+
+pub fn HeldKeySet.press(mut h: HeldKeySet, scancode: u32) -> bool {
+    for i in 0u64..h.count {
+        if h.scancodes[i] == scancode { return false }
+    }
+    if h.count < 64u64 {
+        h.scancodes[h.count] = scancode
+        h.count += 1u64
+    }
+    true
+}
+
+pub fn HeldKeySet.release(mut h: HeldKeySet, scancode: u32) {
+    let idx = h.count
+    for i in 0u64..h.count {
+        if h.scancodes[i] == scancode { idx = i; break }
+    }
+    if idx < h.count {
+        h.count -= 1u64
+        h.scancodes[idx] = h.scancodes[h.count]
+    }
+}
+
+pub fn HeldKeySet.clear(mut h: HeldKeySet) {
+    h.count = 0u64
+}
+
+@derive(Copy)
+pub struct PointerTracker {
+    pub x: f32,
+    pub y: f32,
+    pub has_position: bool,
+}
+
+pub const EMPTY_POINTER: PointerTracker = PointerTracker {
+    x: 0.0f32,
+    y: 0.0f32,
+    has_position: false,
+}
+
+pub fn PointerTracker.consume(mut p: PointerTracker, ev: gota.window.Event) -> bool {
+    match ev {
+        .MouseMove { x, y } => {
+            p.x = x
+            p.y = y
+            p.has_position = true
+            true
+        }
+        .MouseButton { x, y, .. } => {
+            p.x = x
+            p.y = y
+            p.has_position = true
+            true
+        }
+        .MouseWheel { x, y, .. } => {
+            p.x = x
+            p.y = y
+            p.has_position = true
+            true
+        }
+        _ => false
+    }
+}
+
 priv fn apply_cursor_hint(mut win: gota.window.Window, hint: u32) needs { std.Unsafe, gota.window.WindowSys } {
     if hint == droplets.CURSOR_HIDDEN {
         win.set_mouse_mode(.Hidden)
@@ -353,8 +426,8 @@ priv fn run_app(cfg: CliConfig) -> u8 needs {
     let audio_buf = Vec.filled<f32>(droplets.MAX_SOUND_EVENTS * droplets.AUDIO_EVENT_FLOATS, 0.0f32)
     let progress_buf = Vec.filled<u8>(2048u64, 0u8)
     let events: Vec<gota.window.Event> = []
-    let ptr_x: f32 = 0.0
-    let ptr_y: f32 = 0.0
+    let ptr = EMPTY_POINTER
+    let held_keys = EMPTY_HELD_KEYS
     let shift_held = false
     let last_muted = false
     let muted_init = false
@@ -394,7 +467,9 @@ priv fn run_app(cfg: CliConfig) -> u8 needs {
                 win.poll_events(mut events)
                 let resized = false
                 for ei in 0u64..events.len() {
-                    match events[ei] {
+                    let ev = events[ei]
+                    let _ = ptr.consume(ev)
+                    match ev {
                         .CloseRequested => {
                             win.request_close()
                         }
@@ -415,45 +490,48 @@ priv fn run_app(cfg: CliConfig) -> u8 needs {
                                 }
                             }
                         }
-                        .KeyDown { keycode, mods, .. } => {
+                        .KeyDown { scancode, keycode, mods, .. } => {
                             if keycode == 0xffe1u32 || keycode == 0xffe2u32 || (mods & gota.window.MOD_SHIFT) != 0u32 {
                                 shift_held = true
                             }
-                            if (mods & (gota.window.MOD_CTRL | gota.window.MOD_ALT | gota.window.MOD_SUPER)) == 0u32 {
-                                let code = map_keysym_to_droplets(keycode)
-                                if code != 0u32 { scene.key_event(code, true) }
+                            let code = map_keysym_to_droplets(keycode)
+                            if code != 0u32 {
+                                let first_down = held_keys.press(scancode)
+                                if first_down && (mods & (gota.window.MOD_CTRL | gota.window.MOD_ALT | gota.window.MOD_SUPER)) == 0u32 {
+                                    scene.key_event(code, true)
+                                }
                             }
                         }
-                        .KeyUp { keycode, mods, .. } => {
+                        .KeyUp { scancode, keycode, mods, .. } => {
                             if keycode == 0xffe1u32 || keycode == 0xffe2u32 {
                                 shift_held = (mods & gota.window.MOD_SHIFT) != 0u32
                             }
+                            held_keys.release(scancode)
                             let code = map_keysym_to_droplets(keycode)
                             if code != 0u32 { scene.key_event(code, false) }
                         }
-                        .MouseMove { x, y } => {
-                            ptr_x = x
-                            ptr_y = y
-                            let (nx, ny) = to_ndc(ptr_x, ptr_y, win_w, win_h)
-                            scene.pointer_move(ptr_x, ptr_y, nx, ny)
+                        .MouseMove { .. } => {
+                            let (nx, ny) = to_ndc(ptr.x, ptr.y, win_w, win_h)
+                            scene.pointer_move(ptr.x, ptr.y, nx, ny)
                         }
                         .MouseDelta { .. } => {}
-                        .MouseButton { button, down } => {
-                            let (nx, ny) = to_ndc(ptr_x, ptr_y, win_w, win_h)
+                        .MouseButton { button, down, .. } => {
+                            let (nx, ny) = to_ndc(ptr.x, ptr.y, win_w, win_h)
                             if down {
                                 let orbit = shift_held || button == gota.window.MOUSE_MIDDLE || button == gota.window.MOUSE_RIGHT
-                                scene.pointer_down(ptr_x, ptr_y, nx, ny, orbit)
+                                scene.pointer_down(ptr.x, ptr.y, nx, ny, orbit)
                             } else {
                                 scene.pointer_up(nx, ny, button == gota.window.MOUSE_LEFT)
                             }
                         }
                         .MouseWheel { dy, .. } => {
-                            let (nx, ny) = to_ndc(ptr_x, ptr_y, win_w, win_h)
+                            let (nx, ny) = to_ndc(ptr.x, ptr.y, win_w, win_h)
                             scene.wheel(-dy * 100.0, nx, ny)
                         }
                         .Focus { focused } => {
                             if !focused {
                                 shift_held = false
+                                held_keys.clear()
                                 scene.blur()
                             }
                         }

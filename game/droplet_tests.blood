@@ -22,6 +22,63 @@ priv fn flat_terrain(width: u32, top_cy: i32) -> Terrain {
     t
 }
 
+priv fn push_test_game(move terrain: Terrain) -> Game needs { std.sys.Fs } fails { ModelError, std.json.Bad, std.sys.IoError } {
+    let model = std.sys.Fs.read(test_asset("web/models/droplet.glb")?)?
+    Game {
+        rig: Rig.read(model)?
+        pack: LevelPack { bytes: [0u8; 655360], len: 0, level_count: 0, terrain_count: 0, terrain_table_off: 0, loaded: false }
+        terrain
+        audio: EMPTY_SOUND_QUEUE
+        droplets: [NOBODY; 100]
+        traps: [NO_TRAP_STATE; 32]
+        trap_count: 0, level: 0, tick: 0
+        spawners: [[0, 0]; 4], spawner_count: 1, spawn_cursor: 0
+        exits: [[0, 0]; 4], exit_count: 1, start_scroll_cells: 0
+        total_to_spawn: 0, save_target: 0, spawned: 0, saved: 0, lost: 0
+        spawn_timer: 100, release_rate: 50, min_rate: 50, time_remaining: 3600
+        skills: [0u32; 8], spawning: false, nuked: false, outcome: Outcome.Playing
+    }
+}
+
+test "blocker push stops walker before one-cell step face" {
+    provide { std.sys.Host } {
+        let t = flat_terrain(400, 20)
+        let wall_cx = 120
+        let _ = t.set_cell(wall_cx, 21, Cell.Plaster, false)
+        let face = cell_left_milli_x(wall_cx)
+        let y = cell_top_milli_y(20)
+        let g = push_test_game(move t)?
+        g.droplets[0] = Droplet.make(Action.Walk { x: face - 20, y }, Heading.Left)
+        g.droplets[1] = Droplet.make(Action.Block { x: face - 120, y }, Heading.Right)
+        let _ = g.advance()
+        assert g.droplets[0].action is Action.Walk { .. }
+        if g.droplets[0].action is Action.Walk { x, .. } {
+            assert x < face
+            assert milli_to_cell_x(x) < wall_cx
+        }
+    }
+}
+
+test "blocker push stops faller before one-cell hanging slab face" {
+    provide { std.sys.Host } {
+        let t = flat_terrain(400, 20)
+        let slab_cx = 120
+        let slab_cy = 40
+        let _ = t.set_cell(slab_cx, slab_cy, Cell.Plaster, false)
+        let face = cell_left_milli_x(slab_cx)
+        let y = cell_top_milli_y(slab_cy - 1) + FALL_MILLI_PER_STEP
+        let g = push_test_game(move t)?
+        g.droplets[0] = Droplet.make(Action.Fall { x: face - 20, y, fallen: 0 }, Heading.Right)
+        g.droplets[1] = Droplet.make(Action.Block { x: face - 120, y: cell_top_milli_y(slab_cy - 1) }, Heading.Left)
+        let _ = g.advance()
+        assert g.droplets[0].action is Action.Fall { .. }
+        if g.droplets[0].action is Action.Fall { x, .. } {
+            assert x < face
+            assert milli_to_cell_x(x) < slab_cx
+        }
+    }
+}
+
 test "multi-spawner release order matches Lemmini for 1 to 4 entrances" {
     assert next_spawner_index(1, 0) == 0 && next_spawner_index(1, 3) == 0
     assert next_spawner_index(2, 0) == 0 && next_spawner_index(2, 1) == 1 && next_spawner_index(2, 2) == 0

@@ -14,6 +14,52 @@ test "keysym mapping covers all core droplets shortcuts" {
     assert map_keysym_to_droplets(0x0000u32) == 0u32
 }
 
+test "held key set suppresses auto-repeat until keyup" {
+    let held = EMPTY_HELD_KEYS
+    assert held.press(0x2cu32)
+    assert !held.press(0x2cu32)
+    assert held.press(0x01u32)
+    assert held.count == 2u64
+    held.release(0x2cu32)
+    assert held.count == 1u64
+    assert held.press(0x2cu32)
+    held.release(0x99u32)
+    assert held.count == 2u64
+    held.clear()
+    assert held.count == 0u64
+    assert held.press(0x2cu32)
+}
+
+test "pointer tracker uses coordinates from first button and wheel events" {
+    let ptr = EMPTY_POINTER
+    let (x0, y0) = to_ndc(ptr.x, ptr.y, 1280u32, 720u32)
+    assert x0 == -1.0 && y0 == 1.0
+    let down = gota.window.Event.MouseButton {
+        button: gota.window.MOUSE_LEFT
+        down: true
+        x: 960.0f32
+        y: 540.0f32
+    }
+    assert ptr.consume(down)
+    assert ptr.has_position
+    assert ptr.x == 960.0 && ptr.y == 540.0
+    let (nx, ny) = to_ndc(ptr.x, ptr.y, 1280u32, 720u32)
+    assert std.f32.abs(nx - 0.5) < 0.001
+    assert std.f32.abs(ny + 0.5) < 0.001
+    let wheel = gota.window.Event.MouseWheel {
+        dx: 0.0f32
+        dy: 1.0f32
+        x: 320.0f32
+        y: 180.0f32
+    }
+    assert ptr.consume(wheel)
+    let (wx, wy) = to_ndc(ptr.x, ptr.y, 1280u32, 720u32)
+    assert std.f32.abs(wx + 0.5) < 0.001
+    assert std.f32.abs(wy - 0.5) < 0.001
+    assert !ptr.consume(gota.window.Event.Focus { focused: true })
+    assert ptr.x == 320.0 && ptr.y == 180.0
+}
+
 test "cli parsing supports display modes and cross-os backends" {
     let c0 = parse_cli(["--display", "win32", "--audio", "wasapi", "--borderless", "--frames", "12"])?
     assert c0.display == .Win32

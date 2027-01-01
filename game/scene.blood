@@ -1502,12 +1502,28 @@ priv fn Scene.apply_props_and_loupe(mut s: Scene, dt: f32) -> (bool, bool, bool)
     let target_lens: f32 = 0.0
     if !s.camera.cabinet_active && !s.camera.manual_active && s.camera.transition < 0.05 && s.camera.manual_transition < 0.05 && s.game.outcome == Outcome.Playing && s.console.selected > 0 {
         if s.loupe.has_play_hover || s.loupe.locked {
-            let hx = (if s.loupe.has_play_hover { s.loupe.play_hover_x } else { s.loupe.pos_x }) + s.tank_scroll_x
-            let hy = if s.loupe.has_play_hover { s.loupe.play_hover_y } else { s.loupe.pos_y }
-            let dummy = [0.0f32; 2]
-            let st = s.game.pick_droplet(s.console.selected, hx, hy, mut dummy)
-            if st == 1 { target_lens = 1.0 }
-            else if st == 2 { target_lens = 0.5 }
+            let has_point = false
+            let px: f32 = 0.0
+            let py: f32 = 0.0
+            if s.loupe.locked {
+                if s.loupe.locked_play_point(s.camera, s.aspect) is .Some(play) {
+                    has_point = true
+                    px = play[0]
+                    py = play[1]
+                }
+            } else if s.loupe.has_play_hover {
+                has_point = true
+                px = s.loupe.play_hover_x
+                py = s.loupe.play_hover_y
+            }
+            if has_point {
+                let hx = px + s.tank_scroll_x
+                let hy = py
+                let dummy = [0.0f32; 2]
+                let st = s.game.pick_droplet(s.console.selected, hx, hy, mut dummy)
+                if st == 1 { target_lens = 1.0 }
+                else if st == 2 { target_lens = 0.5 }
+            }
         }
     }
 

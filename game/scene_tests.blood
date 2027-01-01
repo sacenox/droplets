@@ -302,6 +302,46 @@ test "manual focuses camera, flips across all four spreads with turning leaf, an
     }
 }
 
+test "locked loupe projects lens center onto play plane for droplet picking" {
+    provide { std.sys.Host } {
+        let model = std.sys.Fs.read(test_asset("web/models/droplet.glb")?)?
+        let layout = std.sys.Fs.read(test_asset("web/models/cabinet-layout.json")?)?
+        let pack_bytes = std.sys.Fs.read(test_asset("web/levels.bin")?)?
+        let s = make_empty_scene(model)?
+        s.init(model, layout, pack_bytes, 0, false, false, 0)?
+
+        let cam = EMPTY_CAMERA
+        cam.init(false, false)
+        let probe = EMPTY_LOUPE
+        probe.init()
+        probe.pos_x = 7.4
+        probe.pos_y = -2.45
+        let .Some(play) = probe.locked_play_point(cam, HERO_ASPECT) else { assert false; return }
+        let sep = std.f32.hypot(play[0] - probe.pos_x, play[1] - probe.pos_y)
+        assert sep > BUBBLE_RADIUS
+
+        for i in 0u64..MOST_DROPLETS { s.game.droplets[i] = NOBODY }
+        s.game.skills[0] = 5u32
+        s.game.outcome = Outcome.Playing
+        s.console.selected = 1u32
+        s.console.paused = true
+        s.loupe.locked = true
+        s.loupe.clear_hover()
+        s.loupe.pos_x = probe.pos_x
+        s.loupe.pos_y = probe.pos_y
+        s.loupe.target_x = probe.pos_x
+        s.loupe.target_y = probe.pos_y
+        s.tank_scroll_x = 0.0
+        s.tank_scroll_target = 0.0
+        s.game.droplets[0] = Droplet.make(Action.Walk {
+            x: (play[0] * 1000.0).to_i32()
+            y: (play[1] * 1000.0).to_i32() - 210
+        }, Heading.Right)
+        let _ = s.step(0.1, HERO_ASPECT)
+        assert s.loupe.lens_target >= 0.99
+    }
+}
+
 test "zero dt renders initial frame without advancing simulation" {
     provide { std.sys.Host } {
         let model = std.sys.Fs.read(test_asset("web/models/droplet.glb")?)?

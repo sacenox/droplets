@@ -687,22 +687,24 @@ pub fn X11State.poll_events(mut s: X11State, mut out: Vec<Event>) needs { std.Un
         } else if ev_type == X_BUTTON_PRESS || ev_type == X_BUTTON_RELEASE {
             let btn = x11_read_u32(s.ev_buf, 84u64)
             let down = ev_type == X_BUTTON_PRESS
+            let bx = x11_read_i32(s.ev_buf, 64u64).to_f32()
+            let by = x11_read_i32(s.ev_buf, 68u64).to_f32()
             if btn == 1u32 {
-                out.push(Event.MouseButton { button: MOUSE_LEFT, down })
+                out.push(Event.MouseButton { button: MOUSE_LEFT, down, x: bx, y: by })
             } else if btn == 3u32 {
-                out.push(Event.MouseButton { button: MOUSE_RIGHT, down })
+                out.push(Event.MouseButton { button: MOUSE_RIGHT, down, x: bx, y: by })
             } else if btn == 2u32 {
-                out.push(Event.MouseButton { button: MOUSE_MIDDLE, down })
+                out.push(Event.MouseButton { button: MOUSE_MIDDLE, down, x: bx, y: by })
             } else if down && btn == 4u32 {
-                out.push(Event.MouseWheel { dx: 0.0f32, dy: 1.0f32 })
+                out.push(Event.MouseWheel { dx: 0.0f32, dy: 1.0f32, x: bx, y: by })
             } else if down && btn == 5u32 {
-                out.push(Event.MouseWheel { dx: 0.0f32, dy: -1.0f32 })
+                out.push(Event.MouseWheel { dx: 0.0f32, dy: -1.0f32, x: bx, y: by })
             } else if down && btn == 6u32 {
-                out.push(Event.MouseWheel { dx: -1.0f32, dy: 0.0f32 })
+                out.push(Event.MouseWheel { dx: -1.0f32, dy: 0.0f32, x: bx, y: by })
             } else if down && btn == 7u32 {
-                out.push(Event.MouseWheel { dx: 1.0f32, dy: 0.0f32 })
+                out.push(Event.MouseWheel { dx: 1.0f32, dy: 0.0f32, x: bx, y: by })
             } else if btn >= 8u32 {
-                out.push(Event.MouseButton { button: btn, down })
+                out.push(Event.MouseButton { button: btn, down, x: bx, y: by })
             }
         } else if ev_type == X_MOTION_NOTIFY {
             let mx = x11_read_i32(s.ev_buf, 64u64)

@@ -532,6 +532,7 @@ async function run() {
     if (!code) return;
     audio.unlock();
     if (e.key === 'Tab') e.preventDefault();
+    if (e.repeat) return;
     engine.key(code, true);
   });
   window.addEventListener('keyup', e => {

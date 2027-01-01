@@ -75,8 +75,8 @@ pub enum Event {
     KeyUp { scancode: u32, keycode: u32, mods: u32 }
     MouseMove { x: f32, y: f32 }
     MouseDelta { dx: f32, dy: f32 }
-    MouseButton { button: u32, down: bool }
-    MouseWheel { dx: f32, dy: f32 }
+    MouseButton { button: u32, down: bool, x: f32, y: f32 }
+    MouseWheel { dx: f32, dy: f32, x: f32, y: f32 }
     Focus { focused: bool }
 }
 

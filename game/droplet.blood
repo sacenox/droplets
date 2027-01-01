@@ -803,7 +803,7 @@ pub fn safe_horizontal_push(t: Terrain, x: i32, y: i32, target_x: i32, require_f
         let step = std.num.min(rem, 8)
         let cand = cur + dir * step
         if cand < TANK_MIN_X_MILLI || cand > mx { break }
-        if t.has_solid_box(milli_to_cell_x(cand), foot_cy + 1, milli_to_cell_x(cand), foot_cy + MAX_STEP_UP_CELLS) {
+        if t.has_solid_box(milli_to_cell_x(cand), foot_cy, milli_to_cell_x(cand), foot_cy + MAX_STEP_UP_CELLS) {
             break
         }
         if require_floor && !body_hits_floor(t, cand, foot_cy - 1) { break }

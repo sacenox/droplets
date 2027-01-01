@@ -112,6 +112,14 @@ test "synth_cue generates clean non-silent click-free audio for every cue" {
     }
 }
 
+test "web keydown handler ignores auto-repeat before engine dispatch" {
+    provide { std.sys.Host } {
+        let src = std.sys.Fs.read_text(tool_test_path("web/main.js")?)?
+        assert src.contains("if (e.repeat) return;")
+        assert src.contains("if (e.repeat) return;\n    engine.key(code, true);")
+    }
+}
+
 test "single-source shaders stay in exact sync across web and native" {
     provide { std.sys.Host } {
         let raw = std.sys.Fs.read_text(tool_test_path("shaders/scene.glsl")?)?
